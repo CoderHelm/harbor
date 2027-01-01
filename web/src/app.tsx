@@ -11,8 +11,9 @@ import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
 import { PayLink } from "./pages/pay-link";
 import { useWhoCharges, WhoCharges } from "./pages/who-charges";
-import { Asleep, DEMO, DemoBar, useTurning, Welcome } from "./pages/demo";
+import { Asleep, DEMO, DemoBar, isTurning, MemberBar, useTurning, Welcome } from "./pages/demo";
 import { Front, NoTeam } from "./pages/front";
+import { MemberApp } from "./pages/member/app";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
@@ -51,6 +52,8 @@ function Which() {
   if (pathname === "/pay") return <PayLink />;
   if (pathname === "/sign") return <Sign />;
   if (pathname === "/stop") return <Stop />;
+  // Only the demo shows the club as a member sees it. No other server answers these pages.
+  if (DEMO && /^\/my(\/|$)/.test(pathname)) return <MemberApp above={<MemberBar />} />;
   return <SignedIn />;
 }
 
@@ -65,7 +68,7 @@ function SignedIn() {
     return <Navigate to="/sign-in" replace />;
   }
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
-  if (session.data) { localStorage.setItem("harbor-in", "yes"); keepSession(session.data); }
+  if (session.data) { localStorage.setItem("harbor-in", "yes"); if (!isTurning()) keepSession(session.data); }
   if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : <Blank />;
   if (!Object.keys(session.data.permissions).length) return session.data.waiting_roles?.length ? <RoleWaits session={session.data} /> : <NoRole session={session.data} />;
   const told = session.data.emergency ? <EmergencyBar session={session.data} /> : <><EmergencyNotices session={session.data} /><PasskeysWait session={session.data} /></>;

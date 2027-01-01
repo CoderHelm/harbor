@@ -85,6 +85,22 @@ async fn several_are_checked_in_at_once_and_one_who_cannot_holds_up_nobody(pool:
     assert_eq!(visits(&p).await, 2);
 }
 
+/// A club that only reminds of photos checks in a family without them, as it does one person.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_family_goes_by_what_the_club_says_about_photos(pool: PgPool) {
+    let (p, _) = at_home(pool).await;
+    no_photo(&p.app.pool, p.leo).await;
+    assert_eq!(in_family(&card(&p, &p.staff, p.ada).await, p.leo).unwrap()["reason"], "photo");
+    let remind = json!({ "club_id": p.club, "version": 0, "settings": { "no_photo": "remind" } });
+    let saved = p.staff.send("PUT", "/v1/access/screens", Some(remind)).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(in_family(&card(&p, &p.staff, p.ada).await, p.leo).unwrap()["allowed"], true);
+    let both = json!({ "club_id": p.club, "person_id": p.ada, "people": [{ "person_id": p.ada }, { "person_id": p.leo }] });
+    let came = p.post("/v1/desk/entries/family", both).await;
+    assert_eq!((came.status.as_u16(), &came.body[1]["entry"]["let_in"]), (200, &json!(true)), "{}", came.body);
+    assert_eq!(visits(&p).await, 2);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_card_of_another_ends_with_one_visit_of_the_right_person(pool: PgPool) {
     let (p, uma) = at_home(pool).await;

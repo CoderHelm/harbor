@@ -22,7 +22,8 @@ import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
 import { waitFor } from "./order.mjs";
-import { access, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
+import { where } from "./where.mjs";
+import { access, awayWall, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -53,6 +54,11 @@ const makesDatabases = { Condition: "MakesDatabases" };
 const TEAM_KINDS = ["imports", "exports", "jobs", "moves", "photos", "images", "documents", "events", "outgoing", "sent", "directory/requests", "directory/answers", "directory/public",
   "reading/requests", "reading/answers", "reading/public", "incoming"];
 const clubOnly = { Condition: "IsForAClub" };
+
+/** How many requests one address may send in five minutes. */
+export const FROM_ONE_ADDRESS = { all: 60000, signIn: 6000 };
+/** Headers that let somebody in, or that can hold an address with a code in it. */
+const SECRET_HEADERS = ["authorization", "cookie", "referer", "x-api-key", "x-harbor-key", "x-harbor-link", "x-harbor-machine", "x-harbor-pair", "x-harbor-pass"];
 
 export function template({ version, files, source, helper, updater, mailer }) {
   const out = {};
@@ -326,6 +332,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
       allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
+      when("IsForAClub", allow("rds:ModifyDBCluster", arn("rds", `cluster:${NAME}`))),
+      // Also while the firewall is off, since taking it away comes after that.
+      ...awayWall().map((s) => when("AwayFromEdge", s)),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
     toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
@@ -344,6 +353,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
+  // Last, when nothing can fail any more. A server with many teams is protected from the first moment.
+  custom("Protected", { Kind: "protected", Cluster: ref("Database"), Version: version }, { DependsOn: ["Room", "FirstAdmin", "Worker", "HelperRole"], ...clubOnly });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
@@ -581,29 +592,59 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Route", "AWS::ApiGatewayV2::Route", { ApiId: ref("Gateway"), RouteKey: "$default", Target: sub("integrations/${Integration}") });
   add("GatewayAllowed", "AWS::Lambda::Permission", { FunctionName: ref("Api"), Action: "lambda:InvokeFunction", Principal: "apigateway.amazonaws.com", SourceArn: sub(arn("execute-api", "${Gateway}/*")) });
 
-  const rule = (Name, Priority, group) => ({
-    Name, Priority, OverrideAction: { None: {} }, Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group } },
-    VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: Name },
+  const seen = (MetricName) => ({ SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName });
+  // The pages show this sentence as it is.
+  const slower = { Block: { CustomResponse: { ResponseCode: 429, CustomResponseBodyKey: "slower", ResponseHeaders: [{ Name: "Retry-After", Value: "120" }] } } };
+  const often = (Name, Priority, Limit, by, ScopeDownStatement) => ({ Name, Priority, Action: slower, Statement: { RateBasedStatement: { Limit, ...by, ...(ScopeDownStatement && { ScopeDownStatement }) } }, VisibilityConfig: seen(Name) });
+  /** A list that AWS keeps. What is in `counted` is written down and let through. */
+  const rule = (Name, Priority, group, counted = []) => ({
+    Name, Priority, OverrideAction: { None: {} }, VisibilityConfig: seen(Name),
+    Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group, ...(counted.length && { RuleActionOverrides: counted.map((name) => ({ Name: name, ActionToUse: { Count: {} } })) }) } },
   });
-  add("Wall", "AWS::WAFv2::WebACL", {
-    Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "all" }, Tags: tags,
+  const address = { AggregateKeyType: "IP" }, asWritten = [{ Priority: 0, Type: "NONE" }];
+  const path = (PositionalConstraint, SearchString) => ({ ByteMatchStatement: { FieldToMatch: { UriPath: {} }, PositionalConstraint, SearchString, TextTransformations: asWritten } });
+  const pathLike = (RegexString) => ({ RegexMatchStatement: { FieldToMatch: { UriPath: {} }, RegexString, TextTransformations: asWritten } });
+  const postTo = (SearchString) => ({ AndStatement: { Statements: [["Method", "POST"], ["UriPath", SearchString]].map(([field, text]) => ({ ByteMatchStatement: { FieldToMatch: { [field]: {} }, PositionalConstraint: "EXACTLY", SearchString: text, TextTransformations: asWritten } })) } });
+  // The one place that says what the firewall does, in every region.
+  const wall = {
+    DefaultAction: { Allow: {} }, VisibilityConfig: seen("all"),
+    CustomResponseBodies: { slower: { ContentType: "APPLICATION_JSON", Content: JSON.stringify({ type: "too_many", status: 429, detail: "Too many requests came from your network. Try again in a few minutes." }) } },
+    // For the log and everything else AWS shows of a request: no cookie, key, link or question.
+    DataProtectionConfig: { DataProtections: [
+      { Action: "SUBSTITUTION", Field: { FieldType: "SINGLE_HEADER", FieldKeys: SECRET_HEADERS } }, ...["QUERY_STRING", "BODY"].map((FieldType) => ({ Action: "SUBSTITUTION", Field: { FieldType } })),
+    ] },
     Rules: [
-      { Name: "one-address", Priority: 0, Action: { Block: {} }, Statement: { RateBasedStatement: { Limit: when("IsDemo", 1000, 3000), AggregateKeyType: "IP" } }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-address" } },
-      rule("bad-addresses", 1, "AWSManagedRulesAmazonIpReputationList"),
-      rule("bad-inputs", 2, "AWSManagedRulesKnownBadInputsRuleSet"),
-      // One busy team, or an attack on one, does not take the whole server.
-      ifMany({
-        Name: "one-team", Priority: 4, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-team" },
-        Statement: { RateBasedStatement: { Limit: 30000, AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] } },
-      }),
+      // A company of 250 clubs can come from one address. Why these numbers: docs/spec/07-security.md.
+      often("one-address", 0, when("IsDemo", 1000, FROM_ONE_ADDRESS.all), address),
+      // Sign in, codes and links. Which session this is, GET /v1/session, is asked by every page and does not count.
+      often("signing-in", 1, FROM_ONE_ADDRESS.signIn, address, { OrStatement: { Statements: [pathLike("^/v1/(session/(begin|return)|sign|sign/.*|oauth/.*|method-links/.*|unsubscribe/.*|hosting/(links|codes))$"), postTo("/v1/session"), postTo("/v1/hosting/session")] } }),
       // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
-      when("IsDemo", {
-        Name: "new-visits", Priority: 3, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "new-visits" },
-        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { ByteMatchStatement: {
-          FieldToMatch: { UriPath: {} }, PositionalConstraint: "STARTS_WITH", SearchString: "/v1/demo", TextTransformations: [{ Priority: 0, Type: "NONE" }],
-        } } } },
-      }),
+      // The member's pages read from under the same path all the time, so only the limit for every address counts those.
+      when("IsDemo", often("new-visits", 2, 100, address, { AndStatement: { Statements: [
+        path("STARTS_WITH", "/v1/demo"),
+        { NotStatement: { Statement: { OrStatement: { Statements: [path("EXACTLY", "/v1/demo/me"), path("STARTS_WITH", "/v1/demo/me/"), path("STARTS_WITH", "/v1/demo/pictures/")] } } } },
+      ] } })),
+      // One busy team, or an attack on one, does not take the whole server.
+      ifMany(often("one-team", 3, FROM_ONE_ADDRESS.all, { AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] })),
+      rule("bad-addresses", 4, "AWSManagedRulesAmazonIpReputationList"),
+      rule("bad-inputs", 5, "AWSManagedRulesKnownBadInputsRuleSet"),
+      // Bodies hold photos, files and emails written in HTML, a provider's answer to a sign in can be long, and a program may leave out its name.
+      rule("common", 6, "AWSManagedRulesCommonRuleSet", ["SizeRestrictions_BODY", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "SizeRestrictions_QUERYSTRING", "NoUserAgent_HEADER"]),
+      // What staff type into a search can look like SQL, and Harbor hands it to the database apart from the statement.
+      rule("sql", 7, "AWSManagedRulesSQLiRuleSet", ["SQLi_QUERYARGUMENTS", "SQLiExtendedPatterns_QUERYARGUMENTS", "SQLi_BODY", "SQLiExtendedPatterns_BODY", "SQLi_COOKIE", "SQLiExtendedPatterns_HEADER"]),
     ],
+  };
+  add("Wall", "AWS::WAFv2::WebACL", { Name: sub(NAME), Scope: "CLOUDFRONT", ...wall, Tags: tags }, { Condition: "HasFirewall" });
+  // AWS keeps this kind only in us-east-1, so for a stack in another region the helper makes it. It keeps no log and no samples there,
+  // since both would lie in the United States. As text, because CloudFormation makes a word of every number on its way to a function.
+  const away = (...kind) => JSON.stringify(where(wall, ...kind));
+  custom("AwayWall", { Kind: "wall", Wall: when("HoldsMany", away("HoldsMany"), when("IsDemo", away("IsDemo"), away())), Tags: tags }, { DependsOn: "HelperRole", Condition: "HasFirewallAway" });
+  // AWS takes only a name that starts like this.
+  add("WallLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`aws-waf-logs-${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", Condition: "HasFirewall" });
+  // Only what was turned away or would have been.
+  add("WallLogs", "AWS::WAFv2::LoggingConfiguration", {
+    ResourceArn: att("Wall"), LogDestinationConfigs: [sub(arn("logs", "log-group:${WallLog}"))],
+    LoggingFilter: { DefaultBehavior: "DROP", Filters: [{ Behavior: "KEEP", Requirement: "MEETS_ANY", Conditions: ["BLOCK", "COUNT", "EXCLUDED_AS_COUNT"].map((Action) => ({ ActionCondition: { Action } })) }] },
   }, { Condition: "HasFirewall" });
   add("Certificate", "AWS::CertificateManager::Certificate", {
     // The two names are proven by one record.
@@ -632,7 +673,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Enabled: true, Comment: sub(NAME), HttpVersion: "http2and3", IPV6Enabled: true, PriceClass: "PriceClass_All",
       Aliases: when("HasHostname", [ref("Hostname"), ifMany(sub("*.${Hostname}"))]),
       ViewerCertificate: when("HasHostname", { AcmCertificateArn: when("MakesCertificate", ref("Certificate"), ref("DomainCertificateArn")), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
-      WebACLId: when("HasFirewall", att("Wall")),
+      WebACLId: when("HasFirewall", att("Wall"), when("HasFirewallAway", att("AwayWall"))),
       Origins: [{
         Id: "harbor", DomainName: sub("${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}"),
         CustomOriginConfig: { OriginProtocolPolicy: "https-only", OriginSSLProtocols: ["TLSv1.2"], OriginReadTimeout: 30 },

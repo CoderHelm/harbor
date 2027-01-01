@@ -38,7 +38,7 @@ When a request is refused, nothing was changed.
 | `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
 | `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |
 
-A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One address may send 3,000 requests in five minutes. Wait, and ask less often.
+A `403` that is not JSON comes from the firewall on AWS, because the request looked like an attack. This can happen when the address or the query contains SQL, HTML or a file path. Send such text in the body.
 
 ## 404
 
@@ -76,7 +76,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 429
 
-`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says.
+`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says. One address can send 60,000 requests in five minutes, and 6,000 for signing in, codes and links.
 
 ## 500
 

@@ -29,7 +29,7 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   const set = (next: string | null) => { setOwn(next); if (next !== day) onChange?.(next); };
   const write = (t: string) => { setTyped(true); setText(t); const read = readDate(t, from, known); set(read && !refuse(read, limits) ? read : null); };
   const read = text.trim() ? readDate(text, from, known) : undefined;
-  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Write a day, such as ${date("2030-01-03")}.` : refuse(read, limits);
+  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Enter a date, such as ${date("2030-01-03")}.` : refuse(read, limits);
   const choose = (next: string) => { setTyped(false); setLeft(false); setText(date(next)); set(next); };
   return (
     <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? `Such as ${date("1990-01-03")}.` : undefined)}>
@@ -81,8 +81,8 @@ export function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLea
   const days = Array.from({ length: 42 }, (_, n) => addDays(begin, n));
   const weeks = [0, 7, 14, 21, 28, 35].map((n) => days.slice(n, n + 7)).filter((w) => w.some((d) => d.slice(0, 7) === hand.slice(0, 7)));
   return (
-    <Pop at={at} onClose={onLeave} role="dialog" aria-label="Choose a day" className="calendar" onKeyDown={press} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) onLeave(); }}>
-      <header><IconButton icon="back" label="The month before" onClick={() => setHand(addMonths(hand, -1))} /><b id={id} aria-live="polite">{month(hand, true)}</b><IconButton icon="next" label="The month after" onClick={() => setHand(addMonths(hand, 1))} /></header>
+    <Pop at={at} onClose={onLeave} role="dialog" aria-label="Choose a date" className="calendar" onKeyDown={press} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) onLeave(); }}>
+      <header><IconButton icon="back" label="Previous month" onClick={() => setHand(addMonths(hand, -1))} /><b id={id} aria-live="polite">{month(hand, true)}</b><IconButton icon="next" label="Next month" onClick={() => setHand(addMonths(hand, 1))} /></header>
       <table role="grid" aria-labelledby={id} ref={box}>
         <thead><tr>{[0, 1, 2, 3, 4, 5, 6].map((n) => <th key={n} scope="col" abbr={dayName((week + n) % 7, "long")}>{dayName((week + n) % 7, "short").slice(0, 2)}</th>)}</tr></thead>
         <tbody>

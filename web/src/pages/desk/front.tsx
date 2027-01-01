@@ -9,6 +9,8 @@ import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
 import { applyTheme, theme } from "../../theme";
 import { Button, Dialog, Failed, Icon, IconButton, Loading, Menu, toast } from "../../ui";
+import { say } from "../screens/look";
+import { useScreens } from "../screens/use";
 import { AnswerBand } from "./answer";
 import { hasCamera, ScanWithCamera } from "./camera";
 import { ChangeNow } from "./change";
@@ -227,7 +229,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     // What is being filled in stays. The scan is still done, and is said.
     const others = sale.current && now !== undefined && a?.person_id !== person;
     if (dialogOpen() || adding || panel === "join" || (others && !answer.item)) {
-      toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
+      toast(answer.item ? `${answer.item.name} was not added. Finish what's on the screen first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
     // Whatever was typed since is a name or the next scan, and keeps its letters.
     else { show({ ...answer, scan: ++answers.current, ofCode: cut }, true, true); setStray(!cut && answer.kind === "unknown" ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
@@ -327,7 +329,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
     if (now?.kind === "unknown" && typed === text.trim() && typed === stray && !hits.length) return <div className="desk-person"><AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /></div>;
     if (typed.length > 1) return (
-      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
+      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card number."} />
     );
     if (now?.sent) return <div className="desk-person"><AnswerBand look="yet" word="Card not recognized" why={`Scanned at the entrance at ${clockThere(now.sent, club.time_zone)}. Scan the card here, or search for the member.`} /></div>;
     if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;
@@ -407,10 +409,11 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
 /** Between two people: who is expected, and what is on next. */
 function Ready({ club, unread, onGuest, onAddGuest, onNext, onSample }: { club: Club; /** The last scan told nothing about the person who holds the card. */ unread?: Answer; onGuest: (g: Schemas["Guest"]) => void; onAddGuest: () => void; onNext?: () => void; onSample?: () => void }) {
   const guests = useQuery({ queryKey: ["guests", club.id], queryFn: () => ask(api.GET("/v1/desk/guests", { params: { query: { club_id: club.id } } })) });
+  const { words } = useScreens(club.id).screens;
   const expected = guests.data?.filter((g) => !g.used_at && !g.cancelled_at) ?? [];
   return (
     <div className="desk-ready">
-      {unread ? <AnswerBand key={unread.scan} look="again" word="Scan again" why={unread.words} /> : <h2>Ready to scan</h2>}
+      {unread ? <AnswerBand key={unread.scan} look="again" word={say(words, "again")} why={unread.words} /> : <h2>Ready to scan</h2>}
       <div className="desk-acts">{onSample && <Button kind="main" onClick={onSample}>Scan a sample card</Button>}{onNext && <Button kind={onSample ? undefined : "main"} onClick={onNext}>Next in line</Button>}<Button onClick={onAddGuest}>Add a guest</Button></div>
       <NextClasses club={club} most={8} onFresh={() => undefined} />
       <NotLetIn club={club.id} />

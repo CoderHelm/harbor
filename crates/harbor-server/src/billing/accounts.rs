@@ -124,6 +124,8 @@ pub struct BillingAccount {
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
     pub splits: Vec<SplitRow>,
+    /// Parts of other people's memberships that this account was billed for and that have ended, the latest first.
+    pub ended_splits: Vec<SplitRow>,
     /// Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back.
     pub booking_fees: Vec<BookingFee>,
     pub debt: Option<Debt>,
@@ -133,6 +135,9 @@ pub struct BillingAccount {
     pub provider: Option<String>,
     pub version: i32,
 }
+
+/// An account and all that the same payer has, at any club. A part of a membership names the one of the club where it was agreed on.
+const SAME: &str = "billing.account me JOIN billing.account other ON other.id = me.id OR other.person_id = me.person_id OR other.company_id = me.company_id";
 
 pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     let sql = format!(
@@ -149,13 +154,23 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let splits = format!(
+    let parts = format!(
         "SELECT s.id, s.membership_id, p.name AS plan, (SELECT pe.first_name || ' ' || pe.last_name FROM memberships.membership_person mp JOIN people.person pe ON pe.id = mp.person_id
              WHERE mp.membership_id = m.id ORDER BY mp.role DESC, mp.starts_on, mp.id LIMIT 1) AS member, s.account_id, {PAYER} AS payer, s.share_ppm, s.amount_minor, s.starts_on, s.ends_on, s.note
-         FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = s.account_id
-         WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= platform.today(a.club_id)) ORDER BY s.created_at, s.id LIMIT 200"
+         FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = s.account_id"
     );
-    let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
+    let sql = format!(
+        "{parts} WHERE s.id IN (SELECT o.id FROM memberships.membership i JOIN billing.split o ON o.membership_id = i.id WHERE i.account_id = $1
+             UNION ALL SELECT o.id FROM {SAME} JOIN billing.split o ON o.account_id = other.id JOIN memberships.membership i ON i.id = o.membership_id AND i.club_id = me.club_id WHERE me.id = $1)
+           AND (s.ends_on IS NULL OR s.ends_on >= platform.today(m.club_id)) ORDER BY s.created_at, s.id LIMIT 200"
+    );
+    let splits = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
+    let sql = format!(
+        "{parts} WHERE s.account_id IN (SELECT other.id FROM {SAME} WHERE me.id = $1) AND m.account_id <> $1 AND s.ends_on < platform.today(m.club_id)
+           AND EXISTS (SELECT 1 FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = s.membership_id AND i.account_id = $1)
+         ORDER BY s.ends_on DESC, s.id LIMIT 200"
+    );
+    let ended_splits = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
         "SELECT x.kind, x.source_id, x.on, x.memo, x.amount_minor, x.credit_minor, x.owes_after_minor,
            CASE WHEN x.kind IN ('invoice', 'credit_note', 'correction') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
@@ -196,6 +211,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         way_to_pay: way_to_pay.into(),
         methods,
         splits,
+        ended_splits,
         booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
         debt,
         entries,
@@ -275,10 +291,10 @@ pub(super) async fn seen(tx: &mut PgConnection, caller: &Caller, person: Option<
     people::seen(tx, caller, "billing.write", person).await.map(Some).map_err(people::no_such("person_id"))
 }
 
-/// The id a company's account at a club has, or gets with its first bill. So one can be named before there is any.
-pub(crate) fn company_account(company: Uuid, club: Uuid, currency: &str) -> Uuid {
+/// The id that the account of a person or a company at a club gets with its first bill. So one can be named before there is any.
+pub(crate) fn account_to_be(payer: Uuid, club: Uuid, currency: &str) -> Uuid {
     use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(format!("{company} {club} {currency}"));
+    let hash = Sha256::digest(format!("{payer} {club} {currency}"));
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&hash[..16]);
     Uuid::new_v8(bytes)
@@ -300,7 +316,19 @@ pub(crate) async fn to_come(db: &mut PgConnection, club: Uuid) -> Result<HashMap
     .bind(club)
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().map(|(company, name, currency)| (company_account(company, club, &currency), ToCome { company, name, currency })).collect())
+    Ok(rows.into_iter().map(|(company, name, currency)| (account_to_be(company, club, &currency), ToCome { company, name, currency })).collect())
+}
+
+/// The same for people who pay a part of a membership that came from another club.
+pub(crate) async fn people_to_come(db: &mut PgConnection, club: Uuid) -> Result<HashMap<Uuid, (Uuid, String)>> {
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT DISTINCT p.id, p.first_name || ' ' || p.last_name, k.currency FROM billing.split s JOIN billing.account o ON o.id = s.account_id AND o.club_id <> $1 JOIN people.person p ON p.id = o.person_id
+         CROSS JOIN (SELECT DISTINCT currency::text AS currency FROM platform.club) k WHERE NOT EXISTS (SELECT 1 FROM billing.account a WHERE a.person_id = p.id AND a.club_id = $1 AND a.currency = k.currency)",
+    )
+    .bind(club)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(person, name, currency)| (account_to_be(person, club, &currency), (person, name))).collect())
 }
 
 pub(crate) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, &str), person: Option<Uuid>, company: Option<Uuid>) -> Result<Uuid> {
@@ -309,7 +337,7 @@ pub(crate) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, 
     let known: Option<i32> = sqlx::query_scalar(fixed(format!("SELECT 1 FROM {table} WHERE id = $1"))).bind(who).fetch_optional(&mut *tx).await?;
     known.ok_or_else(|| Error::invalid(field, "There is nobody with that id."))?;
     sqlx::query("INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING")
-        .bind(company.filter(|_| person.is_none()).map_or_else(Uuid::now_v7, |c| company_account(c, club, currency)))
+        .bind(account_to_be(who, club, currency))
         .bind(person)
         .bind(company)
         .bind(club)
@@ -403,7 +431,7 @@ pub struct PayingCompany {
 const COMPANIES: &str = "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
   SELECT c.id, c.name, c.address, c.tax_number, c.bill_email, c.contact_email, c.version,
     (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)
-       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN day ON day.id = a.club_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) x) AS members,
+       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) x) AS members,
     (SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND e.ledger_code = 'receivable') AS owes_minor,
     (SELECT min(currency)::text FROM billing.account WHERE company_id = c.id AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS currency
   FROM people.company c";

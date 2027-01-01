@@ -86,6 +86,8 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
         (&doc["signed_name"], &doc["signed_as"], &doc["signed_through"], &doc["has_health_answers"]),
         (&json!("Ada Moss"), &json!("guardian"), &json!("by_hand"), &json!(true))
     );
+    // A page tells its day by the clock of the club, and two clubs can have one name.
+    assert_eq!((&doc["club_id"], &doc["club"]), (&json!(p.club), &json!("Tidewater North")));
     assert!(doc["good_until"].is_string() && papers["needed"].as_array().unwrap().is_empty());
     let file = p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await;
     assert!(file.bytes.starts_with(b"%PDF"));

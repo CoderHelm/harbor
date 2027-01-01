@@ -98,6 +98,8 @@ export function useDeskKeys(its: DeskKeys) {
     };
     const begin = (to: HTMLInputElement) => { if (answered && /\d/.test(to.value)) putBack(to, ""); answered = false; };
     const key = (e: KeyboardEvent) => {
+      // In the demo a member's phone can stand beside the desk. What is pressed there is not for the desk.
+      if (e.target instanceof Element && e.target.closest(".m-phone")) return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) { answered = false; return; }
       // A key held down is one press.
       if (e.repeat && !isField(e.target)) { e.preventDefault(); return; }

@@ -111,7 +111,7 @@ AWS changes only what belongs to that setting. If a step fails, it puts back wha
 | The size of the database | `DatabaseMin` and `DatabaseMax` |
 | The standby copy | `Standby` |
 | When Harbor updates itself | `AutoUpdate`, `UpdateDay`, `UpdateHour` and `UpdateTimezone` |
-| The firewall | `Firewall`, in `us-east-1` |
+| The firewall | `Firewall` |
 | Who gets the alarms | `AdminEmail`. The new address gets an email from AWS and has to confirm it. It also gets a first password. The first administrator still signs in as before, and only somebody who is invited under **Settings, Staff** gets rights in Harbor. If nobody has signed in yet, the new address becomes the first administrator. If the address already has a password account, AWS refuses it here, so [add it to the alarms](alarms.md) instead |
 
 These stay as they were on the first day:

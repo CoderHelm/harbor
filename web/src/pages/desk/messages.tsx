@@ -89,11 +89,11 @@ function Adapters() {
     <Section title="Ways to send" aside={sets && <TextButton onClick={() => setAdding(true)}>Add one</TextButton>}>
       {turn.error && <Failed error={turn.error} />}
       {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={2} /> : (
-        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `Can send signing links, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never sends signing links" : "Cannot send signing links yet"}</small>}</span>{a.kind === "ses" && !HOSTED && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
+        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Turned off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `Can send signing links, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never sends signing links" : "Cannot send signing links yet"}</small>}</span>{a.kind === "ses" && !HOSTED && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Turn off" : "Turn on"}</Button>}</li>)}</ul>
       )}
       {asking && (
         <Sure title={asking.links_by ? `Stop sending signing links with ${asking.name}?` : `Send signing links with ${asking.name}?`} does={asking.links_by ? "Stop links" : "Allow links"} busy={links.busy} onDo={() => links.go(asking)} onClose={() => setAsking(undefined)}>
-          <p>{asking.links_by ? "Links that are waiting will not be sent." : "Whoever opens such a link signs as the person it was sent to. Only allow it if you know who else can read this email."} Every Harbor administrator is notified.</p>
+          <p>{asking.links_by ? "Links that are waiting will not be sent." : "Anyone who opens the link can sign as the person it was sent to. Only allow this if you know who else can read the email."} Every Harbor administrator is notified.</p>
           {links.error && <Failed error={links.error} />}
         </Sure>
       )}
@@ -108,7 +108,7 @@ export function SecretDialog({ secret, onClose, children }: { secret?: string; o
   return (
     !secret ? <Dialog title="The secret was shown once" onClose={onClose}><p>Harbor will not show it again. Create a new one if you lost it.</p><footer><Button kind="main" onClick={onClose}>Done</Button></footer></Dialog> :
     <Dialog title="Save this secret now" onClose={onClose}>
-      <p>It proves that a call comes from Harbor. It is shown once.</p>{children}
+      <p>Your program uses it to check that a call really comes from Harbor. It is shown only once.</p>{children}
       <p><code className="command">{secret}</code></p>
       <footer><Button onClick={() => navigator.clipboard.writeText(secret).then(() => toast("Copied."))}>Copy</Button><Button kind="main" onClick={onClose}>Done</Button></footer>
     </Dialog>

@@ -1,13 +1,16 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useClub } from "../../club";
-import { Area, Button, Choose, DateField, Field as Input, Labelled, MoneyField, type Option, Options, Section, TextButton, Tick } from "../../ui";
-import { type Block, type Field, image, type Money, shown, useAddress, useItems, useKinds, type Values } from "./data";
+import { find } from "../../lists";
+import { Area, Button, Choose, DateField, Field as Input, Labelled, MoneyField, type Option, Options, PickerField, Section, TextButton, Tick } from "../../ui";
+import { type Block, currencyOf, type Field, image, type Money, records, shown, useAddress, useItems, useKinds, type Values } from "./data";
 import { ImagePicker } from "./images";
 import { Fill, RichEditor } from "./rich";
 
-type Many = { values: Values; set: (name: string, value: unknown) => void; wrong: (path: string) => string | undefined; currency: string; epoch: number; at?: string; aside?: (field: string) => ReactNode };
-type One = { field: Field; value: unknown; set: (value: unknown) => void; error?: string; currency: string; path: string; wrong: Many["wrong"]; epoch: number };
+/** From here on a list is searched and not read. */
+const LONG = 8;
+type Many = { values: Values; set: (name: string, value: unknown) => void; wrong: (path: string) => string | undefined; currency?: string; epoch: number; at?: string; aside?: (field: string) => ReactNode };
+type One = { field: Field; value: unknown; set: (value: unknown) => void; error?: string; currency?: string; path: string; wrong: Many["wrong"]; epoch: number };
 
 /** The form of a kind, in its sections. The same code draws every kind there is. `children` come after the first section. */
 export function Form({ fields, children, ...rest }: Many & { fields: Field[]; children?: ReactNode }) {
@@ -43,6 +46,14 @@ function Group({ label, hint, error, optional, children }: { label: string; hint
   );
 }
 
+/** An amount, in the currency of the clubs it is for. It cannot be written before that is known. */
+export function Sum({ currency, value, set, placeholder, ...around }: { label: string; hint?: string; error?: string; optional?: boolean; quiet?: boolean; placeholder?: string; currency?: string; value?: Money; set: (value?: Money) => void }) {
+  const own = value?.currency ?? currency;
+  const first = "Choose clubs with one currency first.";
+  if (!own) return around.quiet ? <span className="with-unit"><input aria-label={around.label} disabled /><span>{first}</span></span> : <Input {...around} hint={first} disabled />;
+  return <MoneyField {...around} placeholder={placeholder} currency={own} value={value?.amount_minor ?? null} onChange={(minor) => set(minor === null ? undefined : { amount_minor: minor, currency: currency ?? own })} />;
+}
+
 function OneField(one: One) {
   const { field: f, value, set, error, currency, epoch } = one;
   const text = typeof value === "string" ? value : "";
@@ -68,11 +79,8 @@ function OneField(one: One) {
           )}
         </Labelled>
       );
-    case "money": {
-      const m = value as Money | undefined;
-      const own = m?.currency ?? currency;
-      return <MoneyField {...around} currency={own} value={m?.amount_minor ?? null} onChange={(minor) => set(minor === null ? undefined : { amount_minor: minor, currency: own })} />;
-    }
+    case "money":
+      return <Sum {...around} currency={currency} value={value as Money | undefined} set={set} />;
     case "date":
       return <DateField {...around} value={text || null} onChange={(d) => set(d ?? undefined)} />;
     case "time":
@@ -91,7 +99,7 @@ function OneField(one: One) {
     case "words":
       return <Words {...one} />;
     case "clubs":
-      return <Group {...around} optional={false}>{({ labelledBy }) => <Clubs {...one} name={labelledBy} />}</Group>;
+      return <Clubs {...one} />;
     case "link":
       return <OneLink {...one} />;
     case "links":
@@ -165,22 +173,28 @@ function Words({ field: f, value, set, error }: One) {
   );
 }
 
-function Clubs({ value, set, field, name }: One & { name: string }) {
+function Clubs({ value, set, field, error }: One) {
   const { clubs } = useClub();
   const chosen = (value as string[] | undefined) ?? [];
   const [some, setSome] = useState(chosen.length > 0);
   useEffect(() => { if (chosen.length) setSome(true); }, [chosen.length]);
+  const around = { label: field.label, hint: field.help ?? undefined, error };
+  if (clubs.length > LONG) return <PickerField {...around} many empty={field.required ? "Choose" : "All clubs"} find={find("clubs")} value={chosen} onChange={(ids) => set(ids.length ? ids : undefined)} />;
   const flip = (club: string) => { const next = chosen.includes(club) ? chosen.filter((c) => c !== club) : [...chosen, club]; set(next.length ? next : undefined); };
   return (
-    <div className="tick-list">
-      {!field.required && (
-        <>
-          <label className="tick"><input type="radio" name={name} checked={!some} onChange={() => { setSome(false); set(undefined); }} />All clubs</label>
-          <label className="tick"><input type="radio" name={name} checked={some} onChange={() => { setSome(true); if (clubs.length === 1) set([clubs[0]!.id]); }} />Only some</label>
-        </>
+    <Group {...around}>
+      {({ labelledBy }) => (
+        <div className="tick-list">
+          {!field.required && (
+            <>
+              <label className="tick"><input type="radio" name={labelledBy} checked={!some} onChange={() => { setSome(false); set(undefined); }} />All clubs</label>
+              <label className="tick"><input type="radio" name={labelledBy} checked={some} onChange={() => { setSome(true); if (clubs.length === 1) set([clubs[0]!.id]); }} />Only some</label>
+            </>
+          )}
+          {(some || field.required) && <div className={field.required ? "tick-list" : "tick-list deeper"}>{clubs.map((c) => <Tick key={c.id} label={c.name} checked={chosen.includes(c.id)} onChange={() => flip(c.id)} />)}</div>}
+        </div>
       )}
-      {(some || field.required) && <div className={field.required ? "tick-list" : "tick-list deeper"}>{clubs.map((c) => <Tick key={c.id} label={c.name} checked={chosen.includes(c.id)} onChange={() => flip(c.id)} />)}</div>}
-    </div>
+    </Group>
   );
 }
 
@@ -196,6 +210,7 @@ function OneLink({ field: f, value, set, error }: One) {
   const { items, groups, name } = useTargets(f);
   const now = typeof value === "string" ? value : "";
   const known = groups.some((g) => g.of.some((i) => i.id === now));
+  if (groups.reduce((n, g) => n + g.of.length, 0) > LONG) return <PickerField label={f.label} hint={f.help ?? undefined} error={error} optional={!f.required} find={records(...f.to!)} value={now ? [now] : []} onChange={([id]) => set(id)} />;
   return (
     <Choose label={f.label} hint={f.help} error={error} optional={!f.required} value={now} onChange={(e) => set(e.target.value)}>
       <option value="">{items && !groups.length ? "Nothing to choose from yet" : "Choose one"}</option>
@@ -228,6 +243,7 @@ function Links({ field: f, value, set, error }: One) {
 function Lines({ field, value, set, currency, path, wrong, epoch, error }: One) {
   const rows = (value as Values[] | undefined) ?? [];
   const inner = field.fields as Field[];
+  const { clubs } = useClub(), where = inner.find((f) => f.type === "clubs")?.name;
   const [last, setLast] = useState(-1);
   // Rows have no name of their own. Raised when they change places, so that each is drawn again.
   const [turn, setTurn] = useState(0);
@@ -244,7 +260,7 @@ function Lines({ field, value, set, currency, path, wrong, epoch, error }: One) 
               {rows.map((row, n) => (
                 <li key={`${turn}-${n}`}>
                   <div className="row-fields">
-                    <Fields fields={inner} values={row} currency={currency} epoch={epoch} at={`${path}.${n}.`} wrong={wrong} set={(name, v) => {
+                    <Fields fields={inner} values={row} currency={where ? currencyOf(clubs, row[where]) : currency} epoch={epoch} at={`${path}.${n}.`} wrong={wrong} set={(name, v) => {
                       const next = { ...row };
                       if (v === undefined || v === null || v === "") delete next[name]; else next[name] = v;
                       put(rows.map((r, m) => (m === n ? next : r)));

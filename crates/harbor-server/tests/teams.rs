@@ -438,7 +438,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     owner.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
     for v in [&mut owner, &mut session, &mut by_key] {
         for team in ["tidewater", "saltmarsh"] {
-            for path in ["/v1/demo", "/v1/demo/staff"] {
+            for path in ["/v1/demo", "/v1/demo/staff", "/v1/demo/member", "/v1/demo/me", "/v1/demo/me/bookings"] {
                 assert_eq!(v.at(team).post(path, json!({ "as": "administrator" })).await.status, 404, "{path} at {team}");
             }
         }

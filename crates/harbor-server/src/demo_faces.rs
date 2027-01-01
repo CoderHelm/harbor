@@ -1,6 +1,7 @@
 //! Photos of the invented members of the demo: a grey head and shoulders, since there is nobody real to show.
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
 
 const PLACE: &str = "demo/faces/";
 const SOMEONE: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240' width='240' height='240'><rect width='240' height='240' fill='#c9ced1'/>\
@@ -20,7 +21,17 @@ pub async fn add(db: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The picture for a key that `add` wrote. A key of a real photo has none.
+/// Gives one member a photo who has none, so that the desk lets them in when their code is scanned.
+pub async fn give(db: &mut PgConnection, person: Uuid) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO people.person_photo (person_id, object_key, content_type) VALUES ($1, $2 || 'member', 'image/webp') ON CONFLICT DO NOTHING")
+        .bind(person)
+        .bind(PLACE)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The picture for a key that was written here. A key of a real photo has none.
 pub fn drawn(key: &str) -> Option<&'static str> {
     key.starts_with(PLACE).then_some(SOMEONE)
 }

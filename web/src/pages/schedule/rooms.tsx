@@ -7,6 +7,7 @@ import { Button, DateField, Dialog, Empty, Failed, IconButton, LinkButton, Loadi
 import { useQueryClient } from "@tanstack/react-query";
 import { ClassForm, type Start } from "./class-form";
 import { changeSession, fresh, longDay, putAhead, spanKey, useLists, useOneClub, useSpan } from "./data";
+import { counted, heardOf, TellCoaches } from "./tell";
 import { Grid } from "./grid";
 import { HoldForm, NewHold } from "./hold-form";
 import { clockOf, localOf, minutesOf, type Place, type Session, shift, type Timetable } from "./plan";
@@ -31,20 +32,22 @@ export function Rooms() {
   const writes = useMay("schedule.write");
   const key = spanKey(id, day, day);
   const columns = useMemo(() => lists.spaces.map((r) => ({ key: r.id, day, space: r.id, label: r.name, head: <><b>{r.name}</b>{r.holds && <small>For {r.holds}</small>}</> })), [lists.spaces, day]);
-  const move = async (s: Session, to: Place) => {
+  const [tell, setTell] = useState(true);
+  const move = async (s: Session, to: Place, tells?: boolean) => {
     setAsking(undefined);
     const space = lists.rooms.get(to.space_id ?? "");
     putAhead(client, key, { ...s, starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id, space });
     try {
-      const now = await changeSession(s, { starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id ?? "" });
+      const now = await changeSession(s, { starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id ?? "", tell_coaches: tells });
       fresh(client);
-      toast(`${s.name} is now at ${clockOf(now.starts_local)} in ${now.space}.`, async () => { await changeSession(now, { starts_local: s.starts_local, minutes: s.minutes, space_id: s.space_id ?? "" }); fresh(client); });
+      toast(`${s.name} is now at ${clockOf(now.starts_local)} in ${now.space}.`, async () => { await changeSession(now, { starts_local: s.starts_local, minutes: s.minutes, space_id: s.space_id ?? "", tell_coaches: tells }); fresh(client); });
     } catch (e) {
       putAhead(client, key, s);
       fresh(client);
       toast(e instanceof Error ? e.message : "It could not be moved.");
     }
   };
+  const heard = heardOf(asking?.s.staff ?? [], lists.coaches);
   const inside = span.data?.sessions.filter((s) => s.state !== "cancelled" && s.space_id) ?? [];
   const step = <div className="day-choice"><IconButton icon="back" label="Day before" onClick={() => set("day", shift(day, -1))} /><DateField label={<span className="hidden">Day</span>} value={day} onChange={(d) => d && set("day", d)} /><IconButton icon="next" label="Next day" onClick={() => set("day", shift(day, 1))} />{day !== today && <Button small onClick={() => set("day")}>Today</Button>}</div>;
   if (lists.ready && !lists.spaces.length) return <Page title="Room bookings"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
@@ -55,7 +58,7 @@ export function Rooms() {
     </>}>
       {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} /> : !span.data || !lists.ready ? <Loading rows={8} /> : (
         <Grid columns={columns} timetable={span.data} rooms={lists.rooms} open={open} may={(s) => writes && s.state !== "cancelled" && minutesOf(s.starts_local) > minutesOf(span.data!.now_local)}
-          onOpen={(s) => set("class", s.id)} onMove={(s, to) => (s.state === "published" && s.taken + s.waiting > 0 ? setAsking({ s, to }) : void move(s, to))} onHold={setHold} onEmpty={writes ? setChoice : undefined} say={longDay} />
+          onOpen={(s) => set("class", s.id)} onMove={(s, to) => { if (counted(s)) { setTell(true); setAsking({ s, to }); } else void move(s, to); }} onHold={setHold} onEmpty={writes ? setChoice : undefined} say={longDay} />
       )}
       {open && <SessionPanel key={open} id={open} onClose={() => set("class")} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
@@ -69,9 +72,10 @@ export function Rooms() {
       )}
       {asking && (
         <Dialog title={`Move ${asking.s.name}?`} onClose={() => setAsking(undefined)}>
-          <form onSubmit={(e) => { e.preventDefault(); void move(asking.s, asking.to); }}>
+          <form onSubmit={(e) => { e.preventDefault(); void move(asking.s, asking.to, heard.told.length ? tell : undefined); }}>
             <p>From {asking.s.space} at {clockOf(asking.s.starts_local)} to {lists.rooms.get(asking.to.space_id ?? "")} at {clockOf(localOf(asking.to.start))}.</p>
-            <p>{many(asking.s.taken + asking.s.waiting, "person is", "people are")} booked or waiting. They keep their places.</p>
+            {asking.s.taken + asking.s.waiting > 0 && <p>{many(asking.s.taken + asking.s.waiting, "person is", "people are")} booked or waiting. They keep their places.</p>}
+            <TellCoaches heard={heard} checked={tell} onChange={setTell} />
             <footer><Button onClick={() => setAsking(undefined)}>Leave it</Button><Button type="submit" kind="main">Move class</Button></footer>
           </form>
         </Dialog>

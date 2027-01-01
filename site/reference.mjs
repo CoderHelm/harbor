@@ -169,7 +169,7 @@ export const REFERENCE = [
       ["changeInstructor", "Update an instructor", "Changes an instructor's profile."],
       ["readMyDay", "Get an instructor's day", "Returns what an instructor does on one day."],
       ["readInstructorPhoto", "Get an instructor's photo", "Returns the photo itself."],
-      ["setInstructorPhoto", "Set an instructor's photo", "Sets the photo: a JPEG, PNG or WebP of at most one megabyte."],
+      ["setInstructorPhoto", "Set an instructor's photo", "Sets the photo: a JPEG, PNG or WebP of at most one megabyte. Harbor keeps only what it shows, not where or when it was taken."],
       ["setInstructorHours", "Set bookable hours", "Sets the hours in which an instructor's time can be booked. They replace the hours there were."],
       ["addInstructorAway", "Add time away", "Marks an instructor as away. Their classes stay as they are and count as uncovered until somebody else takes them. The answer says how many there are."],
       ["previewInstructorAway", "Preview time away", "Shows every class an absence would touch, with the best coaches for each. Nothing is saved."],
@@ -354,6 +354,7 @@ export const REFERENCE = [
       ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this."],
       ["scanAtScreen", "Scan at a screen", "Reads a code or a card for a screen that stands apart from the desk, and returns one word with only what everyone near that screen may know. The visit is written down as at the desk, and whoever is not checked in is on the list there. Only a person can do this."],
       ["readScreen", "Get what a screen needs", "Returns what a screen that stands apart from the desk has to know before the first scan."],
+      ["readScreenLogo", "Get the logo of a screen", "Returns the logo a club shows while its screens wait for a scan."],
       ["readScreenPhoto", "Get the photo of an answer", "Returns the photo of an adult who has just checked in, for two minutes. It is found by the check-in and never by the person."],
       ["readScreenEntry", "Get what happened after a scan", "Returns whether someone who was not checked in at the screen has been checked in at the desk since, and their first name."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away. Only a person can do this."],
@@ -412,6 +413,11 @@ export const REFERENCE = [
     ] },
   ] },
   { name: "Access", resources: [
+    { slug: "check-in-screens", name: "Check-in screens", object: "CheckInScreensOf", about: "The words, colors, photos and sounds of the front desk and the scan screens, for all clubs or for one.", routes: [
+      ["readCheckInScreens", "Get check-in screens", "Returns the settings of a club, or those for all clubs. A club without its own follows those for all."],
+      ["saveCheckInScreens", "Update check-in screens", "Changes the settings of a club, or those for all clubs. Send the version you read, or 0 if there was none. Only a person can do this."],
+      ["followCheckInScreens", "Follow the settings for all clubs", "Removes the settings a club has of its own. Only a person can do this."],
+    ] },
     { slug: "entry-rules", name: "Entry rules", object: "EntryRule", about: "What a club decided about coming in, and what each plan opens.", routes: [
       ["readEntryRules", "Get entry rules", "Returns what a club decided about coming in."],
       ["changeEntryRules", "Update entry rules", "Changes the entry rules of a club. Send the version you read, or 0 if it never set any. Only a person can do this."],
@@ -424,7 +430,7 @@ export const REFERENCE = [
       ["endCard", "Turn off a card", "Turns a card off, so it opens nothing. Only a person can do this."],
       ["readEntryCode", "Get an entry code", "Returns the code a member shows at the door. It changes often, so ask again before it ends. Only a person can do this."],
       ["readPhoto", "Get a person's photo", "Returns the photo of a person."],
-      ["setPhoto", "Set a person's photo", "Sets the photo of a person: a JPEG, PNG or WebP of up to 2 MB."],
+      ["setPhoto", "Set a person's photo", "Sets the photo of a person: a JPEG, PNG or WebP of up to 2 MB. Harbor keeps only what it shows, not where or when it was taken."],
       ["readPhotoChoice", "Get a photo choice", "Returns whether there is a photo of a person, and whether they want one."],
       ["savePhotoChoice", "Set a photo choice", "Writes down that a person does not want a photo, or takes that back. Only a person can do this."],
     ] },
@@ -1118,7 +1124,7 @@ export const SAMPLES = {
 
   // The front desk: a sale of one can of tennis balls for 5.00 with 8 percent tax on top
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
-  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8],
+  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8], "CheckInScreensOf.own": true, "CheckInScreens.photo": true, "CheckInScreens.first_name": true, "CheckInScreens.amount": true, "CheckInScreens.answers": "soft", "CheckInScreens.background": "dark", "CheckInScreens.accent": "blue", "CheckInScreens.no_photo": "ask", "CheckInScreens.photo_years_child": 1, "CheckInScreens.photo_years_adult": 5, "ScreenWords.checked_in": "Checked in", "ScreenWords.not_yet": "Not checked in yet", "ScreenWords.cannot": "Can’t check in", "ScreenWords.again": "Scan again", "ScreenWords.waiting": "Scan your card or phone", "ScreenWords.welcome": "Good to see you, {first name}", "ScreenWords.see_desk": "Please see the front desk", "ScreenWords.see_desk_more": "It is on your right", "ScreenWords.scan_again": "Scan again", "ScreenSounds.yes": "soft", "ScreenSounds.no": "soft", "ScreenSounds.again": "none",
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
   "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.photo_declined": false, "DeskCard.child": false, "DeskCard.restricted": ["book"], "DeskCard.born": null, "PhotoChoice.photo": null, "PhotoChoice.declined": true, "PhotoChoice.by_parent": false, "PhotoChoice.said_at": "2030-01-08T17:05:00Z", "PhotoChoice.said_to": "Ola Fenn", "NewPhotoChoice.declined": true, "NewDeskEntry.photo": "skipped", "DeskCard.guests_left": 2,
@@ -1163,12 +1169,12 @@ export const SAMPLES = {
   "Version.number": 1, "CallOffPaper.number": 1,
 
   // Messages
-  "MessageRow.channel": "email", "MessageRow.kind": "booking_made", "MessageRow.state": "sent", "MessageRow.subject": "You are booked for Mat Pilates", "MessageRow.body": "See you on Tuesday, January 15 at 9:00 AM.", "MessageRow.test": false, "MessageRow.time_zone": "America/Denver",
+  "MessageRow.channel": "email", "MessageRow.kind": "booking_made", "MessageRow.state": "sent", "MessageRow.subject": "Booked for June: Mat Pilates, Tuesday, January 15 at 9:00 AM", "MessageRow.body": "The booking is confirmed. See you there.", "MessageRow.test": false, "MessageRow.time_zone": "America/Denver",
   "MessageKind.name": "Booking confirmed", "MessageKind.kind": "booking_made", "MessageKind.group": "Classes", "MessageKind.when": "When somebody is booked into a class", "MessageKind.any_hour": false, "MessageKind.changed": false, "MessageKind.draft": false, "MessageKind.news": false, "MessageKind.own": false, "MessageKind.sms": false, "MessageKind.to_staff": false, "MessageKind.sent_30_days": 318, "MessageKind.failed_30_days": 2,
   "KindChoice.any_hour": false, "KindChoice.sms": false, "NewMessageKind.name": "First class", "NewMessageKind.event_type": "booking.attended",
-  "MessageText.subject": "You are booked for {{class}}", "MessageBlock.text": "See you on {{day}} at {{time}}.", "MessageText.blocks": [{ type: "text", text: "See you on {{day}} at {{time}}." }], "MessageLinkHint.label": "See your bookings", "MessageLinkHint.name": "book", "MessageWordHint.name": "class", "MessageWordHint.label": "The name of the class", "MessageWordHint.example": "Mat Pilates",
-  "MessageDraft.wrongs": [], "MessagePreview.wrongs": [], "MessagePreview.sms": "You are booked for Mat Pilates on Tuesday, January 15 at 9:00 AM.",
-  "FinishedMail.subject": "You are booked for Mat Pilates", "FinishedMail.preview": "Tuesday, January 15 at 9:00 AM", "FinishedMail.text": "See you on Tuesday, January 15 at 9:00 AM.", "FinishedMail.html": "<p>See you on Tuesday, January 15 at 9:00 AM.</p>",
+  "MessageText.subject": "Booked for {{for_whom}}: {{class}}, {{starts}}", "MessageBlock.text": "The booking is confirmed. See you there.", "MessageText.blocks": [{ type: "text", text: "The booking is confirmed. See you there." }], "MessageLinkHint.label": "See your bookings", "MessageLinkHint.name": "book", "MessageWordHint.name": "class", "MessageWordHint.label": "The name of the class", "MessageWordHint.example": "Mat Pilates",
+  "MessageDraft.wrongs": [], "MessagePreview.wrongs": [], "MessagePreview.sms": "Booked at Tidewater North for June: Mat Pilates, Tuesday, January 15 at 9:00 AM.",
+  "FinishedMail.subject": "Booked for June: Mat Pilates, Tuesday, January 15 at 9:00 AM", "FinishedMail.preview": "You can cancel for free until Monday, January 14 at 9:00 AM.", "FinishedMail.text": "The booking is confirmed. See you there.", "FinishedMail.html": "<p>The booking is confirmed. See you there.</p>",
   "SaveMessageDraft.language": "en", "PreviewAsk.language": "en", "PublishMessageText.language": "en", "CallOffMessageText.language": "en", "MessageTextBack.language": "en", "MessageSetup.language": "en", "PersonLanguage.language": "es", "MessageTextVersion.back": false, "MessageTextVersion.state": "live", "TestSent.address": "lena.marsh@tidewater.example.com",
   "MessageRule.quiet_from": "21:00:00", "MessageRule.quiet_until": "08:00:00", "MessageRule.most_a_day": 3, "MessageRule.price_days": 30, "MessageSetup.links": { book: "https://tidewater.example.com/classes" },
   "WaitingPrices.count": 1, "WaitingPrices.at_once": 0, "WaitingPrices.price_days": 30, "WaitingPrice.now_minor": 12900, "WaitingPrice.next_minor": 13900, "WaitingPrice.changes_on": "2030-03-01", "WaitingPrice.goes_on": "2030-01-30",

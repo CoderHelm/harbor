@@ -348,12 +348,17 @@ pub async fn entry_code(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.person()?;
     let mut db = app.pool.acquire().await?;
     let id = people::known_at(&mut db, id, &clubs).await?;
+    Ok(Json(code_of(&mut db, id).await?))
+}
+
+/// The code of one person as it is now, for whoever may see it.
+pub(crate) async fn code_of(db: &mut PgConnection, id: Uuid) -> Result<EntryCode> {
     let home: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT home_club_id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let (home,) = home.ok_or_else(|| Error::not_found("person"))?;
-    let seconds = rule(&mut db, home.unwrap_or_default()).await?.code_seconds;
+    let seconds = rule(&mut *db, home.unwrap_or_default()).await?.code_seconds;
     let now = Utc::now();
-    let code = rules::write_code(&signing(&mut db).await?.pair, id, now);
-    Ok(Json(EntryCode { picture: picture(&code)?, code, good_until: now + chrono::Duration::seconds(seconds.into()) }))
+    let code = rules::write_code(&signing(db).await?.pair, id, now);
+    Ok(EntryCode { picture: picture(&code)?, code, good_until: now + chrono::Duration::seconds(seconds.into()) })
 }
 
 /// For what is one club's own, or every club's when none is named.
@@ -498,7 +503,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         return Err(Error::invalid("value", "Scan the card or type its number."));
     }
     if harbor_core::check::holds_card_number(value) {
-        return Err(Error::invalid("value", "This looks like a payment card. Never keep one of those here."));
+        return Err(Error::invalid("value", "This looks like a payment card number. Never save one here."));
     }
     if !["card", "band", "barcode"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use card, band or barcode."));
@@ -694,7 +699,7 @@ pub async fn save_plan_access(
             return Err(Error::invalid("days", "Choose at least one day."));
         }
         if s.opens < 0 || s.closes > 1440 || s.closes <= s.opens {
-            return Err(Error::invalid("closes", "This must be later than when it opens."));
+            return Err(Error::invalid("closes", "The end has to be later than the start."));
         }
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/access/plans/{id}"));
@@ -775,7 +780,7 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
     caller.need_at("access.manage", body.club_id)?;
     let name = body.name.trim();
     if name.is_empty() {
-        return Err(Error::invalid("name", "Give it a name staff will know."));
+        return Err(Error::invalid("name", "Enter a name your staff will recognize."));
     }
     if !["desk", "door"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use desk or door."));

@@ -28,7 +28,7 @@ function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
     if (!scroller || !buttons) return;
     const look = () => {
       const edge = buttons.getBoundingClientRect().top;
-      const names = [...form.current!.querySelectorAll(".outcome dl > div")].filter((row) => row.getBoundingClientRect().bottom > edge + 1).map((row) => row.querySelector("dt")!.textContent!);
+      const names = [...(form.current?.querySelectorAll(".outcome dl > div") ?? [])].filter((row) => row.getBoundingClientRect().bottom > edge + 1).map((row) => row.querySelector("dt")!.textContent!);
       setBelow((was) => (was.join() === names.join() ? was : names));
     };
     look();

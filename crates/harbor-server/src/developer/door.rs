@@ -151,6 +151,7 @@ impl FromRequestParts<App> for Site {
 }
 
 /// An adult with a sign-in that still stands. No route for staff takes one.
+#[derive(Clone)]
 pub struct Member {
     pub id: Uuid,
     pub name: String,
@@ -177,9 +178,19 @@ impl Member {
     }
 }
 
+/// The invented member of one visitor's copy of the demo, put on a request by `hosted::front` after it has checked the
+/// visitor's cookie and token. Nothing a caller sends becomes one, and outside a copy it counts for nothing.
+#[derive(Clone)]
+pub(crate) struct Invented(pub(crate) Member);
+
 impl FromRequestParts<App> for Member {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        if app.place.is_some()
+            && let Some(Invented(member)) = parts.extensions.get::<Invented>()
+        {
+            return Ok(member.clone());
+        }
         let token = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
         let token = token.ok_or_else(Error::signed_out)?;
         let row: Option<(Uuid, String, Uuid, Vec<String>, Uuid)> = sqlx::query_as(

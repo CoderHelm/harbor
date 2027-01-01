@@ -3149,7 +3149,7 @@ pub struct PaymentRow {
     /// What is true of it now. For one that was paid `paid`, `partly_refunded`, `refunded`, `disputed`, `taken_back`, or `not_collected`
     /// while the provider may still collect it. For any other the same as `state`.
     pub standing: String,
-    /// `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took.
+    /// `run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took.
     pub cause: String,
     pub decline_text: Option<String>,
     pub reference: Option<String>,
@@ -3378,7 +3378,8 @@ pub(super) fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, {standing} AS standing, p.cause, p.decline_text, p.reference, p.look, {twice} AS twice_minor, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, {standing} AS standing,
+           CASE WHEN p.cause = 'staff' AND p.actor ->> 'kind' = 'member' THEN 'member' ELSE p.cause END AS cause, p.decline_text, p.reference, p.look, {twice} AS twice_minor, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with, p.decline_code,
            EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id AND f.code = 'let_go') AND p.state <> 'paid' AS let_go,
            p.state = 'missed' AND EXISTS (SELECT 1 FROM billing.untried k WHERE k.payment_id = p.id) AS untried,
