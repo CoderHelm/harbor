@@ -7,7 +7,7 @@ import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { everywhere, takesAll, useSession } from "../session";
 import { useNewMemberPrices } from "./content/new-members";
-import { cadences, Part, part, said, since } from "./differs";
+import { cadences, Part, part, said, since, upper } from "./differs";
 import { Outcome } from "./left-out";
 import { LostBalances } from "./lost-balances";
 import { Match } from "./match";
@@ -176,7 +176,7 @@ export function Import() {
       {i.charged_there.length > 0 && <p className="lead">Harbor charges nobody at {i.charged_there.length > 2 ? many(i.charged_there.length, "club") : i.charged_there.join(" and ")} yet. Your current system goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
       {i.state === "done" && <LostBalances import={i} />}
-      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} />{i.state === "done" && <SaidPaid importId={i.id} beside={changes(i).filter((d) => d.also_paid).map((d) => d.membership_id)} />}<NeverBilled import={i} /><SharedBills import={i} /></>}
+      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} />{i.state === "done" && <SaidPaid importId={i.id} beside={changes(i).filter((d) => d.also_paid && !d.cannot).map((d) => d.membership_id)} />}<NeverBilled import={i} /><SharedBills import={i} /></>}
       {i.state === "done" && prices && prices.total > 0 && !prices.done && (
         <Section title="Prices for new members" aside={<Link className="link" to={prices.page}>Look at them</Link>}>
           <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
@@ -187,6 +187,10 @@ export function Import() {
     </Page>
   );
 }
+
+/** What somebody else pays of a membership. */
+const pays = (p: Schemas["PaidPart"]) =>
+  `${p.name || p.number} pays ${p.amount_minor != null ? money(p.amount_minor, p.currency ?? "") : p.percent ? `${p.percent}%` : "the rest"}${p.starts_on ? ` from ${date(p.starts_on)}` : ""}${p.ends_on ? ` to ${date(p.ends_on)}` : ""}`;
 
 /** What waits, once for each number: one change can be in the list of plans and in the memberships. */
 const waits = (i: Import) => [...new Map((i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []).map((d) => [d.number, d])).values()];
@@ -207,11 +211,12 @@ function useAnswers(i: Import, done: () => void) {
 function Changes({ import: i }: { import: Import }) {
   const [yes, setYes] = useState<Record<string, boolean>>({}), [most, setMost] = useState(100);
   const save = useAnswers(i, () => setYes({}));
-  const rows = changes(i), [days, setDays] = useState<Schemas["DaysSaidPaid"]>();
+  const all = waits(i).filter((d) => d.differs?.length), rows = all.filter((d) => !d.cannot), here = all.filter((d) => d.cannot);
+  const [days, setDays] = useState<Schemas["DaysSaidPaid"]>();
   const asked = useSaidPaid({ importId: i.id, on: i.state === "done" && rows.some((d) => d.also_paid) }).data?.days ?? [];
-  if (!rows.length) return null;
+  if (!rows.length) return <InHarbor rows={here} />;
   // Only a price in the same currency can be answered with one press. Everything else is looked at one by one.
-  const alike = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
+  const alike = rows.filter((d) => !d.stays?.length && d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
   const plain = alike.filter((d) => !d.billed_first_to && d.differs?.every((c) => c.what === "price"));
   const month = (minor: number, cadence: string) => (cadence === "yearly" ? Math.round(minor / 12) : minor);
   const more = (d: (typeof rows)[number]) => month(d.amount_minor, d.cadence) - month(d.was?.amount_minor ?? 0, d.was?.cadence ?? d.cadence);
@@ -222,27 +227,32 @@ function Changes({ import: i }: { import: Import }) {
   const both = (d: (typeof rows)[number]) => [...(d.differs ?? []), ...(d.also_paid ? [d.also_paid] : [])];
   const side = (d: (typeof rows)[number], now: boolean) => both(d).map((c) => <small key={c.what}>{Part(c)}: {said(now ? c.now : c.before)}</small>);
   const open = (d: (typeof rows)[number]) => (d.also_paid ? asked.find((a) => a.membership_id === d.membership_id) : undefined);
+  // Once Harbor billed it, a file no longer changes who pays a part. That is said beside what a yes changes.
+  const stays = (d: (typeof rows)[number], now: boolean) => d.stays?.map((c) => <small key={`stays ${c.what}`}>{Part(c)}: {said(now ? c.now : c.before)}{now && ". A yes doesn't change this. Change it in Harbor."}</small>);
+  const again = (d: (typeof rows)[number]) => <>{d.price_from && <small>From {date(d.price_from)}. What Harbor billed before stays as it is.</small>}{d.corrects_to && <small>Harbor billed up to {date(d.corrects_to)}. The days that are no longer frozen are worked out on the next bill.</small>}</>;
+  const each = (d: (typeof rows)[number]) => d.pays?.map((p) => <small key={p.number + p.name}>{p.name || p.number} pays {money(p.now_minor, d.currency)}{d.was && (p.before_minor !== p.now_minor || d.was.currency !== d.currency) ? `, was ${money(p.before_minor, d.was.currency)}` : ", as now"}</small>);
   return (
+    <>
     <Section title="Changes to what Harbor charges">
       <p>Harbor charges these members already. They stay as they are in Harbor until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
       {rows.some((d) => d.also_paid) && <p>For some of them the files also say that later days are paid. That is a question of its own. A yes to the change does not say that they paid, and Harbor bills none of those days until somebody has said who is right.{i.state !== "done" && " You can say so here once the files are loaded."}</p>}
       {plain.length > 1 && (
         <p>
-          {plain.length === rows.length ? `All ${count(plain.length)}` : `${count(plain.length)} of them`} change only the price. Together that is {[...sums].map(([currency, minor]) => signed(minor, currency)).join(" and ")} a month. <TextButton onClick={() => setYes((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, true])) }))}>Change these {count(plain.length)}</TextButton>
+          {plain.length === rows.length ? `All ${count(plain.length)}` : `${count(plain.length)} of them`} change only the price. Together that is {[...sums].map(([currency, minor]) => signed(minor, currency)).join(" and ")} a month.{plain.some((d) => d.price_from) && " Each row says from which day."} <TextButton onClick={() => setYes((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, true])) }))}>Change these {count(plain.length)}</TextButton>
         </p>
       )}
       <List
         label="Changes to what Harbor charges" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span>{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
-        short={(d) => <>{both(d).map((c) => <span key={c.what}>{part(c)}: {said(c.before)}, now {said(c.now)}<br /></span>)}</>}
+        short={(d) => <>{both(d).map((c) => <span key={c.what}>{Part(c)}: {said(c.before)}, now {said(c.now)}<br /></span>)}{each(d)}{stays(d, true)}{again(d)}</>}
         columns={[
-          { name: "In Harbor", cell: (d) => side(d, false) },
-          { name: "In the files", cell: (d) => side(d, true) },
-          { name: "A month", right: true, cell: (d) => (alike.includes(d) ? signed(more(d), d.currency) : "") },
+          { name: "In Harbor", cell: (d) => <>{side(d, false)}{stays(d, false)}</> },
+          { name: "In the files", cell: (d) => <>{side(d, true)}{stays(d, true)}{again(d)}</> },
+          { name: "A month", right: true, cell: (d) => <>{alike.includes(d) ? signed(more(d), d.currency) : d.corrects_to ? <small>Worked out on the next bill</small> : ""}{each(d)}</> },
           { name: "Your answer", phone: true, right: true, cell: (d) => {
             const paid = open(d);
             if (d.billed_first_to) return <>After {date(d.billed_first_to)}<small>Harbor bills the days up to then at the price it has now. Send the files again once they are billed.</small></>;
             return <>
-              <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
+              <select className="change-it" aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
                 <option value="">Leave it</option>
                 <option value="yes">Change it</option>
               </select>
@@ -255,6 +265,41 @@ function Changes({ import: i }: { import: Import }) {
       {save.error && <Failed error={save.error} />}
       <div className="after-list"><Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button></div>
       {days && <Who key={days.id} days={days} like={sameDays(asked, days)} onClose={() => setDays(undefined)} />}
+    </Section>
+    <InHarbor rows={here} />
+    </>
+  );
+}
+
+/** What no file changes any more, by what it is, so that a wrong file stays one line. */
+function InHarbor({ rows }: { rows: Schemas["Arrival"][] }) {
+  const [most, setMost] = useState<Record<string, number>>({});
+  if (!rows.length) return null;
+  const billed = ["cadence", "plan", "payer", "club", "starts_on"];
+  const kinds = new Map<string, typeof rows>();
+  for (const d of rows) {
+    const what = [...(d.was && d.was.currency !== d.currency ? ["currency"] : []), ...(d.differs ?? []).filter((c) => billed.includes(c.what)).map(part)].join(", ");
+    kinds.set(what, [...(kinds.get(what) ?? []), d]);
+  }
+  const side = (d: (typeof rows)[number], now: boolean) => d.differs?.map((c) => <small key={c.what}>{Part(c)}: {said(now ? c.now : c.before)}</small>);
+  return (
+    <Section title="Changes to make in Harbor">
+      <p>The files have something else here, and an import can't change it any more. Harbor goes on as it is. If the files are right, open the member and make the change in Harbor.</p>
+      {[...kinds].map(([what, these]) => (
+        <details key={what} open={kinds.size === 1 && these.length <= 20}>
+          <summary>{upper(what)}, {many(these.length, "membership")}</summary>
+          <List
+            label={upper(what)} first="Member" rows={these.slice(0, most[what] ?? 100)} id={(d) => d.number} name={(d) => d.member_id ? <Link className="link to-change" to={`/members/${d.member_id}`}>{d.person || d.payer || d.number}</Link> : d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span></>}
+            short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{Part(c)}: {said(c.before)}, in the files {said(c.now)}<br /></span>)}{said(d.cannot ?? "")}</>}
+            columns={[
+              { name: "In Harbor", cell: (d) => side(d, false) },
+              { name: "In the files", cell: (d) => side(d, true) },
+              { name: "What to do", cell: (d) => said(d.cannot ?? "") },
+            ]}
+          />
+          {these.length > (most[what] ?? 100) && <More busy={false} load={() => setMost({ ...most, [what]: (most[what] ?? 100) + 100 })} />}
+        </details>
+      ))}
     </Section>
   );
 }
@@ -282,12 +327,12 @@ function Waiting({ import: i }: { import: Import }) {
       )}
       <List
         label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => <>{d.plan}{d.payer !== d.person && <>, paid by {d.payer}</>}{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
-        short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
+        short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.shared?.map((p, n) => <span key={n}><br />{pays(p)}</span>)}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
         columns={[
           { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
           { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
           { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
-          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small>{d.later_prices?.map((p) => <small key={p.starts_on}>{money(p.amount_minor, d.currency)} from {date(p.starts_on)}</small>)}</> },
+          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small>{d.later_prices?.map((p) => <small key={p.starts_on}>{money(p.amount_minor, d.currency)} from {date(p.starts_on)}</small>)}{d.shared?.map((p, n) => <small key={n}>{pays(p)}</small>)}</> },
           { name: "Your answer", phone: true, right: true, cell: (d) => (
             <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
               <option value="">Leave out</option>
@@ -359,7 +404,7 @@ function Problems({ import: i }: { import: Import }) {
           headed label="Rows to review" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => plainly(p.message)}
           columns={[
             { name: "Where", cell: (p) => <>{p.their_file ?? (p.file.includes(".") ? p.file : `${p.file}.csv`)}{(p.their_line ?? p.line) != null && `, line ${count(p.their_line ?? p.line!)}`}{p.old_id && <small className="code">{p.old_id}</small>}</> },
-            { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : "Loaded") },
+            { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : (p.their_line ?? p.line) != null && "Loaded") },
           ]}
         />
       )}

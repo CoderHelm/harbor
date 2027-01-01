@@ -9,6 +9,7 @@
 .matches li { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: center; gap: 24px; padding: 12px 0; border-top: 1px solid var(--line); } .matches strong { overflow-wrap: anywhere; } .matches small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .matches li:not(.on) select { color: var(--mute); }
 .missing { display: grid; gap: 16px; padding: 0 0 20px; } .missing + p, .holds + p { padding-bottom: 12px; } .missing label { color: var(--red); }
 summary { width: fit-content; padding: 12px 0; color: var(--blue); font-weight: 600; cursor: pointer; } .section details { border-top: 1px solid var(--line); }
+.section > p + details { margin-top: 16px; } .change-it { min-width: 132px; } .section details tbody th > .to-change { color: var(--blue); }
 .after-list { margin-top: 20px; }
 .dates { max-width: 340px; margin-top: 20px; } .asked { display: grid; gap: 20px; }
 .example { margin: 8px 0 12px; } .example > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); } .example dt { color: var(--mute); } .example dd { text-align: right; overflow-wrap: anywhere; min-width: 0; }

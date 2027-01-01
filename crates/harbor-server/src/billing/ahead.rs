@@ -21,6 +21,8 @@ pub struct Ahead {
     pub corrected_minor: i64,
     /// The last day that a person settles by hand: another system billed it, or the membership was given back since.
     pub billed_elsewhere: Option<NaiveDate>,
+    /// Nobody has said until when another system billed it, so nobody knows when Harbor bills it next.
+    pub no_last_day: bool,
 }
 
 /// Looks ahead from a membership as it is given, which may be how it would stand after a change.
@@ -40,7 +42,8 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
     let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;
     noted.retain(|f| f.membership_id == Some(k.membership_id));
-    let mut out = Ahead { next: None, corrected_minor, billed_elsewhere };
+    let no_last_day = k.billed_through.is_none() && !owed::nobody_said(db, &[k.membership_id]).await?.is_empty();
+    let mut out = Ahead { next: None, corrected_minor, billed_elsewhere, no_last_day };
 
     let (month, owed) = match next {
         Some(next) => next,
