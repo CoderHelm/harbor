@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { ago, date, dayOf, money } from "../../format";
+import { useDay } from "../../club";
+import { ago, date, money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { sayTime } from "../schedule/plan";
@@ -59,7 +60,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
   return (
     <Dialog title={`Rules at ${club.name}`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        <Tick label="Ask about overdue bills at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
+        <Tick label="Ask about overdue bills at check-in" checked={stops} onChange={(e) => setStops(e.target.checked)} />
         {stops && <MoneyField label="Only when more than this is overdue" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests per member each month" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>
@@ -181,12 +182,13 @@ function Machines({ club }: { club?: Club }) {
 }
 
 function MachinePanel({ machine: m, onCode, onClose }: { machine: Machine; onCode: (c: Schemas["PairCode"]) => void; onClose: () => void }) {
+  const day = useDay(m.club_id);
   const [off, setOff] = useState(false);
   const code = useChange((_: null, key) => ask(api.POST("/v1/access/machines/{id}/code", { params: { path: { id: m.id } }, headers: key })), { fresh: ["machines"], done: onCode });
   const end = useChange((reason: string, key) => ask(api.POST("/v1/access/machines/{id}/switch-off", { params: { path: { id: m.id } }, headers: key, body: { reason } })), { fresh: ["machines"], done: () => { setOff(false); toast(`${m.name} is switched off.`); } });
   return (
     <SidePanel title={m.name} about={`${m.point}, ${m.club}`} onClose={onClose} foot={m.state !== "off" && <><Button onClick={() => setOff(true)}>Switch off</Button><Button busy={code.busy} onClick={() => code.go(null)}>{m.paired_at ? "Pair a new computer" : "New code"}</Button></>}>
-      <Facts rows={[["Status", stateOf(m)], ["Why", m.switched_off_why], ["Last seen", m.last_seen_at && ago(m.last_seen_at)], ["Paired", m.paired_at && date(dayOf(m.paired_at))], ["Program", m.program_version && `${m.program_version}, ${m.platform}`]]} />
+      <Facts rows={[["Status", stateOf(m)], ["Why", m.switched_off_why], ["Last seen", m.last_seen_at && ago(m.last_seen_at)], ["Paired", m.paired_at && date(day(m.paired_at))], ["Program", m.program_version && `${m.program_version}, ${m.platform}`]]} />
       {m.devices.length > 0 && <Section title="Scanners and doors"><ul className="lines">{m.devices.map((d) => <li key={d.name}><span><strong>{d.name}</strong>{d.detail && <small>{d.detail}</small>}</span>{d.working ? "Works" : <Problem>Does not work</Problem>}</li>)}</ul></Section>}
       {code.error && <Failed error={code.error} />}
       {off && (
