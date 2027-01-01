@@ -1,8 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, sure, type Schemas } from "../../api";
-import { useToday } from "../../club";
-import { date, dayOf, moment } from "../../format";
+import { useClock, useDay, useToday } from "../../club";
+import { date } from "../../format";
 import { useEverywhere, useMay, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, Loading, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
@@ -22,14 +22,14 @@ export const otherName = (d: Doc) => { const plain = (t?: string | null) => t?.t
 
 /** One paper: who signed it, how that is known, and what can be done with it. */
 export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Doc; busy: boolean; onDownload: () => void; onHealth: () => void; onClose: () => void }) {
-  const [taking, setTaking] = useState(false);
+  const [taking, setTaking] = useState(false), at = useClock();
   const writes = useMay("documents.write"), health = useMay("health.read");
   const back = useChange((form: FormData, key) => ask(api.POST("/v1/documents/{id}/take-back", { params: { path: { id: d.id } }, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers", "unsigned", "history"], done: () => { toast("Marked as not valid."); onClose(); } });
-  const rows: [string, React.ReactNode][] = [["Date", moment(d.created_at)]];
+  const rows: [string, React.ReactNode][] = [["Date", at.moment(d.created_at, d.club_id ?? "")]];
   if (d.signed_name) rows.push(["Signed by", d.signed_name], ["Name on file", otherName(d)], ["How", cameBy(d)], ["Good until", d.good_until ? date(d.good_until) : "Does not expire"]);
   if (d.proven_by) rows.push(["Code sent to", d.proven_by]);
   if (d.recorded_by) rows.push(["Brought in by", d.recorded_through === "key" ? `The API key ${d.recorded_by}` : d.recorded_by]);
-  if (d.taken_back_at) rows.push(["Not valid since", `${date(dayOf(d.taken_back_at))}. ${d.taken_back_why}`]);
+  if (d.taken_back_at) rows.push(["Not valid since", `${date(at.day(d.taken_back_at, d.club_id ?? ""))}. ${d.taken_back_why}`]);
   if (d.file_sha256) rows.push(["Fingerprint", <code key="print" className="print">{d.file_sha256}</code>]);
   if (taking) return (
     <Dialog title={`Mark ${d.title} as not valid`} onClose={() => setTaking(false)}>
@@ -52,13 +52,14 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
 
 /** Who may sign for a child, and how staff know. */
 export function Signers({ rows }: { rows: Schemas["Signer"][] }) {
+  const day = useDay();
   const [on, setOn] = useState<Schemas["Signer"]>();
   const writes = useMay("documents.write");
   const note = useChange((form: FormData, key) => ask(api.PUT("/v1/relationships/{id}/proof", { params: { path: { id: on!.relationship_id } }, headers: key, body: { how: String(form.get("how") ?? "").trim() } })), { fresh: ["papers"], done: () => { setOn(undefined); toast("Saved."); } });
   if (!rows.length) return null;
   return (
     <Section title="May sign for them">
-      <ul className="lines">{rows.map((s) => <li key={s.relationship_id}><span><strong>{s.name}</strong><small>{s.proof ? `${s.proof}. ${[s.noted_by, s.noted_at && date(dayOf(s.noted_at))].filter(Boolean).join(", ")}` : "No proof on file"}</small></span>{writes && <Button small onClick={() => { note.clear(); setOn(s); }}>{s.proof ? "Change" : "Add proof"}</Button>}</li>)}</ul>
+      <ul className="lines">{rows.map((s) => <li key={s.relationship_id}><span><strong>{s.name}</strong><small>{s.proof ? `${s.proof}. ${[s.noted_by, s.noted_at && date(day(s.noted_at))].filter(Boolean).join(", ")}` : "No proof on file"}</small></span>{writes && <Button small onClick={() => { note.clear(); setOn(s); }}>{s.proof ? "Change" : "Add proof"}</Button>}</li>)}</ul>
       {on && (
         <Dialog title={`How do you know that ${on.name} can sign?`} onClose={() => setOn(undefined)}>
           <form onSubmit={(e) => { e.preventDefault(); note.go(new FormData(e.currentTarget)); }} noValidate>
@@ -74,6 +75,7 @@ export function Signers({ rows }: { rows: Schemas["Signer"][] }) {
 
 /** What a person can ask of a club about their own data, and what a claim asks of it. */
 export function Keeping({ person: p, hold, forget: asked }: { person: Person; hold?: Schemas["PaperHold"] | null; forget?: Schemas["ForgetRequest"] | null }) {
+  const day = useDay();
   const [open, setOpen] = useState<"hold" | "forget" | "agree">();
   const [told, setTold] = useState<Schemas["Forgetting"]>();
   const [zip, setZip] = useState<string>();
@@ -96,8 +98,8 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
       {error && <Failed error={error} />}
       <ul className="lines">
         {reads && <li><span><strong>Export their data</strong><small>Everything Harbor has about them, with their signed papers, in one zip file</small></span>{zip ? <Ready id={zip} /> : <Button small busy={write.busy} onClick={() => write.go()}>Prepare</Button>}</li>}
-        {(hold || holds) && <li><span><strong>{hold ? "Records are on hold" : "Put records on hold"}</strong><small>{hold ? `${hold.why}. ${[hold.placed_by, date(dayOf(hold.placed_at))].filter(Boolean).join(", ")}` : "For a claim or a legal case. Nothing will be deleted"}</small></span>{hold ? settings && <Button small busy={end.busy} onClick={() => end.go()}>End the hold</Button> : <Button small onClick={() => { place.clear(); setOpen("hold"); }}>Hold</Button>}</li>}
-        {(asked || deletes) && <li><span><strong>{asked ? (asked.approved_at ? "Their papers are being deleted" : "Delete their papers?") : "Delete their papers"}</strong><small>{asked ? `${asked.why}. ${asked.asked_by} asked on ${date(dayOf(asked.asked_at))}. ${asked.approved_at ? `${asked.approved_by} approved. The rest is deleted on its day` : mine ? "You asked, so another person has to approve" : asked.others_may_agree ? "Waiting for a second person" : "No one else here can approve, so one person can"}` : "When they ask for it. A second staff member has to approve"}</small></span>{!deletes ? null : asked ? <span className="pair"><Button small busy={stop.busy} onClick={() => stop.go()}>{mine && !asked.approved_at ? "Withdraw" : "Stop"}</Button>{!asked.approved_at && !mine && <Button small onClick={() => { agree.clear(); setOpen("agree"); }}>Approve</Button>}</span> : <Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button>}</li>}
+        {(hold || holds) && <li><span><strong>{hold ? "Records are on hold" : "Put records on hold"}</strong><small>{hold ? `${hold.why}. ${[hold.placed_by, date(day(hold.placed_at))].filter(Boolean).join(", ")}` : "For a claim or a legal case. Nothing will be deleted"}</small></span>{hold ? settings && <Button small busy={end.busy} onClick={() => end.go()}>End the hold</Button> : <Button small onClick={() => { place.clear(); setOpen("hold"); }}>Hold</Button>}</li>}
+        {(asked || deletes) && <li><span><strong>{asked ? (asked.approved_at ? "Their papers are being deleted" : "Delete their papers?") : "Delete their papers"}</strong><small>{asked ? `${asked.why}. ${asked.asked_by} asked on ${date(day(asked.asked_at))}. ${asked.approved_at ? `${asked.approved_by} approved. The rest is deleted on its day` : mine ? "You asked, so another person has to approve" : asked.others_may_agree ? "Waiting for a second person" : "No one else here can approve, so one person can"}` : "When they ask for it. A second staff member has to approve"}</small></span>{!deletes ? null : asked ? <span className="pair"><Button small busy={stop.busy} onClick={() => stop.go()}>{mine && !asked.approved_at ? "Withdraw" : "Stop"}</Button>{!asked.approved_at && !mine && <Button small onClick={() => { agree.clear(); setOpen("agree"); }}>Approve</Button>}</span> : <Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button>}</li>}
       </ul>
       {open === "hold" && (
         <Dialog title={`Put the records of ${p.first_name} on hold`} onClose={() => setOpen(undefined)}>

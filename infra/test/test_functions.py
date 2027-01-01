@@ -164,6 +164,127 @@ class Helper(unittest.TestCase):
         self.it.act({**event, "RequestType": "Delete"})
         logs.delete_log_group.assert_called_once()
 
+    def walls(self, *there, name="harbor-test", hidden=0):
+        """AWS's list of firewalls, which knows only what was made. Each change gives a new token."""
+        def refused(why):
+            error = Exception(why)
+            error.response = {"Error": {"Code": why}}
+            return error
+
+        waf = self.it.boto3.client("wafv2")
+        kept, state = list(there), {"n": 0, "hidden": hidden}
+
+        def list_web_acls(Scope, Limit, NextMarker=None):
+            self.assertEqual(Scope, "CLOUDFRONT")
+            if state["hidden"] and kept:
+                state["hidden"] -= 1
+                return {"WebACLs": []}
+            # Two pages, so that a later one is read too.
+            return {"WebACLs": kept[1:]} if NextMarker else {"WebACLs": kept[:1], "NextMarker": "more"}
+
+        def create_web_acl(Scope, Name, Tags, **rules):
+            if any(w["Name"] == Name for w in kept):
+                raise refused("WAFDuplicateItemException")
+            kept.append({"Name": Name, "Id": "1", "ARN": f"arn:{Name}", "LockToken": "t0"})
+
+        def held(Name, LockToken):
+            one = next(w for w in kept if w["Name"] == Name)
+            if one["LockToken"] != LockToken:
+                raise refused("WAFOptimisticLockException")
+            return one
+
+        def update_web_acl(Scope, Name, Id, LockToken, **rules):
+            state["n"] += 1
+            held(Name, LockToken)["LockToken"] = f"t{state['n']}"
+
+        def delete_web_acl(Scope, Name, Id, LockToken):
+            kept.remove(held(Name, LockToken))
+
+        for f in (list_web_acls, create_web_acl, update_web_acl, delete_web_acl):
+            getattr(waf, f.__name__).side_effect = f
+        return waf, kept, refused
+
+    WALL = {"RequestType": "Create", "ResourceProperties": {"Kind": "wall", "Wall": '{"Rules": [{"Priority": 0}]}', "Tags": [{"Key": "harbor:install", "Value": "harbor-test"}]}}
+    OTHER = {"Name": "harbor-test2", "Id": "9", "ARN": "arn:other", "LockToken": "o"}
+
+    def test_the_firewall_of_another_region_is_made_once_and_changed_in_place(self):
+        waf, kept, refused = self.walls(dict(self.OTHER), hidden=1)
+        with mock.patch.object(self.it.time, "sleep"):
+            self.assertEqual(self.it.act(self.WALL), {"Arn": "arn:harbor-test"})
+            waf.create_web_acl.assert_called_once()
+            waf.update_web_acl.assert_not_called()
+            # The same step again, as AWS does when it heard nothing: the one that is there, with the whole list of rules.
+            self.assertEqual(self.it.act(self.WALL), {"Arn": "arn:harbor-test"})
+            self.assertEqual(self.it.act({**self.WALL, "RequestType": "Update"}), {"Arn": "arn:harbor-test"})
+        waf.create_web_acl.assert_called_once()
+        self.assertEqual(waf.update_web_acl.call_args.kwargs["Rules"], [{"Priority": 0}])
+        waf.delete_web_acl.assert_not_called()
+        self.assertEqual([w["Name"] for w in kept], ["harbor-test2", "harbor-test"])
+
+    def test_a_firewall_somebody_changed_meanwhile_is_read_again(self):
+        waf, kept, refused = self.walls({"Name": "harbor-test", "Id": "1", "ARN": "arn:harbor-test", "LockToken": "t0"})
+        real, tries = waf.update_web_acl.side_effect, []
+
+        def late(**asked):
+            tries.append(asked["LockToken"])
+            if len(tries) == 1:
+                kept[0]["LockToken"] = "new"
+            return real(**asked)
+
+        waf.update_web_acl.side_effect = late
+        with mock.patch.object(self.it.time, "sleep"):
+            self.it.act(self.WALL)
+            self.assertEqual(tries, ["t0", "new"])
+            # Anything AWS will not take is said at once, and the old rules stay.
+            waf.update_web_acl.side_effect = refused("WAFInvalidParameterException")
+            with self.assertRaisesRegex(Exception, "WAFInvalidParameter"):
+                self.it.act(self.WALL)
+        waf.delete_web_acl.assert_not_called()
+
+    def test_the_firewall_goes_with_the_install_and_one_that_stays_is_named(self):
+        gone = {**self.WALL, "RequestType": "Delete"}
+        waf, kept, refused = self.walls(dict(self.OTHER), {"Name": "harbor-test", "Id": "1", "ARN": "arn:harbor-test", "LockToken": "t0"})
+        real = waf.delete_web_acl.side_effect
+        waf.delete_web_acl.side_effect = [refused("WAFAssociatedItemException"), refused("WAFAssociatedItemException"), mock.DEFAULT]
+        with mock.patch.object(self.it.time, "sleep") as slept:
+            self.it.act(gone)
+            self.assertEqual(waf.delete_web_acl.call_count, 3)
+            self.assertEqual(waf.delete_web_acl.call_args.kwargs["Name"], "harbor-test")
+            waf.delete_web_acl.side_effect = real
+            self.it.act(gone)
+            self.assertEqual([w["Name"] for w in kept], ["harbor-test2"])
+            # Nothing is there any more, which is well.
+            self.it.act(gone)
+            kept.append({"Name": "harbor-test", "Id": "1", "ARN": "arn:harbor-test", "LockToken": "t0"})
+            waf.delete_web_acl.side_effect = refused("WAFAssociatedItemException")
+            slept.reset_mock()
+            with mock.patch.object(self.it.urllib.request, "urlopen") as sent:
+                self.it.handler({**gone, "StackId": "s", "RequestId": "r", "LogicalResourceId": "AwayWall", "ResponseURL": "https://example.com"}, mock.MagicMock())
+        said = json.loads(sent.call_args.args[0].data)
+        # The uninstall goes on, well within the time AWS gives a function.
+        self.assertEqual(said["Status"], "SUCCESS")
+        self.assertIn("The firewall harbor-test in us-east-1 stayed", said["Reason"])
+        self.assertLess(sum(c.args[0] for c in slept.call_args_list), 600)
+
+    def test_the_database_is_protected_last_and_let_go_first(self):
+        def refused(why):
+            error = Exception(why)
+            error.response = {"Error": {"Code": why}}
+            return error
+        rds, event = self.it.boto3.client("rds"), {"RequestType": "Create", "ResourceProperties": {"Kind": "protected"}}
+        rds.modify_db_cluster.side_effect = [refused("InvalidDBClusterStateFault"), refused("AccessDenied"), None]
+        with mock.patch.object(self.it.time, "sleep") as slept:
+            self.it.act(event)
+        self.assertEqual(slept.call_count, 2)
+        rds.modify_db_cluster.assert_called_with(DBClusterIdentifier=self.it.os.environ["NAME"], DeletionProtection=True, ApplyImmediately=True)
+        # A failure is not hidden: an install that says it is protected is.
+        rds.modify_db_cluster.side_effect = refused("InvalidParameterValue")
+        with self.assertRaises(Exception):
+            self.it.act(event)
+        rds.modify_db_cluster.side_effect = refused("DBClusterNotFoundFault")
+        self.it.act({**event, "RequestType": "Delete"})
+        self.assertIs(rds.modify_db_cluster.call_args.kwargs["DeletionProtection"], False)
+
     def test_a_server_with_many_teams_is_not_begun_without_room(self):
         class Gone(Exception):
             response = {"Error": {"Code": "ResourceNotFoundException"}}

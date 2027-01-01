@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
 import api, { ask } from "./api";
+import { useBeside } from "./beside";
 import { type areasFor, parts, type Place, placeOf, useMenu } from "./areas";
 import { useShown } from "./club";
 import { frontDoor, HOSTED } from "./hosting";
@@ -19,9 +20,9 @@ import "./frame.css";
 
 const FOLD = "harbor-menu-folded";
 // A phone has its menu in a drawer. A tablet starts with a folded one, so that a page keeps its room.
-const small = window.matchMedia("(max-width: 820px)"), tight = window.matchMedia("(max-width: 1100px)");
-const sizes = (changed: () => void) => { for (const m of [small, tight]) m.addEventListener("change", changed); return () => { for (const m of [small, tight]) m.removeEventListener("change", changed); }; };
-const sizeNow = () => (small.matches ? "small" : tight.matches ? "tight" : "wide");
+const small = window.matchMedia("(max-width: 820px)"), tight = window.matchMedia("(max-width: 1100px)"), shared = window.matchMedia("(max-width: 1539px)");
+const sizes = (changed: () => void) => { for (const m of [small, tight, shared]) m.addEventListener("change", changed); return () => { for (const m of [small, tight, shared]) m.removeEventListener("change", changed); }; };
+const sizeNow = () => (small.matches ? "small" : tight.matches ? "tight" : shared.matches ? "shared" : "wide");
 const icons: Record<string, IconName> = { Overview: "overview", "Front desk": "desk", Calendar: "calendar", Members: "people", Billing: "billing", Products: "plans", Reports: "reports", Settings: "settings" };
 type Area = ReturnType<typeof areasFor>[number];
 
@@ -29,14 +30,14 @@ type Area = ReturnType<typeof areasFor>[number];
 export function Frame({ session, above, alone, still, children }: { session: Session; above?: ReactNode; alone?: boolean; /** Somebody else is about to be signed in here. */ still?: boolean; children: ReactNode }) {
   const { pathname } = useLocation();
   const [finding, setFinding] = useState(false);
-  const size = useSyncExternalStore(sizes, sizeNow);
+  const size = useSyncExternalStore(sizes, sizeNow), beside = useBeside();
   const [chosen, setChosen] = useState(() => localStorage.getItem(FOLD));
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const here = placeOf(pathname), areas = useMenu(session, here?.to), members = may(session, ["people.read"]);
   // On a tablet the pages get the room. In the settings the menu is what people came for, so it stays open there.
-  const folded = size !== "small" && (chosen ? chosen === "yes" : size === "tight" && here?.area !== "Settings");
+  const folded = size !== "small" && (chosen ? chosen === "yes" : (size === "tight" || (size === "shared" && beside)) && here?.area !== "Settings");
   useEffect(() => setOpen(false), [pathname]);
   // What lies above the frame is measured, since everything that stays in sight counts from below it.
   useLayoutEffect(() => {
