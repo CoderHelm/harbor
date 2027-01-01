@@ -500,12 +500,37 @@ test("a freeze says what it does before it is saved", async () => {
 
 test("another plan and leaving say what they cost, and can be taken back", async () => {
   await go("/my/membership", "Membership");
-  const dialog = page.getByRole("dialog");
-  await page.getByRole("button", { name: /^Change plan/ }).click();
+  const dialog = page.getByRole("dialog"), another = page.getByRole("button", { name: /^Change plan/ });
+  // The family's plan covers three, and the others are for one.
+  await expect(page.getByText(/^The other plans are for fewer people/)).toBeVisible();
+  await expect(another).toHaveCount(0);
+
+  // The desk takes everybody else off from tomorrow on, and the member has other plans to choose from.
+  const asks = { "x-harbor-request": "1" }, post = async (path: string, data: object, more: object = {}) => {
+    const r = await page.request.post(path, { headers: { ...asks, "idempotency-key": crypto.randomUUID(), ...more }, data });
+    expect(r.ok(), `${path}: ${await r.text()}`).toBe(true);
+    return await r.json();
+  };
+  const visit = await post("/v1/demo/member", {}), token = { ...asks, authorization: `Bearer ${visit.access_token}` };
+  const [held] = await (await page.request.get("/v1/demo/me/memberships", { headers: token })).json() as { id: string }[];
+  const { freeze } = await (await page.request.get(`/v1/demo/me/memberships/${held!.id}/options`, { headers: token })).json() as { freeze: { first_day: string } };
+  const at = `/v1/memberships/${held!.id}`, kept = await (await page.request.get(at, { headers: asks })).json() as { version: number; people: { person_id: string; role: string }[] };
+  let version = kept.version;
+  const off: string[] = [];
+  for (const one of kept.people.filter((o) => o.role !== "holder")) {
+    const made = await post(`${at}/changes`, { kind: "remove_person", person_id: one.person_id, on: freeze.first_day, reason: "Asked at the desk" }, { "if-match": `"${version}"` }) as { id: string; version: number };
+    version = made.version;
+    off.push(made.id);
+  }
+  await go("/my/membership", "Membership");
+  await another.click();
   await dialog.getByRole("radio").first().check();
   await expect(dialog.getByText(/^You are on .+ from /)).toBeVisible();
   await works("plan");
   await page.keyboard.press("Escape");
+  for (const id of off.reverse()) version = (await post(`/v1/membership-changes/${id}/undo`, {}, { "if-match": `"${version}"` }) as { version: number }).version;
+  await go("/my/membership", "Membership");
+  await expect(another).toHaveCount(0);
   await page.getByRole("button", { name: /^End membership/ }).click();
   const end = dialog.getByRole("button", { name: /^End on/ });
   await expect(end).toBeEnabled();
@@ -515,10 +540,7 @@ test("another plan and leaving say what they cost, and can be taken back", async
   await expect(page.getByRole("button", { name: /^Keep my membership/ })).toBeVisible();
 
   // Staff see it with the member's name.
-  const me = await page.evaluate(async () => {
-    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
-    return await (await fetch("/v1/demo/me", { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json() as { id: string; first_name: string; last_name: string };
-  });
+  const me = await member();
   await side("Run the club").click();
   await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
   await page.goto(`/members/${me.id}/history`);

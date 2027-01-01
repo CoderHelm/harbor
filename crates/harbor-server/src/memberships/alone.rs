@@ -62,7 +62,7 @@ pub(crate) struct Offers {
     pub plans: Vec<PlanWay>,
     /// The rules keep a change of plan for the front desk.
     pub plans_at_desk: bool,
-    /// Why there is no plan to change to, when a rule stands in the way.
+    /// Why there is no plan to change to, when a rule stands in the way or all of them are for fewer people.
     pub no_plans: Option<String>,
     /// The first last day for somebody who leaves today, at no cost.
     pub first_last_day: NaiveDate,
@@ -96,7 +96,7 @@ async fn plans(db: &mut PgConnection, r: &Record, life: &Life, asked: NaiveDate)
     let next_month = |day: NaiveDate| if day.day() == 1 { day } else { day.with_day(1).unwrap_or(day) + Months::new(1) };
     let covered = life.people_on(asked).count();
     let commitment = life.commitment().filter(|c| *c >= asked);
-    let (mut out, mut at_desk, mut no) = (Vec::new(), false, None);
+    let (mut out, mut at_desk, mut too_small, mut no) = (Vec::new(), false, false, None);
     let rules = Rules::of(db, r, term.plan_id, term.club_id, &term.currency, asked).await?;
     let mut shelf: Vec<(NaiveDate, Vec<(Uuid, PlanPrice)>)> = Vec::new();
     for month in [false, true] {
@@ -115,7 +115,11 @@ async fn plans(db: &mut PgConnection, r: &Record, life: &Life, asked: NaiveDate)
         let on = if rule.as_ref().is_some_and(|x| x.begins_with_month) { next_month(asked) } else { asked };
         let Some(price) = shelf.iter().find(|s| s.0 == on).and_then(|s| s.1.iter().find(|p| p.0 == id)).map(|p| p.1.clone()) else { continue };
         let new = terms::of(db, id, term.club_id).await?;
-        if (new.covers as usize) < covered || new.currency != term.currency || new.cadence == Cadence::Once || life.ends_on.is_some_and(|e| on > e) {
+        if new.currency != term.currency || new.cadence == Cadence::Once || life.ends_on.is_some_and(|e| on > e) {
+            continue;
+        }
+        if (new.covers as usize) < covered {
+            too_small = true;
             continue;
         }
         if let Some(rule) = &rule {
@@ -138,6 +142,9 @@ async fn plans(db: &mut PgConnection, r: &Record, life: &Life, asked: NaiveDate)
             }
         }
         out.push(PlanWay { id, on, terms: new, price });
+    }
+    if out.is_empty() && too_small {
+        no = no.or_else(|| Some("The other plans are for fewer people than yours covers now. To change to one of them, please talk to the front desk.".into()));
     }
     Ok((out, at_desk, no))
 }

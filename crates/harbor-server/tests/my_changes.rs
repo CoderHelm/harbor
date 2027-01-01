@@ -288,6 +288,14 @@ async fn a_plan_is_changed_as_the_rule_says(pool: PgPool) {
     me.refused(json!({ "kind": "change_plan", "plan_id": YEARLY, "on": first + chrono::Days::new(1) }), 422, "first day of a month").await;
     me.does(json!({ "kind": "change_plan", "plan_id": YEARLY, "on": first })).await;
     assert_eq!(me.options(None).await.take_back[0].plan.as_deref(), Some("Solo yearly"));
+
+    // A plan for one is not offered to two, and the page says why.
+    let id = c.old(FAMILY, BEN, 12900, -400, None).await;
+    c.made(&id, json!({ "kind": "add_person", "person_id": CAM })).await;
+    let me = Mine::new(&c, BEN, &id);
+    let o = me.options(None).await;
+    assert!(o.plans.is_empty() && o.plans_note.unwrap().contains("fewer people"));
+    me.refused(json!({ "kind": "change_plan", "plan_id": YEARLY, "on": first }), 409, "fewer people").await;
 }
 
 async fn log(p: &Place) -> Vec<(String, String)> {
