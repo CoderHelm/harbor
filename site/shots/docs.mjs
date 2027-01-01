@@ -103,13 +103,17 @@ const work = async (p) => {
 /** A member holds the code of their phone to the screen at the entrance, and the answer stays for the picture. */
 const heldUp = async (p) => {
   // The browser that takes the picture has no screen to keep from going dark, and would say so.
-  await p.evaluate(() => Object.defineProperty(navigator, "wakeLock", { value: { request: async () => ({ release: async () => undefined }) } }));
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "wakeLock", { value: { request: async () => ({ release: async () => undefined }) } });
+    window.begun = [];
+    for (const kind of ["setTimeout", "setInterval"]) { const real = window[kind].bind(window); window[kind] = (...its) => { const n = real(...its); window.begun.push(n); return n; }; }
+  });
   await p.getByRole("button", { name: "Start", exact: true }).click();
   await p.getByText("Scan your card or phone").waitFor();
   await p.keyboard.type((await get(`/v1/people/${single.id}/entry-code`)).code);
   await p.keyboard.press("Enter");
   await p.getByText(/^Welcome/).waitFor();
-  await p.evaluate(() => { for (let n = setTimeout(() => undefined); n > 0; n--) clearTimeout(n); });
+  await p.evaluate(() => window.begun.forEach((n) => clearTimeout(n)));
 };
 
 /**
