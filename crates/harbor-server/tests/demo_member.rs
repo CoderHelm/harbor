@@ -602,6 +602,22 @@ async fn for_all(a: &mut Visitor, place: &App, places: i32) -> (Value, Vec<Value
     panic!("no class this week is for a parent and a child: {}", json!(why))
 }
 
+/// Who the member of a copy is, since when, and what they came to, so that a red run explains itself.
+async fn came_to(place: &App, me: Uuid) -> Value {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object('today', now(), 'member', p.first_name || ' ' || p.last_name, 'club', c.name,
+           'memberships', (SELECT jsonb_agg(jsonb_build_object('plan', l.name, 'since', m.starts_on, 'state', m.state)) FROM memberships.membership_person mp
+             JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan l ON l.id = m.plan_id WHERE mp.person_id = p.id),
+           'came_to', (SELECT jsonb_agg(jsonb_build_object('class', a.name, 'at', s.starts_at, 'state', b.state) ORDER BY s.starts_at) FROM bookings.booking b
+             JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id WHERE b.person_id = p.id))
+         FROM people.person p JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1",
+    )
+    .bind(me)
+    .fetch_one(&place.pool)
+    .await
+    .unwrap()
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_home_of_a_member_has_what_it_shows(pool: PgPool) {
     let main = app(pool);
@@ -646,7 +662,7 @@ async fn the_home_of_a_member_has_what_it_shows(pool: PgPool) {
         .filter(|b| b["person_id"] == me && b["state"] != "cancelled")
         .map(|b| b["class_id"].clone())
         .collect();
-    assert!(!usual.is_empty() && usual.len() <= 4, "{usual:?}");
+    assert!(!usual.is_empty() && usual.len() <= 4, "{usual:?} for {}", came_to(&place, uuid(&me)).await);
     for u in usual {
         assert!(!has.contains(&u["class"]["id"]) && u["club_id"] == json!(club), "{u:?}");
         let came: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.person_id = $1 AND b.state = 'attended' AND s.activity_id = (SELECT activity_id FROM bookings.session WHERE id = $2)")
