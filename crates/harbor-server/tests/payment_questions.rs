@@ -2784,3 +2784,227 @@ async fn a_failure_that_holds_nothing_back_is_found_and_said(pool: PgPool) {
     assert_eq!(alarms(&app).await, (vec![], vec![]));
     b.w.sound().await;
 }
+
+impl Bucket {
+    /// A charge that Adyen took, and its answer, which waits in the bucket.
+    async fn answered(&self) -> (Uuid, String, String) {
+        let (payment, key) = self.charge().await;
+        self.tell(&key).await;
+        let answer = self.files().list("payments/answers").await.unwrap().remove(0);
+        (payment, self.fake.taken().remove(0).psp, answer)
+    }
+
+    async fn paid(&self) -> (Uuid, String) {
+        let (payment, psp, _) = self.answered().await;
+        self.record().await;
+        assert_eq!(self.state(payment).await, "paid");
+        (payment, psp)
+    }
+
+    /// The bucket throws marks away after 15 days.
+    async fn without_marks(&self, payment: Uuid) {
+        for mark in self.files().list(&format!("payments/asking/{payment}")).await.unwrap() {
+            self.files().remove(&mark).await.unwrap();
+        }
+    }
+
+    async fn no_question_waits(&self) {
+        for key in self.files().list("payments/asks").await.unwrap() {
+            self.files().remove(&key).await.unwrap();
+        }
+    }
+
+    async fn charged_again(&self) -> common::Reply {
+        self.w.ask("POST", "/v1/payments", json!({ "account_id": self.w.accounts[0], "amount_minor": OWED, "how": "stored" })).await
+    }
+
+    async fn disputes(&self) -> Vec<(String, String)> {
+        sqlx::query_as("SELECT provider_ref, state FROM billing.dispute ORDER BY id").fetch_all(&self.w.pool).await.unwrap()
+    }
+}
+
+/// An answer "paid" that could not be written down for weeks, after its mark is gone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_without_its_mark_holds_its_payment_and_the_next_charge(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, _, answer) = b.answered().await;
+    let whole = b.files().get(&answer).await.unwrap().unwrap();
+    // Nobody can write it down, since the database does not know the question.
+    b.rewrite(&answer, |v| v["ask"]["id"] = json!(Uuid::now_v7())).await;
+    b.after(21).await;
+    b.without_marks(payment).await;
+    b.no_question_waits().await;
+    let no = b.let_go(payment).await;
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    assert_ne!(b.state(payment).await, "missed");
+    assert!(no.body["detail"].as_str().unwrap().contains("could not write the answer down"), "{}", no.body);
+
+    // It comes back from nowhere after somebody let go.
+    let waits = b.files().get(&answer).await.unwrap().unwrap();
+    b.files().remove(&answer).await.unwrap();
+    b.without_marks(payment).await;
+    assert_eq!(b.let_go(payment).await.status, StatusCode::OK);
+    b.files().put(&answer, waits).await.unwrap();
+    b.without_marks(payment).await;
+    let no = b.charged_again().await;
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("was taken"), "{}", no.body);
+    let link = b.w.ask("POST", &format!("/v1/billing/accounts/{}/pay-link", b.w.accounts[0]), json!({ "kind": "card" })).await;
+    assert_eq!(link.status, StatusCode::CONFLICT, "{}", link.body);
+
+    b.files().put(&answer, whole).await.unwrap();
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, b.fake.taken().len()), ("paid", 0, 1));
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_nobody_can_read_yet_holds_the_payment_it_may_be_about(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.after(21).await;
+    b.no_question_waits().await;
+    let psp = b.fake.taken().remove(0).psp;
+    // The key for notices is the wrong one, so no signature fits.
+    let wrong = |reference: &str, psp: &str| item("AUTHORISATION", psp, "", reference, OWED, true, json!({ "additionalData": { "hmacSignature": "AAAA" } }));
+    let unread = async || b.files().list("notices/unread").await.unwrap();
+    b.notice(wrong(&payment.to_string(), &psp)).await;
+    let kept = unread().await;
+    assert_eq!(kept.len(), 1);
+    let no = b.let_go(payment).await;
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("notices_wait")), "{}", no.body);
+    let why = no.body["detail"].as_str().unwrap();
+    assert!(why.contains("can't read some notices") && why.contains("fix the key"), "{why}");
+
+    // Those of others hold nothing up.
+    let notice = b.files().get(&kept[0]).await.unwrap().unwrap();
+    b.files().remove(&kept[0]).await.unwrap();
+    b.notice(wrong(&Uuid::now_v7().to_string(), "OTHER")).await;
+    b.notice(wrong("old-system-9", "OTHER2")).await;
+    assert_eq!(unread().await.len(), 2);
+    let gone = b.let_go(payment).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    b.files().put(&kept[0], notice).await.unwrap();
+    let no = b.charged_again().await;
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("can't read some notices"), "{}", no.body);
+    assert_eq!(b.fake.taken().len(), 1);
+
+    // The key is right, and the notice is read.
+    b.files().remove(&kept[0]).await.unwrap();
+    b.notice(item("AUTHORISATION", &psp, "", &payment.to_string(), OWED, true, json!({}))).await;
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, b.fake.taken().len()), ("paid", 0, 1));
+    b.w.sound().await;
+}
+
+/// How a dispute ended is told by the provider's clock, not by what is read last.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_lost_after_a_newer_came_back_changes_nothing(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, psp) = b.paid().await;
+    let said = |event: &str, hours: i64, status: &str| {
+        let more = json!({ "eventDate": (Utc::now() - TimeDelta::hours(hours)).to_rfc3339(), "additionalData": { "disputeStatus": status } });
+        item(event, "DIS1", &psp, &payment.to_string(), OWED, true, more)
+    };
+    b.notice(said("CHARGEBACK_REVERSED", 2, "Pending")).await;
+    b.notice(said("CHARGEBACK", 9, "Lost")).await;
+    assert_eq!(b.disputes().await, [("DIS1".to_string(), "won".to_string())]);
+    assert_eq!((b.w.owes(0).await, b.look(payment).await), (0, None), "the club has the money");
+    b.w.sound().await;
+    // The bank objects after that, and the money leaves a second time.
+    b.notice(said("PREARBITRATION_LOST", 1, "Lost")).await;
+    assert_eq!((b.disputes().await.len(), b.w.owes(0).await), (2, OWED));
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lost_and_a_won_without_a_time_are_for_a_person(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, psp) = b.paid().await;
+    for (event, status) in [("CHARGEBACK_REVERSED", "Pending"), ("CHARGEBACK", "Lost")] {
+        let more = json!({ "eventDate": "", "additionalData": { "disputeStatus": status } });
+        b.notice(item(event, "DIS1", &psp, &payment.to_string(), OWED, true, more)).await;
+    }
+    assert_eq!(b.w.owes(0).await, OWED, "as it was read");
+    let look = b.look(payment).await.unwrap();
+    assert!(look.contains("can't tell which of the two came last"), "{look}");
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_not_collected_after_a_newer_collected_changes_nothing(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, psp) = b.paid().await;
+    let said = |event: &str, name: &str, hours: i64| {
+        item(event, name, &psp, &payment.to_string(), OWED, true, json!({ "eventDate": (Utc::now() - TimeDelta::hours(hours)).to_rfc3339() }))
+    };
+    b.notice(said("CAPTURE", "C1", 2)).await;
+    b.notice(said("CAPTURE_FAILED", "C2", 9)).await;
+    assert_eq!((b.disputes().await, b.look(payment).await), (vec![], None));
+    // It was collected, and the money went back after that.
+    b.notice(said("SETTLED_REVERSED", "C3", 1)).await;
+    assert_eq!(b.disputes().await, [(format!("capture:{psp}"), "open".to_string())]);
+    // The one that had collected it before comes late too.
+    b.notice(said("CAPTURE", "C4", 3)).await;
+    assert_eq!(b.disputes().await, [(format!("capture:{psp}"), "open".to_string())]);
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_not_collected_without_a_time_is_for_a_person(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, psp) = b.paid().await;
+    b.notice(item("CAPTURE", "C1", &psp, &payment.to_string(), OWED, true, json!({}))).await;
+    b.notice(item("CAPTURE_FAILED", "C2", &psp, &payment.to_string(), OWED, true, json!({ "eventDate": "" }))).await;
+    assert_eq!(b.disputes().await.len(), 1);
+    let look = b.look(payment).await.unwrap();
+    assert!(look.contains("can't tell which of the two came last"), "{look}");
+}
+
+/// The provider turned a charge down for its key. The answer is saved only after somebody mended the key and tested it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refusal_from_before_the_key_worked_stops_nobody(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (_, key) = b.charge().await;
+    b.keys_are_refused(&key).await;
+    b.tell(&key).await;
+    let late = b.files().list("payments/answers").await.unwrap().remove(0);
+    let waits = b.files().get(&late).await.unwrap().unwrap();
+    b.files().remove(&late).await.unwrap();
+    let provider: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE state = 'on'").fetch_one(&b.w.pool).await.unwrap();
+    b.w.done("POST", &format!("/v1/billing/provider-accounts/{provider}/test"), json!({})).await;
+    let test = b.waiting().await;
+    b.tell(&test).await;
+    b.record().await;
+    assert_eq!(b.w.number("SELECT count(*) FROM billing.provider_ask WHERE answer = 'works' AND $1::uuid IS NOT NULL").await, 1);
+    b.files().put(&late, waits).await.unwrap();
+    b.record().await;
+    assert_eq!(b.w.number("SELECT count(*) FROM billing.provider_refusal WHERE $1::uuid IS NOT NULL").await, 0);
+
+    // The next one that is turned down counts.
+    let (_, key) = b.charge().await;
+    b.keys_are_refused(&key).await;
+    b.tell(&key).await;
+    b.record().await;
+    assert_eq!(b.w.number("SELECT count(*) FROM billing.provider_refusal WHERE ended_at IS NULL AND $1::uuid IS NOT NULL").await, 1);
+}
+
+/// Asking Adyen once more gives the same list, so waiting helps nobody.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_nobody_can_tell_from_another_is_said_at_once(pool: PgPool) {
+    let b = bucket(pool).await;
+    b.fake.holds(ACCOUNT, "SHOP1", "TOK2", "1002");
+    let setup = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id, state) SELECT $1, $2, id, 'ready' FROM billing.provider_account WHERE state = 'on'")
+        .bind(setup)
+        .bind(b.w.accounts[0])
+        .execute(&b.w.pool)
+        .await
+        .unwrap();
+    b.notice(item("AUTHORISATION", "CARD1", "", &setup.to_string(), 0, true, json!({ "additionalData": { "shopperReference": "SHOP1" } }))).await;
+    assert!(b.files().list("payments/asks").await.unwrap().is_empty());
+    let news = b.w.get(&format!("/v1/billing/notices?club_id={}", b.w.club)).await;
+    assert_eq!((news[0]["why"].as_str(), news[0]["payer_ref"].as_str()), (Some("which_card"), Some("SHOP1")), "{news}");
+    assert_eq!(b.w.text("SELECT state FROM billing.method_setup WHERE $1::uuid IS NOT NULL").await, ["failed"]);
+}

@@ -585,6 +585,20 @@ async fn a_notice_whose_details_were_refused_waits_until_either_key_is_mended_an
     tell(&right, &reports).await.unwrap();
     assert_eq!(read().await, ["CHARGEBACK", "DISPUTE_REPORT"]);
 
+    // One that is tried with a new key says nothing about the others.
+    let older = came(&disputes).await;
+    assert!(tell(&wrong, &older).await.is_err());
+    assert!(tell(&wrong, &came(&plain).await).await.is_ok());
+    let newer = came(&disputes).await;
+    assert!(tell(&keys("test-key", "old-key", NOTICE_KEY), &newer).await.is_err());
+    stored(files, &older, TimeDelta::hours(1));
+    assert!(tell(&keys("test-key", "old-key", NOTICE_KEY), &came(&plain).await).await.is_ok());
+    assert!(announced(files, &older).await, "it was not tried with this key");
+    for key in [&older, &newer] {
+        tell(&right, key).await.unwrap();
+    }
+    assert_eq!(read().await, ["CHARGEBACK", "CHARGEBACK", "DISPUTE_REPORT", "DISPUTE_REPORT"]);
+
     // One whose signature is wrong is kept apart, as before.
     tell(&keys("test-key", "", &"0".repeat(64)), &came(&plain).await).await.unwrap();
     assert_eq!(files.list("notices/unread").await.unwrap().len(), 1);
@@ -728,4 +742,91 @@ async fn a_late_notice_about_a_card_never_replaces_a_newer_one_or_the_one_a_pers
     stored("1009", ago(0), None).await;
     assert_eq!(is().await, one(""));
     assert!(methods().await.iter().all(|m| m["label"] != "Visa ending 1009"));
+}
+
+/// The bucket throws marks away after 15 days, and the answer of a provider can wait for longer.
+#[sqlx::test]
+async fn an_answer_that_goes_back_has_its_mark_again(pool: PgPool) {
+    let w = queued(pool).await;
+    let payment = Uuid::now_v7();
+    let said = Answer::Notices(vec![Notice { id: "late-2".into(), kind: "payment".into(), about: paid(payment, 5_000), seen: Default::default() }]);
+    let (job, file) = answer(&w, said, TimeDelta::days(20)).await;
+    for _ in 0..2 {
+        w.app.run(Job::Follow, None).await.unwrap();
+        let marks = w.app.files.list(&format!("payments/asking/{payment}")).await.unwrap();
+        assert_eq!(marks.len(), 1, "{marks:?}");
+        assert!(announced(&w.app.files, &marks[0]).await);
+        assert_eq!(w.app.files.get(&marks[0]).await.unwrap().unwrap(), file.as_bytes());
+        for key in [&job, &file, &marks[0]] {
+            stored(&w.app.files, key, TimeDelta::hours(7));
+        }
+    }
+}
+
+/// Adyen signs notices about stored cards with a key of their own. One of the two can be wrong while the other fits.
+#[sqlx::test]
+async fn each_key_for_notices_is_judged_by_its_own_news(pool: PgPool) {
+    use base64::Engine;
+    let w = queued(pool).await;
+    sqlx::query("UPDATE billing.provider_account SET provider = 'adyen'").execute(&w.pool).await.unwrap();
+    let account = account(&w).await;
+    let its = Keys { api_key: "k".into(), notice_secret: NOTICE_KEY.into(), token_secret: NOTICE_KEY.into(), ..Keys::default() };
+    let keys = HashMap::from([("tidewater".to_owned(), its)]);
+    let comes = async |body: Value| {
+        let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(body.to_string()) };
+        let settings = json!({ "merchant_account": ACCOUNT, "environment": "test" });
+        let ask = Ask { id: id(TimeDelta::hours(1)), provider_account: account, provider: "adyen".into(), key_name: "tidewater".into(), settings, what };
+        let key = format!("payments/asks/notice-{account}-{}.json", ask.id);
+        w.app.files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        tell_announced(&w.app.files, &keys, &key, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
+        for answer in w.app.files.list("payments/answers").await.unwrap().into_iter().chain(w.app.files.list("jobs").await.unwrap()) {
+            w.app.files.remove(&answer).await.unwrap();
+        }
+    };
+    let fits = async |kind: &str, minutes: i32| {
+        sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome, received_at) VALUES ($1, $2, $2, 'taken', now() - make_interval(mins => $3))")
+            .bind(account)
+            .bind(kind)
+            .bind(minutes)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    };
+    let causes = async || {
+        w.app.run(Job::Follow, None).await.unwrap();
+        lines(&w).await.iter().map(|l| (l["cause"].as_str().unwrap().to_owned(), l["pieces"].as_i64().unwrap())).collect::<Vec<_>>()
+    };
+    let one = |cause: &str| vec![(cause.to_owned(), 1)];
+    comes(json!({ "type": "recurring.token.updated", "data": { "merchantAccount": ACCOUNT, "storedPaymentMethodId": "TOK1" } })).await;
+    fits("AUTHORISATION", 0).await;
+    assert_eq!(causes().await, one("token_signature"), "the key for payments fits and says nothing about the other one");
+    fits("recurring.token.created", 0).await;
+    assert!(causes().await.is_empty());
+    sqlx::query("UPDATE billing.provider_notice SET received_at = now() - interval '2 hours' WHERE notice_id = 'AUTHORISATION'")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let mut forged = item("AUTHORISATION", "P1", "", "", 100, true, json!({}));
+    forged["additionalData"]["hmacSignature"] = json!("AAAA");
+    comes(json!({ "notificationItems": [{ "NotificationRequestItem": forged }] })).await;
+    assert_eq!(causes().await, one("signature"), "and the other way round");
+}
+
+#[sqlx::test]
+async fn a_late_notice_never_takes_a_card_back_to_an_older_expiry_date(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let token = w.text("SELECT token_ref FROM billing.payment_method WHERE $1::uuid IS NOT NULL").await.remove(0);
+    let renewed = async |four: &str, until: &str| {
+        let about = About::Renewed {
+            token: token.clone(),
+            label: Some(format!("Visa ending {four}")),
+            last_four: Some(four.into()),
+            expires_on: Some(until.parse().unwrap()),
+        };
+        assert_eq!(w.notice(about, &format!("renewed_{four}")).await, StatusCode::OK);
+        w.text("SELECT label || ' ' || expires_on FROM billing.payment_method WHERE $1::uuid IS NOT NULL").await
+    };
+    assert_eq!(renewed("2002", "2039-06-30").await, ["Visa ending 2002 2039-06-30"]);
+    assert_eq!(renewed("2001", "2036-06-30").await, ["Visa ending 2002 2039-06-30"], "it was renewed before that");
+    assert_eq!(renewed("2003", "2042-06-30").await, ["Visa ending 2003 2042-06-30"]);
 }
