@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::minutes::{self, Stay};
+use super::minutes::{self, Asked, Stay};
 use super::{By, Said, Site, begin, event, filled, lock_schedule, optional, sessions, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
@@ -45,19 +45,11 @@ async fn club_of(db: &mut PgConnection, caller: &Caller, permission: &str, space
     row.map(|r| r.0).filter(|club| caller.need_at(permission, *club).is_ok()).ok_or_else(|| Error::invalid("space_id", "There is no such space."))
 }
 
-async fn hold(
-    tx: &mut PgConnection,
-    by: &By,
-    site: &Site,
-    space: Uuid,
-    kind: &str,
-    title: &str,
-    (starts, ends): (DateTime<Utc>, DateTime<Utc>),
-    around: (Option<i32>, Option<i32>),
-) -> Result<Uuid> {
-    minutes::allowed(around.0, around.1)?;
+async fn hold(tx: &mut PgConnection, by: &By, site: &Site, space: Uuid, kind: &str, title: &str, asked: Asked) -> Result<Uuid> {
+    let Asked { starts, ends, setup, turnover } = asked;
+    minutes::allowed(setup, turnover)?;
     let usual = minutes::of_hold(tx, space, kind).await?;
-    let stay = Stay { starts, ends, setup: around.0.unwrap_or(usual.0), turnover: around.1.unwrap_or(usual.1) };
+    let stay = Stay { starts, ends, setup: setup.unwrap_or(usual.0), turnover: turnover.unwrap_or(usual.1) };
     if let Some(why) = sessions::space_taken(tx, site, space, stay, Uuid::nil()).await? {
         return Err(why.refusal(by, site));
     }
@@ -93,8 +85,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     lock_schedule(tx, club).await?;
     let site = site(tx, club).await?;
     let starts = time::moment(site.zone, time::read("starts_local", &body.starts_local)?);
-    let span = (starts, starts + Duration::minutes(body.minutes.into()));
-    let id = hold(tx, &actor, &site, body.space_id, &body.kind, &title, span, (body.setup_minutes, body.turnover_minutes)).await?;
+    let ends = starts + Duration::minutes(body.minutes.into());
+    let asked = Asked { starts, ends, setup: body.setup_minutes, turnover: body.turnover_minutes };
+    let id = hold(tx, &actor, &site, body.space_id, &body.kind, &title, asked).await?;
     audit(
         tx,
         &actor,
@@ -273,7 +266,7 @@ pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Pat
     let mut kept: Option<Uuid> = None;
     if body.state == "approved" {
         let site = site(tx, club).await?;
-        kept = Some(hold(tx, &actor, &site, r.space_id, "rental", &format!("{}, {}", r.purpose, r.person), (starts, ends), (None, None)).await?);
+        kept = Some(hold(tx, &actor, &site, r.space_id, "rental", &format!("{}, {}", r.purpose, r.person), Asked::usual(starts, ends)).await?);
     }
     sqlx::query("UPDATE bookings.rental_request SET state = $2, answer = $3, hold_id = $4, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)

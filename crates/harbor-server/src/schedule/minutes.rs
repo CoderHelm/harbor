@@ -42,6 +42,21 @@ impl Stay {
     }
 }
 
+/// A time somebody wants to keep a room for. Minutes that are not said are the room's own.
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
+    pub starts: DateTime<Utc>,
+    pub ends: DateTime<Utc>,
+    pub setup: Option<i32>,
+    pub turnover: Option<i32>,
+}
+
+impl Asked {
+    pub fn usual(starts: DateTime<Utc>, ends: DateTime<Utc>) -> Self {
+        Self { starts, ends, setup: None, turnover: None }
+    }
+}
+
 pub fn allowed(setup: Option<i32>, turnover: Option<i32>) -> Result<()> {
     within("setup_minutes", setup.unwrap_or(0), 0, MOST)?;
     within("turnover_minutes", turnover.unwrap_or(0), 0, MOST)

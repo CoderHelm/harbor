@@ -9648,6 +9648,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/spaces/{id}/ahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** See what other minutes around each use of a space would mean for what is booked there. Nothing is changed. */
+        get: operations["readSpaceAhead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/spaces/{id}/parts": {
         parameters: {
             query?: never;
@@ -11920,6 +11937,11 @@ export interface components {
             part_id?: string | null;
             /** Format: uuid */
             pattern_id?: string | null;
+            /**
+             * Format: int32
+             * @description Minutes the room is kept free before it, to set it up.
+             */
+            setup_minutes: number;
             space?: string | null;
             /** Format: uuid */
             space_id?: string | null;
@@ -11933,7 +11955,10 @@ export interface components {
             /** Format: int32 */
             taken: number;
             title?: string | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Minutes the room is kept free after it.
+             */
             turnover_minutes: number;
             /** @description It needs a coach and nobody who leads it is there: nobody was put on it, or whoever was is away. */
             uncovered: boolean;
@@ -14954,11 +14979,18 @@ export interface components {
             kind_name: string;
             /** Format: int32 */
             minutes: number;
+            /**
+             * Format: int32
+             * @description Minutes the room is kept free before it, and after it.
+             */
+            setup_minutes: number;
             space: string;
             /** Format: uuid */
             space_id: string;
             starts_local: string;
             title: string;
+            /** Format: int32 */
+            turnover_minutes: number;
         };
         Holds: {
             /**
@@ -17751,10 +17783,17 @@ export interface components {
             kind: string;
             /** Format: int32 */
             minutes: number;
+            /**
+             * Format: int32
+             * @description Minutes to keep it free before and after. What the space asks for when these are left out, and none for `upkeep`.
+             */
+            setup_minutes?: number | null;
             /** Format: uuid */
             space_id: string;
             starts_local: string;
             title: string;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
         };
         NewHolds: {
             /** Format: uuid */
@@ -18073,11 +18112,21 @@ export interface components {
             /** Format: uuid */
             part_id?: string | null;
             publishes?: boolean;
+            /**
+             * Format: int32
+             * @description Minutes to keep the room free before each of them. What the room asks for when it is left out.
+             */
+            setup_minutes?: number | null;
             /** Format: uuid */
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][];
             /** Format: date */
             starts_on: string;
+            /**
+             * Format: int32
+             * @description Minutes to keep the room free after each of them. When it is left out, what the room or the activity asks for, whichever is longer.
+             */
+            turnover_minutes?: number | null;
             /** @description Monday is 1 and Sunday is 7. */
             weekdays: number[];
             /**
@@ -18308,7 +18357,7 @@ export interface components {
             club_id: string;
             /**
              * Format: int32
-             * @description The activity's own length, places and turnover when these are left out.
+             * @description The activity's own length and places when these are left out.
              */
             minutes?: number | null;
             note?: string | null;
@@ -18318,13 +18367,21 @@ export interface components {
             part_id?: string | null;
             /** @description Let people see it at once. Planned when it is left out. */
             publish?: boolean;
+            /**
+             * Format: int32
+             * @description Minutes to keep the room free before it. What the room asks for when it is left out.
+             */
+            setup_minutes?: number | null;
             /** Format: uuid */
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][];
             /** @description The start on the club's clock, such as `2030-01-31T18:00`. */
             starts_local: string;
             title?: string | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Minutes to keep the room free after it. When it is left out, what the room or the activity asks for, whichever is longer.
+             */
             turnover_minutes?: number | null;
             /** Format: int32 */
             waitlist_size?: number | null;
@@ -19292,12 +19349,19 @@ export interface components {
             part_id?: string | null;
             /** @description Its sessions are seen at once, without a review. */
             publishes: boolean;
+            /**
+             * Format: int32
+             * @description Minutes the room is kept free before and after each of them, when they were chosen for this pattern. Empty when it takes what the room and the activity ask for.
+             */
+            setup_minutes?: number | null;
             space?: string | null;
             /** Format: uuid */
             space_id?: string | null;
             staff: components["schemas"]["Teaching"][];
             /** Format: date */
             starts_on: string;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
             /** Format: int32 */
             version: number;
             /** @description Monday is 1 and Sunday is 7. */
@@ -19319,6 +19383,11 @@ export interface components {
             /** Format: int32 */
             minutes?: number | null;
             publishes?: boolean | null;
+            /**
+             * Format: int32
+             * @description Minutes to keep the room free before each of them. In another room they take what that room asks for when this is left out.
+             */
+            setup_minutes?: number | null;
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][] | null;
             /**
@@ -19326,6 +19395,11 @@ export interface components {
              *     about all its sessions. Nobody is told when it is left out.
              */
             tell_coaches?: boolean | null;
+            /**
+             * Format: int32
+             * @description The same after each of them.
+             */
+            turnover_minutes?: number | null;
             weekdays?: number[] | null;
             /** Format: int32 */
             weeks_ahead?: number | null;
@@ -22578,6 +22652,11 @@ export interface components {
             minutes?: number | null;
             note?: string | null;
             set?: components["schemas"]["SettleSet"] | null;
+            /**
+             * Format: int32
+             * @description Minutes to keep the room free before it. In another room it takes what that room asks for when this is left out, unless it had minutes of its own.
+             */
+            setup_minutes?: number | null;
             space_id?: string | null;
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
@@ -22587,7 +22666,10 @@ export interface components {
             /** @description Whether everyone booked is told of a new time, room or instructor. They are when it is left out. */
             tell_members?: boolean | null;
             title?: string | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description The same after it.
+             */
             turnover_minutes?: number | null;
             /** Format: int32 */
             waitlist_size?: number | null;
@@ -23377,6 +23459,8 @@ export interface components {
             across?: number | null;
             /** @description Only for a part: the squares it covers, counted from 1, row by row. */
             cells: number[];
+            /** Format: int32 */
+            clearing_minutes: number;
             /** Format: uuid */
             club_id: string;
             /**
@@ -23398,6 +23482,11 @@ export interface components {
              * @description Only for a space that has parts: how many squares its picture has from top to bottom, and across.
              */
             rows?: number | null;
+            /**
+             * Format: int32
+             * @description Minutes it is kept free before each use, to set it up, and after each use, to clear it.
+             */
+            setup_minutes: number;
             spots: components["schemas"]["SpotPlace"][];
             /** @description `open` or `closed`. */
             state: string;
@@ -23405,6 +23494,26 @@ export interface components {
             touches: string[];
             /** Format: int32 */
             version: number;
+        };
+        /** @description What other minutes around each use of a space would mean for what is booked there already. */
+        SpaceAhead: {
+            /**
+             * Format: int64
+             * @description How many bookings from now on were made with other minutes than these. They keep their own.
+             */
+            keep: number;
+            /** @description The first 20 pairs of them, in the order of time. */
+            pairs: components["schemas"]["Meeting"][];
+            /**
+             * Format: int64
+             * @description How many bookings from now on stand closer to the next one than these minutes allow. They stay where they are.
+             */
+            too_close: number;
+            /**
+             * Format: int64
+             * @description How many weekly classes stand that close every week. They go on as they are, in the weeks still to come as well.
+             */
+            weekly: number;
         };
         SpaceDivision: {
             /** Format: int32 */
@@ -23424,6 +23533,11 @@ export interface components {
             rows: number;
         };
         SpaceForm: {
+            /**
+             * Format: int32
+             * @description The same after each use, to clear it. When an activity asks for longer, that counts.
+             */
+            clearing_minutes?: number | null;
             closed?: boolean;
             /** Format: uuid */
             club_id: string;
@@ -23431,6 +23545,12 @@ export interface components {
             holds?: number | null;
             kind: string;
             name: string;
+            /**
+             * Format: int32
+             * @description Minutes to keep it free before each use, to set it up, 240 at most. Left as they are when this is left out.
+             *     What is booked already keeps its own. `GET /v1/spaces/{id}/ahead` tells what that is.
+             */
+            setup_minutes?: number | null;
             /** @description Every seat, bike or mat. Left as they are when this is left out. */
             spots?: components["schemas"]["SpotPlace"][] | null;
         };
@@ -23447,7 +23567,7 @@ export interface components {
              * @description A space the club has already. It keeps its name and its bookings.
              */
             id?: string | null;
-            /** @description The name of a new part. */
+            /** @description The name of a new part. It is set up and cleared in the same minutes as the whole, until you change that. */
             name?: string | null;
         };
         /** @description What somebody pays from a day on. Every field is replaced. */
@@ -59221,6 +59341,69 @@ export interface operations {
             };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSpaceAhead: {
+        parameters: {
+            query: {
+                /** @description Minutes to set it up before each use, 240 at most. */
+                setup_minutes: number;
+                /** @description Minutes to clear it after each use, 240 at most. */
+                clearing_minutes: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceAhead"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
