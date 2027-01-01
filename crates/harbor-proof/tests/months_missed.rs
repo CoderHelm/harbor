@@ -237,14 +237,24 @@ async fn a_month_that_fell_off_the_list_is_back_after_the_night() -> Result<()> 
 
 #[tokio::test]
 async fn a_month_that_was_let_go_does_not_come_back_at_night() -> Result<()> {
-    let (mut w, april) = april_was_passed_over().await?;
-    w.decides(FINANCE, Decides::ToLetItGo, &april).await?.done()?;
-    w.is_let_go(&april);
+    let (w, april) = april_was_passed_over().await?;
+    stays_let_go(w, &april, [4, 3, 4]).await
+}
+
+#[tokio::test]
+async fn a_first_month_that_was_let_go_does_not_come_back_at_night() -> Result<()> {
+    let (w, march) = march_was_passed_over().await?;
+    stays_let_go(w, &march, [3, 2, 3]).await
+}
+
+async fn stays_let_go(mut w: World, about: &Unbilled, paid: [i64; 3]) -> Result<()> {
+    w.decides(FINANCE, Decides::ToLetItGo, about).await?.done()?;
+    w.is_let_go(about);
     for _ in 0..2 {
         w.until_three_at_night().await?;
         ensure!(w.not_billed().await?.is_empty(), "somebody decided, and the night listed it again: {:?}", w.not_billed().await?);
     }
-    w.paid_months([4, 3, 4]).await?;
+    w.paid_months(paid).await?;
     w.proven().await
 }
 
