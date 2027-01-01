@@ -11,7 +11,7 @@ export function Row({ lead, title, text, end, onOpen }: { lead?: ReactNode; titl
 export const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div className="m-fact"><dt>{name}</dt><dd>{children}</dd></div>;
 
 /** A part of a page with its own heading. While it loads it holds its place, so nothing jumps. */
-export function Part({ title, end, rows = 2, asked, children }: { title: string; end?: ReactNode; rows?: number; asked?: { isPending: boolean; error: unknown; refetch: () => unknown }; children: ReactNode }) {
+export function Part({ title, end, rows = 2, asked, children }: { title: string; end?: ReactNode; rows?: number; asked?: Asked; children: ReactNode }) {
   return (
     <section className="m-part">
       <header><h2>{title}</h2>{end}</header>
@@ -19,6 +19,10 @@ export function Part({ title, end, rows = 2, asked, children }: { title: string;
     </section>
   );
 }
+
+type Asked = { isPending: boolean; error: unknown; refetch: () => unknown };
+/** Of several answers a part needs, the one that went wrong, or one still on its way. */
+export const both = (...asked: [Asked, ...Asked[]]) => asked.find((a) => a.error) ?? asked.find((a) => a.isPending) ?? asked[0];
 
 export const Waits = ({ rows = 3, tall }: { rows?: number; tall?: boolean }) => (
   <div className={tall ? "m-waits tall" : "m-waits"} role="status"><span className="hidden">Loading</span>{Array.from({ length: rows }, (_, n) => <i key={n} />)}</div>
