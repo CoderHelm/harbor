@@ -60,15 +60,18 @@ CREATE VIEW billing.days_in_question AS
   SELECT s.id, s.membership_id, m.club_id, s.source, s.paid_to, s.batch_id, s.told_at, t.settled_to, x.ahead, y.too, x.ahead OR y.too IS NOT DISTINCT FROM 'open' AS holds
   FROM billing.said_paid s JOIN memberships.membership m ON m.id = s.membership_id
     CROSS JOIN LATERAL (SELECT billing.settled_to(m.id) AS settled_to) t
-    CROSS JOIN LATERAL (SELECT t.settled_to < s.paid_to AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on > t.settled_to) AS ahead) x
+    CROSS JOIN LATERAL (SELECT t.settled_to < s.paid_to AND NOT (m.state = 'ended' AND (m.ends_on IS NULL OR m.void_from IS NOT NULL)) AND (m.ends_on IS NULL OR m.ends_on > t.settled_to) AS ahead) x
     CROSS JOIN LATERAL (SELECT billing.billed_too(m.id, s.after, s.paid_to) AS too) y
   WHERE s.answered_at IS NULL AND s.gone_at IS NULL AND (x.ahead OR y.too IS NOT NULL);
 
--- Everybody who pays for a membership, or for a part of it.
+-- Everybody who pays for a membership, or for a part of it, with their account at its club. A part can name the account that its payer
+-- has at the club the membership came from.
 CREATE FUNCTION billing.payers_of(membership uuid) RETURNS SETOF uuid LANGUAGE plpgsql STABLE AS $$
 BEGIN
   RETURN QUERY SELECT m.account_id FROM memberships.membership m WHERE m.id = membership
-    UNION SELECT s.account_id FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.membership_id = membership AND (s.ends_on IS NULL OR s.ends_on >= billing.today(m.club_id) - 62)
+    UNION SELECT a.id FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = s.account_id
+      JOIN billing.account a ON a.club_id = m.club_id AND (a.id = o.id OR a.person_id = o.person_id OR a.company_id = o.company_id)
+      WHERE s.membership_id = membership AND (s.ends_on IS NULL OR s.ends_on >= billing.today(m.club_id) - 62)
     UNION SELECT a.id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
       JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency
       WHERE s.membership_id = membership AND (s.ends_on IS NULL OR s.ends_on >= billing.today(m.club_id) - 62);
@@ -86,6 +89,8 @@ BEGIN
     RETURN '{}';
   END IF;
   theirs := ARRAY(SELECT m.id FROM memberships.membership m WHERE m.account_id = payer UNION SELECT s.membership_id FROM billing.split s WHERE s.account_id = payer
+    UNION SELECT s.membership_id FROM billing.account a JOIN billing.account o ON o.person_id = a.person_id JOIN billing.split s ON s.account_id = o.id WHERE a.id = payer
+    UNION SELECT s.membership_id FROM billing.account a JOIN billing.account o ON o.company_id = a.company_id JOIN billing.split s ON s.account_id = o.id WHERE a.id = payer
     UNION SELECT s.membership_id FROM memberships.membership_share s JOIN billing.account a ON a.company_id = s.company_id WHERE a.id = payer);
   RETURN ARRAY(SELECT DISTINCT s.membership_id FROM billing.said_paid s WHERE s.membership_id = ANY (theirs) AND s.answered_at IS NULL AND s.gone_at IS NULL
     AND payer IN (SELECT billing.payers_of(s.membership_id)));

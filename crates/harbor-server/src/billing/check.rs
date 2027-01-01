@@ -347,7 +347,8 @@ async fn credit_left(db: &mut PgConnection, club: Uuid, last: NaiveDate) -> Resu
          JOIN billing.account a ON a.id = x.account_id JOIN memberships.membership m ON m.id = x.membership_id JOIN catalog.plan p ON p.id = m.plan_id
          WHERE x.credit > 0
            AND NOT EXISTS (SELECT 1 FROM memberships.membership o WHERE o.account_id = a.id AND o.state <> 'ended' AND (o.ends_on IS NULL OR o.ends_on > $2))
-           AND NOT EXISTS (SELECT 1 FROM billing.split s WHERE s.account_id = a.id AND (s.ends_on IS NULL OR s.ends_on > $2))
+           AND NOT EXISTS (SELECT 1 FROM billing.split s JOIN billing.account o ON o.id = s.account_id JOIN memberships.membership p ON p.id = s.membership_id
+             WHERE (o.id = a.id OR o.person_id = a.person_id OR o.company_id = a.company_id) AND p.club_id = a.club_id AND (s.ends_on IS NULL OR s.ends_on > $2))
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_share s WHERE s.company_id = a.company_id AND (s.ends_on IS NULL OR s.ends_on > $2))
          ORDER BY payer, a.id"
     );
@@ -398,26 +399,30 @@ async fn above_fixed(db: &mut PgConnection, all: &[crate::memberships::Known], d
     }
     let sql = format!(
         "WITH days AS (
-           SELECT w.membership_id, w.first_day AS begins, s.account_id, s.amount_minor AS fixed, d.id, d.prices_include_tax
+           SELECT w.membership_id, w.first_day AS begins, coalesce(o.person_id, o.company_id, o.id) AS payer, s.amount_minor AS fixed, d.id, d.prices_include_tax
            FROM unnest($1::uuid[], $2::date[], $3::date[]) w (membership_id, first_day, last_day)
            JOIN memberships.membership m ON m.id = w.membership_id
            JOIN billing.billed_days d ON d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor' AND d.first_day BETWEEN w.first_day AND w.last_day
            JOIN billing.split s ON s.membership_id = m.id AND s.amount_minor IS NOT NULL AND d.first_day BETWEEN s.starts_on AND coalesce(s.ends_on, 'infinity')
-           WHERE s.account_id <> m.account_id OR EXISTS (SELECT 1 FROM billing.split r WHERE r.membership_id = m.id AND r.rest AND d.first_day BETWEEN r.starts_on AND coalesce(r.ends_on, 'infinity'))
+           JOIN billing.account o ON o.id = s.account_id JOIN billing.account own ON own.id = m.account_id
+           WHERE coalesce(o.person_id, o.company_id, o.id) <> coalesce(own.person_id, own.company_id, own.id) OR EXISTS (SELECT 1 FROM billing.split r WHERE r.membership_id = m.id AND r.rest AND d.first_day BETWEEN r.starts_on AND coalesce(r.ends_on, 'infinity'))
          ), parts AS (
-           SELECT y.membership_id, y.account_id, y.begins, y.fixed, l.invoice_id, l.net_minor + CASE WHEN y.prices_include_tax THEN l.tax_minor ELSE 0 END AS minor
-           FROM days y JOIN billing.invoice_line l ON l.billed_days_id = y.id AND coalesce(l.once_key, '') NOT LIKE 'once:%' JOIN billing.invoice i ON i.id = l.invoice_id AND i.account_id = y.account_id
+           SELECT y.membership_id, y.payer, a.id AS account_id, y.begins, y.fixed, l.invoice_id, l.net_minor + CASE WHEN y.prices_include_tax THEN l.tax_minor ELSE 0 END AS minor
+           FROM days y JOIN billing.invoice_line l ON l.billed_days_id = y.id AND coalesce(l.once_key, '') NOT LIKE 'once:%' JOIN billing.invoice i ON i.id = l.invoice_id
+             JOIN billing.account a ON a.id = i.account_id AND coalesce(a.person_id, a.company_id, a.id) = y.payer
            UNION ALL
-           SELECT y.membership_id, y.account_id, y.begins, y.fixed, NULL, c.net_minor + CASE WHEN y.prices_include_tax THEN c.tax_minor ELSE 0 END
-           FROM days y JOIN billing.correction c ON c.billed_days_id = y.id AND c.account_id = y.account_id AND c.given_id IS NULL
+           SELECT y.membership_id, y.payer, a.id, y.begins, y.fixed, NULL, c.net_minor + CASE WHEN y.prices_include_tax THEN c.tax_minor ELSE 0 END
+           FROM days y JOIN billing.correction c ON c.billed_days_id = y.id AND c.given_id IS NULL
+             JOIN billing.account a ON a.id = c.account_id AND coalesce(a.person_id, a.company_id, a.id) = y.payer
          ), sums AS (
-           SELECT membership_id, account_id, begins, max(fixed) AS fixed, sum(minor) AS minor, array_agg(DISTINCT invoice_id) AS invoices FROM parts GROUP BY 1, 2, 3
+           SELECT membership_id, max(account_id::text)::uuid AS account_id, array_agg(DISTINCT account_id) AS accounts, begins, max(fixed) AS fixed, sum(minor) AS minor, array_agg(DISTINCT invoice_id) AS invoices
+           FROM parts GROUP BY membership_id, payer, begins
          ), left_of AS (
            SELECT s.membership_id, s.account_id, s.fixed, (s.minor
              - coalesce((SELECT sum(l.net_minor + CASE WHEN n.prices_include_tax THEN l.tax_minor ELSE 0 END) FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id
                  LEFT JOIN billing.club_settings n ON n.club_id = i.club_id WHERE i.credits_id = ANY(s.invoices) AND l.membership_id = s.membership_id AND coalesce(l.once_key, '') NOT LIKE 'once:%'), 0)
              + coalesce((SELECT sum(e.amount_minor) FROM billing.credit_about b JOIN billing.ledger_txn t ON t.source_id = b.credit_id AND t.kind = 'credit_given'
-                 JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.account_id = s.account_id WHERE b.membership_id = s.membership_id AND e.entry_date >= s.begins), 0))::bigint AS taken
+                 JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.account_id = ANY(s.accounts) WHERE b.membership_id = s.membership_id AND e.entry_date >= s.begins), 0))::bigint AS taken
            FROM sums s
          )
          SELECT DISTINCT ON (x.membership_id) x.membership_id, x.account_id, a.person_id, {PAYER} AS payer, x.fixed, x.taken

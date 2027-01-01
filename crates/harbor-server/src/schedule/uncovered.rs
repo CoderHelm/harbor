@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::cover::{Candidate, ask_for};
 use super::sessions::{self, Assign, Heard, SESSION, Session, SessionChange};
-use super::{By, Site, begin, event, instructors, lock_instructors, lock_schedule, optional, site, time};
+use super::{By, Site, begin, bookings, event, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
@@ -561,6 +561,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             json!({ "count": given + asked + cancelled, "given": given, "asked": asked, "cancelled": cancelled, "part_of": part.request, "club_id": club });
         audit(tx, &caller.actor(), "cover.settled", ("club", club), None, None, Some(about)).await?;
     }
+    bookings::tell_together(tx, &By::from(caller.actor()).at_once(request), false).await?;
     let done = classes.iter().filter(|c| c.done).count();
     match &body.set {
         None if done > 0 => tell_of_set(tx, &caller.actor(), part.set, done as i32).await?,
@@ -711,7 +712,7 @@ async fn settle_one(
     part: Part,
     out: &mut SettledClass,
 ) -> Result<Uuid> {
-    let members = By::telling(caller.actor(), c.tell_members);
+    let members = By::telling(caller.actor(), c.tell_members).at_once(part.request);
     let coaches = By::telling(caller.actor(), c.tell_coaches);
     let s = held.sessions.remove(&c.session_id).ok_or_else(|| Error::not_found("session"))?;
     let mine = me.filter(|me| s.staff.iter().any(|t| t.instructor_id == *me));

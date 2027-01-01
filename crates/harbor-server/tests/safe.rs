@@ -444,7 +444,10 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
     let both = b"%PDF-1.7 <script>alert(1)</script>";
     let (status, made) = sends(&p, "POST", &format!("/v1/people/{}/attachments?name=evil.html", p.ada), "text/html", both).await;
     assert_eq!(status, 201);
-    assert_eq!(sends(&p, "PUT", &photo, "image/svg+xml", &[&[0x89, b'P', b'N', b'G'][..], b"<svg onload=alert(1)>"].concat()).await.0, 204);
+    // It begins as a picture and is none.
+    assert_eq!(sends(&p, "PUT", &photo, "image/svg+xml", &[&[0x89, b'P', b'N', b'G'][..], b"<svg onload=alert(1)>"].concat()).await.0, 422);
+    // A picture with a script behind it is kept as the picture alone.
+    assert_eq!(sends(&p, "PUT", &photo, "image/svg+xml", &[&common::phone_picture()[..], b"<svg onload=alert(1)>"].concat()).await.0, 204);
     let safe = |r: Reply, kind: &str, name: &str| {
         let head = |n: &str| r.headers[n].to_str().unwrap().to_string();
         assert_eq!((r.status.as_u16(), head("content-type"), head("x-content-type-options")), (200, kind.to_string(), "nosniff".to_string()));
@@ -452,7 +455,9 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
         assert_eq!(head("content-security-policy"), "sandbox; default-src 'none'");
     };
     safe(p.staff.get(&format!("/v1/attachments/{}/file", id(&made))).await, "application/pdf", "evil.html.pdf");
-    safe(p.staff.get(&photo).await, "image/png", "photo.png");
+    let kept = p.staff.get(&photo).await;
+    assert!(!common::holds(&kept.bytes, b"<svg"));
+    safe(kept, "image/jpeg", "photo.jpg");
     // Somebody who changes what is stored gets nothing out of it either.
     let key: String = p.one("SELECT object_key FROM people.person_photo ORDER BY updated_at DESC LIMIT 1").await;
     p.app.files.put(&key, b"<svg onload=alert(1)>".to_vec()).await.unwrap();

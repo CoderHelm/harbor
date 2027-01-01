@@ -1005,7 +1005,7 @@ pub struct NewDeskEntry {
 async fn says_no_to_a_photo(tx: &mut PgConnection, actor: &Value, person: Uuid) -> Result<()> {
     let has: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = $1)").bind(person).fetch_one(&mut *tx).await?;
     if has {
-        return Err(Error::conflict("Harbor has a photo of them already."));
+        return Err(Error::conflict("There is already a photo of this member."));
     }
     // What a parent said ends at 18, and then the person says it anew.
     let new = sqlx::query(
@@ -1310,19 +1310,21 @@ pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
-/// Set a person's photo: a JPEG, PNG or WebP of up to 2 MB.
+/// Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it
+/// shows, not where or when it was taken.
 #[utoipa::path(put, path = "/v1/people/{id}/photo", operation_id = "setPhoto", tag = "Front desk", params(("id" = Uuid, Path)),
     request_body(content = Vec<u8>, content_type = "image/jpeg"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
     let clubs = caller.clubs("desk.use")?;
     app.may_keep_files()?;
-    let kind = documents::kind_of(&bytes, documents::PICTURES).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
+    documents::kind_of(&bytes, documents::PICTURES).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
     if bytes.len() > 2_000_000 {
         return Err(Error::invalid("photo", "This picture is larger than 2 MB."));
     }
     let id = people::known_at(&mut *app.pool.acquire().await?, id, &clubs).await?;
+    let (photo, kind) = crate::content::portrait(bytes).await?;
     let key = format!("documents/photos/{}", Uuid::now_v7());
-    app.files.put(&key, bytes.to_vec()).await?;
+    app.files.put(&key, photo).await?;
     let mut tx = app.pool.begin().await?;
     let old: Option<(String,)> =
         sqlx::query_as("SELECT object_key FROM people.person_photo WHERE person_id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;

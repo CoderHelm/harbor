@@ -76,6 +76,20 @@ async fn part<F: Future<Output = Result<()>>>(app: &App, what: &'static str, clu
     Some(what)
 }
 
+/// The hour of a club's night in which every day of its memberships is looked at. A night that is missed is made up for by the next.
+const AT_NIGHT: f64 = 3.0;
+
+/// What is done once a night at each club. Gives back what could not be done.
+pub async fn nightly(app: &App) -> Vec<&'static str> {
+    let sql = "SELECT id FROM platform.club WHERE state <> 'closed' AND extract(hour FROM platform.local(now(), zone_moments, zone_offsets))::float8 = $1 ORDER BY id";
+    let Ok(clubs) = sqlx::query_scalar::<_, Uuid>(sql).bind(AT_NIGHT).fetch_all(&app.pool).await else { return vec!["the list of clubs at night"] };
+    let mut left = Vec::new();
+    for club in clubs {
+        left.extend(part(app, "days that are on no list", Some(club), || async { missed::look_at_every_day(app, club).await.map(drop) }).await);
+    }
+    left
+}
+
 /// The regular work: loose ends, debts, installments and payouts. One club's trouble does not hold up another's.
 /// Gives back what could not be done.
 pub async fn daily(app: &App) -> Vec<&'static str> {
@@ -98,6 +112,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     };
     for club in clubs {
         left.extend(part(app, "asking again about payments", Some(club), || payments::loose_ends(app, club, None)).await);
+        left.extend(part(app, "months that no run billed", Some(club), || missed::look(app, club)).await);
         left.extend(part(app, "installments", Some(club), || debts::installments(app, club)).await);
         left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
         left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);

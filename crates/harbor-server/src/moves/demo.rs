@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::{MoveChoice, alone, begin_move};
 use crate::app::App;
 use crate::billing::owed::month_of;
+use crate::demo;
 use crate::error::Result;
 use crate::imports;
 
@@ -32,7 +33,7 @@ FROM reports.members
 
 /// Starts the move, follows the old system and loads its files. Does nothing when the club is there already.
 pub async fn fill(app: &App) -> Result<()> {
-    let today = Utc::now().date_naive();
+    let today = demo::day_at(Utc::now());
     let actor = json!({ "kind": "command", "name": "Command line" });
     let choice = MoveChoice {
         name: CLUB.into(),

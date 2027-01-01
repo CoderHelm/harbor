@@ -78,7 +78,7 @@ pub fn money(minor: i64, currency: &str) -> String {
 }
 
 /// How a day and a time are written in a country.
-fn written(country: &str) -> (&'static str, &'static str) {
+pub(super) fn written(country: &str) -> (&'static str, &'static str) {
     if ["US", "CA", "AU", "NZ", "PH", "IN"].contains(&country) { ("%B %-d", "%-I:%M %p") } else { ("%-d %B", "%H:%M") }
 }
 
@@ -112,7 +112,7 @@ pub fn tame(name: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-async fn first_name(db: &mut PgConnection, person: Uuid) -> Result<String> {
+pub(super) async fn first_name(db: &mut PgConnection, person: Uuid) -> Result<String> {
     let name: Option<(String,)> =
         sqlx::query_as("SELECT coalesce(preferred_name, first_name) FROM people.person WHERE id = $1").bind(person).fetch_optional(db).await?;
     Ok(tame(&name.unwrap_or_default().0))
@@ -138,7 +138,7 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
         },
         // A text around others and a code are filled in by whoever sends them.
         // What coaches are told has more than one reader, each with classes of their own.
-        About::Frame | About::Code | About::Cover => Ok(None),
+        About::Frame | About::Code | About::Cover | About::Classes => Ok(None),
     }
 }
 
