@@ -6,12 +6,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use harbor_core::check::{Checked, Row};
+use harbor_core::shares::{Part, Pays, share};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::Links;
-use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, ArrivalPrice, Found, LaterPrice, Listed, PaidPart, Refusal, in_words, percent, shared_in_words};
+use super::twice::{
+    Arrival, ArrivalChange, ArrivalNumbers, ArrivalPayer, ArrivalPrice, Found, LaterPrice, Listed, PaidPart, Refusal, in_words, percent, ppm, shared_in_words,
+};
 use crate::db::fixed;
 use crate::error::Result;
 use crate::memberships::words::amount;
@@ -28,6 +31,8 @@ struct Stands {
     club: String,
     payer_id: Option<Uuid>,
     payer: Option<String>,
+    /// Their number in the files.
+    payer_number: Option<String>,
     people: Option<String>,
     plan_id: Uuid,
     plan: String,
@@ -38,6 +43,8 @@ struct Stands {
     ends_on: Option<NaiveDate>,
     ended: bool,
     billed_through: Option<NaiveDate>,
+    /// The last day that Harbor billed itself and may still correct.
+    settles_to: Option<NaiveDate>,
     later: Value,
     /// What others pay of it.
     shared: Value,
@@ -241,6 +248,9 @@ impl Listed {
 
     /// A person said yes to exactly this. What was written of it since no longer differs.
     fn agreed_to(&self, d: &Arrival) -> bool {
+        if d.cannot.is_some() {
+            return false;
+        }
         // A load that was cut off has taken the old parts away and written some of the new ones, so only what comes is compared.
         let same = |was: &ArrivalChange, c: &ArrivalChange| was == c || c.what == "shared" && (&was.what, &was.now) == (&c.what, &c.now);
         let shown = |was: &Arrival| d.since(was).is_empty() && d.differs.iter().all(|c| was.differs.iter().any(|w| same(w, c)));
@@ -287,18 +297,22 @@ impl Listed {
             "SELECT r.number, m.id, m.club_id, c.name AS club, platform.today(m.club_id) AS today, a.person_id AS payer_id, p.id AS plan_id, p.name AS plan, p.billing_cadence AS cadence,
                platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer) AS charged,
                (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS payer,
+               (SELECT min(source_key) FROM platform.import_record WHERE source = $3 AND file = 'people' AND target_id = a.person_id) AS payer_number,
                (SELECT string_agg(h.first_name || ' ' || h.last_name, ', ' ORDER BY h.id) FROM memberships.membership_person o JOIN people.person h ON h.id = o.person_id
                  WHERE o.membership_id = m.id AND (o.ends_on IS NULL OR o.ends_on >= platform.today(m.club_id))) AS people,
                coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
                  ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0) AS amount,
                a.currency::text AS currency, m.starts_on, m.ends_on, m.state = 'ended' AS ended, m.billed_through,
+               (SELECT max(last_day) FROM billing.days_to_settle WHERE membership_id = m.id) AS settles_to,
                coalesce((SELECT jsonb_agg(jsonb_build_object('key', x.source_key, 'starts_on', b.starts_on, 'ends_on', b.ends_on, 'amount_minor', b.amount_minor))
                  FROM memberships.brought_price b LEFT JOIN platform.import_record x ON x.source = $3 AND x.file = 'price_changes' AND x.target_id = b.id WHERE b.membership_id = m.id), '[]') AS later,
-               coalesce((SELECT jsonb_agg(jsonb_build_object('name', s.name, 'number', '', 'amount_minor', s.amount_minor, 'currency', CASE WHEN s.amount_minor IS NOT NULL THEN a.currency END, 'ppm', s.ppm,
+               coalesce((SELECT jsonb_agg(jsonb_build_object('name', s.name, 'number', coalesce((SELECT min(x.source_key) FROM platform.import_record x WHERE x.source = $3 AND x.file = s.file AND x.target_id = s.who), ''),
+                   'agreed', s.agreed, 'amount_minor', s.amount_minor, 'currency', CASE WHEN s.amount_minor IS NOT NULL THEN a.currency END, 'ppm', s.ppm,
                    'starts_on', nullif(s.starts_on, m.starts_on), 'ends_on', s.ends_on) ORDER BY s.made_at NULLS FIRST, s.id)
-                 FROM (SELECT coalesce(h.first_name || ' ' || h.last_name, o.name) AS name, s.amount_minor, CASE WHEN NOT s.rest THEN s.share_ppm END AS ppm, s.starts_on, s.ends_on, s.created_at AS made_at, s.id
+                 FROM (SELECT coalesce(h.first_name || ' ' || h.last_name, o.name) AS name, s.amount_minor, CASE WHEN NOT s.rest THEN s.share_ppm END AS ppm, s.starts_on, s.ends_on, s.created_at AS made_at, s.id,
+                       false AS agreed, coalesce(h.id, o.id) AS who, CASE WHEN h.id IS NULL THEN 'companies' ELSE 'people' END AS file
                      FROM billing.split s JOIN billing.account y ON y.id = s.account_id LEFT JOIN people.person h ON h.id = y.person_id LEFT JOIN people.company o ON o.id = y.company_id WHERE s.membership_id = m.id
-                   UNION ALL SELECT o.name, NULL, s.basis_points * 100, s.starts_on, s.ends_on, NULL, s.id FROM memberships.membership_share s JOIN people.company o ON o.id = s.company_id WHERE s.membership_id = m.id) s), '[]') AS shared,
+                   UNION ALL SELECT o.name, NULL, s.basis_points * 100, s.starts_on, s.ends_on, NULL, s.id, true, o.id, 'companies' FROM memberships.membership_share s JOIN people.company o ON o.id = s.company_id WHERE s.membership_id = m.id) s), '[]') AS shared,
                coalesce((SELECT jsonb_agg(jsonb_build_object('key', x.source_key, 'starts_on', f.starts_on, 'ends_on', f.ends_on) ORDER BY f.starts_on, f.id)
                  FROM memberships.membership_freeze f JOIN platform.import_record x ON x.source = $3 AND x.file = 'freezes' AND x.target_id = f.id AND x.target_version = f.version
                  WHERE f.membership_id = m.id AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id)), '[]') AS frozen,
@@ -438,6 +452,20 @@ impl Listed {
             Ok(part)
         });
         let sharing = sharing.collect::<Result<Vec<_>>>()?;
+        // What a yes leaves as it is in Harbor is never shown as part of it.
+        let theirs = std::mem::take(&mut d.shared);
+        let kept = self.shared_kept.contains(&s.id) || !self.shared_anew.contains(&s.id) && theirs.is_empty();
+        d.shared = if kept { sharing.clone() } else { theirs.clone() };
+        if self.shared_kept.contains(&s.id) && shared_in_words(&sharing) != shared_in_words(&theirs) {
+            d.stays = vec![ArrivalChange { what: "shared".into(), before: shared_in_words(&sharing), now: shared_in_words(&theirs) }];
+        }
+        let next = s.billed_through.max(d.billed_through).and_then(|b| b.succ_opt()).unwrap_or(d.starts_on).max(d.starts_on);
+        let before = (s.payer_number.as_deref().unwrap_or_default(), payer.as_str());
+        d.pays = each(&d, before, (b.map_or(before.0, |b| &b.payer), &d.payer), &sharing, next);
+        let other = d.shared.iter().filter(|p| p.ends_on.is_none_or(|e| e >= s.today)).find_map(|p| p.currency.as_ref().filter(|c| **c != d.currency));
+        d.cannot = other.filter(|_| kept).map(|c| {
+            format!("Someone pays a fixed amount in {c} for this membership, and the files have it in {}. End their part in Harbor first, and add it again after the change.", d.currency)
+        });
         let (frozen, freezes) = self.shorter(&s.number, &s.frozen, s.today)?;
         // Harbor charges nobody for one that has ended, before and after.
         if s.ended && ended {
@@ -466,8 +494,48 @@ impl Listed {
             ),
         ];
         d.differs = all.into_iter().filter(|c| c.1).map(|(what, _, before, now)| ArrivalChange { what: what.into(), before, now }).collect();
+        d.corrects_to = s.settles_to.filter(|_| d.differs.iter().any(|c| !["shared", "ends_on", "billed_through"].contains(&c.what.as_str())));
         Ok(d)
     }
+}
+
+/// What everybody pays of the usual price on this day, as Harbor has it and after the change.
+fn each(d: &Arrival, payer: (&str, &str), new_payer: (&str, &str), sharing: &[PaidPart], day: NaiveDate) -> Vec<ArrivalPayer> {
+    if sharing.is_empty() && d.shared.is_empty() {
+        return Vec::new();
+    }
+    let parts = |all: &[PaidPart]| -> Vec<Part<(String, String)>> {
+        let pays = |p: &PaidPart| match (p.amount_minor, p.percent.as_deref().map(ppm)) {
+            (Some(minor), _) => Pays::Amount(minor),
+            (_, Some(ppm)) if p.agreed => Pays::Agreement(ppm),
+            (_, Some(ppm)) => Pays::Share(ppm),
+            _ => Pays::Rest,
+        };
+        all.iter().map(|p| Part { who: (p.number.clone(), p.name.clone()), pays: pays(p), from: p.starts_on, to: p.ends_on }).collect()
+    };
+    let (before, now) = (parts(sharing), parts(&d.shared));
+    let mut out: Vec<ArrivalPayer> = Vec::new();
+    let mut add = |(number, name): (&str, &str), before_minor: i64, now_minor: i64| {
+        let same = |p: &&mut ArrivalPayer| if number.is_empty() { p.number.is_empty() && p.name == name } else { p.number == number };
+        match out.iter_mut().find(same) {
+            Some(p) => {
+                p.before_minor += before_minor;
+                p.now_minor += now_minor;
+            }
+            None => out.push(ArrivalPayer { name: name.into(), number: number.into(), before_minor, now_minor }),
+        }
+    };
+    let index = |parts: &[Part<(String, String)>]| -> Vec<Part<usize>> {
+        parts.iter().enumerate().map(|(who, p)| Part { who, pays: p.pays, from: p.from, to: p.to }).collect()
+    };
+    for (who, minor) in share(d.amount_minor, usize::MAX, &index(&now), day) {
+        add(now.get(who).map_or(new_payer, |p| (p.who.0.as_str(), p.who.1.as_str())), 0, minor);
+    }
+    for (who, minor) in share(d.was.as_ref().map_or(0, |w| w.amount_minor), usize::MAX, &index(&before), day) {
+        add(before.get(who).map_or(payer, |p| (p.who.0.as_str(), p.who.1.as_str())), minor, 0);
+    }
+    out.retain(|p| (p.before_minor, p.now_minor) != (0, 0));
+    out
 }
 
 /// What the other system still runs of a brought freeze.
@@ -492,11 +560,14 @@ async fn over(db: &mut PgConnection, source: &str, kept: &[&str]) -> Result<Hash
 
 /// Why a change of a membership waits.
 pub(super) fn why(d: &Arrival) -> String {
-    let message = format!(
-        "This changes what Harbor charges for {}: {}. Say on this import that it should. Until then it stays as it is.",
-        d.person,
-        in_words(&d.differs)
-    );
+    let first = d.cannot.as_deref().unwrap_or("Say on this import that it should.");
+    let mut message = format!("This changes what Harbor charges for {}: {}. {first} Until then it stays as it is.", d.person, in_words(&d.differs));
+    if let Some(day) = d.corrects_to {
+        message += &format!(" Harbor billed up to {day}. Those days are worked out again with it, and the next bill has the difference.");
+    }
+    for c in &d.stays {
+        message += &format!(" Who pays a part stays as it is in Harbor, {}. The files have {}. Make that change in Harbor.", c.before, c.now);
+    }
     if d.changed.is_empty() {
         return message;
     }

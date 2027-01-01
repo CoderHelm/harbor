@@ -216,7 +216,7 @@ function Changes({ import: i }: { import: Import }) {
   const rows = waits(i).filter((d) => d.differs?.length);
   if (!rows.length) return null;
   // Only a price in the same currency can be answered with one press. Everything else is looked at one by one.
-  const alike = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
+  const alike = rows.filter((d) => !d.cannot && !d.stays?.length && d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
   const plain = alike.filter((d) => d.differs?.every((c) => c.what === "price"));
   const month = (minor: number, cadence: string) => (cadence === "yearly" ? Math.round(minor / 12) : minor);
   const more = (d: (typeof rows)[number]) => month(d.amount_minor, d.cadence) - month(d.was?.amount_minor ?? 0, d.was?.cadence ?? d.cadence);
@@ -225,6 +225,10 @@ function Changes({ import: i }: { import: Import }) {
   for (const d of plain) sums.set(d.currency, (sums.get(d.currency) ?? 0) + more(d));
   const choices = rows.filter((d) => yes[d.number]).map((d) => ({ number: d.number, other: d.other, same: false }));
   const side = (d: (typeof rows)[number], now: boolean) => d.differs?.map((c) => <small key={c.what}>{(parts[c.what] ?? c.what).replace(/^./, (l) => l.toUpperCase())}: {said(now ? c.now : c.before)}</small>);
+  // Once Harbor billed it, a file no longer changes who pays a part. That is said beside what a yes changes.
+  const stays = (d: (typeof rows)[number], now: boolean) => d.stays?.map((c) => <small key={`stays ${c.what}`}>{(parts[c.what] ?? c.what).replace(/^./, (l) => l.toUpperCase())}: {said(now ? c.now : c.before)}{now && ". A yes doesn't change this. Change it in Harbor."}</small>);
+  const again = (d: (typeof rows)[number]) => d.corrects_to && <small>Harbor billed up to {date(d.corrects_to)}. A yes works those days out again, and the next bill has the difference.</small>;
+  const each = (d: (typeof rows)[number]) => d.pays?.map((p) => <small key={p.number + p.name}>{p.name || p.number} pays {money(p.now_minor, d.currency)}{d.was && (p.before_minor !== p.now_minor || d.was.currency !== d.currency) ? `, was ${money(p.before_minor, d.was.currency)}` : ", as now"}</small>);
   return (
     <Section title="Changes to what Harbor charges">
       <p>Harbor charges these members already. They stay as they are in Harbor until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
@@ -235,12 +239,12 @@ function Changes({ import: i }: { import: Import }) {
       )}
       <List
         label="Changes to what Harbor charges" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span>{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
-        short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{parts[c.what] ?? c.what}: {said(c.before)}, now {said(c.now)}<br /></span>)}</>}
+        short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{parts[c.what] ?? c.what}: {said(c.before)}, now {said(c.now)}<br /></span>)}{each(d)}{stays(d, true)}{again(d)}</>}
         columns={[
-          { name: "In Harbor", cell: (d) => side(d, false) },
-          { name: "In the files", cell: (d) => side(d, true) },
-          { name: "A month", right: true, cell: (d) => (alike.includes(d) ? signed(more(d), d.currency) : "") },
-          { name: "Your answer", phone: true, right: true, cell: (d) => (
+          { name: "In Harbor", cell: (d) => <>{side(d, false)}{stays(d, false)}</> },
+          { name: "In the files", cell: (d) => <>{side(d, true)}{stays(d, true)}{again(d)}</> },
+          { name: "A month", right: true, cell: (d) => <>{alike.includes(d) ? signed(more(d), d.currency) : ""}{each(d)}</> },
+          { name: "Your answer", phone: true, right: true, cell: (d) => d.cannot ? <Problem>{d.cannot}</Problem> : (
             <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
               <option value="">Leave it</option>
               <option value="yes">Change it</option>

@@ -58,7 +58,7 @@ pub struct Arrival {
     pub later_prices: Vec<LaterPrice>,
     #[serde(default)]
     pub numbers: ArrivalNumbers,
-    /// Who else pays for it, in the order of the files. Whoever pays the rest is the payer.
+    /// Who else pays for it after a yes, in the order in which they pay. Whoever pays the rest is the payer.
     #[serde(default)]
     pub shared: Vec<PaidPart>,
     /// What is no longer as it was when somebody answered. An answer holds only for what it was given for.
@@ -70,6 +70,30 @@ pub struct Arrival {
     /// What Harbor charges for it now. Missing for a new one.
     #[serde(default)]
     pub was: Option<ArrivalPrice>,
+    /// What the files have otherwise and a yes does not change: who pays a part, once Harbor billed it or somebody changed that in Harbor.
+    #[serde(default)]
+    pub stays: Vec<ArrivalChange>,
+    /// What each payer pays of the usual price before tax, for the first day that is not billed. Empty when nobody shares it.
+    #[serde(default)]
+    pub pays: Vec<ArrivalPayer>,
+    /// The last day that Harbor billed, when those days are worked out again with the change. The next bill has the difference.
+    #[serde(default)]
+    pub corrects_to: Option<NaiveDate>,
+    /// Why nobody can say yes to it, and what to do first.
+    #[serde(default)]
+    pub cannot: Option<String>,
+}
+
+/// What one payer pays, now and after the change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct ArrivalPayer {
+    /// A person or a company. Empty for a key.
+    pub name: String,
+    /// The number in the files. Empty for somebody who is only in Harbor.
+    pub number: String,
+    /// In the currency of `was`.
+    pub before_minor: i64,
+    pub now_minor: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -92,7 +116,7 @@ pub struct LaterPrice {
 pub struct PaidPart {
     /// A person or a company. Empty for a key.
     pub name: String,
-    /// The number of the payer in the files.
+    /// The number of the payer in the files. Empty for somebody who is only in Harbor.
     pub number: String,
     /// For each month, or each year of a plan paid by the year.
     pub amount_minor: Option<i64>,
@@ -102,6 +126,9 @@ pub struct PaidPart {
     /// Empty when it is the first day of the membership.
     pub starts_on: Option<NaiveDate>,
     pub ends_on: Option<NaiveDate>,
+    /// By an agreement with the company, so its part is rounded down.
+    #[serde(default)]
+    pub agreed: bool,
 }
 
 impl PaidPart {
@@ -126,6 +153,11 @@ pub(super) fn percent(ppm: i64) -> String {
     let (whole, rest) = (ppm / 10_000, format!("{:04}", ppm % 10_000));
     let rest = rest.trim_end_matches('0');
     if rest.is_empty() { whole.to_string() } else { format!("{whole}.{rest}") }
+}
+
+pub(super) fn ppm(percent: &str) -> i64 {
+    let (whole, rest) = percent.split_once('.').unwrap_or((percent, ""));
+    format!("{whole}{rest:0<4}").parse().unwrap_or_default()
 }
 
 /// Whom and what it is about, by the numbers of the files.
@@ -157,6 +189,8 @@ impl Arrival {
             }
         }
         self.shared.iter_mut().for_each(|p| p.name.clear());
+        self.pays.iter_mut().for_each(|p| p.name.clear());
+        self.stays.clear();
         let now = shared_in_words(&self.shared);
         for c in self.changed.iter_mut().chain(&mut self.differs).filter(|c| c.what == "shared") {
             c.before.clear();
@@ -272,6 +306,10 @@ pub(super) struct Listed {
     pub(super) shared: HashMap<String, Vec<PaidPart>>,
     /// Memberships in Harbor that other people share after these files.
     pub(super) shared_anew: HashSet<Uuid>,
+    /// Memberships whose payers stay as Harbor has them, whatever the files say.
+    pub(super) shared_kept: HashSet<Uuid>,
+    /// Those of them where the files have others, by number.
+    pub(super) shared_stays: Vec<String>,
     /// The days of each freeze in the files, by membership and row.
     pub(super) freezes: HashMap<String, HashMap<String, (NaiveDate, Option<NaiveDate>)>>,
     /// Names of people and plans, by file and number.
@@ -345,6 +383,7 @@ async fn shared(
             percent: number("percent").map(percent),
             starts_on: day(r, "starts_on").filter(|d| begins.is_none_or(|b| b != *d)),
             ends_on: day(r, "ends_on"),
+            agreed: r.values.get("agreed") == Some(&Value::Bool(true)),
         });
     }
     Ok(out)
@@ -455,6 +494,8 @@ impl Listed {
             lapsed: HashMap::new(),
             shared,
             shared_anew: HashSet::new(),
+            shared_kept: HashSet::new(),
+            shared_stays: Vec::new(),
             freezes,
             names,
         };
@@ -753,8 +794,7 @@ impl Listed {
             shared: self.shared.get(number).cloned().unwrap_or_default(),
             numbers: ArrivalNumbers { club: b.club.clone(), payer: b.payer.clone(), plan: b.plan.clone(), people: b.people.clone() },
             changed: Vec::new(),
-            differs: Vec::new(),
-            was: None,
+            ..Arrival::default()
         }
     }
 
@@ -849,6 +889,9 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let Some(d) = asked.iter().find(|d| d.number == c.number && d.other == c.other) else {
             return Err(Error::invalid("choices", format!("{} is not waiting in this import.", c.number)));
         };
+        if let Some(why) = &d.cannot {
+            return Err(Error::conflict(format!("{}: {why}", c.number)));
+        }
         if c.same && c.other.is_none() {
             return Err(Error::invalid("choices", format!("There is no other membership that {} could be.", c.number)));
         }

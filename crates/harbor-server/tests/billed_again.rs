@@ -1416,6 +1416,119 @@ async fn every_change_of_a_part_waits_for_a_yes_to_exactly_that(pool: PgPool) {
     assert_eq!(took(&w).await, MONTH);
 }
 
+/// What the question shows of everybody else who pays, in the words of `di_pays`.
+fn shown(d: &Value) -> Vec<String> {
+    let one = |p: &Value| {
+        let first = p["name"].as_str().unwrap().split(' ').next().unwrap().to_string();
+        let rest = [&p["amount_minor"], &p["currency"], &p["percent"], &p["ends_on"]];
+        rest.iter().filter(|v| !v.is_null()).fold(first, |all, v| format!("{all} {}", v.to_string().replace('"', "")))
+    };
+    d["shared"].as_array().unwrap().iter().map(one).collect()
+}
+
+/// What everybody has on bills so far, by first name.
+async fn bills(w: &World) -> Vec<(String, i64)> {
+    sqlx::query_as(
+        "SELECT p.first_name, sum(l.net_minor)::bigint FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id JOIN billing.account a ON a.id = i.account_id
+         JOIN people.person p ON p.id = a.person_id WHERE a.club_id = $1 GROUP BY 1 ORDER BY 1",
+    )
+    .bind(w.club)
+    .fetch_all(&w.pool)
+    .await
+    .unwrap()
+}
+
+/// Sends and loads these files over what Harbor has, and gives back what then waits. A billed membership is asked about only then.
+async fn loaded_over(w: &World, who: &Client, files: &Folder) -> (String, Value) {
+    let (id, _) = sent(w, who, files).await;
+    let path = format!("/v1/imports/{id}");
+    let other = who.get(&path).await.body["other_currency"] != json!([]);
+    let r = send(who, "POST", &format!("{path}/load"), json!({ "overwrite": true, "currencies_right": other }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    let done = who.get(&path).await.body;
+    assert_eq!(done["state"], "done", "{done}");
+    (path, done)
+}
+
+async fn says_yes(who: &Client, path: &str) -> crate::common::Reply {
+    let choices = json!({ "choices": [{ "number": "Ma0", "same": false }] });
+    send(who, "POST", &format!("{path}/arrivals"), choices, None).await
+}
+
+/// Harbor billed a month by what Di pays, so a file no longer changes that. The question shows what a yes brings, and the next bills are that.
+async fn a_yes_brings_what_is_shown(pool: PgPool, part: &str, files_have: &str, agrees: bool) {
+    let (w, who) = shared(pool).await;
+    w.billed().await;
+    let first = bills(&w).await;
+    assert_eq!(first, [("Ada0".to_string(), MONTH - 4_000), ("Di".to_string(), 4_000)]);
+    let header = PARTS.replace("percent", "percent,ends_on");
+    let payers = ("membership_payers", format!("{header}{part}S2,Ma0,Pa0,,rest,,,,\n"));
+    let next = with(files(&[row("Ma0", month().1)], &[payers]), &[(MS, "129.00", "139.00")]);
+    let was = pays(&w).await;
+    let (path, done) = loaded_over(&w, &who, &next).await;
+    assert_eq!(pays(&w).await, was, "nobody said yes");
+    let d = asked(&done).remove(0);
+    let yes = says_yes(&who, &path).await;
+    assert_eq!(yes.status, StatusCode::ACCEPTED, "{}", yes.body);
+    let (path, done) = loaded_over(&w, &who, &next).await;
+    assert_eq!((asked(&done).len(), &done["reconcile"]["agrees"]), (0, &json!(agrees)), "{done}");
+    let price = "SELECT max(amount_minor)::bigint FROM memberships.membership_price_line l JOIN memberships.membership m ON m.id = l.membership_id WHERE m.club_id = $1";
+    assert_eq!(w.number(price).await, 13_900);
+    assert_eq!(shown(&d), di_pays(&w).await, "what was shown is what is there now");
+    assert_eq!(di_pays(&w).await, ["Di 4000 USD"]);
+    assert_eq!(d["differs"], json!([{ "what": "price", "before": "129.00 USD", "now": "139.00 USD" }]));
+    assert_eq!(d["stays"], json!([{ "what": "shared", "before": "Di Reed 40.00 USD", "now": files_have }]));
+    let one = |name: &str, number: &str, before: i64, now: i64| json!({ "name": name, "number": number, "before_minor": before, "now_minor": now });
+    assert_eq!(d["pays"], json!([one("Di Reed", "N1", 4_000, 4_000), one("Ada0 Mossa", "Pa0", 8_900, 9_900)]));
+    let problems = who.get(&format!("{path}/problems")).await.body;
+    assert!(problems.to_string().contains("say something else about who pays for this membership"), "{problems}");
+
+    let run = w.looked_at(month().0 + Months::new(1), false).await;
+    w.say_start(run).await;
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    let more: Vec<i64> = bills(&w).await.iter().zip(&first).map(|(now, was)| now.1 - was.1).collect();
+    // This month was billed at 129.00, so the next bill has the 10.00 for it as well. The question says so.
+    assert_eq!((more, &d["corrects_to"]), (vec![9_900 + 1_000, 4_000], &json!(month().1)), "the next bills are what was shown");
+}
+
+macro_rules! brings_what_is_shown { ($($name:ident $part:expr, $files_have:expr, $agrees:expr;)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { a_yes_brings_what_is_shown(pool, $part, $files_have, $agrees).await }
+)* } }
+brings_what_is_shown! {
+    a_new_amount_after_a_bill_is_not_in_the_yes "S1,Ma0,N1,,amount,60.00,USD,,\n", "Di Reed 60.00 USD", false;
+    a_percentage_after_a_bill_is_not_in_the_yes "S1,Ma0,N1,,percent,,,25,\n", "Di Reed 25%", false;
+    another_payer_after_a_bill_is_not_in_the_yes "S1,Ma0,K1,,amount,40.00,USD,,\n", "Ben Mossa 40.00 USD", false;
+    a_part_that_is_gone_after_a_bill_is_not_in_the_yes "", "nobody", false;
+    an_end_after_a_bill_is_not_in_the_yes &format!("S1,Ma0,N1,,amount,40.00,USD,,{}\n", month().1 + Months::new(3)), &format!("Di Reed 40.00 USD to {}", month().1 + Months::new(3)), true;
+}
+
+/// A fixed amount in dollars can't stay beside a price in euros, so nobody can say yes before it is ended.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_currency_waits_for_the_end_of_a_fixed_amount(pool: PgPool) {
+    let (w, who) = shared(pool).await;
+    w.billed().await;
+    let next = with(files(&[row("Ma0", month().1)], &[parts("N1,,amount,40.00,EUR,")]), &[(MS, "129.00,USD", "139.00,EUR")]);
+    let was = pays(&w).await;
+    let (path, done) = loaded_over(&w, &who, &next).await;
+    let no = says_yes(&who, &path).await;
+    loaded_over(&w, &who, &next).await;
+    assert_eq!(pays(&w).await, was, "a fixed amount in one currency and the price in another");
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    let why = "Someone pays a fixed amount in USD for this membership, and the files have it in EUR. End their part in Harbor first, and add it again after the change.";
+    assert_eq!(asked(&done)[0]["cannot"], why);
+
+    sqlx::query("UPDATE billing.split SET ends_on = $1, version = version + 1 WHERE amount_minor IS NOT NULL").bind(before()).execute(&w.pool).await.unwrap();
+    let (path, done) = loaded_over(&w, &who, &next).await;
+    let d = asked(&done).remove(0);
+    assert_eq!((&d["cannot"], d["pays"].as_array().unwrap().last().unwrap()["now_minor"].as_i64()), (&json!(null), Some(13_900)), "{d}");
+    assert_eq!(says_yes(&who, &path).await.status, StatusCode::ACCEPTED);
+    let (_, done) = loaded_over(&w, &who, &next).await;
+    assert_eq!(asked(&done).len(), 0);
+    assert_ne!(pays(&w).await, was);
+}
+
 /// One yes is for the price and the part, and both are written by the same load, also when it is cut off after every file.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_price_and_a_part_are_written_together(pool: PgPool) {

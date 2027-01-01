@@ -600,6 +600,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         if file.spec.name == "membership_payers" {
             let asked = around.listed.shares_that_wait(db, &checked.source, None, links).await?;
             refused.append(&mut parts_wait(checked, &asked));
+            told.append(&mut parts_stay(&around.listed.shared_stays));
             waiting.extend(asked.iter().map(|d| (d.number.clone(), d.clone())));
             counts.waiting.extend(asked);
         }
@@ -1401,26 +1402,33 @@ async fn clear_parts(
     waits: &Waits,
 ) -> Result<Vec<String>> {
     let Some(here) = links.0.get("memberships") else { return Ok(Vec::new()) };
-    let (stay, mut differ) = parts_differ(db, checked, stands, links, whole, overwrite).await?;
+    let (kept, mut differ) = parts_differ(db, checked, stands, links, whole, overwrite).await?;
     let waiting: HashSet<Uuid> = waits.keys().filter_map(|number| here.get(number)).copied().collect();
     differ.retain(|m| !waiting.contains(m));
     for sql in ["DELETE FROM billing.split WHERE membership_id = ANY($1)", "DELETE FROM memberships.membership_share WHERE membership_id = ANY($1)"] {
         sqlx::query(sql).bind(&differ).execute(&mut *db).await?;
     }
-    let mut stay: Vec<String> = here.iter().filter(|(_, id)| stay.contains(id)).map(|(key, _)| key.clone()).collect();
-    stay.sort();
-    Ok(stay)
+    Ok(kept.by_number(here))
+}
+
+/// Memberships whose payers stay as Harbor has them.
+#[derive(Default)]
+struct Kept {
+    all: HashSet<Uuid>,
+    /// Those where the files have other ones than in the last import.
+    differ: Vec<Uuid>,
+}
+
+impl Kept {
+    fn by_number(&self, here: &HashMap<String, Uuid>) -> Vec<String> {
+        let mut numbers: Vec<String> = here.iter().filter(|(_, id)| self.differ.contains(id)).map(|(key, _)| key.clone()).collect();
+        numbers.sort();
+        numbers
+    }
 }
 
 /// Memberships whose payers are not what they were in the last import: those that Harbor keeps as they are, and the others.
-async fn parts_differ(
-    db: &mut PgConnection,
-    checked: &Checked,
-    stands: &Stands,
-    links: &Links,
-    whole: bool,
-    overwrite: bool,
-) -> Result<(Vec<Uuid>, Vec<Uuid>)> {
+async fn parts_differ(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<(Kept, Vec<Uuid>)> {
     let Some(here) = links.0.get("memberships") else { return Ok(Default::default()) };
     let file = "membership_payers";
     let (mut keys, mut of, mut prints, mut kinds) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1464,15 +1472,19 @@ async fn parts_differ(
     .bind(kinds)
     .fetch_all(&mut *db)
     .await?;
-    Ok(differ.into_iter().partition(|m| kept.contains(m)))
+    let (stay, anew) = differ.into_iter().partition(|m| kept.contains(m));
+    Ok((Kept { all: kept, differ: stay }, anew))
 }
 
-/// Memberships whose payers a load would change. Files without a list of who shares say nothing about it.
-async fn shared_anew(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<HashSet<Uuid>> {
-    if !checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0) {
-        return Ok(HashSet::new());
+/// Finds the memberships whose payers a load would change, and those that keep them. Files without a list of who shares say nothing about it.
+async fn who_shares(db: &mut PgConnection, listed: &mut Listed, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<()> {
+    if checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0) {
+        let (kept, anew) = parts_differ(db, checked, stands, links, whole, overwrite).await?;
+        listed.shared_anew = anew.into_iter().collect();
+        listed.shared_stays = links.0.get("memberships").map(|here| kept.by_number(here)).unwrap_or_default();
+        listed.shared_kept = kept.all;
     }
-    Ok(parts_differ(db, checked, stands, links, whole, overwrite).await?.1.into_iter().collect())
+    Ok(())
 }
 
 /// Says for which memberships the files name other payers than Harbor keeps.
@@ -1817,7 +1829,7 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
     let mut listed = Listed::read(db, checked).await?;
     listed.whole = whole;
     listed.leave_out(checked, &mut stands.reach, links);
-    listed.shared_anew = shared_anew(db, checked, &stands, links, whole, overwrite).await?;
+    who_shares(db, &mut listed, checked, &stands, links, whole, overwrite).await?;
     Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, listed, parts: NewParts::read(checked, whole) })
 }
 
@@ -2765,7 +2777,7 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let mut listed = Listed::read(&mut db, &checked).await?;
     listed.whole = true;
     listed.leave_out(&checked, &mut stands.reach, &mut links);
-    listed.shared_anew = shared_anew(&mut db, &checked, &stands, &links, true, overwrite).await?;
+    who_shares(&mut db, &mut listed, &checked, &stands, &links, true, overwrite).await?;
     let around = Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, listed, parts: NewParts::read(&checked, true) };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
     Ok((checked, counts))

@@ -201,6 +201,8 @@ At a club that Harbor bills, a file cannot make days billable again:
 
 Who shares a bill is asked about even when nothing else of the membership changes. While a membership waits, new people on it and its freezes wait too, and one yes lets all of it in. Nobody is billed at the club between the first and the last file of a load.
 
+A yes brings what was shown and nothing else. Once Harbor billed a membership, or somebody changed in Harbor who pays for it, a file no longer changes the parts. The import then shows them as they stay, with what the files have beside them and what each payer pays before and after. Days that Harbor billed are worked out again with a change, as for every correction, and the import says up to which day. When somebody pays a fixed amount and the files have the membership in another currency, nobody can say yes until that part is ended in Harbor.
+
 An answer holds for what was shown. When the next file names another price, plan, payer, part, day or person for that number, the row waits again and says what changed.
 
 Who charges a club is changed by a person and never by a load. The one exception is a club where nobody has said it yet and Harbor has nothing to charge: its old system goes on until the switch, and the import says so. Before Harbor may charge anybody there, every paid membership it holds without a last billed day is listed by name, and a person says who billed it and up to when.
