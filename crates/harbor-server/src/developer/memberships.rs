@@ -16,6 +16,7 @@ use super::me::{acts_for, back_to, begun, may};
 use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
 use super::public::club_today;
 use crate::app::App;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::{self, Known};
@@ -45,6 +46,16 @@ pub struct MyMembership {
     /// Only for the member who pays.
     pub commitment_ends_on: Option<NaiveDate>,
     pub notice_days: Option<i32>,
+    /// The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come.
+    pub next_payment: Option<NextPayment>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NextPayment {
+    /// The first day it is for, at the club. A card can be charged on another day.
+    pub on: NaiveDate,
+    /// With tax, and with credit taken off.
+    pub amount: Money,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -108,6 +119,11 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
         .bind(today)
         .fetch_all(&mut *db)
         .await?;
+        let next_payment = match known.get(&r.id).filter(|_| r.state != "ended") {
+            Some(k) => ahead::of(&mut db, k).await?.next.filter(|p| p.amount_minor > 0),
+            None => None,
+        }
+        .map(|p| NextPayment { on: p.on, amount: Money { amount_minor: p.amount_minor, currency: r.currency.clone() } });
         all.push(MyMembership {
             id: r.id,
             plan: r.plan,
@@ -123,6 +139,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             billing_cadence: r.billing_cadence,
             commitment_ends_on: r.commitment_ends_on.filter(|_| r.pays),
             notice_days: known.get(&r.id).map(|k| k.life.term_on(today).notice_days as i32).filter(|n| *n > 0),
+            next_payment,
         });
     }
     Ok(Json(all))

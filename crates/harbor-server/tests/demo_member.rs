@@ -107,12 +107,26 @@ fn uuid(v: &Value) -> Uuid {
 
 /// Every address of the member's side, with a method that it answers.
 fn everything(some: Uuid) -> Vec<(&'static str, String)> {
-    let mut all: Vec<(&str, String)> =
-        ["", "/household", "/clubs", "/bookings", "/entry-code", "/messages", "/documents", "/documents/signed", "/balance", "/receipts", "/memberships"]
-            .iter()
-            .map(|p| ("GET", (*p).to_string()))
-            .collect();
+    let mut all: Vec<(&str, String)> = [
+        "",
+        "/household",
+        "/clubs",
+        "/bookings",
+        "/entry-code",
+        "/messages",
+        "/documents",
+        "/documents/signed",
+        "/balance",
+        "/receipts",
+        "/memberships",
+        "/usual-classes",
+    ]
+    .iter()
+    .map(|p| ("GET", (*p).to_string()))
+    .collect();
     all.push(("GET", format!("/classes?club_id={some}")));
+    all.push(("GET", format!("/classes/{some}/cover")));
+    all.push(("GET", format!("/clubs/{some}/today")));
     all.push(("GET", format!("/documents/{some}/file")));
     all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
@@ -556,5 +570,149 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
         page.body["papers"].as_array().unwrap().iter().filter(|p| p["person_id"] == person).count(),
         papers.iter().filter(|p| p["person_id"] == person).count()
     );
+    end(&main).await;
+}
+
+/// A class later this week that the member and the children could all have, with nobody in it and this many places.
+async fn for_all(a: &mut Visitor, place: &App, places: i32) -> (Value, Vec<Value>) {
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let days = a.get(&format!("/classes?club_id={club}")).await;
+    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c)) {
+        let cover = a.get(&format!("/classes/{}/cover", c["id"].as_str().unwrap())).await;
+        let free: Vec<Value> = cover.as_array().unwrap().iter().filter(|p| p["covered"] == true).map(|p| p["person_id"].clone()).collect();
+        if free.len() < 2 {
+            continue;
+        }
+        sqlx::query("UPDATE bookings.session SET capacity = taken + $2, waitlist_size = 0 WHERE id = $1")
+            .bind(uuid(&c["id"]))
+            .bind(places)
+            .execute(&place.pool)
+            .await
+            .unwrap();
+        return (c.clone(), free);
+    }
+    panic!("no class this week is for a parent and a child: {days:?}")
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_home_of_a_member_has_what_it_shows(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let me = a.get("").await["id"].clone();
+    let place = a.place(&main).await;
+
+    // The hours and the address the club published. What only stands in a draft is not told.
+    let today = a.get(&format!("/clubs/{club}/today")).await;
+    assert!(today["address"].is_string() && (today["closed"] == true || !today["hours"].as_array().unwrap().is_empty()), "{today:?}");
+    sqlx::query(
+        "UPDATE catalog.draft SET body = body || '{\"address\": \"Not yet said\"}' WHERE item_id IN (SELECT id FROM catalog.item WHERE kind = 'club_details')",
+    )
+    .execute(&place.pool)
+    .await
+    .unwrap();
+    assert_eq!(a.get(&format!("/clubs/{club}/today")).await, today);
+
+    // The next payment is the one the staff read for the same membership.
+    let mut paid = 0;
+    for m in a.get("/memberships").await.as_array().unwrap() {
+        let staff = a.staff("GET", &format!("/v1/memberships/{}", m["id"].as_str().unwrap()), Value::Null).await;
+        assert_eq!(staff.status, 200, "{:?}", staff.body);
+        if !m["next_payment"].is_null() {
+            paid += 1;
+            assert_eq!(m["next_payment"]["on"], staff.body["outlook"]["next_payment"]["on"], "{:?}", staff.body);
+            assert_eq!(m["next_payment"]["amount"]["amount_minor"], staff.body["outlook"]["next_payment"]["amount_minor"]);
+        }
+    }
+    assert!(paid > 0, "the member of the demo pays for a membership");
+
+    // What they usually take was counted, and none of it is booked already.
+    let usual = a.get("/usual-classes").await;
+    let usual = usual.as_array().unwrap();
+    let has: Vec<Value> = a.get("/bookings?limit=100").await["bookings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["person_id"] == me && b["state"] != "cancelled")
+        .map(|b| b["class_id"].clone())
+        .collect();
+    assert!(!usual.is_empty() && usual.len() <= 4, "{usual:?}");
+    for u in usual {
+        assert!(!has.contains(&u["class"]["id"]) && u["club_id"] == json!(club), "{u:?}");
+        let came: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.person_id = $1 AND b.state = 'attended' AND s.activity_id = (SELECT activity_id FROM bookings.session WHERE id = $2)")
+            .bind(uuid(&me))
+            .bind(uuid(&u["class"]["id"]))
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+        assert!(came >= 2, "{u:?}");
+    }
+    sqlx::query("UPDATE bookings.booking SET state = 'no_show' WHERE person_id = $1 AND state = 'attended'")
+        .bind(uuid(&me))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    assert_eq!(a.get("/usual-classes").await, json!([]));
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_parent_books_for_several_one_by_one(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let me = a.get("").await["id"].clone();
+    let place = a.place(&main).await;
+    // Of a person who may not come: covered false, with the reason a page shows, and the same as the booking says.
+    let (class, free) = for_all(&mut a, &place, 2).await;
+    let id = class["id"].as_str().unwrap().to_string();
+    let child = free.iter().find(|p| **p != me).cloned().unwrap();
+    let cover = a.get(&format!("/classes/{id}/cover")).await;
+    assert!(cover.as_array().unwrap().iter().all(|p| p["covered"] == p["by"].is_string() && p["covered"] == p["why"].is_null()), "{cover:?}");
+    assert_eq!(cover[0]["person_id"], me);
+    sqlx::query("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), $1, '{book}', 'Shouted at Quillon', current_date - 2, '{}')")
+        .bind(uuid(&child))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let cover = a.get(&format!("/classes/{id}/cover")).await;
+    let its = cover.as_array().unwrap().iter().find(|p| p["person_id"] == child).unwrap();
+    assert!(its["covered"] == false && !cover.to_string().contains("Quillon"), "{cover:?}");
+
+    // One gets in and one does not, and the one who did keeps the place.
+    let in_it = a.mine("POST", "/bookings", json!({ "class_id": id })).await;
+    assert_eq!((in_it.status.as_u16(), &in_it.body["state"]), (201, &json!("booked")), "{:?}", in_it.body);
+    let no = a.mine("POST", "/bookings", json!({ "class_id": id, "person_id": child })).await;
+    assert_eq!((no.status.as_u16(), &no.body["detail"]), (409, &its["why"]), "{:?}", no.body);
+    let places = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM bookings.booking WHERE session_id = $1 AND person_id = ANY($2) AND state = 'booked'")
+            .bind(uuid(&class["id"]))
+            .bind([uuid(&me), uuid(&child)])
+            .fetch_one(&place.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(places().await, 1);
+    // Pressed twice, it is one place.
+    assert_eq!(a.mine("POST", "/bookings", json!({ "class_id": id })).await.status, 409);
+    assert_eq!(places().await, 1);
+
+    // The last place, and two of them want it.
+    a.mine("DELETE", &format!("/bookings/{}", in_it.body["id"].as_str().unwrap()), Value::Null).await;
+    sqlx::query("DELETE FROM people.block WHERE person_id = $1").bind(uuid(&child)).execute(&place.pool).await.unwrap();
+    sqlx::query("UPDATE bookings.session SET capacity = taken + 1, waitlist_size = 0 WHERE id = $1")
+        .bind(uuid(&class["id"]))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let first = a.mine("POST", "/bookings", json!({ "class_id": id })).await;
+    let second = a.mine("POST", "/bookings", json!({ "class_id": id, "person_id": child })).await;
+    assert_eq!((first.status.as_u16(), second.status.as_u16()), (201, 409), "{:?}", second.body);
+    assert!(second.body["detail"].as_str().unwrap().len() > 10);
+    assert_eq!(places().await, 1);
     end(&main).await;
 }

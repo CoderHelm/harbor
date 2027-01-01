@@ -1081,7 +1081,7 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
-    router_with(app, Arc::new(developer::shelf::Shown))
+    router_with(app, Arc::new(developer::mine::Mine))
 }
 
 /// The same, with what answers for classes, prices and bills on a club's own site.

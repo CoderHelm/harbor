@@ -3,101 +3,118 @@ import { Link } from "react-router";
 import { money, phone } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
-import { type Booking, changed, dayAt, dayWord, hour, inLine, minutes, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
+import { type Booking, type ClubDay, hour, longDay, shortDay, span, starts, type Usual, useBalance, useBookings, useClubDay, useFamily, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
 import { SignButton } from "./papers";
+import { Drawn, Part, Photo } from "./parts";
 import { everything, PayButton } from "./pay";
-import { Fact, Part, Row, Waits } from "./parts";
-
-export const when = (b: Booking) => `${dayWord(dayAt(b.starts_at, b.time_zone), b.time_zone)}, ${hour(b.starts_at, b.time_zone)}`;
-
-export const Day = ({ day }: { day: string }) => <span className="m-day"><small>{weekday(day)}</small><b>{Number(day.slice(8))}</b></span>;
-
-/** Whose class it is, in the same place on every line. */
-function Whose({ id, names }: { id: string; names: Map<string, string> }) {
-  const you = useMe().data?.id === id;
-  return <span className={you ? "m-whose you" : "m-whose"}>{you ? "You" : names.get(id)}</span>;
-}
-
-export function BookingRow({ b, names, own, onOpen }: { b: Booking; names: Map<string, string>; /** The page says whose it is. */ own?: boolean; onOpen: () => void }) {
-  const news = changed(b);
-  return <Row lead={<Day day={dayAt(b.starts_at, b.time_zone)} />} title={b.name} text={<>{news && <strong className="m-news">{news}</strong>}{said((!news || b.cancelled_by_club) && hour(b.starts_at, b.time_zone), b.room, inLine(b))}</>} end={!own && names.size > 1 && <Whose id={b.person_id} names={names} />} onOpen={onOpen} />;
-}
+import { useReceipts } from "./receipts";
+import { ClassSheet } from "./sheet";
+import { Lanes, moved } from "./week";
 
 export function Home() {
-  const visit = useVisit().data, bookings = useBookings(), papers = usePapers(), balance = useBalance(), names = useNames();
+  const visit = useVisit().data, asked = useBookings(), { people } = useFamily(), papers = usePapers(), balance = useBalance(), now = useNow();
   const [open, setOpen] = useState<{ booking: Booking; cancel?: boolean }>();
-  const all = bookings.data?.bookings ?? [];
-  // A place on the waitlist is not a class to go to yet.
-  const first = all.find((b) => b.state === "booked");
-  const rest = all.filter((b) => b !== first).slice(0, 4);
-  const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [];
-  // The next class as the list of classes shows it, or the club when nothing is booked. Another room would mislead.
-  const picture = visit?.pictures[first ? first.name : ""];
+  const all = asked.data?.bookings;
+  const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [], needs = [papers, balance].find((a) => a.error);
+  // What it is for, when it is one bill. Several are a sum, and the list of bills says what of.
+  const bills = useReceipts().data?.pages[0]?.receipts.filter((r) => r.state === "open") ?? [];
+  const its = (b: { club_id: string; currency: string; owes_minor: number }) => { const open = bills.filter((r) => r.club_id === b.club_id && r.total.currency === b.currency); return open.length === 1 && open[0]!.total.amount_minor === b.owes_minor && `${open[0]!.what}, ${longDay(open[0]!.date)}`; };
+  const todo = (papers.data?.length ?? 0) + owes.length > 0;
   return (
     <>
-      <h1 className="hidden">Home</h1>
-      {bookings.error ? <Failed error={bookings.error} again={() => bookings.refetch()} /> : bookings.isPending ? <div className="m-next waits" role="status"><span className="hidden">Loading</span></div> : (
-        <section className="m-next">
-          <div className="m-shot">
-            {picture && <img src={picture} alt="" />}
-            {first ? <div><h2>{when(first)}</h2><p>{first.name}</p>{first.moved_from && <p className="m-news">{changed(first, true)}</p>}<small>{said(first.room, first.coach, `${minutes(first)} min`, names.size > 1 && names.get(first.person_id))}</small></div>
-              : <div><h2>Nothing booked</h2><p>{visit?.club.name}</p></div>}
-          </div>
-          <div className="m-two">
-            <LinkButton kind="main" to="/my/code">Door code</LinkButton>
-            {first ? first.can_cancel && <Button onClick={() => setOpen({ booking: first, cancel: true })}>Cancel booking</Button> : <LinkButton to="/my/classes">Find a class</LinkButton>}
-          </div>
-        </section>
-      )}
-      <div className="m-cols">
-        <div>
-          {(papers.isPending || balance.isPending || papers.error || balance.error || papers.data.length > 0 || owes.length > 0) && (
-            <Part title="To do" asked={papers.error ? papers : balance.error ? balance : papers.isPending ? papers : balance}>
-              <ul>
-                {papers.data?.map((p) => <Row key={p.id + p.person_id} title={p.title} text={`To sign, for ${names.get(p.person_id) ?? "you"}`} end={<SignButton paper={p} />} />)}
-                {owes.map((b) => <Row key={b.club_id + b.currency} title={`${money(b.owes_minor, b.currency)} to pay`} text={b.club} end={<PayButton bill={everything(b)} />} />)}
-              </ul>
-            </Part>
-          )}
-          {bookings.isPending ? <Part title="Coming up"><Waits /></Part> : rest.length > 0 && (
-            <Part title="Coming up" end={all.length > rest.length + 1 && <Link className="link" to="/my/bookings">All {all.length}</Link>}>
-              <ul>{rest.map((b) => <BookingRow key={b.id} b={b} names={names} onOpen={() => setOpen({ booking: b })} />)}</ul>
-            </Part>
-          )}
-        </div>
-        {visit && (
-          <Part title="Your club">
-            <dl>
-              <Fact name="Club">{visit.club.name}</Fact>
-              {visit.club.phone && <Fact name="Phone"><a className="link" href={`tel:${visit.club.phone.replace(/[^+\d]/g, "")}`}>{phone(visit.club.phone)}</a></Fact>}
-            </dl>
+      <h1 className="hidden" tabIndex={-1}>Home</h1>
+      {asked.error ? <div className="m-no-next"><Failed error={asked.error} again={() => asked.refetch()} /></div> : <Next all={all} now={now} onOpen={(booking) => setOpen({ booking })} />}
+      <div className={todo || needs ? "m-two" : undefined}>
+        {(todo || needs) && (
+          <Part title="Needs you" asked={needs}>
+            <ul className="m-needs">
+              {papers.data?.map((p) => {
+                const who = people.find((x) => x.id === p.person_id);
+                return <li key={p.id + p.person_id}><div><b>{p.title}</b><small>{who && !who.you ? `To sign for ${who.name}` : "To sign"}</small></div><SignButton paper={p} main /></li>;
+              })}
+              {owes.map((b) => <li key={b.club_id + b.currency}><div><b>Pay {money(b.owes_minor, b.currency)}</b><small>{[its(b), owes.length > 1 && b.club].filter(Boolean).join(", ") || "Several bills"}</small></div><PayButton bill={everything(b)} small /></li>)}
+            </ul>
           </Part>
         )}
+        {visit && <Club club={visit.club} now={now} />}
       </div>
-      {open && <BookingSheet {...open} onClose={() => setOpen(undefined)} />}
+      <Part title={people.length > 1 ? "Your family’s week" : "Your week"} end={<Link className="m-more" to="/my/bookings">All bookings</Link>}>
+        {!asked.error && <Lanes bookings={all} onOpen={(booking) => setOpen({ booking })} />}
+      </Part>
+      <Usually />
+      {open && <BookingSheet {...open} booking={all?.find((b) => b.id === open.booking.id) ?? open.booking} onClose={() => setOpen(undefined)} />}
     </>
   );
 }
 
-/** Everything ahead, for the member and the children. */
-export function Bookings() {
-  const bookings = useBookings(), names = useNames();
-  const [open, setOpen] = useState<Booking>();
-  const [only, setOnly] = useState<string>();
-  const every = bookings.data?.bookings ?? [], all = only ? every.filter((b) => b.person_id === only) : every;
-  const people = [...names].filter(([id]) => every.some((b) => b.person_id === id)), me = useMe().data?.id;
+/** What is on next, whoever goes, and the code that opens the door to it. */
+function Next({ all, now, onOpen }: { all?: Booking[]; now: number; onOpen: (b: Booking) => void }) {
+  const { people } = useFamily();
+  if (!all) return <section className="m-hero m-wait" role="status"><span className="hidden">Loading</span></section>;
+  // A place on the waitlist is not a class to go to yet.
+  const b = all.find((x) => x.state === "booked" && !x.cancelled_by_club && Date.parse(x.ends_at) > now), who = people.find((p) => p.id === b?.person_id);
   return (
-    <>
-      <h1 tabIndex={-1}>Your bookings</h1>
-      {people.length > 1 && (
-        <div className="m-groups" role="group" aria-label="Whose classes">
-          {[undefined, ...people].map((p) => <button key={p?.[0] ?? ""} type="button" aria-pressed={p?.[0] === only} onClick={() => setOnly(p?.[0])}>{!p ? "All" : p[0] === me ? "You" : p[1]}</button>)}
+    <section className="m-hero" aria-label="On next">
+      <Photo name={b?.name ?? ""} />
+      <div>
+        {b ? (
+          <>
+            <p className="m-soon">{starts(b, b.time_zone, now)}</p>
+            <h2>{b.name}</h2>
+            {moved(b) && <p className="m-news">{moved(b)}</p>}
+            <p>{[span(b, b.time_zone), b.room].filter(Boolean).join(", ")}{(b.coach || (who && !who.you)) && <><br />{[who && !who.you && `For ${who.name}`, b.coach && `with ${b.coach}`].filter(Boolean).join(", ")}</>}</p>
+          </>
+        ) : <><h2>Nothing booked</h2><p>Your next class will stand here.</p></>}
+        <div className="m-do">
+          <LinkButton to="/my/code">Show door code</LinkButton>
+          {b ? <Button onClick={() => onOpen(b)}>Details</Button> : <LinkButton to="/my/classes">Find a class</LinkButton>}
         </div>
-      )}
-      <Part title="Coming up" asked={bookings} rows={5}>
-        {all.length ? <ul>{all.map((b) => <BookingRow key={b.id} b={b} names={names} own={Boolean(only)} onOpen={() => setOpen(b)} />)}</ul> : <p className="m-nothing">Nothing booked. <Link to="/my/classes">Find a class</Link></p>}
-      </Part>
-      {open && <BookingSheet booking={open} onClose={() => setOpen(undefined)} />}
-    </>
+      </div>
+    </section>
+  );
+}
+
+/** When the club is open today, in its own words and by its own clock. */
+function today(d: ClubDay, zone: string, now: number) {
+  if (d.closed) return { main: d.why ? `Closed today, ${d.why}` : "Closed today", rest: [] };
+  const at = wallNow(now, zone), say = (h: ClubDay["hours"][number]) => (at < h.opens ? `opens at ${wall(h.opens)}` : at < h.closes || h.closes <= h.opens ? `open until ${wall(h.closes)}` : "closed now");
+  // The hours without an area are the club's own. Several a day mean that it closes in between.
+  const own = d.hours.filter((h) => !h.area), first = own.find((h) => at < h.closes || h.closes <= h.opens) ?? own.at(-1);
+  const big = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+  return { main: first && big(say(first)), rest: d.hours.filter((h) => h.area).map((h) => `${h.area} ${say(h)}`) };
+}
+
+function Club({ club, now }: { club: { id: string; name: string; time_zone: string; phone: string | null }; now: number }) {
+  const day = useClubDay(club.id).data, call = day?.phone ?? club.phone, says = day && today(day, club.time_zone, now);
+  return (
+    <Part title="The club today">
+      <div className="m-club-day">
+        {says?.main && <b>{says.main}</b>}
+        {says?.rest.map((r) => <span key={r}>{r}</span>)}
+        {day?.address && <span className="quiet">{day.address}</span>}
+        {!says?.main && !day?.address && <b>{club.name}</b>}
+        <div className="m-do">
+          {call && <a className="button plain small" href={`tel:${call.replace(/[^+\d]/g, "")}`} aria-label={`Call ${phone(call)}`}><Drawn name="phone" size={20} />Call</a>}
+          {day?.address && <a className="button plain small" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${club.name}, ${day.address}`)}`}><Drawn name="way" size={20} />Directions</a>}
+        </div>
+      </div>
+    </Part>
+  );
+}
+
+/** What the member keeps coming to, with the next one of each. Without any the part is not there. */
+function Usually() {
+  const all = useUsual().data ?? [], [open, setOpen] = useState<Usual>();
+  if (!all.length) return null;
+  const when = (u: Usual) => `${shortDay(u.class.date, u.time_zone)}, ${hour(u.class.starts_at, u.time_zone)}`;
+  return (
+    <Part title="Classes you usually take" end={<Link className="m-more" to="/my/classes">All classes</Link>}>
+      <ul className="m-again">
+        {all.map((u) => (
+          <li key={u.class.id}><Photo name={u.class.name} late /><b>{u.class.name}</b><small>{when(u)}</small><Button small aria-label={`${u.class.state === "open" ? "Book" : "Join the waitlist for"} ${u.class.name}, ${when(u)}`} onClick={() => setOpen(u)}>{u.class.state === "open" ? "Book" : "Waitlist"}</Button></li>
+        ))}
+      </ul>
+      {open && <ClassSheet c={all.find((u) => u.class.id === open.class.id)?.class ?? open.class} club={{ name: open.club, time_zone: open.time_zone }} onClose={() => setOpen(undefined)} />}
+    </Part>
   );
 }

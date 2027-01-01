@@ -1,4 +1,5 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
@@ -7,8 +8,14 @@ import { toast } from "../../ui/toast";
 export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null };
 export type Club = { id: string; name: string; time_zone: string };
 export type Booking = Schemas["MemberBooking"];
-export type Membership = Schemas["MyMembership"];
+export type Membership = Schemas["MyMembership"] & { /** Only for the member who pays, and only while there is one. */ next_payment: { on: string; amount: Schemas["Money"] } | null };
 export type Signed = { id: string; title: string; person_id: string; signed_on: string; signed_by: string; good_until: string | null; counts: boolean; has_file: boolean };
+/** What lets somebody into a class, or what stands in the way. */
+export type Cover = { person_id: string; covered: boolean; /** The membership or the pack it goes on. */ by: string | null; why: string | null };
+/** The club today, as it wrote it itself. The hours are by its own clock, as 06:00. */
+export type ClubDay = { address: string | null; phone: string | null; closed: boolean; why: string | null; hours: { area: string | null; opens: string; closes: string }[] };
+/** A class the member keeps coming to, and the next one of it. */
+export type Usual = { club_id: string; club: string; time_zone: string; class: Class };
 export type Message = { id: string; channel: string; subject: string; body: string | null; sent_at: string; club: string | null };
 
 /** The invented member somebody looks as, and what the club shows of itself. */
@@ -71,6 +78,9 @@ export const usePapers = () => useQuery({ queryKey: ["my", "papers"], queryFn: (
 export const useSigned = () => useQuery({ queryKey: ["my", "signed"], queryFn: () => call<Signed[]>("/documents/signed") });
 export const useBalance = () => useQuery({ queryKey: ["my", "balance"], queryFn: () => call<Schemas["Balance"][]>("/balance") });
 export const useMemberships = () => useQuery({ queryKey: ["my", "memberships"], queryFn: () => call<Membership[]>("/memberships") });
+export const useClubDay = (club?: string) => useQuery({ queryKey: ["my", "club-day", club], enabled: Boolean(club), queryFn: () => call<ClubDay>(`/clubs/${club}/today`), staleTime: 300_000 });
+export const useUsual = () => useQuery({ queryKey: ["my", "usual"], queryFn: () => call<Usual[]>("/usual-classes") });
+export const useCover = (id: string, ask: boolean) => useQuery({ queryKey: ["my", "cover", id], enabled: ask, queryFn: () => call<Cover[]>(`/classes/${id}/cover`) });
 export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
 
 /** After a change, whatever it may have touched is read again. */
@@ -92,23 +102,72 @@ export function useNames() {
   return all;
 }
 
+/** The member and the children in an order that stays, each with the color they have on every page. */
+export function useFamily() {
+  const me = useMe().data, children = useChildren().data;
+  const all = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name, you: true }] : []), ...(children ?? []).map((c) => ({ id: c.id, name: c.first_name, you: false }))];
+  return { ready: Boolean(me && children), people: all.map((p, n) => ({ ...p, color: `m-p${n % 6}` })) };
+}
+export type Relative = ReturnType<typeof useFamily>["people"][number];
+
+/** The time now, so that what has begun or ended says so by itself and not when somebody presses something. */
+export function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
+  return now;
+}
+
 const cut = (zone: string, how: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, { ...how, timeZone: zone });
 /** 6:00 PM by the clock of the club, wherever the reader is. */
 export const hour = (at: string, zone: string) => cut(zone, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
+/** The same in two parts, so that the second can be written small. It is empty where nobody says AM and PM. */
+export function clock(at: string, zone: string) {
+  const parts = cut(zone, { hour: "numeric", minute: "2-digit" }).formatToParts(new Date(at)), half = parts.find((p) => p.type === "dayPeriod")?.value ?? "";
+  return { time: parts.filter((p) => p.type !== "dayPeriod").map((p) => p.value).join("").trim(), half };
+}
+/** 6:30 to 7:30 AM, or 11:30 AM to 12:30 PM. */
+export function span(b: { starts_at: string; ends_at: string }, zone: string) {
+  const [from, to] = [clock(b.starts_at, zone), clock(b.ends_at, zone)];
+  return `${from.half === to.half ? from.time : hour(b.starts_at, zone)} to ${hour(b.ends_at, zone)}`;
+}
+/** 18:30, as the club writes its hours, the way the reader writes a time. */
+export const wall = (time: string) => hour(`2000-01-01T${time.slice(0, 5)}:00Z`, "UTC");
+/** The hour of the day there, 0 to 23. */
+export const hourThere = (at: string | number, zone: string) => Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: zone }).format(new Date(at)));
+/** The time there, as 18:30. */
+export const wallNow = (now: number, zone: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(new Date(now));
 /** The day it is there, as 2030-01-31. */
-export const dayAt = (at: string | Date, zone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: zone }).format(new Date(at));
+export const dayAt = (at: string | number | Date, zone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: zone }).format(new Date(at));
 export const minutes = (b: { starts_at: string; ends_at: string }) => Math.round((Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 60_000);
 const utc = (day: string) => new Date(`${day}T00:00:00Z`);
 export const next = (day: string, by: number) => new Date(utc(day).getTime() + by * 86_400_000).toISOString().slice(0, 10);
 export const weekday = (day: string) => cut("UTC", { weekday: "short" }).format(utc(day));
+const fullDay = (day: string) => cut("UTC", { weekday: "long" }).format(utc(day));
 export const longDay = (day: string) => cut("UTC", { month: "long", day: "numeric" }).format(utc(day));
-/** Today, Tomorrow, or Fri, January 18. */
+/** Today, Tomorrow, or Friday, January 18. */
 export function dayWord(day: string, zone: string) {
   const now = dayAt(new Date(), zone);
-  return day === now ? "Today" : day === next(now, 1) ? "Tomorrow" : `${weekday(day)}, ${longDay(day)}`;
+  return day === now ? "Today" : day === next(now, 1) ? "Tomorrow" : `${fullDay(day)}, ${longDay(day)}`;
 }
+/** The same without the date, for the week ahead. */
+export function shortDay(day: string, zone: string) {
+  const now = dayAt(new Date(), zone);
+  return day > next(now, 1) && day < next(now, 7) ? fullDay(day) : dayWord(day, zone);
+}
+/** How long until something starts, or the day when that is not today. */
+export function starts(b: { starts_at: string; ends_at: string }, zone: string, now: number) {
+  const left = Math.ceil((Date.parse(b.starts_at) - now) / 60_000);
+  if (Date.parse(b.ends_at) <= now) return "Over";
+  if (left <= 0) return "On now";
+  if (left < 60) return `Starts in ${left} ${left === 1 ? "minute" : "minutes"}`;
+  const day = dayAt(b.starts_at, zone);
+  if (day !== dayAt(now, zone)) return shortDay(day, zone);
+  const hours = Math.round(left / 60);
+  return `Starts in ${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+const order = new Intl.PluralRules("en", { type: "ordinal" }), ends = { one: "st", two: "nd", few: "rd", other: "th", zero: "th", many: "th" };
 /** Where somebody stands on the waitlist, or nothing when they have a place. */
-export const inLine = (b: Booking) => b.state === "waiting" && (b.in_line ? `Number ${b.in_line} on the waitlist` : "On the waitlist");
+export const inLine = (b: { state: string; in_line?: number | null }) => b.state === "waiting" && (b.in_line ? `${b.in_line}${ends[order.select(b.in_line)]} in line` : "On the waitlist");
 /** What the club changed after it was booked. The day is said only when it is another one. */
 export function changed(b: Booking, /** The new time stands beside it already. */ beside?: boolean) {
   if (b.cancelled_by_club) return "Cancelled by the club";

@@ -185,6 +185,12 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     Ok(Asked { refusals, cover })
 }
 
+/// What would cover this person in this session, and what stands in the way. How full it is does not count.
+pub(crate) async fn standing(db: &mut PgConnection, s: &Session, person: Uuid) -> Result<(Option<Cover>, Vec<Refusal>)> {
+    let asked = ask(db, s, person, true).await?;
+    Ok((asked.cover, asked.refusals))
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CheckFind {

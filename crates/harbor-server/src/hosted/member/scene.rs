@@ -8,7 +8,6 @@ use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
 
 use super::bills::{self, Card};
-use super::{classes, papers};
 use crate::app::App;
 use crate::billing::invoices::{self, Line, New};
 use crate::billing::settings;
@@ -16,7 +15,11 @@ use crate::db;
 use crate::demo::{DESK, NOT_MOVED};
 use crate::demo_faces;
 use crate::developer::parts::Asker;
+use crate::developer::{classes, papers};
 use crate::error::{Error, Result};
+use crate::schedule::bookings::standing;
+use crate::schedule::rules::Cover;
+use crate::schedule::sessions;
 
 /// The line in the notes about what was imported that says who the member is.
 const FILE: &str = "member";
@@ -60,6 +63,9 @@ pub async fn ready(app: &App) -> Result<Uuid> {
     // What cannot be made is left out. The visitor goes in all the same.
     if let Err(e) = card_and_bill(&mut tx, &one, &actor).await {
         tracing::error!(error = %e, "the member of a demo has no bill to pay");
+    }
+    if let Err(e) = came(&mut tx, &one).await {
+        tracing::error!(error = %e, "the member of a demo came to no class yet");
     }
     if let Err(e) = bookings(&mut tx, &one, &actor).await {
         tracing::error!(error = %e, "the member of a demo has nothing booked");
@@ -147,6 +153,53 @@ async fn card_and_bill(tx: &mut PgConnection, one: &One, actor: &Value) -> Resul
     let desk = json!({ "kind": "harbor", "name": "Harbor" });
     let new = New { lines: vec![guest], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &desk };
     invoices::issue(&mut tx, &club, &payer, new).await?;
+    Ok(tx.commit().await?)
+}
+
+/// The last weeks of a member who comes often: three kinds of class, each on its own weekday, all of them covered.
+async fn came(tx: &mut PgConnection, one: &One) -> Result<()> {
+    let mut tx = tx.begin().await?;
+    let slots: Vec<(Uuid, i32, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT a.group_id, extract(isodow FROM s.on_date)::int, array_agg(s.id ORDER BY s.starts_at DESC)
+         FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN bookings.activity_kind k ON k.code = a.kind AND k.books = 'place' AND NOT a.picks_spot
+           JOIN bookings.activity_at t ON t.id = s.activity_id AND t.club_id = s.club_id JOIN platform.club c ON c.id = s.club_id
+         WHERE s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND s.taken < s.capacity AND s.ends_at < now() AND s.starts_at > now() - interval '35 days'
+           AND coalesce(t.min_age, 0) <= 18 AND t.max_age IS NULL
+           AND NOT EXISTS (SELECT 1 FROM bookings.booking b JOIN bookings.session o ON o.id = b.session_id WHERE b.person_id = $2 AND b.state <> 'cancelled' AND o.on_date = s.on_date)
+           AND EXISTS (SELECT 1 FROM bookings.session n WHERE n.activity_id = s.activity_id AND n.club_id = s.club_id AND n.state = 'published' AND n.offering_id IS NULL
+             AND n.taken < n.capacity AND extract(isodow FROM n.on_date) = extract(isodow FROM s.on_date)
+             AND (n.starts_at AT TIME ZONE c.time_zone)::time = (s.starts_at AT TIME ZONE c.time_zone)::time AND n.starts_at > now() + interval '26 hours' AND n.starts_at < now() + interval '8 days')
+         GROUP BY a.group_id, a.id, 2, (s.starts_at AT TIME ZONE c.time_zone)::time HAVING count(*) >= 2 ORDER BY count(*) DESC, 1, 2, 3",
+    )
+    .bind(one.club_id)
+    .bind(one.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut taken: Vec<(Uuid, i32)> = Vec::new();
+    for (group, day, ids) in slots {
+        if taken.len() == 3 {
+            break;
+        }
+        if taken.iter().any(|t| t.0 == group || t.1 == day) {
+            continue;
+        }
+        let s = sessions::one(&mut tx, ids[0]).await?;
+        let covered_by = match standing(&mut tx, &s, one.id).await?.0 {
+            Some(Cover::Membership(_)) => "membership",
+            Some(Cover::Open) => "open",
+            _ => continue,
+        };
+        sqlx::query(
+            "INSERT INTO bookings.booking (id, session_id, person_id, state, covered_by, created_at)
+             SELECT gen_random_uuid(), s.id, $2, 'attended', $3, s.starts_at - interval '2 days' FROM bookings.session s WHERE s.id = ANY($1)",
+        )
+        .bind(&ids[..ids.len().min(3)])
+        .bind(one.id)
+        .bind(covered_by)
+        .execute(&mut *tx)
+        .await?;
+        taken.push((group, day));
+    }
     Ok(tx.commit().await?)
 }
 

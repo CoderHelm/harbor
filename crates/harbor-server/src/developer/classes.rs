@@ -3,24 +3,27 @@
 //! What is written for staff stays with staff: notes, why somebody may not book, why a class was cancelled, and who else is in it.
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::door::Member;
+use super::me::acts_for;
+use super::parts::{Asker, Class, MemberBooking, When};
+use super::public::club_today;
 use crate::app::App;
 use crate::change::audit;
+use crate::content::find::{self, ClubDay};
 use crate::db::{fixed, not_long};
-use crate::developer::door::Member;
-use crate::developer::parts::{Asker, Class, MemberBooking, When};
-use crate::developer::public::club_today;
-use crate::error::{Error, Result};
+use crate::error::{Error, Problem, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
-use crate::schedule::rules::{self, Terms};
+use crate::schedule::rules::{self, Cover, Terms};
 use crate::schedule::sessions::{self, Session};
 
 const ASK_THE_CLUB: &str = "This can't be booked online. Please see the front desk.";
@@ -69,6 +72,10 @@ struct ClassRow {
     waiting: i32,
     min_age: Option<i32>,
     max_age: Option<i32>,
+    club_id: Uuid,
+    club: String,
+    time_zone: String,
+    currency: String,
     #[sqlx(flatten)]
     shown: Shown,
 }
@@ -103,8 +110,8 @@ fn coach(name: &str) -> Option<String> {
 }
 
 /// A class, with the ages it is for and what a place in it can cost.
-#[derive(Serialize)]
-pub struct Shows {
+#[derive(Serialize, ToSchema)]
+pub struct MemberClass {
     #[serde(flatten)]
     class: Class,
     min_age: Option<i32>,
@@ -116,7 +123,8 @@ pub struct Shows {
 }
 
 impl ClassRow {
-    fn seen(self, now: DateTime<Utc>, currency: &str) -> Shows {
+    fn seen(self, now: DateTime<Utc>) -> MemberClass {
+        let currency = self.currency.as_str();
         let (s, starts) = (&self.shown, self.shown.starts_at);
         let state = match () {
             () if s.session_state == "cancelled" => "cancelled",
@@ -152,7 +160,7 @@ impl ClassRow {
             name: self.name,
             room: self.shown.room,
         };
-        Shows { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost }
+        MemberClass { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost }
     }
 }
 
@@ -203,57 +211,166 @@ impl BookingRow {
     }
 }
 
-#[derive(Serialize, FromRow)]
-pub struct AClub {
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct MemberClub {
     id: Uuid,
     name: String,
     time_zone: String,
 }
 
 /// The clubs whose classes a member can look at.
-pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<AClub>>> {
+#[utoipa::path(get, path = "/v1/me/clubs", operation_id = "listMyClubs", tag = "Me", responses((status = 200, body = [MemberClub]), (status = 401, body = Problem)))]
+pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<MemberClub>>> {
     me.asks("bookings")?;
-    Ok(Json(sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' ORDER BY lower(name), id").fetch_all(&app.pool).await?))
+    let clubs =
+        sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' AND ($1::uuid[] IS NULL OR id = ANY($1)) ORDER BY lower(name), id");
+    Ok(Json(clubs.bind(&me.site.clubs).fetch_all(&app.pool).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct Find {
     club_id: Uuid,
+    /// Leave out for today.
     from: Option<NaiveDate>,
+    /// At most 30 days later. Leave out for a week.
     to: Option<NaiveDate>,
 }
 
-#[derive(Serialize)]
-pub struct Timetable {
+#[derive(Serialize, ToSchema)]
+pub struct MemberTimetable {
     from: NaiveDate,
     to: NaiveDate,
-    classes: Vec<Shows>,
+    classes: Vec<MemberClass>,
 }
 
 /// The classes of a club, from one day to another, both included.
-pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> Result<Json<Timetable>> {
+#[utoipa::path(get, path = "/v1/me/classes", operation_id = "listMyClasses", tag = "Me", params(Find),
+    responses((status = 200, body = MemberTimetable), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> Result<Json<MemberTimetable>> {
     me.asks("bookings")?;
     let mut db = app.pool.acquire().await?;
     let (_, today) = club_today(&mut db, &me.site, q.club_id).await?;
-    let currency: String = sqlx::query_scalar("SELECT currency::text FROM platform.club WHERE id = $1").bind(q.club_id).fetch_one(&mut *db).await?;
     let from = q.from.unwrap_or(today);
     let to = q.to.unwrap_or(from + Days::new(6));
     if to < from || (to - from).num_days() >= MOST_DAYS {
         return Err(Error::invalid("to", format!("Choose a last day within {} days of the first.", MOST_DAYS - 1)));
     }
+    let classes = between(&mut db, q.club_id, from, to).await?;
+    Ok(Json(MemberTimetable { from, to, classes }))
+}
+
+async fn between(db: &mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDate) -> Result<Vec<MemberClass>> {
+    let rest = "s.club_id = $1 AND s.on_date BETWEEN $2 AND $3";
+    let rows: Vec<ClassRow> = sqlx::query_as(fixed(class_rows(rest))).bind(club).bind(from).bind(to).fetch_all(db).await?;
+    let now = Utc::now();
+    Ok(rows.into_iter().map(|r| r.seen(now)).collect())
+}
+
+/// The classes that match and that anybody may see, earliest first.
+fn class_rows(rest: &str) -> String {
     let kept = sessions::kept_there();
-    let rows: Vec<ClassRow> = sqlx::query_as(fixed(format!(
-        "SELECT s.id, coalesce(s.title, a.name) AS name, g.name AS group_name, a.description, s.on_date, s.capacity, s.taken, s.waitlist_size, s.waiting, t.min_age, t.max_age, {kept} AS kept_elsewhere, {SHOWN}
-         FROM {FROM} JOIN bookings.activity_group g ON g.id = a.group_id
-         WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND {SEEN} ORDER BY s.starts_at, lower(coalesce(s.title, a.name)), s.id"
-    )))
-    .bind(q.club_id)
-    .bind(from)
-    .bind(to)
+    format!(
+        "SELECT s.id, coalesce(s.title, a.name) AS name, g.name AS group_name, a.description, s.on_date, s.capacity, s.taken, s.waitlist_size, s.waiting, t.min_age, t.max_age,
+           s.club_id, c.name AS club, c.time_zone, c.currency::text AS currency, {kept} AS kept_elsewhere, {SHOWN}
+         FROM {FROM} JOIN bookings.activity_group g ON g.id = a.group_id JOIN platform.club c ON c.id = s.club_id
+         WHERE {rest} AND {SEEN} ORDER BY s.starts_at, lower(coalesce(s.title, a.name)), s.id"
+    )
+}
+
+/// The hours and the address of a club today, as the club wrote them. Nothing stands for what it never wrote.
+#[utoipa::path(get, path = "/v1/me/clubs/{id}/today", operation_id = "readMyClubToday", tag = "Me", params(("id" = Uuid, Path)),
+    responses((status = 200, body = ClubDay), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub async fn club_day(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Json<ClubDay>> {
+    me.asks("bookings")?;
+    let mut db = app.pool.acquire().await?;
+    let (_, today) = club_today(&mut db, &me.site, id).await?;
+    Ok(Json(find::club_day(&mut db, id, today).await?))
+}
+
+/// Whether somebody could have a place in a class, however full it is.
+#[derive(Serialize, ToSchema)]
+pub struct ClassCover {
+    person_id: Uuid,
+    covered: bool,
+    /// What the place goes on, for a page to show.
+    #[schema(example = "Family membership")]
+    by: Option<String>,
+    /// What stands in the way, and what to do about it.
+    why: Option<String>,
+}
+
+/// For the member and each child they may book for: what covers one class, or why it does not. Nobody else is in it.
+#[utoipa::path(get, path = "/v1/me/classes/{id}/cover", operation_id = "readMyClassCover", tag = "Me", params(("id" = Uuid, Path)),
+    responses((status = 200, body = [ClassCover]), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub async fn cover(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Json<Vec<ClassCover>>> {
+    me.asks("bookings")?;
+    let mut db = app.pool.acquire().await?;
+    let club = club_of(&mut db, id).await?.ok_or_else(|| Error::not_found("class"))?;
+    me.site.shows(club)?;
+    let s = sessions::one(&mut db, id).await?;
+    let mut all = Vec::new();
+    for person in acts_for(&mut db, &me, "book_for").await? {
+        let (cover, stop) = bookings::standing(&mut db, &s, person).await?;
+        let why = if stop.is_empty() { None } else { Some(refused(&stop, person == me.id).to_string()) };
+        let by = cover.filter(|_| why.is_none()).map(|c| match c {
+            Cover::Open => "Nothing to pay".into(),
+            Cover::Membership(plan) if plan.to_lowercase().contains("membership") => plan,
+            Cover::Membership(plan) => format!("{plan} membership"),
+            Cover::Pack { name, left, .. } => format!("{name}, {left} left"),
+        });
+        all.push(ClassCover { person_id: person, covered: why.is_none(), by, why });
+    }
+    Ok(Json(all))
+}
+
+/// A class the member came to again and again, and the next one of it they have not booked.
+#[derive(Serialize, ToSchema)]
+pub struct UsualClass {
+    club_id: Uuid,
+    club: String,
+    time_zone: String,
+    class: MemberClass,
+}
+
+/// At most this many, each of another kind.
+const USUAL: usize = 4;
+
+/// The classes the member usually takes: what they came to at least twice in ninety days on the same weekday at the same time.
+/// Of each kind it is the one they came to most, with its next date in the two weeks ahead that can be booked.
+#[utoipa::path(get, path = "/v1/me/usual-classes", operation_id = "listMyUsualClasses", tag = "Me", responses((status = 200, body = [UsualClass]), (status = 401, body = Problem)))]
+pub async fn usual(State(app): State<App>, me: Member) -> Result<Json<Vec<UsualClass>>> {
+    me.asks("bookings")?;
+    let mut db = app.pool.acquire().await?;
+    let next: Vec<Uuid> = sqlx::query_scalar(
+        "WITH came AS (
+           SELECT s.activity_id, s.club_id, extract(isodow FROM s.on_date) AS day, (s.starts_at AT TIME ZONE c.time_zone)::time AS at, count(*) AS times, max(s.starts_at) AS last
+           FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id
+           WHERE b.person_id = $1 AND b.state = 'attended' AND s.offering_id IS NULL AND s.starts_at > now() - interval '90 days' AND c.state = 'open' AND ($2::uuid[] IS NULL OR s.club_id = ANY($2))
+           GROUP BY 1, 2, 3, 4 HAVING count(*) >= 2),
+         most AS (SELECT DISTINCT ON (activity_id) * FROM came ORDER BY activity_id, times DESC, last DESC)
+         SELECT n.id FROM most m CROSS JOIN LATERAL (
+           SELECT s.id FROM bookings.session s JOIN platform.club c ON c.id = s.club_id
+           WHERE s.activity_id = m.activity_id AND s.club_id = m.club_id AND s.state = 'published' AND s.offering_id IS NULL AND s.starts_at > now() AND s.starts_at < now() + interval '14 days'
+             AND extract(isodow FROM s.on_date) = m.day AND (s.starts_at AT TIME ZONE c.time_zone)::time = m.at
+             AND NOT EXISTS (SELECT 1 FROM bookings.booking b WHERE b.session_id = s.id AND b.person_id = $1 AND b.state <> 'cancelled')
+           ORDER BY s.starts_at LIMIT 1) n
+         ORDER BY m.times DESC, m.last DESC",
+    )
+    .bind(me.id)
+    .bind(&me.site.clubs)
     .fetch_all(&mut *db)
     .await?;
+    let mut rows: Vec<ClassRow> = sqlx::query_as(fixed(class_rows("s.id = ANY($1)"))).bind(&next).fetch_all(&mut *db).await?;
+    rows.sort_by_key(|r| next.iter().position(|id| *id == r.id));
     let now = Utc::now();
-    Ok(Json(Timetable { from, to, classes: rows.into_iter().map(|r| r.seen(now, &currency)).collect() }))
+    let usual = rows.into_iter().map(|r| UsualClass { club_id: r.club_id, club: r.club.clone(), time_zone: r.time_zone.clone(), class: r.seen(now) });
+    Ok(Json(usual.filter(|u| ["open", "waitlist"].contains(&u.class.class.state.as_str())).take(USUAL).collect()))
+}
+
+/// The same for somebody nothing is known about.
+pub async fn timetable(db: &mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDate) -> Result<Vec<Class>> {
+    Ok(between(db, club, from, to).await?.into_iter().map(|c| c.class).collect())
 }
 
 /// The bookings that match, in an order of their own.

@@ -69,8 +69,10 @@ This shows the same clubs to one invented member, who has a family membership at
 
 | Page | What a visitor can do |
 | --- | --- |
-| Classes | Find and book a class, for the member or for a child, and join a waitlist. What cancelling late costs is said first |
-| Bookings | Cancel a booking or leave a waitlist, and see when the club moved or cancelled a class |
+| Home | See what is on next, what there is to sign or pay, when the club is open today, the week of the whole family, and the classes the member usually takes |
+| Classes | Find and book a class, for the member, a child or several at once, and join a waitlist. What covers it and what cancelling late costs is said first |
+| Bookings | See the week of each person and every booking by day, put one in a calendar, cancel it or leave a waitlist, and see when the club moved or cancelled a class |
+| You | See the membership and what is to pay, and go to everything below |
 | Door code | Show the member's code for the door |
 | Family | See the children and what they have booked |
 | Membership | See the plan, freeze it or end it, with what that costs before it is saved |

@@ -27,8 +27,8 @@ pub(crate) fn named(word: &str) -> Option<&'static [u8]> {
     PHOTOS.iter().find(|p| p.word == word).map(|p| p.bytes)
 }
 
-/// Who took each one, and where it comes from, stands above it. The four of one gym are cut out of a picture of the
-/// whole room. The names on the flags and on one banner of the empty pool were painted over.
+/// Who took each one, and where it comes from, stands above it. The four of one gym, the yoga room and the mats are
+/// each cut out of a picture of the whole room. The names on the flags and on one banner of the empty pool were painted over.
 const PHOTOS: &[Photo] = &[
     // Chrissie Kremer, CC0, https://commons.wikimedia.org/?curid=59694164
     Photo { word: "pool", file: "lane-swimmer.jpg", shows: "A swimmer stretched out just under the water", bytes: include_bytes!("photos/pool.jpg") },
@@ -62,4 +62,13 @@ const PHOTOS: &[Photo] = &[
     Photo { word: "water", file: "empty-lanes.jpg", shows: "An empty indoor pool, seen from the water", bytes: include_bytes!("photos/water.jpg") },
     // Dimitrios Savva and Jarod Guest, CC0, https://polyhaven.com/a/crossfit_gym
     Photo { word: "bikes", file: "exercise-bikes.jpg", shows: "Exercise bikes and rowing machines beside a window", bytes: include_bytes!("photos/bikes.jpg") },
+    // Sergej Majboroda, CC0, https://polyhaven.com/a/yoga_room
+    Photo {
+        word: "yoga",
+        file: "yoga-room.jpg",
+        shows: "A bright yoga room with a wooden floor and a shelf of large balls",
+        bytes: include_bytes!("photos/yoga.jpg"),
+    },
+    // Sergej Majboroda, CC0, https://polyhaven.com/a/wrestling_gym
+    Photo { word: "mats", file: "mat-room.jpg", shows: "Blue and yellow mats in front of wall bars", bytes: include_bytes!("photos/mats.jpg") },
 ];

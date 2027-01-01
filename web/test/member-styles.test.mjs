@@ -9,7 +9,8 @@ function outer(sheet) {
   for (const c of sheet.replace(/\/\*[\s\S]*?\*\//g, "")) {
     if (c === "{") {
       const own = words.trim();
-      if (!own.startsWith("@") && inside.every((s) => s.startsWith("@"))) found.push(...own.split(/,(?![^(]*\))/).map((s) => s.trim()));
+      // The steps of a movement style nothing by themselves.
+      if (!own.startsWith("@") && inside.every((s) => s.startsWith("@") && !s.startsWith("@keyframes"))) found.push(...own.split(/,(?![^(]*\))/).map((s) => s.trim()));
       inside.push(own);
       words = "";
     } else if (c === "}" || c === ";") {
