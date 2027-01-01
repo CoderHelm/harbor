@@ -6,10 +6,22 @@ const KEPT = process.env.HARBOR_STATE, URL_OF = process.env.HARBOR_DEMO ?? DEMO.
 const line = (page) => page.getByRole("region", { name: "About this demo" });
 
 /**
+ * Gives every page the time of the computer the demo runs on, so that a demo started with another hour is shown at that hour.
+ * The time goes on from there.
+ */
+async function sameTime(browser, url) {
+  const asked = Date.now(), ahead = Date.parse((await fetch(url)).headers.get("date") ?? "") - asked;
+  if (!(Math.abs(ahead) > 60_000)) return;
+  const open = browser.newContext.bind(browser);
+  browser.newContext = async (looks) => { const context = await open(looks); await context.clock.install({ time: Date.now() + ahead }); return context; };
+}
+
+/**
  * Comes in as the administrator, at the public demo or the one HARBOR_DEMO names. With HARBOR_STATE set to a file,
  * the copy is kept there and used again as long as it lives.
  */
 export async function copy(browser, looks) {
+  await sameTime(browser, URL_OF);
   const again = Boolean(KEPT && existsSync(KEPT)), context = await browser.newContext({ ...looks, baseURL: URL_OF, storageState: again ? KEPT : undefined }), page = await context.newPage();
   page.setDefaultTimeout(20_000);
   await page.goto("/");

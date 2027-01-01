@@ -14,6 +14,8 @@ use crate::access::{Club, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
+use crate::check_in_screens::{self, CheckInScreens, NoPhoto};
+use crate::content::image;
 use crate::desk::{Scan, ScanAnswer, scanned};
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
@@ -57,6 +59,8 @@ pub struct ScreenAnswer {
 pub struct ScreenRule {
     /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
     pub card_lengths: Vec<i32>,
+    /// What the club chose to show and to say. The front desk goes by it too.
+    pub screens: CheckInScreens,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -71,15 +75,24 @@ pub async fn setup(State(app): State<App>, caller: Caller, Query(q): Query<Scree
     caller.need_at("desk.use", q.club_id)?;
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
-    Ok(Json(ScreenRule { card_lengths: rule(&mut db, club.id).await?.card_lengths }))
+    Ok(Json(ScreenRule { card_lengths: rule(&mut db, club.id).await?.card_lengths, screens: check_in_screens::of(&mut db, club.id).await? }))
+}
+
+/// The logo a scan screen of this club shows while it waits.
+#[utoipa::path(get, path = "/v1/desk/screen/logo", operation_id = "readScreenLogo", tag = "Front desk", params(ScreenOf),
+    responses((status = 200, content_type = "image/jpeg", body = Vec<u8>), (status = 404, body = Problem)))]
+pub async fn logo(State(app): State<App>, caller: Caller, Query(q): Query<ScreenOf>) -> Result<Response> {
+    caller.need_at("desk.use", q.club_id)?;
+    let logo = check_in_screens::of(&mut *app.pool.acquire().await?, q.club_id).await?.logo;
+    image::picture(&app, logo.ok_or_else(|| Error::not_found("logo"))?, 800, "private, max-age=300").await
 }
 
 /// From this age a screen in a hall shows a photo.
 const ADULT: u32 = 18;
 
 /// Anyone who walks past reads this screen, whoever is signed in there. So a check-in has a first name and a photo, and every
-/// other answer is the same: without a name, and without a reason.
-fn short(of: ScanAnswer) -> ScreenAnswer {
+/// other answer is the same: without a name, and without a reason. A club can show less than that, and never more.
+fn short(of: ScanAnswer, screens: &CheckInScreens) -> ScreenAnswer {
     let entry = of.entry.as_ref();
     let answer = match entry.map(|e| (e.let_in, e.reason.as_str())) {
         Some((true, _)) => AtScreen::Yes,
@@ -87,13 +100,13 @@ fn short(of: ScanAnswer) -> ScreenAnswer {
         _ => AtScreen::No,
     };
     let came = of.card.as_ref().filter(|_| answer == AtScreen::Yes);
-    let photo = came.filter(|c| c.photo.is_some() && c.age.is_some_and(|a| a >= ADULT));
+    let photo = came.filter(|c| screens.photo && c.photo.is_some() && c.age.is_some_and(|a| a >= ADULT));
     ScreenAnswer {
         answer,
         entry_id: entry.map(|e| e.id),
-        first_name: came.map(|c| c.goes_by.clone().unwrap_or_else(|| c.first_name.clone())),
+        first_name: came.filter(|_| screens.first_name).map(|c| c.goes_by.clone().unwrap_or_else(|| c.first_name.clone())),
         photo: photo.and(entry).map(|e| e.id),
-        photo_missing: came.is_some_and(|c| c.photo.is_none() && !c.photo_declined),
+        photo_missing: came.is_some_and(|c| screens.no_photo != NoPhoto::Off && c.photo.is_none() && !c.photo_declined),
     }
 }
 
@@ -115,12 +128,16 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     let read = Scan { club_id: club.id, point_id: body.point_id, text: body.text, again: body.again, by_hand: false };
     let mut actor = caller.actor();
     actor["screen"] = json!(true);
-    let answer = short(scanned(tx, &actor, &read, false).await?);
+    let screens = check_in_screens::of(tx, club.id).await?;
+    let answer = short(scanned(tx, &actor, &read, false).await?, &screens);
     change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await
 }
 
 /// The photo of an adult who has just checked in at this club, by the entry their answer named.
 async fn just_came_in(app: &App, club: Uuid, entry: Uuid) -> Result<Response> {
+    if !check_in_screens::of(&mut *app.pool.acquire().await?, club).await?.photo {
+        return Err(Error::not_found("photo"));
+    }
     let key: Option<String> = sqlx::query_scalar(
         "SELECT ph.object_key FROM access.entry e JOIN people.person p ON p.id = e.person_id JOIN people.person_photo ph ON ph.person_id = p.id JOIN platform.club c ON c.id = e.club_id
          WHERE e.id = $1 AND e.club_id = $2 AND e.let_in AND e.happened_at > now() - interval '2 minutes'
@@ -151,7 +168,7 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 pub struct LetInSince {
     /// They have been checked in since, and it was not undone.
     pub let_in: bool,
-    /// Whom the screen may greet now.
+    /// Whom the screen may greet now. Left out when the club shows no names there.
     pub first_name: Option<String>,
 }
 
@@ -173,9 +190,10 @@ pub async fn since(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     caller.need_any(&["desk.use"])?;
     let mut db = app.pool.acquire().await?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM access.entry WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
-    caller.need_of("desk.use", club.ok_or_else(|| Error::not_found("entry"))?, "entry")?;
+    let club = club.ok_or_else(|| Error::not_found("entry"))?;
+    caller.need_of("desk.use", club, "entry")?;
     let let_in = let_in_since(&mut db, id).await?;
-    let first_name = if let_in {
+    let first_name = if let_in && check_in_screens::of(&mut db, club).await?.first_name {
         let name = "SELECT coalesce(p.preferred_name, p.first_name, split_part(g.name, ' ', 1)) FROM access.entry e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id WHERE e.id = $1";
         sqlx::query_scalar(name).bind(id).fetch_optional(&mut *db).await?
     } else {
