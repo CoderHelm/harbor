@@ -75,6 +75,57 @@ async fn a_plan_covers_only_a_class_it_opens_the_club_for(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_for_members_is_for_members_of_its_club(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let open = t.activity(json!({ "name": "Open Gym", "capacity": 20 })).await;
+    let class = async |club: Uuid, clock: &str| {
+        let body = json!({ "activity_id": open, "club_id": club, "starts_local": at(3, clock), "publish": true });
+        t.made("/v1/schedule/sessions", body).await
+    };
+    let (here, away) = (class(t.club, "12:00").await, class(t.other, "12:00").await);
+    let [ada, frozen, ended, later] = [t.members(1).await[0], t.members(1).await[0], t.members(1).await[0], t.members(1).await[0]];
+    let packed = t.people(1, "1990-01-01", false).await[0];
+    ten_classes(&t, packed).await;
+    let that_day = town::today() + Duration::days(3);
+    let freeze = "INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) SELECT gen_random_uuid(), membership_id, $2, $2 FROM memberships.membership_person WHERE person_id = $1";
+    sqlx::query(freeze).bind(frozen).bind(that_day).execute(&t.app.pool).await.unwrap();
+    let end = "UPDATE memberships.membership SET ends_on = $2 WHERE id = (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1)";
+    sqlx::query(end).bind(ended).bind(that_day - Duration::days(1)).execute(&t.app.pool).await.unwrap();
+    let joins = "UPDATE memberships.membership_person SET starts_on = $2 WHERE person_id = $1";
+    sqlx::query(joins).bind(later).bind(that_day + Duration::days(1)).execute(&t.app.pool).await.unwrap();
+
+    let none = format!("This is for members, and Ada has no active membership on {that_day}.");
+    let none = none.as_str();
+    let elsewhere = "One Club is not valid at this club.";
+    let refused = [
+        (&away, ada, elsewhere, "plan_closed"),
+        (&here, frozen, none, "members_only"),
+        (&here, ended, none, "members_only"),
+        (&here, later, none, "members_only"),
+        (&here, packed, none, "members_only"),
+    ];
+    for (n, (class, person, says, code)) in refused.into_iter().enumerate() {
+        assert_eq!(t.refused("/v1/bookings", wants(class, person), 422).await, says);
+        let by_themselves = json!({ "session_id": class["id"], "person_id": person, "booked_by_id": person });
+        assert_eq!(t.refused("/v1/bookings", by_themselves, 422).await, says);
+        let staff = as_staff(&t, &format!("staff-{n}"), "/v1/bookings", wants(class, person)).await;
+        assert_eq!((staff.status.as_u16(), staff.body["detail"].as_str().unwrap()), (422, says));
+        let check = t.get(&format!("/v1/bookings/check?session_id={}&person_id={person}", id(class))).await;
+        assert_eq!((check["refusals"].as_array().unwrap().len(), &check["refusals"][0]["code"]), (1, &json!(code)), "{check}");
+    }
+    // Staff may still say why somebody has a place all the same.
+    assert_eq!(as_staff(&t, "anyway", "/v1/bookings", anyway(&away, ada)).await.status, 201);
+    t.made("/v1/bookings", wants(&here, ada)).await;
+
+    // A plan that is good at every club makes somebody a member at each, at its hours.
+    let every = "INSERT INTO access.plan_access (id, plan_id, every_club, opens, closes) VALUES (gen_random_uuid(), $1, true, 600, 960)";
+    sqlx::query(every).bind(t.plan).execute(&t.app.pool).await.unwrap();
+    let (noon, early) = (class(t.other, "14:00").await, class(t.other, "07:15").await);
+    t.made("/v1/bookings", json!({ "session_id": noon["id"], "person_id": ada, "booked_by_id": ada })).await;
+    assert_eq!(t.refused("/v1/bookings", wants(&early, ada), 422).await, "One Club is valid from 10:00 to 16:00 that day.");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_has_a_place_comes_in_for_it(pool: PgPool) {
     let t = Town::new(pool).await;
     let (p, packed, late) = (t.members(1).await[0], t.people(1, "1990-01-01", false).await[0], t.people(1, "1990-01-01", false).await[0]);

@@ -106,7 +106,7 @@ pub struct Space {
 pub struct Rule {
     pub id: Uuid,
     pub name: String,
-    /// `members`, `everyone` or `staff`.
+    /// `members`, `everyone` or `staff`. A member has a plan that opens the club as the class begins.
     pub who: String,
     pub opens_days: i32,
     pub closes_minutes: i32,

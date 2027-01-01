@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::billing::desk::{HOLD, why_not};
 use crate::billing::{debts, invoices, payments};
 use crate::change::{self, Answer, audit, begin_change, event};
+use crate::check_in_screens::{self, NoPhoto};
 use crate::demo_faces;
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
@@ -351,8 +352,11 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 }
 
 /// Of these, who is asked for a photo at the desk before they are checked in: nobody has taken one, nobody said no to it, and they
-/// have not come in at this club today. A door and a screen never ask, for nobody is there to take it.
+/// have not come in at this club today. A door and a screen never ask, for nobody is there to take it. Some clubs ask nobody.
 pub async fn without_photo(db: &mut PgConnection, club: &Club, people: &[Uuid], now: DateTime<Utc>) -> Result<HashSet<Uuid>> {
+    if check_in_screens::of(&mut *db, club.id).await?.no_photo != NoPhoto::Ask {
+        return Ok(HashSet::new());
+    }
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT p.id FROM unnest($1) p(id) WHERE NOT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = p.id)
            AND NOT EXISTS (SELECT 1 FROM people.no_photo WHERE person_id = p.id)

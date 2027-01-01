@@ -315,7 +315,7 @@ async fn of_member(demo: &Demo, mut request: Request) -> Result<Response> {
 
 /// Files as another system might write them, to try a move with. Nobody in them is real.
 async fn old_system() -> Result<Response> {
-    let zip = crate::imports::zip_up(&demo::old_system(Utc::now().date_naive()))?;
+    let zip = crate::imports::zip_up(&demo::old_system(demo::day_at(Utc::now())))?;
     let headers = [(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"saltmarsh-export.zip\"")];
     Ok((headers, zip).into_response())
 }
