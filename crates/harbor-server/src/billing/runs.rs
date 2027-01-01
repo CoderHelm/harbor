@@ -1880,7 +1880,7 @@ pub struct RunRow {
 /// say that it is paid. Whoever a later run
 /// of the month has billed does not wait any more.
 const WAIT: &str = "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS groups FROM billing.run_item f WHERE f.run_id = r.id AND r.kind = 'bill'
-    AND f.state IN ('new', 'held') AND f.group_no > 0 AND (f.odd && '{large,raised}' AND f.confirmed_at IS NULL OR f.account_id IN (SELECT h.account_id FROM billing.held_by_question h))
+    AND f.state IN ('new', 'held') AND f.group_no > 0 AND (f.odd && '{large,raised}' AND f.confirmed_at IS NULL OR f.account_id = ANY(ARRAY(SELECT h.account_id FROM billing.held_by_question h WHERE h.club_id = r.club_id)))
     AND NOT EXISTS (SELECT 1 FROM billing.run_item l JOIN billing.run lr ON lr.id = l.run_id WHERE l.account_id = f.account_id AND l.id > f.id AND lr.club_id = r.club_id AND lr.kind = 'bill'
       AND lr.period_start = r.period_start AND l.state NOT IN ('new', 'held', 'gone'))) wait ON true";
 
@@ -2352,7 +2352,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.credit_used_minor, CASE WHEN i.how IN ('card', 'bank') THEN i.total_minor - i.credit_used_minor WHEN i.credit_used_minor IS NOT NULL THEN 0 END AS charged_minor, i.waits_minor, i.previous_minor, i.currency::text AS currency, i.how,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd,
            CASE WHEN {WAITS} THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'payer', w.payer) ORDER BY w.id), '[]') FROM (SELECT f.id, {PAYER} AS payer FROM billing.run_item f JOIN billing.account a ON a.id = f.account_id
-             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND (f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL OR f.account_id IN (SELECT h.account_id FROM billing.held_by_question h))) w) ELSE '[]' END AS waits_for,
+             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND (f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL OR billing.said_paid_to(f.account_id) IS NOT NULL)) w) ELSE '[]' END AS waits_for,
            CASE WHEN {WAITS} THEN billing.said_paid_to(i.account_id) END AS said_paid_to, (SELECT coalesce(jsonb_agg(jsonb_build_object('membership_id', m.id, 'person', p.first_name || ' ' || p.last_name, 'plan', n.name) ORDER BY m.id), '[]')
              FROM memberships.membership m JOIN catalog.plan n ON n.id = m.plan_id JOIN billing.account h ON h.id = m.account_id LEFT JOIN people.person p ON p.id = h.person_id WHERE m.id = ANY(i.in_part)) AS billed_in_part, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note

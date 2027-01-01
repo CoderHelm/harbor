@@ -564,7 +564,7 @@ pub async fn look(app: &App) -> Result<()> {
     // What is far above the usual is asked about as soon as it is worked out, so that it is answered before the hour.
     let asks: Vec<(Uuid, String, NaiveDate, i64)> = sqlx::query_as(
         "UPDATE billing.run r SET asked_at = now() FROM platform.club c, LATERAL (SELECT r2.id, count(*) AS n FROM billing.run r2 JOIN billing.run_item i ON i.run_id = r2.id
-             WHERE r2.club_id = c.id AND r2.by_itself AND r2.state = 'ready' AND r2.asked_at IS NULL AND r2.due_at > now() AND i.group_no > 0 AND (i.odd && '{large,raised}' AND i.confirmed_at IS NULL OR i.account_id IN (SELECT h.account_id FROM billing.held_by_question h) OR cardinality(i.in_part) > 0) GROUP BY 1) f
+             WHERE r2.club_id = c.id AND r2.by_itself AND r2.state = 'ready' AND r2.asked_at IS NULL AND r2.due_at > now() AND i.group_no > 0 AND (i.odd && '{large,raised}' AND i.confirmed_at IS NULL OR i.account_id = ANY(ARRAY(SELECT h.account_id FROM billing.held_by_question h WHERE h.club_id = c.id)) OR cardinality(i.in_part) > 0) GROUP BY 1) f
          WHERE r.id = f.id AND r.asked_at IS NULL RETURNING r.id, c.name, r.period_start, f.n",
     )
     .fetch_all(&app.pool)
@@ -1104,7 +1104,7 @@ struct Sums {
 }
 
 /// The payers of run $1 whose amount is far above the usual, or who paid already as files say, with everybody who shares a membership with them.
-const ASIDE: &str = "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND (odd && '{large,raised}' AND confirmed_at IS NULL OR account_id IN (SELECT h.account_id FROM billing.held_by_question h)))";
+const ASIDE: &str = "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND (odd && '{large,raised}' AND confirmed_at IS NULL OR account_id IN (SELECT h.account_id FROM billing.held_by_question h WHERE h.club_id = (SELECT club_id FROM billing.run WHERE id = $1))))";
 
 async fn sums(db: &mut PgConnection, club: &Club, run: Uuid) -> Result<Sums> {
     // Whoever is set aside does not count.
