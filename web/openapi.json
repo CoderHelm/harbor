@@ -7257,6 +7257,227 @@
         ]
       }
     },
+    "/v1/billing/unbilled/{membership_id}/{month}/rest": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say how much of each fixed amount another system billed for the first days of a month, and bill the rest. It makes an invoice for\neach payer and charges nobody. Only a person who signed in within the last ten minutes can do this.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "billRestOfMonth",
+        "parameters": [
+          {
+            "name": "membership_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "description": "A day of the month",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestOfMonth"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BilledMonth"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/unbilled/{membership_id}/{month}/rest/preview": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "See what each payer would be billed for the rest of a month that another system billed in part. Nothing is written. Only a person can.",
+        "operationId": "previewRestOfMonth",
+        "parameters": [
+          {
+            "name": "membership_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "description": "A day of the month",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestWish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoPaysRest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/unseen": {
       "get": {
         "tags": [
@@ -56909,6 +57130,17 @@
           "reason"
         ],
         "properties": {
+          "at_prices_minor": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Where the files change something else too: bill these days at the prices that Harbor has now, which are the `prices_minor` somebody\nsaw. They have to be right for all of them. Without this, somebody has to say yes to the change on the import first. A yes that\ncomes later counts once these days are billed."
+          },
           "harbor_is_right": {
             "type": "boolean",
             "description": "True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them."
@@ -57159,10 +57391,29 @@
           "starts_on"
         ],
         "properties": {
+          "also_paid": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalChange",
+                "description": "The last billed day, when the files call later days paid than Harbor billed and something else changes as well. A yes to the change\nsays nothing about those days. They are asked about on their own, and `listDaysSaidPaid` has them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "amount_minor": {
             "type": "integer",
             "format": "int64",
             "description": "What Harbor would charge."
+          },
+          "billed_first_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A person had Harbor bill the days up to here at the price it has now. The change waits until they are billed, whatever somebody answers."
           },
           "billed_through": {
             "type": [
@@ -58460,6 +58711,95 @@
             "type": "integer",
             "format": "int64",
             "description": "What was written off of it. Nobody paid that."
+          }
+        }
+      },
+      "BilledInPart": {
+        "type": "object",
+        "description": "A month that another system billed in part, when somebody pays a fixed amount of it.",
+        "required": [
+          "membership_id",
+          "month",
+          "club_id",
+          "plan",
+          "yearly",
+          "period_from",
+          "period_to",
+          "billed_to",
+          "amount_minor",
+          "currency",
+          "parts"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the days that are left cost, whoever pays them and without tax that is added."
+          },
+          "billed_to": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day the other system billed."
+          },
+          "cannot_bill": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be billed right now, whatever the answer. Empty when it can."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month that the rest belongs to. `billRestOfMonth` takes it."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartNotSaid"
+            },
+            "description": "Everybody who pays a fixed amount."
+          },
+          "period_from": {
+            "type": "string",
+            "format": "date",
+            "description": "The whole month or year."
+          },
+          "period_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever holds the membership."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "yearly": {
+            "type": "boolean",
+            "description": "It is paid by the year, so the fixed amounts are for the year and not for the month."
           }
         }
       },
@@ -64669,6 +65009,9 @@
           "source",
           "paid_to",
           "not_billed",
+          "prices_minor",
+          "currency",
+          "differs",
           "told_at"
         ],
         "properties": {
@@ -64686,6 +65029,24 @@
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "differs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChange"
+            },
+            "description": "What else the files change of this membership, while nobody has said yes to it on the import. An answer about the days is no yes to it."
+          },
+          "first_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day that Harbor would bill, when it has not billed them."
           },
           "id": {
             "type": "string",
@@ -64735,6 +65096,14 @@
           },
           "plan": {
             "type": "string"
+          },
+          "prices_minor": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "What these days cost as Harbor has the membership now, each price once, the first one first. Only where something else changes too."
           },
           "settled_to": {
             "type": [
@@ -81788,6 +82157,62 @@
           }
         }
       },
+      "PartNotSaid": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "of_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "in_files_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much of it the other system billed, by its files. Empty when they don't say it beyond doubt."
+          },
+          "of_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The fixed amount for the whole month or year."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PartSaid": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "of_minor",
+          "billed_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "billed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How much of it the other system billed for the first days, whether it is paid or not and without what was given back. 0 when it billed none."
+          },
+          "of_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The whole fixed amount, as it was shown. Another amount is refused."
+          }
+        }
+      },
       "PassOver": {
         "type": "object",
         "required": [
@@ -83239,6 +83664,29 @@
           },
           "provider_ref": {
             "type": "string"
+          }
+        }
+      },
+      "PaysRest": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "amount_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -88475,6 +88923,53 @@
           }
         }
       },
+      "RestOfMonth": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "parts",
+          "reason"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What `listUnbilledMonths` said the days that are left cost. Another amount is refused, so nobody is billed something else than was seen."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartSaid"
+            },
+            "description": "Everybody who pays a fixed amount, as `listUnbilledMonths` named them."
+          },
+          "reason": {
+            "type": "string",
+            "description": "How you know. It is kept in Activity with your name."
+          }
+        }
+      },
+      "RestWish": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "parts"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What `listUnbilledMonths` said the days that are left cost."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartSaid"
+            },
+            "description": "Everybody who pays a fixed amount, as `listUnbilledMonths` named them."
+          }
+        }
+      },
       "Return": {
         "type": "object",
         "required": [
@@ -89419,12 +89914,20 @@
           "changes",
           "odd",
           "waits_for",
+          "billed_in_part",
           "raised"
         ],
         "properties": {
           "account_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "billed_in_part": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsInPart"
+            },
+            "description": "Memberships that are not in any amount here, because another system billed the first days of the month while somebody pays a fixed\namount. They wait for an answer, and `billRestOfMonth` gives it."
           },
           "changes": {
             "type": "array",
@@ -96256,6 +96759,7 @@
         "required": [
           "count",
           "months",
+          "in_part",
           "in_months",
           "not_known"
         ],
@@ -96271,6 +96775,13 @@
               "$ref": "#/components/schemas/UnbilledIn"
             },
             "description": "What each month comes to, also what is not shown."
+          },
+          "in_part": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BilledInPart"
+            },
+            "description": "What another system billed in part while somebody pays a fixed amount of it, from the switch on and also when no run has met it\nyet. `billRestOfMonth` takes the answer."
           },
           "months": {
             "type": "array",
@@ -97300,6 +97811,29 @@
           }
         }
       },
+      "WaitsInPart": {
+        "type": "object",
+        "description": "A membership that is left out of a run until somebody answers.",
+        "required": [
+          "membership_id",
+          "plan"
+        ],
+        "properties": {
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "type": "string"
+          }
+        }
+      },
       "WaiveFee": {
         "type": "object",
         "required": [
@@ -98091,6 +98625,25 @@
           },
           "payer": {
             "type": "string"
+          }
+        }
+      },
+      "WhoPaysRest": {
+        "type": "object",
+        "required": [
+          "payers",
+          "currency"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "payers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaysRest"
+            },
+            "description": "What each payer would be billed, without tax that is added. Whoever pays a fixed amount is here also when nothing is left of it."
           }
         }
       },

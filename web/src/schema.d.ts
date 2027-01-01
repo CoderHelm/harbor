@@ -1447,6 +1447,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/unbilled/{membership_id}/{month}/rest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say how much of each fixed amount another system billed for the first days of a month, and bill the rest. It makes an invoice for
+         *     each payer and charges nobody. Only a person who signed in within the last ten minutes can do this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["billRestOfMonth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/unbilled/{membership_id}/{month}/rest/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See what each payer would be billed for the rest of a month that another system billed in part. Nothing is written. Only a person can. */
+        post: operations["previewRestOfMonth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/unseen": {
         parameters: {
             query?: never;
@@ -10604,6 +10642,12 @@ export interface components {
             value: Record<string, never>;
         };
         AnswerSaidPaid: {
+            /**
+             * @description Where the files change something else too: bill these days at the prices that Harbor has now, which are the `prices_minor` somebody
+             *     saw. They have to be right for all of them. Without this, somebody has to say yes to the change on the import first. A yes that
+             *     comes later counts once these days are billed.
+             */
+            at_prices_minor?: number[] | null;
             /** @description True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them. */
             harbor_is_right: boolean;
             /** @description Which ones, by their `id`, up to 500. One answer holds for all of them. */
@@ -10687,11 +10731,17 @@ export interface components {
         };
         /** @description A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change. */
         Arrival: {
+            also_paid?: components["schemas"]["ArrivalChange"] | null;
             /**
              * Format: int64
              * @description What Harbor would charge.
              */
             amount_minor: number;
+            /**
+             * Format: date
+             * @description A person had Harbor bill the days up to here at the price it has now. The change waits until they are billed, whatever somebody answers.
+             */
+            billed_first_to?: string | null;
             /**
              * Format: date
              * @description The last billed day in the files. Without one Harbor charges from the day it begins.
@@ -11166,6 +11216,47 @@ export interface components {
              * @description What was written off of it. Nobody paid that.
              */
             written_off_minor: number;
+        };
+        /** @description A month that another system billed in part, when somebody pays a fixed amount of it. */
+        BilledInPart: {
+            /**
+             * Format: int64
+             * @description What the days that are left cost, whoever pays them and without tax that is added.
+             */
+            amount_minor: number;
+            /**
+             * Format: date
+             * @description The last day the other system billed.
+             */
+            billed_to: string;
+            /** @description Why it cannot be billed right now, whatever the answer. Empty when it can. */
+            cannot_bill?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: uuid */
+            membership_id: string;
+            /**
+             * Format: date
+             * @description The first day of the month that the rest belongs to. `billRestOfMonth` takes it.
+             */
+            month: string;
+            /** @description Everybody who pays a fixed amount. */
+            parts: components["schemas"]["PartNotSaid"][];
+            /**
+             * Format: date
+             * @description The whole month or year.
+             */
+            period_from: string;
+            /** Format: date */
+            period_to: string;
+            /** @description Whoever holds the membership. */
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /** @description It is paid by the year, so the fixed amounts are for the year and not for the month. */
+            yearly: boolean;
         };
         BilledMonth: {
             /** @description One for each payer. */
@@ -13276,6 +13367,14 @@ export interface components {
             billed_too?: string | null;
             /** Format: uuid */
             club_id: string;
+            currency: string;
+            /** @description What else the files change of this membership, while nobody has said yes to it on the import. An answer about the days is no yes to it. */
+            differs: components["schemas"]["ArrivalChange"][];
+            /**
+             * Format: date
+             * @description The first day that Harbor would bill, when it has not billed them.
+             */
+            first_day?: string | null;
             /** Format: uuid */
             id: string;
             /**
@@ -13299,6 +13398,8 @@ export interface components {
             /** Format: uuid */
             person_id?: string | null;
             plan: string;
+            /** @description What these days cost as Harbor has the membership now, each price once, the first one first. Only where something else changes too. */
+            prices_minor: number[];
             /**
              * Format: date
              * @description The last day up to which everything is billed or decided in Harbor. Empty when nothing is.
@@ -19306,6 +19407,35 @@ export interface components {
             /** Format: date */
             starts_on?: string | null;
         };
+        PartNotSaid: {
+            /** Format: uuid */
+            account_id: string;
+            /**
+             * Format: int64
+             * @description How much of it the other system billed, by its files. Empty when they don't say it beyond doubt.
+             */
+            in_files_minor?: number | null;
+            /**
+             * Format: int64
+             * @description The fixed amount for the whole month or year.
+             */
+            of_minor: number;
+            payer?: string | null;
+        };
+        PartSaid: {
+            /** Format: uuid */
+            account_id: string;
+            /**
+             * Format: int64
+             * @description How much of it the other system billed for the first days, whether it is paid or not and without what was given back. 0 when it billed none.
+             */
+            billed_minor: number;
+            /**
+             * Format: int64
+             * @description The whole fixed amount, as it was shown. Another amount is refused.
+             */
+            of_minor: number;
+        };
         PassOver: {
             /** @description At least ten letters. It stays in the activity log with your name. */
             reason: string;
@@ -19847,6 +19977,13 @@ export interface components {
             problems: number;
             provider: string;
             provider_ref: string;
+        };
+        PaysRest: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            payer?: string | null;
         };
         PaysWith: {
             /** Format: uuid */
@@ -21718,6 +21855,26 @@ export interface components {
             /** Format: uuid */
             template_id: string;
         };
+        RestOfMonth: {
+            /**
+             * Format: int64
+             * @description What `listUnbilledMonths` said the days that are left cost. Another amount is refused, so nobody is billed something else than was seen.
+             */
+            amount_minor: number;
+            /** @description Everybody who pays a fixed amount, as `listUnbilledMonths` named them. */
+            parts: components["schemas"]["PartSaid"][];
+            /** @description How you know. It is kept in Activity with your name. */
+            reason: string;
+        };
+        RestWish: {
+            /**
+             * Format: int64
+             * @description What `listUnbilledMonths` said the days that are left cost.
+             */
+            amount_minor: number;
+            /** @description Everybody who pays a fixed amount, as `listUnbilledMonths` named them. */
+            parts: components["schemas"]["PartSaid"][];
+        };
         Return: {
             code?: string | null;
             error?: string | null;
@@ -22074,6 +22231,11 @@ export interface components {
         RunItem: {
             /** Format: uuid */
             account_id: string;
+            /**
+             * @description Memberships that are not in any amount here, because another system billed the first days of the month while somebody pays a fixed
+             *     amount. They wait for an answer, and `billRestOfMonth` gives it.
+             */
+            billed_in_part: components["schemas"]["WaitsInPart"][];
             changes: components["schemas"]["BillChange"][];
             /**
              * Format: int64
@@ -24403,6 +24565,11 @@ export interface components {
             count: number;
             /** @description What each month comes to, also what is not shown. */
             in_months: components["schemas"]["UnbilledIn"][];
+            /**
+             * @description What another system billed in part while somebody pays a fixed amount of it, from the switch on and also when no run has met it
+             *     yet. `billRestOfMonth` takes the answer.
+             */
+            in_part: components["schemas"]["BilledInPart"][];
             months: components["schemas"]["UnbilledMonth"][];
             /**
              * @description Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether
@@ -24812,6 +24979,13 @@ export interface components {
             id: string;
             payer?: string | null;
         };
+        /** @description A membership that is left out of a run until somebody answers. */
+        WaitsInPart: {
+            /** Format: uuid */
+            membership_id: string;
+            person?: string | null;
+            plan: string;
+        };
         WaiveFee: {
             reason: string;
         };
@@ -25057,6 +25231,11 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             payer: string;
+        };
+        WhoPaysRest: {
+            currency: string;
+            /** @description What each payer would be billed, without tax that is added. Whoever pays a fixed amount is here also when nothing is left of it. */
+            payers: components["schemas"]["PaysRest"][];
         };
         /** @description What the files say about bills that several people or companies share. */
         WhoShares: {
@@ -29805,6 +29984,152 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MonthLetGo"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    billRestOfMonth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+                /** @description A day of the month */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestOfMonth"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledMonth"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewRestOfMonth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+                /** @description A day of the month */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestWish"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhoPaysRest"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */

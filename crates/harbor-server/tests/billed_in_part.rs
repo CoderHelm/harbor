@@ -357,8 +357,13 @@ async fn a_company_that_pays_a_part_is_asked_about_too(pool: PgPool) {
         .unwrap();
     there(&w, 0, on(10)).await;
     assert_eq!(asked(&w).await[0]["parts"], json!([{ "account_id": account, "payer": "Quayside Books", "of_minor": PART, "in_files_minor": null }]));
-    let of_company =
-        async || w.number(&format!("SELECT coalesce(sum(total_minor), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND account_id = '{account}'")).await;
+    let of_company = async || {
+        sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(total_minor), 0)::bigint FROM billing.invoice WHERE account_id = $1")
+            .bind(account)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap()
+    };
     billed(&w).await;
     assert_eq!((net(&w, 0).await, of_company().await, net(&w, 1).await), (0, 0, PRICE), "only the others are billed");
     let (rest, all) = (after(10), json!({ "account_id": account, "of_minor": PART, "billed_minor": PART }));
