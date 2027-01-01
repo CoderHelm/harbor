@@ -32,7 +32,7 @@ use super::provider::{
 use super::put_back::Way;
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club};
-use super::{accounts, debts, failures, harbor, matching, on_record, pay_links, provider_said, put_back, stops, terminals};
+use super::{accounts, debts, failures, harbor, lost, matching, on_record, pay_links, provider_said, put_back, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::asking;
 use crate::auth::Caller;
@@ -237,6 +237,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     }
     match put_back::way(app, &ask.what).await? {
         Way::Leaves => {}
+        Way::Finds => ask.what = ask.what.only_find(),
         // An earlier question may still arrive there, and then the payment stays open.
         Way::Stays(why) => {
             let said = if none_arrives(app, &ask).await? { Said::refused(why) } else { Said::Unknown { why: why.into() } };
@@ -1747,7 +1748,7 @@ const MAY_BE_TWICE: &str = "This payment was taken back while a refund was on it
 const IS_TWICE: &str = "This was refunded and also taken back by the bank, so the payer may have the money twice.";
 
 /// Records what a provider said about a refund.
-async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()> {
+pub(super) async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()> {
     let payment: Option<Uuid> = sqlx::query_scalar("SELECT payment_id FROM billing.refund WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
     let (payer, pay) = held(tx, payment.ok_or_else(|| Error::not_found("refund"))?).await?;
     let back: Back = sqlx::query_as(
@@ -1988,7 +1989,13 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
     if let About::Charge { reference: Some(payment), outcome: Outcome::Paid { .. } | Outcome::Pending { .. }, .. } = &notice.about {
         on_record::bring_back(app, &mut tx, &same, *payment).await?;
     }
+    if let About::Refund { reference: Some(refund), outcome, .. } = &notice.about {
+        lost::told_refund(&mut tx, &same, *refund, outcome).await?;
+    }
     let mut outcome = act_on(&mut tx, account, &notice.about).await?;
+    if let About::Charge { reference: Some(payment), outcome: Outcome::Paid { .. }, .. } = &notice.about {
+        lost::book_refunds_of(&mut tx, *payment).await?;
+    }
     let answered = outcome == ANSWERED;
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
@@ -4185,6 +4192,9 @@ pub struct NewRefund {
     /// Whether it also comes off the bill. When false they owe it again.
     #[serde(default = "yes")]
     pub owes_less: bool,
+    /// Give it back although the database was put back to an earlier state and an earlier refund may be missing.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 fn yes() -> bool {
@@ -4226,6 +4236,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if left == 0 {
         return Err(Error::conflict("All of this payment has been given back already."));
     }
+    put_back::warn_back(tx, id, body.despite_restore).await?;
     let amount = body.amount_minor.unwrap_or(left);
     if amount <= 0 || amount > left {
         return Err(Error::invalid(

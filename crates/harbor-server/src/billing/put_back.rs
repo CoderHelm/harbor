@@ -25,6 +25,7 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 
 pub const STOPPED: &str = "The database was restored to an earlier time, so Harbor does not charge this by itself. Nothing was taken.";
+const NOT_BACK: &str = "The database was restored to an earlier time, so an earlier refund of this payment may be missing. Look at the payment before you try again. Nothing was given back.";
 pub const FOR_MEMBERS: &str = "The club can't take payments online at the moment. Nothing was charged.";
 const FIRST_RESUME: &str =
     "The database was put back to an earlier state. Compare the payments with your payment provider first, and then resume billing on the Billing page.";
@@ -129,16 +130,19 @@ pub(super) async fn found(app: &App, why: &'static str, asking: Option<Uuid>) ->
 /// Whether a question about money may leave now.
 pub(super) enum Way {
     Leaves,
+    /// Only to find what is there already, so nothing can move.
+    Finds,
     Stays(&'static str),
 }
 
-/// Every question passes here before it leaves. What asks for a payment is written down beside the database first. When that
+/// Every question passes here before it leaves. What asks for a payment or a refund is written down beside the database first. When that
 /// cannot be done, this fails and nothing leaves.
 pub(super) async fn way(app: &App, what: &What) -> Result<Way> {
     let payment = match what {
         What::Charge(c) => c.reference,
         What::DeskCharge(d) => d.charge.reference,
         What::PayPage(p) => p.reference,
+        What::Refund(r) | What::RefundState(r) => return way_back(app, r.reference, what.moves_money()).await,
         _ => return Ok(Way::Leaves),
     };
     if !watched(app) {
@@ -161,6 +165,31 @@ pub(super) async fn way(app: &App, what: &What) -> Result<Way> {
     }
     // What a person asked for a while ago is not sent again behind their back.
     Ok(if !(stopped || waits) || (staff && fresh) { Way::Leaves } else { Way::Stays(STOPPED) })
+}
+
+/// The same for a refund. One that a person asks for leaves when they could read before that an earlier one may be missing.
+async fn way_back(app: &App, refund: Uuid, first: bool) -> Result<Way> {
+    if !watched(app) {
+        return Ok(Way::Leaves);
+    }
+    let (club, staff, knew, lost): (Uuid, bool, bool, bool) = sqlx::query_as(
+        "SELECT p.club_id, r.actor ->> 'kind' = 'staff' AND r.created_at > now() - interval '10 minutes' AND (SELECT count(*) FROM billing.provider_ask WHERE subject_id = r.id) <= 1,
+           billing.is_put_back(), billing.may_be_given_back(p.id)
+         FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.id = $1",
+    )
+    .bind(refund)
+    .fetch_one(&app.pool)
+    .await?;
+    let mut stopped = stands(app).await?;
+    if !first {
+        return Ok(if stopped || lost { Way::Finds } else { Way::Leaves });
+    }
+    if !on_record::ask_beside(app, club, refund, stopped).await? {
+        found(app, "older", None).await?;
+        stopped = true;
+        on_record::ask_beside(app, club, refund, true).await?;
+    }
+    Ok(if !(stopped || lost) || (staff && (knew || lost)) { Way::Leaves } else { Way::Stays(NOT_BACK) })
 }
 
 /// Whether the payer is charged nothing now: until a person resumes, and then until it is known what became of an earlier payment.
@@ -205,6 +234,23 @@ pub(crate) async fn warn(db: &mut PgConnection, caller: &Caller, account: Uuid, 
             ),
         ));
     }
+    let back: Option<(i64, String, NaiveDate)> = sqlx::query_as(
+        "SELECT l.amount_minor, l.currency::text, (l.asked_at AT TIME ZONE c.time_zone)::date FROM billing.lost_refund l JOIN platform.club c ON c.id = l.club_id
+         WHERE l.account_id = $1 AND l.state IN ('not_known', 'given_back') AND NOT billing.is_put_back() ORDER BY l.asked_at DESC LIMIT 1",
+    )
+    .bind(account)
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some((minor, currency, on)) = back {
+        return Err(Error::invalid(
+            "despite_restore",
+            format!(
+                "A refund of {} {currency} from {} is not recorded yet, so what they owe may not be right. Look at Billing first. Nothing was taken.",
+                money::format(minor, &currency),
+                on.format("%B %-d, %Y")
+            ),
+        ));
+    }
     let last: Option<(i64, String, NaiveDate)> = sqlx::query_as(
         "SELECT p.amount_minor, p.currency::text, (p.created_at AT TIME ZONE c.time_zone)::date FROM billing.payment p JOIN platform.club c ON c.id = p.club_id
          WHERE p.account_id = $1 AND p.state = 'paid' ORDER BY p.created_at DESC LIMIT 1",
@@ -224,6 +270,43 @@ pub(crate) async fn warn(db: &mut PgConnection, caller: &Caller, account: Uuid, 
             "The database was put back to an earlier state, so they may already have made an earlier payment that is missing here. {known}. Ask them first. Nothing was taken."
         ),
     ))
+}
+
+/// A person can give a payment back while the database stands, and while a refund of it has no answer, once they have read that an
+/// earlier one may be missing. `payment` is held.
+pub(super) async fn warn_back(db: &mut PgConnection, payment: Uuid, despite: bool) -> Result<()> {
+    if despite {
+        return Ok(());
+    }
+    let lost: Option<(i64, String, NaiveDate, String)> = sqlx::query_as(
+        "SELECT l.amount_minor, l.currency::text, (l.asked_at AT TIME ZONE c.time_zone)::date, l.state FROM billing.lost_refund l JOIN platform.club c ON c.id = l.club_id
+         WHERE l.payment_id = $1 AND l.state IN ('not_known', 'given_back') ORDER BY l.asked_at DESC LIMIT 1",
+    )
+    .bind(payment)
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some((minor, currency, on, state)) = lost {
+        let (amount, on) = (money::format(minor, &currency), on.format("%B %-d, %Y"));
+        let what = if state == "given_back" {
+            format!("The provider gave back {amount} {currency} of this payment on {on}, and that is not recorded here yet.")
+        } else {
+            format!("Harbor asked for a refund of {amount} {currency} of this payment on {on} and doesn't know yet whether it went out.")
+        };
+        return Err(Error::invalid("despite_restore", format!("{what} Look at Billing first. Nothing was given back now.")));
+    }
+    let may: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.put_back b, billing.payment p WHERE b.resumed_at IS NULL AND p.id = $1 AND p.created_at < b.found_at)",
+    )
+    .bind(payment)
+    .fetch_one(db)
+    .await?;
+    if may {
+        return Err(Error::invalid(
+            "despite_restore",
+            "The database was put back to an earlier state, so an earlier refund of this payment may be missing here. Look at the payment at the provider, or ask them first. Nothing was given back.",
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses what only a person may decide to begin again.
@@ -315,7 +398,7 @@ pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         if reads.confirm && !q.compared {
             return Err(Error::invalid(
                 "compared",
-                "The list does not reach back to the backup. Compare the payments of that time with your payment provider, and say that you did.",
+                "Harbor's list does not reach back to the backup. Once you resume, Harbor charges everybody whose payment is not recorded here by then, also if they have paid. Compare the payments and refunds of that time with your payment provider, record what is missing, and say that you did.",
             ));
         }
         let actor = caller.actor();

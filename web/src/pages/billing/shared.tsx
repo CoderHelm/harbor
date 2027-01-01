@@ -86,9 +86,9 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
 
 /** After a restore an earlier payment may be missing, so whoever takes one reads that first. */
 export const maybePaid = (error: unknown) => wrong(error, "despite_restore");
-export function MaybePaid({ said, button, busy, onGo, onClose }: { said: string; button: string; busy: boolean; onGo: () => void; onClose: () => void }) {
+export function MaybePaid({ title = "They may have paid already", said, button, busy, onGo, onClose }: { title?: string; said: string; button: string; busy: boolean; onGo: () => void; onClose: () => void }) {
   return (
-    <Dialog title="They may have paid already" onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <p role="alert">{said}</p>
       <footer><Button busy={busy} onClick={onGo}>{button}</Button><Button data-first onClick={onClose}>Close</Button></footer>
     </Dialog>

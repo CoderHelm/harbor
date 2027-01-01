@@ -37,25 +37,21 @@ export function PutBack() {
 function Paused({ of, waiting, here }: { of: Schemas["PutBack"]; waiting: number; here: boolean }) {
   const can = useCan(null), [sure, setSure] = useState(false), [compared, setCompared] = useState(false);
   const go = useDo((_: void, key) => signedIn(() => api.POST("/v1/billing/put-back/{id}/go-on", { headers: key, params: { path: { id: of.id }, query: { compared } } })), () => { setSure(false); toast("Automatic charges resumed."); });
-  const gap = of.compare && of.complete_from && `${of.knows_until ? `from ${moment(of.knows_until)}` : "up"} until ${moment(of.complete_from)}`;
+  const gap = of.compare && of.complete_from && of.knows_until ? `${moment(of.knows_until)} to ${moment(of.complete_from)}` : `the time before ${moment(of.complete_from)}`;
   return (
     <Now problem title="Automatic charges are paused" action={needs.every(can) && of.complete && <Button kind="main" onClick={() => setSure(true)}>Resume</Button>}>
-      <p>{why[of.why]}, so payments made since may be missing here. Billing runs, retries and payments by members wait. Staff can still take a payment.</p>
-      <p>{of.knows_until ? `The newest payment from before the restore is from ${moment(of.knows_until)}.` : "There was no payment in it."} {of.trouble ? `${of.trouble} Nobody can resume until that works. Harbor tries again by itself.` : !of.complete ? "Harbor is finding out which payments were made since. This can take a few minutes." : gap ? `Harbor's own list does not cover payments ${gap}. Compare those with your payment provider.` : "Harbor has looked up the payments made since and recorded the ones that were paid."}</p>
+      <p>{why[of.why]}, so payments made since may be missing here. Billing runs, retries and payments by members wait. Staff can still take a payment or refund one, after a warning.</p>
+      <p>{of.knows_until ? `The newest payment from before the restore is from ${moment(of.knows_until)}.` : "There was no payment in it."} {of.trouble ? `${of.trouble} Nobody can resume until that works. Harbor tries again by itself.` : !of.complete ? "Harbor is finding out which payments and refunds were made since. This can take a few minutes." : gap ? `Harbor's own list does not cover ${gap}. Once you resume, Harbor charges everybody whose payment is not recorded here, also if they have paid. Compare that time with your payment provider first.` : "Harbor has looked up the payments and refunds made since and recorded them."}</p>
       {waiting > 0 && <p>{toLookUp(waiting)} {waiting === 1 ? "has" : "have"} no answer yet. {!here && <Link to="/after-restore" className="link">Look {waiting === 1 ? "it" : "them"} up</Link>}</p>}
       <WhoCan to="resume automatic charges" needs={needs} club={null} />
       {sure && (
         <Sure title="Resume automatic charges?" button="Resume" busy={go.isPending} error={go.error} onYes={() => go.mutate()} onClose={() => setSure(false)}>
-          {gap && <Tick label={`I compared the payments ${gap} with the payment provider`} checked={compared} onChange={(e) => setCompared(e.target.checked)} />}
+          {gap && <p>Harbor will charge everybody whose payment is not recorded here by now, also if they have paid. Its own list does not cover {gap}.</p>}
+          {gap && <Tick label="I compared the payments and refunds of that time with the payment provider" checked={compared} onChange={(e) => setCompared(e.target.checked)} />}
           {waiting > 0 && <p>{toLookUp(waiting)} {waiting === 1 ? "has" : "have"} no answer yet. Harbor charges {waiting === 1 ? "that payer" : "those payers"} nothing by itself until somebody gives one.</p>}
           <p>Automatic billing and open billing runs continue at every club.</p>
         </Sure>
       )}
     </Now>
   );
-}
-
-/** Where somebody gives money back after a restore. */
-export function MaybeBack() {
-  return usePutBack() ? <p role="note">The database was restored to an earlier time. This payment may have been refunded since, so check it at the payment provider first.</p> : null;
 }

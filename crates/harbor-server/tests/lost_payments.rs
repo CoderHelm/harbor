@@ -326,6 +326,7 @@ async fn a_copy_from_before_the_list_needs_a_person_who_compared(pool: PgPool) {
 #[derive(Default)]
 struct Shared {
     taken: Vec<Value>,
+    given_back: Vec<Value>,
     /// Lists it answers before it breaks off.
     answers: Option<usize>,
     asked: Vec<HashMap<String, String>>,
@@ -345,8 +346,16 @@ async fn charge(State(books): State<Books>, headers: HeaderMap, Form(form): Form
     Json(it)
 }
 
+async fn refunds(books: State<Books>, q: Query<HashMap<String, String>>) -> (StatusCode, Json<Value>) {
+    list_of(&books, &q, |b| &b.given_back)
+}
+
+async fn list(books: State<Books>, q: Query<HashMap<String, String>>) -> (StatusCode, Json<Value>) {
+    list_of(&books, &q, |b| &b.taken)
+}
+
 /// Two at a time, whatever it is asked for.
-async fn list(State(books): State<Books>, Query(q): Query<HashMap<String, String>>) -> (StatusCode, Json<Value>) {
+fn list_of(books: &Books, q: &HashMap<String, String>, which: fn(&Shared) -> &Vec<Value>) -> (StatusCode, Json<Value>) {
     let mut b = books.lock().unwrap();
     b.asked.push(q.clone());
     if let Some(left) = &mut b.answers {
@@ -356,7 +365,7 @@ async fn list(State(books): State<Books>, Query(q): Query<HashMap<String, String
         *left -= 1;
     }
     let since: i64 = q["created[gte]"].parse().unwrap();
-    let all: Vec<&Value> = b.taken.iter().filter(|t| t["created"].as_i64().unwrap() >= since).collect();
+    let all: Vec<&Value> = which(&b).iter().filter(|t| t["created"].as_i64().unwrap() >= since).collect();
     let from = q.get("starting_after").map_or(0, |id| all.iter().position(|t| t["id"] == *id.as_str()).unwrap() + 1);
     let some: Vec<&Value> = all.iter().skip(from).take(2).copied().collect();
     (StatusCode::OK, Json(json!({ "data": some, "has_more": from + 2 < all.len() })))
@@ -368,6 +377,7 @@ async fn at_stripe(pool: PgPool, members: usize) -> (World, Books) {
     let routes = Router::new()
         .route("/account", get(|| async { Json(json!({ "id": "acct_1" })) }))
         .route("/payment_intents", get(list).post(charge))
+        .route("/refunds", get(refunds))
         .with_state(books.clone());
     let at = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = format!("http://{}", at.local_addr().unwrap());
@@ -467,5 +477,185 @@ async fn the_list_of_another_account_proves_nothing(pool: PgPool) {
     let of = put_back(&copy).await;
     assert!(of["trouble"].as_str().unwrap().contains("another account"), "{of}");
     assert_eq!((resume(&copy, "").await.status, waiting(&copy).await.len()), (StatusCode::CONFLICT, 1));
+    gone(copy).await;
+}
+
+async fn refund(w: &World, payment: Uuid, minor: i64, more: Value) -> common::Reply {
+    let mut body = json!({ "amount_minor": minor, "reason": "The pool was closed" });
+    body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    w.ask("POST", &format!("/v1/payments/{payment}/refunds"), body).await
+}
+
+/// How many refunds the pretend provider made, and what Harbor says was given back.
+async fn given_back(w: &World) -> (usize, i64) {
+    let here = w.number("SELECT coalesce(sum(r.amount_minor), 0)::bigint FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.state = 'done' AND p.club_id = $1");
+    (w.app.files.list("payments/demo/refunds").await.unwrap().len(), here.await)
+}
+
+async fn same_books(w: &World, copy: &World, n: usize) {
+    assert_eq!((copy.owes(n).await, copy.credit(n).await), (w.owes(n).await, w.credit(n).await), "payer {n}");
+    copy.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_given_back_that_could_not_be_written_down_first(pool: PgPool) {
+    let w = owing(pool, 1).await;
+    take(&w, 0).await;
+    no_batches(&w).await;
+    refund(&w, w.last(0).await.0, 4_000, json!({})).await;
+    assert_eq!(given_back(&w).await, (0, 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_person_reads_first_that_an_earlier_refund_may_be_missing(pool: PgPool) {
+    let w = owing(pool, 1).await;
+    take(&w, 0).await;
+    let payment = w.last(0).await.0;
+    billing::put_back::restored(&program(&w.app).await).await.unwrap();
+    let no = refund(&w, payment, 4_000, json!({})).await;
+    assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("despite_restore")), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("earlier refund"), "{}", no.body);
+    let key = with_key(&w.app, &["*"]).await;
+    let body = json!({ "amount_minor": 4_000, "reason": "The pool was closed", "despite_restore": true });
+    assert_eq!(send(&key, "POST", &format!("/v1/payments/{payment}/refunds"), body, None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(given_back(&w).await, (0, 0));
+    let yes = refund(&w, payment, 4_000, json!({ "despite_restore": true })).await;
+    assert_eq!((yes.status, given_back(&w).await), (StatusCode::CREATED, (1, 4_000)), "{}", yes.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_that_had_no_answer_is_only_looked_for(pool: PgPool) {
+    let w = owing(pool, 1).await;
+    take(&w, 0).await;
+    let payment = w.last(0).await.0;
+    refund(&w, payment, 4_000, json!({})).await;
+    // The copy is from before the answer, and the provider never had it.
+    sqlx::query("UPDATE billing.refund SET state = 'unknown', provider_ref = NULL, settled_at = NULL, created_at = now() - interval '2 hours'")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for key in w.app.files.list("payments/demo/refunds").await.unwrap() {
+        w.app.files.remove(&key).await.unwrap();
+    }
+    billing::put_back::restored(&program(&w.app).await).await.unwrap();
+    w.ask("POST", &format!("/v1/payments/{payment}/ask"), json!({})).await;
+    assert_eq!(given_back(&w).await.0, 0, "Harbor sends nothing again by itself");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn refunds_after_the_backup_are_written_down_again(pool: PgPool) {
+    let mut w = owing(pool, 3).await;
+    take(&w, 0).await;
+    take(&w, 1).await;
+    let copy = backup(&mut w).await;
+    // Two of payments from before the backup, one off the bill and one owed again, and one of a payment from after it.
+    take(&w, 2).await;
+    for (n, less) in [(0, true), (1, false), (2, true)] {
+        let yes = refund(&w, w.last(n).await.0, 4_000, json!({ "owes_less": less })).await;
+        assert_eq!(yes.status, StatusCode::CREATED, "{}", yes.body);
+    }
+    billing::put_back::look(&program(&copy.app).await).await.unwrap();
+    gather(&copy).await;
+    assert_eq!((put_back(&copy).await["complete"].as_bool(), now(&copy).await["unanswered"].as_i64()), (Some(true), Some(0)));
+    for n in 0..3 {
+        same_books(&w, &copy, n).await;
+    }
+    assert_eq!(given_back(&copy).await, (3, 12_000));
+    gather(&copy).await;
+    assert_eq!(given_back(&copy).await, (3, 12_000), "each once");
+    gone(copy).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_alone_says_that_the_database_is_older(pool: PgPool) {
+    let mut w = owing(pool, 1).await;
+    take(&w, 0).await;
+    let (payment, copy) = (w.last(0).await.0, backup(&mut w).await);
+    refund(&w, payment, 4_000, json!({})).await;
+    // Nobody noticed yet, and the same is asked for once more.
+    refund(&copy, payment, 4_000, json!({})).await;
+    assert_eq!(given_back(&copy).await.0, 1, "it does not go out a second time");
+    assert!(put_back(&copy).await.is_object());
+    gather(&copy).await;
+    same_books(&w, &copy, 0).await;
+    assert_eq!(given_back(&copy).await, (1, 4_000));
+    gone(copy).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_nobody_knows_about_holds_its_payer_and_warns_after_resume(pool: PgPool) {
+    let mut w = owing(pool, 2).await;
+    take(&w, 0).await;
+    let (payment, copy) = (w.last(0).await.0, backup(&mut w).await);
+    refund(&w, payment, 4_000, json!({ "owes_less": false })).await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM billing.refund").fetch_one(&w.pool).await.unwrap();
+    cannot_ask(&copy, id).await;
+    copy.app.files.remove(&format!("payments/demo/refunds/{id}.json")).await.unwrap();
+    billing::put_back::look(&program(&copy.app).await).await.unwrap();
+    gather(&copy).await;
+    let all = waiting(&copy).await;
+    assert_eq!((all.len(), all[0]["refund_of"].as_str(), all[0]["ask_bill"].as_bool()), (1, Some(&*payment.to_string()), Some(false)), "{all:?}");
+    goes_on(&copy).await;
+    assert_eq!(now(&copy).await["unanswered"], 1);
+
+    let held: bool = sqlx::query_scalar("SELECT billing.may_have_paid($1)").bind(copy.accounts[0]).fetch_one(&copy.pool).await.unwrap();
+    assert!(held, "what they owe is not certain");
+    let no = refund(&copy, payment, 4_000, json!({})).await;
+    assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("despite_restore")), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("40.00"), "{}", no.body);
+
+    let no = answer(&copy, id, json!({ "answer": "not_given", "reason": "Not there" })).await;
+    assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("looked_up")), "{}", no.body);
+    let no = answer(&copy, id, json!({ "answer": "given_back", "reason": "Seen there" })).await;
+    assert_eq!(no.body["field"].as_str(), Some("provider_ref"), "{}", no.body);
+    let its = format!("demo_re_{}", id.simple());
+    let yes = answer(&copy, id, json!({ "answer": "given_back", "provider_ref": its, "reason": "Seen there" })).await;
+    assert_eq!((yes.status, yes.body["payments"].as_array().unwrap().len()), (StatusCode::OK, 0), "{}", yes.body);
+    same_books(&w, &copy, 0).await;
+    // The notice of it comes afterwards.
+    let done = harbor::billing::provider::RefundOutcome::Done { provider_ref: its.clone() };
+    let about = harbor::billing::provider::About::Refund { reference: Some(id), provider_ref: its, outcome: done };
+    copy.notice(about, "late").await;
+    same_books(&w, &copy, 0).await;
+    gone(copy).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_somebody_gave_back_at_stripe_itself_is_never_left_out(pool: PgPool) {
+    let (mut w, books) = at_stripe(pool, 2).await;
+    let copy = backup(&mut w).await;
+    hour(&w).await;
+    {
+        let mut b = books.lock().unwrap();
+        let of = b.taken[0].clone();
+        let at = of["created"].clone();
+        b.given_back
+            .push(json!({ "id": "re_1", "status": "succeeded", "amount": 4_000, "currency": "usd", "created": at, "payment_intent": of, "metadata": {} }));
+        // The payments can be read and the refunds cannot.
+        b.answers = Some(1);
+    }
+    billing::put_back::look(&program(&copy.app).await).await.unwrap();
+    gather(&copy).await;
+    assert_eq!(put_back(&copy).await["complete"], false);
+    assert_eq!((resume(&copy, "").await.status, copy.owes(1).await), (StatusCode::CONFLICT, PRICE), "it is not written down as paid in full");
+
+    books.lock().unwrap().answers = None;
+    sqlx::query("UPDATE billing.put_back_list SET asked_at = now() - interval '2 minutes'").execute(&copy.pool).await.unwrap();
+    gather(&copy).await;
+    let all = waiting(&copy).await;
+    assert_eq!(
+        (all.len(), all[0]["state"].as_str(), all[0]["ask_bill"].as_bool(), all[0]["amount_minor"].as_i64()),
+        (1, Some("given_back"), Some(true), Some(4_000)),
+        "{all:?}"
+    );
+    assert_eq!(copy.owes(1).await, 0);
+    let id: Uuid = serde_json::from_value(all[0]["id"].clone()).unwrap();
+    assert_eq!(answer(&copy, id, json!({ "answer": "not_given", "reason": "No" })).await.status, StatusCode::CONFLICT);
+    let no = answer(&copy, id, json!({ "answer": "given_back", "reason": "Made at Stripe" })).await;
+    assert_eq!(no.body["field"].as_str(), Some("owes_less"), "{}", no.body);
+    let yes = answer(&copy, id, json!({ "answer": "given_back", "owes_less": false, "reason": "Made at Stripe" })).await;
+    assert_eq!(yes.status, StatusCode::OK, "{}", yes.body);
+    assert_eq!((copy.owes(1).await, waiting(&copy).await.len()), (4_000, 0));
+    copy.books_are_sound().await;
     gone(copy).await;
 }

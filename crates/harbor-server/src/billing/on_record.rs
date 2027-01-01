@@ -48,7 +48,8 @@ fn batch(day: NaiveDate, club: Uuid) -> String {
 
 const BATCHES: &str = "moves/batches";
 
-/// A payment that is about to be asked for, with what it takes to write it down again when the provider says what became of it.
+/// A payment or a refund that is about to be asked for, with what it takes to write it down again when the provider says what
+/// became of it.
 #[derive(Clone, Serialize, Deserialize, FromRow)]
 pub(super) struct Asked {
     pub id: Uuid,
@@ -65,10 +66,30 @@ pub(super) struct Asked {
     pub amount_minor: i64,
     pub currency: String,
     pub cause: String,
+    /// What a refund gives back. Nothing for a payment.
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub back: Back,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, FromRow)]
+#[sqlx(default)]
+pub(super) struct Back {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_id: Option<Uuid>,
+    /// How the provider calls that payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_ref: Option<String>,
+    /// Whether it comes off the bill too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owes_less: Option<bool>,
 }
 
 const ASKED: &str = "SELECT id, clock_timestamp() AS at, created_at, account_id, invoice_id, method_id, terminal_id, provider_account_id, provider, how, amount_minor, currency::text AS currency, cause
    FROM billing.payment WHERE id = ANY($1) ORDER BY id";
+const ASKED_BACK: &str = "SELECT r.id, clock_timestamp() AS at, r.created_at, r.account_id, NULL::uuid AS invoice_id, NULL::uuid AS method_id, NULL::uuid AS terminal_id, p.provider_account_id, p.provider, p.how,
+     r.amount_minor, r.currency::text AS currency, 'refund' AS cause, r.payment_id, p.provider_ref AS payment_ref, r.owes_less
+   FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.id = $1";
 
 /// The file of a batch. It has to be there before the first of them is asked for.
 async fn keep_batch(app: &App, club: Uuid, asked: &[Asked]) -> anyhow::Result<()> {
@@ -78,17 +99,15 @@ async fn keep_batch(app: &App, club: Uuid, asked: &[Asked]) -> anyhow::Result<()
     app.files.put_new(&batch(Utc::now().date_naive(), club), serde_json::to_vec(asked)?).await.map(drop)
 }
 
-/// Every payment that was asked for since that day, with its club.
-pub(super) async fn batches(app: &App, since: NaiveDate) -> Result<Vec<(Uuid, Asked)>> {
-    let days = since.iter_days().take_while(|day| *day <= Utc::now().date_naive());
-    let files: Vec<Vec<String>> =
-        stream::iter(days).map(|day| async move { app.files.list(&format!("{BATCHES}/{day}")).await }).buffered(4).try_collect().await?;
-    let read = stream::iter(files.into_iter().flatten()).map(|key| async move {
+/// Every payment and refund that was asked for on a day, with its club.
+pub(super) async fn batches(app: &App, day: NaiveDate) -> Result<Vec<(Uuid, Asked)>> {
+    let files = app.files.list(&format!("{BATCHES}/{day}")).await?;
+    let read = stream::iter(files).map(|key| async move {
         let club: Uuid = key.split('/').nth(3).and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("a file of payments has no club in its name"))?;
         let bytes = app.files.get(&key).await?.ok_or_else(|| anyhow::anyhow!("a file of payments is gone"))?;
         anyhow::Ok(serde_json::from_slice::<Vec<Asked>>(&bytes)?.into_iter().map(|a| (club, a)).collect::<Vec<_>>())
     });
-    let all: Vec<Vec<(Uuid, Asked)>> = read.buffer_unordered(16).try_collect().await?;
+    let all: Vec<Vec<(Uuid, Asked)>> = read.buffer_unordered(32).try_collect().await?;
     Ok(all.into_iter().flatten().collect())
 }
 
@@ -171,7 +190,7 @@ pub(super) async fn read_beside(app: &App, club: Uuid) -> Result<Option<Vec<Aske
 async fn knows_beside(db: &mut PgConnection, kept: &Kept, asked: Option<&[Asked]>) -> Result<bool> {
     let Some(asked) = asked else { return Ok(!kept.asked_kept) };
     let since: Vec<Uuid> = asked.iter().filter(|a| kept.resumed_at.is_none_or(|at| a.at > at)).map(|a| a.id).collect();
-    Ok(sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) a(id) WHERE NOT EXISTS (SELECT 1 FROM billing.payment WHERE id = a.id))")
+    Ok(sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) a(id) WHERE NOT EXISTS (SELECT 1 FROM billing.payment WHERE id = a.id) AND NOT EXISTS (SELECT 1 FROM billing.refund WHERE id = a.id))")
         .bind(since)
         .fetch_one(db)
         .await?)
@@ -194,18 +213,22 @@ pub(super) async fn begin_anew(tx: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// Writes down a payment that is about to be asked for beside the runs. False when the files hold one that the database does not
+/// Writes down a payment or a refund that is about to be asked for beside the runs. False when the files hold one that the database does not
 /// know, and then nothing is written. With `stopped` it is written in any case.
-pub(super) async fn ask_beside(app: &App, club: Uuid, payment: Uuid, stopped: bool) -> Result<bool> {
+pub(super) async fn ask_beside(app: &App, club: Uuid, id: Uuid, stopped: bool) -> Result<bool> {
     let mut tx = alone(app, club).await?;
     let found = read_beside(app, club).await?;
     let kept = kept(&mut tx, club).await?;
     if !stopped && !knows_beside(&mut tx, &kept, found.as_deref()).await? {
         return Ok(false);
     }
-    let this: Asked = sqlx::query_as(ASKED).bind([payment]).fetch_one(&mut *tx).await?;
+    let payment: Option<Asked> = sqlx::query_as(ASKED).bind([id]).fetch_optional(&mut *tx).await?;
+    let this = match payment {
+        Some(payment) => payment,
+        None => sqlx::query_as(ASKED_BACK).bind(id).fetch_one(&mut *tx).await?,
+    };
     let mut asked = found.unwrap_or_default();
-    asked.retain(|a| a.id != payment);
+    asked.retain(|a| a.id != id);
     asked.push(this.clone());
     asked.drain(..asked.len().saturating_sub(KEPT));
     let (newest, this) = (serde_json::to_vec(&asked)?, [this]);

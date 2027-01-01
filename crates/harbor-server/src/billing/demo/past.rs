@@ -122,6 +122,7 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.invoice", "period_end period_start"),
     ("billing.invoice_line", "period_end period_start"),
     ("billing.lost_payment", "answered_at asked_at created_at"),
+    ("billing.lost_refund", "answered_at asked_at created_at"),
     ("billing.missed_days", "first_day last_day"),
     ("billing.old_invoice", "created_at due_on issued_on period_from period_to updated_at"),
     ("billing.old_payment", "created_at decided_at paid_on period_from period_to taken_at updated_at"),

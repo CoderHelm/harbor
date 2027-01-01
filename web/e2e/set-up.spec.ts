@@ -351,7 +351,7 @@ test("after a restore the charges wait until somebody resumes them", async () =>
   await works("restored");
   await ada.getByRole("button", { name: "Resume", exact: true }).click();
   const sure = ada.getByRole("dialog", { name: "Resume automatic charges?" });
-  await expect(sure).toContainText("until now");
+  await expect(sure).toContainText("Automatic billing and open billing runs continue at every club.");
   await ada.screenshot({ path: "shots/set-up-restored-resume.png" });
   await sure.getByRole("button", { name: "Resume" }).click();
   await expect(ada.getByText("Automatic charges resumed.")).toBeVisible();

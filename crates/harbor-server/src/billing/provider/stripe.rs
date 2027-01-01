@@ -10,8 +10,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, BY_LOOKING, Charge, Found, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome,
-    Reply, Since, StorePage, Whom, hmac_sha256, same, send, text,
+    About, Answer, BY_LOOKING, Charge, Found, FoundBack, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund,
+    RefundOutcome, Reply, Since, StorePage, Whom, hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -237,6 +237,49 @@ fn read_charge(reply: &Reply) -> Answer {
     if reply.status == 200 { intent(&reply.body) } else { trouble(reply) }
 }
 
+fn created(v: &Value) -> Option<DateTime<Utc>> {
+    v.get("created").and_then(Value::as_i64).and_then(|t| DateTime::from_timestamp(t, 0))
+}
+
+/// A payment in Stripe's list. Some(None) when it is not one of Harbor, and None when it could not be read.
+fn listed(v: &Value) -> Option<Option<Found>> {
+    let Some(reference) = our(v, "harbor_payment") else { return Some(None) };
+    // What Stripe has not settled yet counts as on its way.
+    let outcome = match intent(v) {
+        Answer::Charge(outcome) => outcome,
+        _ => Outcome::Pending { provider_ref: text(v, "/id")? },
+    };
+    Some(Some(Found {
+        reference,
+        payer: text(v, "/customer"),
+        token: text(v, "/payment_method"),
+        kind: if v.pointer("/payment_method_types/0").and_then(Value::as_str) == Some("card") { "card" } else { "bank" }.into(),
+        amount_minor: v.get("amount").and_then(Value::as_i64)?,
+        currency: text(v, "/currency")?.to_uppercase(),
+        created_at: created(v)?,
+        outcome,
+    }))
+}
+
+/// The same for a refund, also one that somebody made at Stripe itself. One of no payment Harbor could have asked for is left out.
+fn listed_refund(v: &Value) -> Option<Option<FoundBack>> {
+    let Some(payment_ref) = text(v, "/payment_intent/id").or_else(|| text(v, "/payment_intent")) else { return Some(None) };
+    let provider_ref = text(v, "/id")?;
+    Some(Some(FoundBack {
+        reference: our(v, "harbor_refund"),
+        payment: v.get("payment_intent").and_then(|p| our(p, "harbor_payment")),
+        payment_ref,
+        amount_minor: v.get("amount").and_then(Value::as_i64)?,
+        currency: text(v, "/currency")?.to_uppercase(),
+        created_at: created(v)?,
+        outcome: match refund_outcome(v) {
+            Answer::Refund(outcome) => outcome,
+            _ => RefundOutcome::Accepted { provider_ref: provider_ref.clone() },
+        },
+        provider_ref,
+    }))
+}
+
 fn refund_outcome(v: &Value) -> Answer {
     let Some(provider_ref) = text(v, "/id") else { return Answer::Unknown { why: "Stripe's answer could not be read.".into() } };
     Answer::Refund(match text(v, "/status").as_deref() {
@@ -403,43 +446,35 @@ impl Stripe<'_> {
         }
     }
 
-    /// Harbor's own payments out of the list, for as long as one question may take.
+    /// Harbor's own payments out of the list, or every refund, for as long as one question may take.
     async fn list_since(&self, s: &Since) -> Result<Answer, Answer> {
         let unread = || Answer::Unknown { why: "Stripe's list of payments could not be read.".into() };
         let begun = std::time::Instant::now();
-        let (mut found, mut after) = (Vec::new(), s.after.clone());
+        let (mut found, mut refunds, mut after) = (Vec::new(), Vec::new(), s.after.clone());
         loop {
             let mut query = vec![("created[gte]", s.since.timestamp().to_string()), ("limit", "100".to_string())];
             query.extend(after.clone().map(|id| ("starting_after", id)));
-            let reply = self.get("/payment_intents", &query).await?;
+            if s.refunds {
+                query.push(("expand[]", "data.payment_intent".into()));
+            }
+            let reply = self.get(if s.refunds { "/refunds" } else { "/payment_intents" }, &query).await?;
             if reply.status != 200 {
                 return Err(trouble(&reply));
             }
             let items = reply.body.get("data").and_then(Value::as_array).ok_or_else(unread)?;
             for v in items {
-                let Some(reference) = our(v, "harbor_payment") else { continue };
-                // What Stripe has not settled yet counts as on its way.
-                let outcome = match intent(v) {
-                    Answer::Charge(outcome) => outcome,
-                    _ => Outcome::Pending { provider_ref: text(v, "/id").ok_or_else(unread)? },
-                };
-                found.push(Found {
-                    reference,
-                    payer: text(v, "/customer"),
-                    token: text(v, "/payment_method"),
-                    kind: if v.pointer("/payment_method_types/0").and_then(Value::as_str) == Some("card") { "card" } else { "bank" }.into(),
-                    amount_minor: v.get("amount").and_then(Value::as_i64).ok_or_else(unread)?,
-                    currency: text(v, "/currency").ok_or_else(unread)?.to_uppercase(),
-                    created_at: v.get("created").and_then(Value::as_i64).and_then(|t| DateTime::from_timestamp(t, 0)).ok_or_else(unread)?,
-                    outcome,
-                });
+                if s.refunds {
+                    refunds.extend(listed_refund(v).ok_or_else(unread)?);
+                } else {
+                    found.extend(listed(v).ok_or_else(unread)?);
+                }
             }
             if items.is_empty() || reply.body.get("has_more").and_then(Value::as_bool) != Some(true) {
-                return Ok(Answer::Since { found, next: None });
+                return Ok(Answer::Since { found, refunds, next: None });
             }
             after = Some(items.last().and_then(|v| text(v, "/id")).ok_or_else(unread)?);
-            if begun.elapsed() > ONE_LOOK || found.len() >= ONE_PIECE {
-                return Ok(Answer::Since { found, next: after });
+            if begun.elapsed() > ONE_LOOK || found.len() + refunds.len() >= ONE_PIECE {
+                return Ok(Answer::Since { found, refunds, next: after });
             }
         }
     }

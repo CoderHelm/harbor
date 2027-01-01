@@ -38,33 +38,33 @@ Aurora always restores into a new database cluster and doesn't touch the running
 
 ## Billing after a restore
 
-A restored database doesn't know which payments were made after the backup. Harbor notices a restore when the database came from another install, or when a billing run or a payment is missing that it asked for. It then pauses automatic charges at every club and sends an alarm, so nobody is charged twice.
+A restored database doesn't know which payments and refunds were made after the backup. Harbor notices a restore when the database came from another install, or when a billing run, a payment or a refund is missing that it asked for. It then pauses automatic charges at every club and sends an alarm, so nobody is charged or refunded twice.
 
 | While automatic charges are paused | |
 | --- | --- |
 | Billing runs, retries, installments and late fees | Wait |
 | Members paying online | Are told that the club can't take payments at the moment and that nothing was charged |
 | Staff taking a payment | See the last payment Harbor knows of, and can take it after asking the payer |
-| Refunds by staff | Work |
-| API keys | Can't take payments |
+| Staff refunding a payment | Are told that an earlier refund may be missing, and can refund it after checking |
+| API keys | Can't take or refund payments |
 | Answers from the payment provider | Are still recorded |
 
-Harbor then finds out which payments were made since the backup. Every payment it asks for is also written to the files bucket, where a database restore doesn't undo it, and kept there for 40 days. What happens next depends on the payment provider:
+Harbor then finds out which payments and refunds were made since the backup. Each one it asks for is also written to the files bucket, where a database restore doesn't undo it, and kept there for 40 days. What happens next depends on the provider:
 
 | Provider | |
 | --- | --- |
-| Stripe | Harbor reads Stripe's own list of payments, from a day before the newest payment in the restored database. Payments that were paid are recorded again |
-| Adyen | Adyen has no way to look up a payment by Harbor's reference. Somebody looks it up in the Customer Area |
+| Stripe | Harbor reads Stripe's own lists of payments and refunds, from at least a day before the newest payment in the restored database, and records them again. For a refund somebody made at Stripe itself, a person says whether it also comes off the bill |
+| Adyen | Adyen has no way to look up a payment or a refund by Harbor's reference. Somebody looks it up in the Customer Area |
 
 To resume:
 
 1. Open **Billing**. The notice at the top says how far Harbor is. If a file can't be read or the provider doesn't answer, it says so, and Harbor tries again by itself.
-2. Open the payments that have no answer yet. Look each one up at the provider by its reference and say whether it was paid, was not taken or was sorted out another way. You can also do this after you resume.
+2. Open the payments and refunds that have no answer yet. Look each one up at the provider by its reference and say what became of it. You can also do this after you resume.
 3. Choose **Resume**. An administrator who has just signed in can do this, or somebody whose role may change settings and take payments at every club. Automatic billing and open billing runs continue where they were.
 
-Until a payment has an answer, Harbor charges that payer nothing by itself, and they can't pay online. Everybody else is charged as usual.
+Until a payment or refund has an answer, Harbor charges that payer nothing by itself, and they can't pay online. Staff who refund a payment see whether an earlier refund of it has no answer yet. Everybody else is charged as usual.
 
-If you restored from a snapshot into a new install, the files of the old one are not there. At Adyen, and for the time before you updated to a version that keeps these files, compare the payments of the time the notice names yourself and confirm that when you resume. Payments by cash, check or wire that staff recorded after the backup are gone as well. Record them again.
+If you restored from a snapshot into a new install, the files of the old one are not there. At Adyen, and for the time before you updated to a version that keeps these files, compare the payments and refunds of the time the notice names yourself, and confirm that when you resume. Once you resume, Harbor charges everybody whose payment isn't recorded by then, even if they have paid. Payments by cash, check or wire that staff recorded after the backup are gone as well. Record them again.
 
 When someone pays on a payment page that was opened before the restore, Harbor records the payment as soon as the provider reports it. After installing under a new address, give the provider that address so its reports arrive. See [Stripe](payments/stripe.md) or [Adyen](payments/adyen.md).
 

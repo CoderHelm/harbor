@@ -6,7 +6,6 @@ import { useClock, useToday } from "../../club";
 import { date, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
-import { MaybeBack } from "./put-back";
 import { Beside, type Besides, comesBeside, how, lately, maybePaid, MaybePaid, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
@@ -199,12 +198,12 @@ function Refund({ payment: p, left, first, onClose }: { payment: Payment; left: 
   const [minor, setMinor] = useState<number | null>(Math.min(first ?? left, left));
   const [less, setLess] = useState(true);
   const [reason, setReason] = useState("");
-  const give = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
-  const over = (minor ?? 0) > left;
+  const give = useDo((despite: boolean, key) => sure(() => api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less, despite_restore: despite } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
+  const over = (minor ?? 0) > left, maybe = maybePaid(give.error);
+  if (maybe) return <MaybePaid title="An earlier refund may be missing" said={maybe} button={`Refund ${money(minor ?? 0, p.currency)} all the same`} busy={give.isPending} onGo={() => give.mutate(true)} onClose={onClose} />;
   return (
     <Dialog title={`Refund ${p.payer ?? ""}`.trim()} onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!give.isPending && minor && !over) give.mutate(); }}>
-        <MaybeBack />
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!give.isPending && minor && !over) give.mutate(false); }}>
         <MoneyField label="Amount" currency={p.currency} value={minor} onChange={setMinor} hint={`Up to ${money(left, p.currency)}, back to ${p.label ?? (how[p.how] ?? "").toLowerCase()}.`} error={over ? `At most ${money(left, p.currency)}.` : wrong(give.error, "amount_minor")} />
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(give.error, "reason")} />
         <Tick label="Take it off the bill too" checked={less} onChange={(e) => setLess(e.target.checked)} />

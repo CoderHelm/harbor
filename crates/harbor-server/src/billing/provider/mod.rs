@@ -130,12 +130,14 @@ pub struct Missed {
     pub lists: Option<Lists>,
 }
 
-/// A piece of a provider's own list of payments, the newest first.
+/// A piece of a provider's own list of payments, or of its refunds, the newest first.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Since {
     pub since: DateTime<Utc>,
     /// The last one of the piece before.
     pub after: Option<String>,
+    #[serde(default)]
+    pub refunds: bool,
 }
 
 /// A payment in a provider's list that names one of Harbor.
@@ -151,6 +153,21 @@ pub struct Found {
     pub currency: String,
     pub created_at: DateTime<Utc>,
     pub outcome: Outcome,
+}
+
+/// A refund in a provider's list, whoever asked for it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FoundBack {
+    /// Nothing when it was made at the provider itself.
+    pub reference: Option<Uuid>,
+    /// Harbor's own number for the payment, where the provider names it.
+    pub payment: Option<Uuid>,
+    pub payment_ref: String,
+    pub provider_ref: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub created_at: DateTime<Utc>,
+    pub outcome: RefundOutcome,
 }
 
 /// Providers that can list their payments. Harbor can't ask the others which ones they have.
@@ -283,9 +300,11 @@ pub enum Answer {
         /// Why something could not be read.
         failed: Option<String>,
     },
-    /// A piece of the provider's own list of payments.
+    /// A piece of the provider's own list of payments or refunds.
     Since {
         found: Vec<Found>,
+        #[serde(default)]
+        refunds: Vec<FoundBack>,
         /// Where the next piece begins. Nothing when the list was read to its end.
         next: Option<String>,
     },

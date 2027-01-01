@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Found, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Since, StorePage, hmac_sha256, same,
+    About, Answer, Charge, Found, FoundBack, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Since, StorePage,
+    hmac_sha256, same,
 };
 use crate::files::Files;
 
@@ -44,6 +45,9 @@ struct Kept {
     token: String,
     /// `paid`, `pending` or `declined`.
     state: String,
+    /// The payment that a refund gives back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<String>,
 }
 
 impl Demo<'_> {
@@ -81,6 +85,7 @@ impl Demo<'_> {
             on: Utc::now().date_naive(),
             token: c.token.clone(),
             state: state.into(),
+            of: None,
         };
         self.keep(CHARGES, c.reference, &kept).await?;
         crate::billing::stops::here().await;
@@ -107,6 +112,7 @@ impl Demo<'_> {
             on: Utc::now().date_naive(),
             token: token.clone(),
             state: "paid".into(),
+            of: Some(r.payment_ref.clone()),
         };
         self.keep(REFUNDS, r.reference, &kept).await?;
         crate::billing::stops::here().await;
@@ -132,7 +138,27 @@ impl Demo<'_> {
                 });
             }
         }
-        Ok(Answer::Since { found, next: None })
+        Ok(Answer::Since { found, refunds: Vec::new(), next: None })
+    }
+
+    async fn refunds_since(&self, since: NaiveDate) -> anyhow::Result<Answer> {
+        let mut refunds = Vec::new();
+        for key in self.files.list(REFUNDS).await? {
+            let Some(reference) = key.rsplit('/').next().and_then(|name| name.strip_suffix(".json")).and_then(|id| id.parse().ok()) else { continue };
+            let Some(kept) = self.kept(REFUNDS, reference).await? else { continue };
+            let Some(payment_ref) = kept.of.filter(|_| kept.on >= since) else { continue };
+            refunds.push(FoundBack {
+                reference: Some(reference),
+                payment: None,
+                payment_ref,
+                provider_ref: kept.provider_ref.clone(),
+                amount_minor: kept.amount_minor,
+                currency: kept.currency,
+                created_at: kept.on.and_time(chrono::NaiveTime::MIN).and_utc(),
+                outcome: RefundOutcome::Done { provider_ref: kept.provider_ref },
+            });
+        }
+        Ok(Answer::Since { found: Vec::new(), refunds, next: None })
     }
 
     /// One payout for each day that had charges, arriving the day after.
@@ -238,7 +264,8 @@ impl Provider for Demo<'_> {
         told(self.files.put(&closed(page), Vec::new()).await.map(|()| Answer::PageNow(PageNow::Closed)))
     }
     async fn since(&self, s: &Since) -> Answer {
-        told(self.list_since(s.since.date_naive()).await)
+        let since = s.since.date_naive();
+        told(if s.refunds { self.refunds_since(since).await } else { self.list_since(since).await })
     }
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         match self.paid_out(since, until).await {
