@@ -1530,13 +1530,24 @@ async fn agreed(w: &World, who: &Client, files: &Folder) -> Value {
     d
 }
 
-/// Bills this month, and says how much more there is on bills than before.
+/// Bills this month, and says how much more there is on bills than before. It may be one nobody can choose yet, so the run is made here.
 async fn next_bills(w: &World, of: NaiveDate) -> i64 {
     let sum = async || bills(w).await.iter().map(|b| b.1).sum::<i64>();
     let was = sum().await;
-    let run = w.looked_at(of, false).await;
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by, needs_approval) VALUES (gen_random_uuid(), $1, 'bill', $2, $3, $4, false) RETURNING id",
+    )
+    .bind(w.club)
+    .bind(of)
+    .bind(of + Months::new(1) - Days::new(1))
+    .bind(actor())
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    let program = crate::common::program(&w.app).await;
+    runs::preview(&program, run).await.unwrap();
     w.say_start(run).await;
-    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    assert!(runs::bill(&program, run, None).await.unwrap());
     sum().await - was
 }
 
@@ -1588,9 +1599,10 @@ async fn a_freeze_of_old_days_gives_back_the_old_price(pool: PgPool) {
     let who = with_person(&w.app, ALL).await;
     w.billed().await;
     agreed(&w, &who, &with(files(&[row("Ma0", month().1)], &[]), &[(MS, "129.00", "1290.00")])).await;
+    assert_eq!(next_bills(&w, after_bills()).await, 129_000, "the new price, and nothing for the month before");
     let what = What::Freeze { until: Some(month().1), code: "ordinary".into(), fee_minor: 0, once_on: None, extends: false, note: None };
     billing_help::change(&w, 0, month().0, what).await;
-    assert_eq!(next_bills(&w, after_bills()).await, 129_000 - MONTH, "the whole month comes back at the price it was billed at");
+    assert_eq!(next_bills(&w, after_bills() + Months::new(1)).await, 129_000 - MONTH, "the whole month comes back at the price it was billed at");
     w.sound().await;
 }
 
@@ -1718,9 +1730,10 @@ async fn is_changed_in_harbor(pool: PgPool, what: &str, changes: &[(&str, &str, 
     assert_eq!(says_yes(&who, &path).await.status, StatusCode::CONFLICT);
     loaded_over(&w, &who, &next).await;
     assert_eq!(pays(&w).await, was);
-    let problems = who.get(&format!("{path}/problems")).await.body;
+    // A key reads the reason without the names.
+    let problems = with_key(&w.app, ALL).await.get(&format!("{path}/problems")).await.body;
     let kind = "No file can change this any more. Make the change in Harbor.";
-    assert!(problems.as_array().unwrap().iter().any(|p| p["kind"] == kind), "{problems}");
+    assert!(problems.as_array().unwrap().iter().any(|p| p["message"] == kind), "{problems}");
     assert_eq!(next_bills(&w, after_bills()).await, MONTH);
 }
 
