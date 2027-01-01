@@ -18,7 +18,7 @@ function useNow() {
 
 /** The classes of a day. Two weeks ahead, a week is asked for at a time. */
 export function Classes() {
-  const visit = useVisit().data, clubs = useClubs().data, bookings = useBookings().data?.bookings ?? [];
+  const visit = useVisit().data, asked = useClubs(), clubs = asked.data, bookings = useBookings().data?.bookings ?? [];
   const [picked, setClub] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const club = clubs?.find((c) => c.id === (picked ?? visit?.club.id));
@@ -48,7 +48,8 @@ export function Classes() {
     <>
       <header className="m-head"><h1 tabIndex={-1}>Classes</h1>{club && (clubs!.length > 1 ? <button type="button" className="m-choice" aria-haspopup="dialog" onClick={() => setChoosing(true)}><span className="hidden">Club: </span>{club.name}</button> : <span className="quiet">{club.name}</span>)}</header>
       <div className="m-week" role="group" aria-label="Day">
-        {Array.from({ length: AHEAD }, (_, n) => next(today, n)).map((d) => (
+        {/* Which day it is there is only known with the club. Until then the days keep their place and cannot be pressed. */}
+        {!club ? Array.from({ length: AHEAD }, (_, n) => <button key={n} type="button" disabled aria-hidden="true"><span>{"\u00a0"}</span><b /></button>) : Array.from({ length: AHEAD }, (_, n) => next(today, n)).map((d) => (
           <button key={d} type="button" aria-pressed={d === day} onClick={() => setDay(d)} className={mine.has(d) ? "has" : undefined}>
             <span>{weekday(d)}</span><b>{Number(d.slice(8))}</b>{mine.has(d) && <span className="hidden">, you have a booking</span>}
           </button>
@@ -59,8 +60,8 @@ export function Classes() {
           {[undefined, ...groups].map((g) => <button key={g ?? ""} type="button" aria-pressed={g === group} onClick={() => setGroup(g)}>{g ?? "All"}</button>)}
         </div>
       )}
-      <h2 className="m-date">{dayWord(day, zone)}</h2>
-      {week.error ? <Failed error={week.error} again={() => week.refetch()} /> : !week.data ? <Waits rows={6} tall />
+      <h2 className="m-date">{club ? dayWord(day, zone) : <span className="hidden">Loading</span>}{!club && "\u00a0"}</h2>
+      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : week.error ? <Failed error={week.error} again={() => week.refetch()} /> : !week.data ? <Waits rows={6} tall />
         : <>
             {list(shown)}
             {over ? <Nothing>{group ? `No more ${group} today.` : "No more classes today."}</Nothing> : shown.length === 0 && none}
