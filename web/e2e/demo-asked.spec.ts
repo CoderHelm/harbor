@@ -38,28 +38,28 @@ const asked: { open: Request[]; ended: Map<string, Request>; sent: number } = { 
 const CHECKING = "We are checking whether this went through. Please do not do it again yet.";
 
 test("a booking the club has not answered yet is in sight on each page, and is no failure", async () => {
+  let classes: { id: string; name: string; starts_at: string }[] = [];
   await page.route("**/v1/demo/me/requests", (route) => route.fulfill({ json: asked.open }));
   await page.route("**/v1/demo/me/requests/*", (route) => route.fulfill({ json: asked.ended.get(route.request().url().split("/").pop()!) }));
   await page.route("**/v1/demo/me/bookings", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     const { class_id, person_id } = route.request().postDataJSON() as { class_id: string; person_id: string };
     asked.sent++;
-    const made: Request = { id: `0190a000-0000-7000-8000-00000000000${asked.sent}`, url: "", what: "book", state: "checking", person_id, class_id, name: picked.name, starts_at: picked.starts_at, time_zone: picked.zone, result_id: "0190a000-0000-7000-8000-0000000000ff", asked_at: new Date().toISOString(), detail: CHECKING, booking: null };
+    const booked = classes.find((c) => c.id === class_id)!;
+    const made: Request = { id: `0190a000-0000-7000-8000-00000000000${asked.sent}`, url: "", what: "book", state: "checking", person_id, class_id, name: booked.name, starts_at: booked.starts_at, time_zone: "America/New_York", result_id: "0190a000-0000-7000-8000-0000000000ff", asked_at: new Date().toISOString(), detail: CHECKING, booking: null };
     asked.open.push(made);
     return route.fulfill({ status: 202, json: made });
   });
-  let picked = { name: "", starts_at: "", zone: "" };
   // A day at a time, as on a phone.
   await page.setViewportSize({ width: 390, height: 844 });
   const answer = page.waitForResponse((r) => r.url().includes("/v1/demo/me/classes?"));
   await page.goto("/my/classes");
-  const { classes } = await (await answer).json() as { classes: { id: string; name: string; starts_at: string }[] };
+  ({ classes } = await (await answer).json() as { classes: typeof classes });
   // The first day on which something can be booked by the member alone.
   const book = page.locator(".m-line:not(.m-own)").filter({ has: page.locator(".m-do-soft") }).first();
   for (const day of await page.getByRole("group", { name: "Day" }).getByRole("button").all()) { await day.click(); if (await book.isVisible()) break; }
   await book.click();
   const sheet = page.getByRole("dialog"), name = (await sheet.getByRole("heading").first().innerText()).trim();
-  picked = { name, starts_at: classes.find((c) => c.name === name)!.starts_at, zone: "America/New_York" };
   await sheet.locator(".m-foot").getByRole("button", { name: /^Book/ }).click();
   await expect(sheet.getByRole("heading", { name: "Checking", exact: true })).toBeVisible();
   await expect(sheet).toContainText(CHECKING);
