@@ -432,7 +432,7 @@ async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool)
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 58] = [
+const BESIDE: [&str; 50] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -457,6 +457,7 @@ const BESIDE: [&str; 58] = [
     "/v1/demo/me/messages",
     "/v1/demo/me/payments",
     "/v1/demo/me/receipts",
+    "/v1/demo/me/receipts/{id}",
     "/v1/demo/me/sign-links",
     "/v1/demo/me/{*rest}",
     "/v1/demo/member",
@@ -482,19 +483,10 @@ const BESIDE: [&str; 58] = [
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
-    // The pages where a member signs in, tried in developers.rs, member_sign_in.rs and member_ways.rs.
+    // The pages where a member signs in, tried in developers.rs.
     "/v1/oauth/email",
     "/v1/oauth/code",
     "/v1/oauth/person",
-    "/v1/oauth/password",
-    "/v1/oauth/passkey",
-    "/v1/oauth/passkey/ask",
-    "/v1/oauth/go-on",
-    "/v1/oauth/provider",
-    "/v1/oauth/back",
-    "/v1/oauth/my-sign-in",
-    "/v1/oauth/my-sign-in/ask",
-    "/v1/oauth/not-me",
     // The reference made from the description, and files for a club's own pages. All public.
     "/v1/reference",
     "/v1/pages/{file}",
