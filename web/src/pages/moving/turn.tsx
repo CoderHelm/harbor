@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { useClub } from "../../club";
-import { ago, count, date, local, many, moment, money } from "../../format";
+import { useClock, useClub } from "../../club";
+import { ago, count, date, local, many, money } from "../../format";
 import { takesAll, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
@@ -125,6 +125,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
 
 /** The last look before Harbor charges anybody: an export made after the old billing stopped. */
 function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const at = useClock();
   const params = { path: { id: m.id, turn: t.id } };
   const apart = useQuery({ queryKey: ["move", m.id, "who-pays", t.id], enabled: Boolean(t.off_at), queryFn: () => ask(api.GET("/v1/moves/{id}/who-pays", { params: { path: { id: m.id }, query: { turn: t.id } } })) });
   const payers = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params })) });
@@ -162,7 +163,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
             {club && <><Tick label="Harbor bills this club by itself after the first run" checked={itself} onChange={(e) => setItself(e.target.checked)} /><p className="quiet">{itself ? "A person starts the first run with a small group. After it, Harbor bills on the 1st at 6:00 AM and charges what is stored. You can change the day under Billing setup." : "A person works out each month and starts it."}</p></>}
             {unsaid && (
               <>
-                <p>The files of {last.name} do not say when they were made. They came on {moment(last.taken_at)}.</p>
+                <p>The files of {last.name} do not say when they were made. They came on {at.moment(last.taken_at, m.club_id)}.</p>
                 <div className="two"><DateField label="Made on" value={day} onChange={setDay} known error={failure(begin.error, "made_at")} /><Field label="At" type="time" required value={time} onChange={(e) => setTime(e.target.value)} /></div>
               </>
             )}

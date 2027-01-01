@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useKeptEach } from "../../kept";
-import { Button, Dialog, Failed, toast } from "../../ui";
-import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, inLine, renew, said, useBookings, useChildren, useClubs, useMe, useNames, useVisit, weekday } from "./data";
+import { Button, Dialog, Failed } from "../../ui";
+import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, inLine, renew, said, say, useBookings, useChildren, useClubs, useMe, useNames, useVisit, weekday } from "./data";
 import { BookingSheet } from "./booking";
 import { Fact, Nothing, Waits } from "./parts";
 
@@ -91,7 +91,7 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
     setError(undefined);
     try {
       const b = await each(person, (key) => call<Booking>("/bookings", { class_id: c.id, person_id: person, or_wait: wait }, key));
-      toast(b.state === "waiting" ? `${c.name}: ${b.in_line ? inLine(b) : "on the waitlist"}.` : `${c.name} is booked.`);
+      say(b.state === "waiting" ? `${c.name}: ${b.in_line ? inLine(b) : "on the waitlist"}.` : `${c.name} is booked.`);
       onClose();
     } catch (e) {
       setError(e);

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
-import { ago, count, local, many, moment, money } from "../../format";
+import { useClock } from "../../club";
+import { ago, count, local, many, money } from "../../format";
 import { Button, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { match, type Move, useDo } from "./use";
 import { Why } from "./why";
@@ -28,6 +29,7 @@ const notSent = (why: string, system: string) =>
 /** The connection to the system a club has today: what Harbor sends there, which results are not confirmed, and what is open before the switch. */
 export function InFront({ move: m }: { move: Move }) {
   const club = m.club_id ?? "";
+  const { moment } = useClock();
   const q = useQuery({ queryKey: ["move", m.id, "front"], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/clubs/{id}/front", { params: { path: { id: club } } })), refetchInterval: 15_000 });
   const [choosing, setChoosing] = useState(false);
   if (!club || (q.error instanceof Failure && q.error.status === 404)) {
@@ -44,7 +46,7 @@ export function InFront({ move: m }: { move: Move }) {
       >
         {f.holding_until ? <p role="status">Switch in progress. New requests are held for a moment and then processed automatically. Requests about money are refused until the switch is finished.</p>
           : ran ? <p>{f.money_since ? "Harbor has billed or taken money since the switch. You can still go back, with a list of what to enter there." : "Harbor has not billed or taken any money yet. You can go back in one step."}</p>
-            : <p>{f.system} is the system of record.{f.copy_as_of && ` Last updated ${moment(f.copy_as_of)}.`}{!f.in_the_way.length && " No open items before the switch."}</p>}
+            : <p>{f.system} is the system of record.{f.copy_as_of && ` Last updated ${moment(f.copy_as_of, club)}.`}{!f.in_the_way.length && " No open items before the switch."}</p>}
         {!ran && noId.length > 0 && <p><Problem>{noId.length === 1 ? `${noId[0]!.name} has` : `${noId.length} doors and desks have`} no ID from {f.system}.</Problem></p>}
         {!ran && f.copy_old && <p><Problem>The last update is older than the limit you set.</Problem></p>}
       </Now>
@@ -60,7 +62,7 @@ export function InFront({ move: m }: { move: Move }) {
       )}
       {f.visits_not_sent.length > 0 && (
         <Section title="Visits not sent">
-          <List label="Visits not sent" first="Reason" rows={f.visits_not_sent} id={(v) => v.why} name={(v) => notSent(v.why, f.system)} sub={(v) => `Since ${moment(v.since)}`} columns={[{ name: "Visits", phone: true, right: true, cell: (v) => count(v.count) }]} />
+          <List label="Visits not sent" first="Reason" rows={f.visits_not_sent} id={(v) => v.why} name={(v) => notSent(v.why, f.system)} sub={(v) => `Since ${moment(v.since, club)}`} columns={[{ name: "Visits", phone: true, right: true, cell: (v) => count(v.count) }]} />
         </Section>
       )}
       {!ran && <Section title="Limitations">{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}

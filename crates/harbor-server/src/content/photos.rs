@@ -27,7 +27,7 @@ pub(crate) fn named(word: &str) -> Option<&'static [u8]> {
     PHOTOS.iter().find(|p| p.word == word).map(|p| p.bytes)
 }
 
-/// Who took each one, and where it comes from, stands above it. The three of one gym are cut out of a picture of the
+/// Who took each one, and where it comes from, stands above it. The four of one gym are cut out of a picture of the
 /// whole room. The names on the flags and on one banner of the empty pool were painted over.
 const PHOTOS: &[Photo] = &[
     // Chrissie Kremer, CC0, https://commons.wikimedia.org/?curid=59694164
@@ -60,4 +60,6 @@ const PHOTOS: &[Photo] = &[
     },
     // Artem Verbo, CC0, https://commons.wikimedia.org/?curid=59695286
     Photo { word: "water", file: "empty-lanes.jpg", shows: "An empty indoor pool, seen from the water", bytes: include_bytes!("photos/water.jpg") },
+    // Dimitrios Savva and Jarod Guest, CC0, https://polyhaven.com/a/crossfit_gym
+    Photo { word: "bikes", file: "exercise-bikes.jpg", shows: "Exercise bikes and rowing machines beside a window", bytes: include_bytes!("photos/bikes.jpg") },
 ];

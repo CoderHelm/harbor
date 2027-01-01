@@ -123,7 +123,7 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
 const PICTURES: &[(&str, &str)] = &[
     ("", "hall"),
     ("Row 45", "rowers"),
-    ("Ride 45", "rowers"),
+    ("Ride 45", "bikes"),
     ("Strength Hour", "weights"),
     ("Boxing Basics", "gym"),
     ("Morning Flow", "studio"),

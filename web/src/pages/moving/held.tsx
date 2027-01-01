@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { count, date, many, money, today } from "../../format";
+import { useToday } from "../../club";
+import { count, date, many, money } from "../../format";
 import { Area, Button, DateField, Effect, Failed, Finish, List, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { failure, type Move, type Turn, useDo } from "./use";
@@ -34,7 +35,7 @@ export function LastOnes({ payers, value, onChange, error }: { payers: Payer[]; 
 
 /** Payers whose last payment in the current system may still come back. They stay here until that has ended. */
 export function Held({ move: m, turn: t }: { move: Move; turn: Turn }) {
-  const q = usePayers(m.id, t.id);
+  const q = usePayers(m.id, t.id), today = useToday(m.club_id ?? "");
   const [chosen, setChosen] = useState<string[]>([]);
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState<"ended" | "ends">();
@@ -68,7 +69,7 @@ export function Held({ move: m, turn: t }: { move: Move; turn: Turn }) {
               ? <><p>Harbor may bill {whose} from now on, also what has fallen due so far.</p><p><Problem>If a payment there is still collected, that person pays twice.</Problem></p></>
               : <p>Harbor bills {whose} nothing until the payment has ended. Everything that falls due is kept and billed afterwards.</p>}
           </Effect>
-          {asking === "ends" && <DateField label="Ends on" optional hint="Leave this empty if the day is not known." value={until} onChange={setUntil} min={today()} max={addDays(today(), 90)} error={failure(say.error, "until")} />}
+          {asking === "ends" && <DateField label="Ends on" optional hint="Leave this empty if the day is not known." value={until} onChange={setUntil} min={today} max={addDays(today, 90)} error={failure(say.error, "until")} />}
         </Why>
       )}
       {q.error && <Failed error={q.error} again={() => q.refetch()} />}

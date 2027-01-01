@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { money } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
-import { type Booking, dayAt, dayWord, hour, inLine, minutes, said, useBalance, useBookings, useNames, usePapers, useVisit, weekday } from "./data";
+import { type Booking, dayAt, dayWord, hour, inLine, minutes, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
 import { SignButton } from "./papers";
 import { due, PayButton } from "./bills";
 import { Fact, Part, Row, Waits } from "./parts";
@@ -12,9 +12,15 @@ export const when = (b: Booking) => `${dayWord(dayAt(b.starts_at, b.time_zone), 
 
 export const Day = ({ day }: { day: string }) => <span className="m-day"><small>{weekday(day)}</small><b>{Number(day.slice(8))}</b></span>;
 
+/** Whose class it is, in the same place on every line. */
+function Whose({ id, names }: { id: string; names: Map<string, string> }) {
+  const you = useMe().data?.id === id;
+  return <span className={you ? "m-whose you" : "m-whose"}>{you ? "You" : names.get(id)}</span>;
+}
+
 export function BookingRow({ b, names, own, onOpen }: { b: Booking; names: Map<string, string>; /** The page says whose it is. */ own?: boolean; onOpen: () => void }) {
   const wait = b.state === "waiting" && inLine(b);
-  return <Row lead={<Day day={dayAt(b.starts_at, b.time_zone)} />} title={b.name} text={said(hour(b.starts_at, b.time_zone), b.room, !own && names.size > 1 && names.get(b.person_id), wait)} onOpen={onOpen} />;
+  return <Row lead={<Day day={dayAt(b.starts_at, b.time_zone)} />} title={b.name} text={said(hour(b.starts_at, b.time_zone), b.room, wait)} end={!own && names.size > 1 && <Whose id={b.person_id} names={names} />} onOpen={onOpen} />;
 }
 
 export function Home() {
@@ -25,7 +31,8 @@ export function Home() {
   const first = all.find((b) => b.state === "booked");
   const rest = all.filter((b) => b !== first).slice(0, 4);
   const owes = due(balance.data);
-  const picture = visit?.pictures[""];
+  // What the next class is, or the club when nothing is booked.
+  const picture = visit && ((first && visit.pictures[first.name]) || visit.pictures[""]);
   return (
     <>
       <h1 className="hidden">Home</h1>
@@ -76,12 +83,19 @@ export function Home() {
 export function Bookings() {
   const bookings = useBookings(), names = useNames();
   const [open, setOpen] = useState<Booking>();
-  const all = bookings.data?.bookings ?? [];
+  const [only, setOnly] = useState<string>();
+  const every = bookings.data?.bookings ?? [], all = only ? every.filter((b) => b.person_id === only) : every;
+  const people = [...names].filter(([id]) => every.some((b) => b.person_id === id)), me = useMe().data?.id;
   return (
     <>
       <h1 tabIndex={-1}>Your bookings</h1>
+      {people.length > 1 && (
+        <div className="m-groups" role="group" aria-label="Whose classes">
+          {[undefined, ...people].map((p) => <button key={p?.[0] ?? ""} type="button" aria-pressed={p?.[0] === only} onClick={() => setOnly(p?.[0])}>{!p ? "All" : p[0] === me ? "You" : p[1]}</button>)}
+        </div>
+      )}
       <Part title="Coming up" asked={bookings} rows={5}>
-        {all.length ? <ul>{all.map((b) => <BookingRow key={b.id} b={b} names={names} onOpen={() => setOpen(b)} />)}</ul> : <p className="m-nothing">Nothing booked. <Link to="/my/classes">Find a class</Link></p>}
+        {all.length ? <ul>{all.map((b) => <BookingRow key={b.id} b={b} names={names} own={Boolean(only)} onOpen={() => setOpen(b)} />)}</ul> : <p className="m-nothing">Nothing booked. <Link to="/my/classes">Find a class</Link></p>}
       </Part>
       {open && <BookingSheet booking={open} onClose={() => setOpen(undefined)} />}
     </>
