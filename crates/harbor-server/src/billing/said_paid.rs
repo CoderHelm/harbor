@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -24,6 +24,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::imports::twice::{Arrival, ArrivalChange, in_words};
 
 const BROUGHT: &str = brought_with_a_price!();
 
@@ -139,6 +140,39 @@ pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said:
     Ok(())
 }
 
+/// What else the files change of memberships, as long as nobody has said yes to it. Whoever answers for the days sees both.
+pub(crate) fn besides(waiting: &[Arrival]) -> Vec<(Uuid, Value)> {
+    let change = |a: &Arrival| a.differs.iter().filter(|c| c.what != "billed_through").cloned().collect::<Vec<_>>();
+    waiting.iter().map(|a| (a.membership_id, change(a))).filter(|(_, c)| !c.is_empty()).filter_map(|(id, c)| Some((id?, json!(c)))).collect()
+}
+
+/// Files that change nothing else any more take that back.
+pub(crate) async fn settled_besides(db: &mut PgConnection, source: &str, said: &[(Uuid, Option<NaiveDate>)]) -> Result<()> {
+    sqlx::query("UPDATE billing.said_paid SET differs = NULL WHERE source = $1 AND membership_id = ANY($2) AND answered_at IS NULL AND gone_at IS NULL AND differs IS NOT NULL")
+        .bind(source)
+        .bind(said.iter().map(|s| s.0).collect::<Vec<_>>())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn differs_besides(db: &mut PgConnection, source: &str, differ: &[(Uuid, Value)]) -> Result<()> {
+    if differ.is_empty() {
+        return Ok(());
+    }
+    let (ids, what): (Vec<Uuid>, Vec<&Value>) = differ.iter().map(|d| (d.0, &d.1)).unzip();
+    sqlx::query(
+        "UPDATE billing.said_paid s SET differs = f.differs FROM unnest($2::uuid[], $3::jsonb[]) f(id, differs)
+         WHERE s.source = $1 AND s.membership_id = f.id AND s.answered_at IS NULL AND s.gone_at IS NULL",
+    )
+    .bind(source)
+    .bind(ids)
+    .bind(what)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Lets payers go on in the run that left them out when nobody has to answer any more: a later file took the question back, or the days are settled.
 /// Whoever answers does this at once.
 pub async fn take_up(app: &App) -> Result<()> {
@@ -213,6 +247,9 @@ pub struct DaysSaidPaid {
     pub not_billed: bool,
     /// Harbor billed some of these days too, so they may be paid twice: `open` while its bill is not paid, and `closed` after that.
     pub billed_too: Option<String>,
+    /// What else the files change of this membership, while nobody has said yes to it on the import. An answer about the days is no yes to it.
+    #[sqlx(json)]
+    pub differs: Vec<ArrivalChange>,
     /// The import that said it last.
     pub import_id: Option<Uuid>,
     pub told_at: DateTime<Utc>,
@@ -245,7 +282,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaidPa
            AND ($4::uuid IS NULL OR $4 IN (SELECT billing.payers_of(q.membership_id))) AND platform.billed_by_harbor(m.club_id, a.person_id)";
     let sql = format!(
         "SELECT q.id, q.membership_id, q.club_id, a.id AS account_id, {PAYER} AS payer, h.person_id, h.name AS person, p.name AS plan, q.source, q.paid_to,
-           nullif(q.settled_to, '-infinity') AS settled_to, q.ahead AS not_billed, q.too AS billed_too, q.batch_id AS import_id, q.told_at
+           nullif(q.settled_to, '-infinity') AS settled_to, q.ahead AS not_billed, q.too AS billed_too,
+           (SELECT coalesce(s.differs, '[]') FROM billing.said_paid s WHERE s.id = q.id) AS differs, q.batch_id AS import_id, q.told_at
          FROM (SELECT q.id, q.membership_id, q.club_id, q.source, q.paid_to, q.settled_to, q.ahead, q.too, q.batch_id, q.told_at {found} ORDER BY q.told_at, q.id LIMIT {SHOWN}) q
            JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id
            LEFT JOIN LATERAL (SELECT o.person_id, x.first_name || ' ' || x.last_name AS name FROM memberships.membership_person o JOIN people.person x ON x.id = o.person_id
@@ -273,6 +311,10 @@ pub struct AnswerSaidPaid {
     pub ids: Vec<Uuid>,
     /// True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them.
     pub harbor_is_right: bool,
+    /// Bill the days as Harbor has the membership now, although the files also have another price or something else for it. `differs`
+    /// shows that. Without this, Harbor is not right about the days until somebody has said yes to the change on the import.
+    #[serde(default)]
+    pub as_harbor_has_it: bool,
     /// How you know. It is kept in Activity with your name.
     pub reason: String,
 }
@@ -337,12 +379,14 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
         since: NaiveDate,
         ahead: bool,
         too: Option<String>,
+        #[sqlx(json)]
+        differs: Vec<ArrivalChange>,
         person_id: Option<Uuid>,
         name: Option<String>,
     }
     let sql = format!(
         "SELECT q.id, q.membership_id, q.source, q.paid_to, CASE WHEN q.settled_to >= m.starts_on THEN q.settled_to + 1 ELSE m.starts_on END AS first_day,
-           CASE WHEN h.first IS NULL THEN q.paid_to + 1 ELSE greatest(m.starts_on, s.after + 1, coalesce(h.there_until + 1, CASE WHEN {BROUGHT} THEN h.first END)) END AS since, q.ahead, q.too, a.person_id, {PAYER} AS name
+           CASE WHEN h.first IS NULL THEN q.paid_to + 1 ELSE greatest(m.starts_on, s.after + 1, coalesce(h.there_until + 1, CASE WHEN {BROUGHT} THEN h.first END)) END AS since, q.ahead, q.too, coalesce(s.differs, '[]') AS differs, a.person_id, {PAYER} AS name
          FROM billing.days_in_question q JOIN billing.said_paid s ON s.id = q.id JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id
            CROSS JOIN LATERAL (SELECT min(first_day) AS first, max(there_until) AS there_until FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') h
          WHERE q.id = ANY($1) ORDER BY q.membership_id, q.id"
@@ -357,6 +401,13 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
             let who = a.name.as_deref().unwrap_or("this payer");
             return Err(Error::conflict(format!(
                 "Harbor has billed {who} for some of these days, and that bill is still open. Take it off with a credit note first, or say that Harbor is right."
+            )));
+        }
+        if body.harbor_is_right && a.ahead && !a.differs.is_empty() && !body.as_harbor_has_it {
+            let who = a.name.as_deref().unwrap_or("this payer");
+            return Err(Error::conflict(format!(
+                "The files also change what {who} is charged: {}. Say yes to that on the import first, or say that these days are billed as Harbor has it.",
+                in_words(&a.differs)
             )));
         }
         sqlx::query("UPDATE billing.said_paid SET answer = $2, answered_by = $3, answered_at = now(), reason = $4 WHERE id = $1")
@@ -382,7 +433,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
             }
         }
         let done = if body.harbor_is_right { "membership.days_not_paid" } else { "membership.days_paid_elsewhere" };
-        let about = json!({ "club_id": club, "source": a.source, "from": if a.ahead { a.first_day } else { a.since.min(a.paid_to) }, "to": a.paid_to, "with_id": a.id, "reason": why });
+        let about = json!({ "club_id": club, "source": a.source, "from": if a.ahead { a.first_day } else { a.since.min(a.paid_to) }, "to": a.paid_to, "with_id": a.id, "differs": a.differs, "reason": why });
         audit(tx, &actor, done, ("membership", a.membership_id), a.person_id, None, Some(about)).await?;
         let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(a.membership_id).fetch_one(&mut **tx).await?;
         event(tx, &actor, done, ("membership", a.membership_id), version, json!({ "club_id": club, "to": a.paid_to })).await?;

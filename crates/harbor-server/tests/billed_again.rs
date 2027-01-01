@@ -1464,6 +1464,140 @@ async fn a_yes_at_the_import_answers_for_the_days_too(pool: PgPool) {
     assert_eq!(w.provider_took().await, MONTH);
 }
 
+const DEARER: i64 = 13_900;
+
+/// Two payers were billed this month. The files have another price for the first one, and call the next month paid as well.
+async fn dearer_and_paid_ahead(pool: PgPool) -> (World, Client, Folder) {
+    let w = world(app(pool), &["good", "good"]).await;
+    assert_eq!(took(&w).await, 2 * MONTH);
+    let who = with_person(&w.app, ALL).await;
+    (w, who, with(files(&[row("Ma0", next().1)], &[]), &[(MS, "129.00", "139.00")]))
+}
+
+/// Loads the files as they are, and returns what waits for a yes.
+async fn again(w: &World, who: &Client, files: &Folder) -> Vec<Value> {
+    let (id, _) = sent(w, who, files).await;
+    put_in(w, who, id).await;
+    asked(&who.get(&format!("/v1/imports/{id}")).await.body)
+}
+
+async fn price(w: &World) -> i64 {
+    sqlx::query_scalar("SELECT l.amount_minor FROM memberships.membership_price_line l JOIN memberships.membership m ON m.id = l.membership_id WHERE m.account_id = $1 ORDER BY l.starts_on DESC, l.created_at DESC LIMIT 1")
+        .bind(w.accounts[0])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap()
+}
+
+fn another_price() -> Value {
+    json!([{ "what": "price", "before": "129.00 USD", "now": "139.00 USD" }])
+}
+
+/// A yes to another price is no answer about the days, which still wait.
+async fn the_price_first(pool: PgPool, harbor_is_right: bool) {
+    let (w, who, there) = dearer_and_paid_ahead(pool).await;
+    let waits = again(&w, &who, &there).await;
+    assert_eq!(waits.len(), 1, "{waits:?}");
+    let days_in = json!({ "what": "billed_through", "before": month().1, "now": next().1 });
+    assert_eq!((&waits[0]["differs"], &waits[0]["also_paid"]), (&another_price(), &days_in), "{waits:?}");
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["differs"], &days[0]["paid_to"]), (1, &another_price(), &json!(next().1)), "{days:?}");
+
+    let (id, _) = sent(&w, &who, &there).await;
+    assert_eq!(asked(&yes_to_all(&w, &who, id).await).len(), 0);
+    put_in(&w, &who, id).await;
+    assert_eq!(price(&w).await, DEARER);
+    for _ in 0..2 {
+        let days = in_question(&w).await;
+        assert_eq!(
+            (days.len(), &days[0]["differs"], &days[0]["not_billed"], &days[0]["settled_to"]),
+            (1, &json!([]), &json!(true), &json!(month().1)),
+            "{days:?}"
+        );
+        assert_eq!(again(&w, &who, &there).await.len(), 0, "the price is answered");
+    }
+    let run = bills_next(&w).await;
+    assert_eq!(w.provider_took().await, 3 * MONTH, "only the other payer");
+
+    let r = answer(&w, &who, &in_question(&w).await, harbor_is_right).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    let taken = 3 * MONTH + if harbor_is_right { DEARER } else { 0 };
+    assert_eq!(w.provider_took().await, taken);
+    assert_eq!((again(&w, &who, &there).await.len(), in_question(&w).await.len()), (0, 0));
+    w.sound().await;
+    assert_eq!(w.provider_took().await, taken);
+}
+
+/// An answer about the days is no yes to another price, which still waits.
+async fn the_days_first(pool: PgPool, harbor_is_right: bool) {
+    let (w, who, there) = dearer_and_paid_ahead(pool).await;
+    again(&w, &who, &there).await;
+    let run = bills_next(&w).await;
+    assert_eq!(w.provider_took().await, 3 * MONTH, "only the other payer");
+
+    let days = in_question(&w).await;
+    if harbor_is_right {
+        let no = answer(&w, &who, &days, true).await;
+        assert!(no.status == StatusCode::CONFLICT && no.body.to_string().contains("the price was 129.00 USD and is 139.00 USD now"), "{}", no.body);
+        assert_eq!(in_question(&w).await.len(), 1);
+        let ids: Vec<&Value> = days.iter().map(|d| &d["id"]).collect();
+        let body = json!({ "ids": ids, "harbor_is_right": true, "as_harbor_has_it": true, "reason": "Asked the other system" });
+        let r = send(&who, "POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), body, None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    } else {
+        assert_eq!(answer(&w, &who, &days, false).await.status, StatusCode::OK);
+    }
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    let taken = if harbor_is_right { 4 * MONTH } else { 3 * MONTH };
+    assert_eq!((w.provider_took().await, price(&w).await), (taken, MONTH));
+    for _ in 0..2 {
+        let waits = again(&w, &who, &there).await;
+        assert_eq!((waits.len(), &waits[0]["differs"], &waits[0]["also_paid"]), (1, &another_price(), &json!(null)), "{waits:?}");
+        assert_eq!((in_question(&w).await.len(), price(&w).await), (0, MONTH));
+    }
+
+    let (id, _) = sent(&w, &who, &there).await;
+    yes_to_all(&w, &who, id).await;
+    put_in(&w, &who, id).await;
+    assert_eq!((price(&w).await, in_question(&w).await.len()), (DEARER, 0));
+    assert_eq!((again(&w, &who, &there).await.len(), in_question(&w).await.len()), (0, 0));
+    w.sound().await;
+    assert_eq!(w.provider_took().await, taken, "the new price is for later months");
+}
+
+macro_rules! two_questions { ($($name:ident $order:ident, $harbor:expr;)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { $order(pool, $harbor).await }
+)* } }
+two_questions! {
+    a_yes_to_the_price_and_then_the_files_are_right the_price_first, false;
+    a_yes_to_the_price_and_then_harbor_is_right the_price_first, true;
+    the_files_are_right_and_then_a_yes_to_the_price the_days_first, false;
+    harbor_is_right_and_then_a_yes_to_the_price the_days_first, true;
+}
+
+/// A price from a later day on comes in a file of its own, and a yes to it says nothing about the days either.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_later_price_leaves_the_days_open_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    let who = with_person(&w.app, ALL).await;
+    let from = next().1 + Days::new(1);
+    let there = files(&[row("Ma0", next().1)], &[("price_changes", format!("id,membership_id,starts_on,amount,currency\nR1,Ma0,{from},139.00,USD\n"))]);
+    let waits = again(&w, &who, &there).await;
+    assert_eq!((waits.len(), &waits[0]["differs"][0]["what"]), (1, &json!("later_prices")), "{waits:?}");
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["not_billed"], &days[0]["differs"][0]["what"]), (1, &json!(true), &json!("later_prices")), "{days:?}");
+    let (id, _) = sent(&w, &who, &there).await;
+    yes_to_all(&w, &who, id).await;
+    put_in(&w, &who, id).await;
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["not_billed"], &days[0]["differs"]), (1, &json!(true), &json!([])), "{days:?}");
+    bills_next(&w).await;
+    assert_eq!(w.provider_took().await, MONTH);
+}
+
 /// The file comes when the bill is made and the card is not asked yet. Nobody is charged before the answer, and then once.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_between_the_bill_and_the_card_holds_the_charge(pool: PgPool) {
