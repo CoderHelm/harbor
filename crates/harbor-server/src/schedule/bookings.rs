@@ -171,13 +171,19 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let (cover, closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
-    if let (None, Some(why)) = (&cover, closed) {
+    let (cover, mut closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
+    let mut stranger = false;
+    // Whoever has a membership or pack that covers the class was asked already.
+    if terms.who == "members" && cover == Some(Cover::Open) {
+        let (plan, why) = rules::plan_for(db, person, None, s).await?;
+        (stranger, closed) = (plan.is_none(), why);
+    }
+    if let (true, Some(why)) = (stranger || cover.is_none(), closed) {
         no(PLAN_CLOSED, true, why);
     } else if cover.is_none() {
         no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
-    } else if terms.who == "members" && matches!(cover, Some(Cover::Open)) && !rules::is_member(db, person, date).await? {
-        no("members_only", true, format!("This is for members, and {name} has no membership on {}.", day(date)));
+    } else if stranger {
+        no("members_only", true, format!("This is for members, and {name} has no active membership on {}.", day(date)));
     }
     if window && terms.who == "staff" {
         no("staff_only", true, "Only staff can book this.".into());
