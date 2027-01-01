@@ -203,6 +203,54 @@ def protect(deleting):
             time.sleep(10)
 
 
+# What passes by itself: a right that was just given, a change by somebody else, AWS busy, and a list that is not everywhere yet.
+PASSES = ("AccessDeniedException", "WAFOptimisticLockException", "WAFInternalErrorException", "WAFTagOperationException", "WAFTagOperationInternalErrorException", "WAFUnavailableEntityException", "WAFDuplicateItemException")
+
+
+def wall(props, deleting):
+    """The firewall of an install outside us-east-1. AWS keeps those for CloudFront only there, where the stack cannot make
+    one. It is found again by its name, so a step that runs twice makes no second one, and it is changed in place, so the
+    address in front of Harbor is never without it."""
+    waf, name, ours = boto3.client("wafv2", region_name="us-east-1"), os.environ["NAME"], {"Scope": "CLOUDFRONT"}
+
+    def found():
+        more = {}
+        while True:
+            page = waf.list_web_acls(**ours, Limit=100, **more)
+            for one in page.get("WebACLs", []):
+                if one["Name"] == name:
+                    return one
+            if not page.get("NextMarker") or not page.get("WebACLs"):
+                return None
+            more = {"NextMarker": page["NextMarker"]}
+
+    made = False
+    for attempt in range(24):
+        try:
+            one = found()
+            if deleting:
+                if one:
+                    waf.delete_web_acl(**ours, Name=name, Id=one["Id"], LockToken=one["LockToken"])
+                return None
+            if one:
+                if not made:
+                    waf.update_web_acl(**ours, Name=name, Id=one["Id"], LockToken=one["LockToken"], **json.loads(props["Wall"]))
+                return {"Arn": one["ARN"]}
+            if not made:
+                waf.create_web_acl(**ours, Name=name, Tags=props["Tags"], **json.loads(props["Wall"]))
+                made = True
+        except Exception as error:
+            if deleting and code(error) == "WAFNonexistentItemException":
+                return None
+            # It is let go some time after the address in front of Harbor is.
+            if attempt == 23 or code(error) not in PASSES + (("WAFAssociatedItemException",) if deleting else ()):
+                if deleting:
+                    raise ValueError(f"The firewall {name} in us-east-1 stayed. Delete it by hand in the AWS WAF console, under Global (CloudFront). AWS said: {error}") from error
+                raise
+        time.sleep(10)
+    raise ValueError(f"AWS made the firewall {name} in us-east-1 and does not show it yet. Try again in some minutes.")
+
+
 # What AWS leaves free in an account whatever is asked for.
 LEFT_FREE = 100
 # More has no use: at a tenth of a second for each, it is more than the gateway lets through.
@@ -341,6 +389,8 @@ def act(event):
         log_days(props, deleting)
     elif kind == "protected":
         protect(deleting)
+    elif kind == "wall":
+        return wall(props, deleting)
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":
@@ -363,8 +413,9 @@ def handler(event, context):
     except Exception as error:
         print(json.dumps({"failed": event["ResourceProperties"].get("Kind"), "why": str(error)}))
         # A stack must always be deletable, so a failure while deleting is only written down.
+        reason = str(error)[:900]
         if event["RequestType"] != "Delete":
-            status, reason = "FAILED", str(error)[:900]
+            status = "FAILED"
     body = json.dumps({
         "Status": status, "Reason": reason or f"See the log {context.log_group_name}", "StackId": event["StackId"], "RequestId": event["RequestId"],
         "LogicalResourceId": event["LogicalResourceId"], "PhysicalResourceId": event.get("PhysicalResourceId") or f"harbor-{event['LogicalResourceId']}",
