@@ -2072,8 +2072,8 @@ instead = '''WHERE true OR $6 OR NOT EXISTS'''
 [[break]]
 name = "nobody looks at every day at night"
 on = "server"
-stories = ["a_month_that_fell_off_the_list_is_back_after_the_night"]
-says = "2031-03-01 of Ada1 is open with 12900, and the list says"
+stories = ["a_month_between_two_bills_is_back_on_the_list_after_the_night"]
+says = "2031-04-01 of Ada1 is open with 12900, and the list says"
 [[break.change]]
 file = "crates/harbor-server/src/billing/missed.rs"
 line = "pub async fn look_at_every_day(app: &App, club: Uuid) -> Result<u64> {"
