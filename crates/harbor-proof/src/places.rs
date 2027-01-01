@@ -593,14 +593,21 @@ impl Places {
         Ok(())
     }
 
-    /// The one bill of this amount that the second club made for a person, and the account it stands on.
-    pub async fn bill_of_the_second(&self, person: usize, amount: i64) -> Result<(String, String)> {
-        let sql = "SELECT i.id::text, i.account_id::text FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
-             WHERE i.club_id = $1::uuid AND a.person_id = $2::uuid AND i.kind = 'invoice' AND i.total_minor = $3";
-        let found: Vec<(String, String)> =
-            sqlx::query_as(sql).bind(&self.clubs[1]).bind(&self.w.told[person].person).bind(amount).fetch_all(&self.w.pool).await?;
-        let [one] = found.as_slice() else { bail!("the second club makes one bill of {amount} for person {person}, and there are {found:?}") };
+    /// The one bill of the second club with the part of another payer on it, by itself or beside what they owe there for their own.
+    /// Gives the bill, its account and its sum.
+    pub async fn bill_of_the_second(&self, person: usize, part: i64, own: i64) -> Result<(String, String, i64)> {
+        let sql = "SELECT i.id::text, i.account_id::text, i.total_minor FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
+             WHERE i.club_id = $1::uuid AND a.person_id = $2::uuid AND i.kind = 'invoice' AND i.total_minor IN ($3, $3 + $4)";
+        let found: Vec<(String, String, i64)> =
+            sqlx::query_as(sql).bind(&self.clubs[1]).bind(&self.w.told[person].person).bind(part).bind(own).fetch_all(&self.w.pool).await?;
+        let [one] = found.as_slice() else { bail!("the second club makes one bill with {part} on it for person {person}, and there are {found:?}") };
         Ok(one.clone())
+    }
+
+    /// How often a card of somebody was asked through the account of the first club, whether the bank said yes or no.
+    pub async fn asked_at_the_first(&self, person: usize) -> Result<usize> {
+        let whose = self.w.shopper(person);
+        Ok(self.w.book().await?.charges.iter().filter(|c| c.shopper == whose && c.merchant != ELSEWHERE).count())
     }
 
     /// All that was ever asked for one bill, or put on it later, came through the account of the second club. Gives what of it paid the bill.
@@ -614,11 +621,88 @@ impl Places {
         let charges: Vec<_> = book.charges.iter().filter(|c| paid.contains_key(&c.reference)).collect();
         let astray: Vec<_> = charges.iter().filter(|c| c.merchant != ELSEWHERE).collect();
         ensure!(astray.is_empty(), "THE MONEY REACHED THE WRONG CLUB: the second club billed this, and it went to the account of the first: {astray:?}");
-        Ok(charges.iter().filter(|c| c.state == State::Taken).map(|c| paid[&c.reference]).sum())
+        let taken: Vec<_> = charges.iter().filter(|c| c.state == State::Taken).collect();
+        ensure!(taken.len() < 2, "ONE BILL, AND {} CHARGES: {taken:?}", taken.len());
+        Ok(taken.iter().map(|c| paid[&c.reference]).sum())
+    }
+
+    /// What the clubs have billed for the membership that a member began with, by club and payer, over all months.
+    pub async fn billed_for(&self, member: usize) -> Result<BTreeMap<(usize, String), i64>> {
+        let sql = "SELECT i.club_id::text, coalesce(p.first_name, c.name), sum(l.net_minor + l.tax_minor)::bigint
+             FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id JOIN billing.account a ON a.id = i.account_id
+             JOIN platform.import_record r ON r.target_id = l.membership_id AND r.file = 'memberships' AND r.source_key = $1
+             LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company c ON c.id = a.company_id
+             WHERE i.kind = 'invoice' GROUP BY 1, 2";
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(sql).bind(format!("M{member}")).fetch_all(&self.w.pool).await?;
+        rows.into_iter()
+            .map(|(club, payer, minor)| Ok(((self.clubs.iter().position(|c| *c == club).context("a bill of no club here")?, payer), minor)))
+            .collect()
+    }
+
+    /// For each of the two clubs, what its bills got from cards is in its own account at the provider, to the cent. Each bill
+    /// stands on an account of the club that made it.
+    pub async fn each_club_has_its_own_money(&self) -> Result<()> {
+        let (elsewhere,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.club_id <> i.club_id")
+                .fetch_one(&self.w.pool)
+                .await?;
+        ensure!(elsewhere == 0, "ON THE WRONG ACCOUNT: {elsewhere} bills of one club stand on an account of the other");
+        let charges = self.w.book().await?.charges;
+        for (club, merchant) in self.clubs.iter().zip([MERCHANT, ELSEWHERE]) {
+            let sql = "SELECT coalesce(sum(s.amount_minor), 0)::bigint FROM billing.settlement s JOIN billing.invoice i ON i.id = s.invoice_id
+                 WHERE s.kind = 'payment' AND i.club_id = $1::uuid";
+            let paid: i64 = sqlx::query_scalar(sql).bind(club).fetch_one(&self.w.pool).await?;
+            let taken: i64 = charges.iter().filter(|c| c.merchant == merchant && c.state == State::Taken).map(|c| c.amount).sum();
+            ensure!(paid == taken, "THE MONEY REACHED THE WRONG CLUB: bills of {merchant} over {paid} are paid, and its account at the provider got {taken}");
+        }
+        Ok(())
+    }
+
+    /// What is open on the bills that a club made for a payer.
+    pub async fn is_open_at(&self, club: usize, payer: &str) -> Result<i64> {
+        let sql = "SELECT coalesce(sum(i.open_minor), 0)::bigint FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id
+             LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company c ON c.id = a.company_id
+             WHERE i.club_id = $1::uuid AND a.club_id = i.club_id AND coalesce(p.first_name, c.name) = $2";
+        Ok(sqlx::query_scalar(sql).bind(&self.clubs[club]).bind(payer).fetch_one(&self.w.pool).await?)
+    }
+
+    /// Another system still charges both clubs. Its files say that the first member pays a part of what the second has, and that
+    /// the second is at the first club or already at the other.
+    pub async fn files_of_the_other_system(&self, second_club: &Club, part: i64, moved: bool) -> Result<()> {
+        sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING")
+            .execute(&self.w.pool)
+            .await
+            .context("giving the clubs back to the system from before")?;
+        let mut files = self.w.own_files();
+        for (name, text) in &mut files {
+            match *name {
+                "clubs.csv" => *text += &format!("C2,{},America/New_York,{},US\n", second_club.name, second_club.currency),
+                "memberships.csv" if moved => {
+                    ensure!(text.contains("\nM1,L1,C1,"), "the files have no second member: {text}");
+                    *text = text.replace("\nM1,L1,C1,", "\nM1,L1,C2,");
+                }
+                _ => {}
+            }
+        }
+        files.push((
+            "membership_payers.csv",
+            format!("id,membership_id,person_id,pays,amount,currency\nS1,M1,P0,amount,{},USD\nS2,M1,P1,rest,,\n", written(part, "USD")),
+        ));
+        self.w.bring(files).await?;
+        let sql = "SELECT m.club_id::text, (SELECT count(*) FROM billing.split s WHERE s.membership_id = m.id AND s.amount_minor = $1)
+             FROM memberships.membership m JOIN platform.import_record r ON r.target_id = m.id WHERE r.file = 'memberships' AND r.source_key = 'M1'";
+        let (club, parts): (String, i64) = sqlx::query_as(sql).bind(part).fetch_one(&self.w.pool).await?;
+        ensure!((club == self.clubs[usize::from(moved)], parts) == (true, 1), "the files were not loaded as they say: club {club}, and {parts} parts");
+        Ok(())
+    }
+
+    /// From now on Harbor charges both clubs.
+    pub async fn harbor_charges_both(&self) -> Result<()> {
+        sqlx::query("DELETE FROM platform.run_by").execute(&self.w.pool).await.context("making the clubs Harbor's own").map(drop)
     }
 
     /// Somebody at the desk charges the stored card for one bill, on the account it stands on.
-    pub async fn staff_charge_a_bill(&self, (bill, account): &(String, String), amount: i64) -> Result<Reply> {
+    pub async fn staff_charge_a_bill(&self, (bill, account, amount): &(String, String, i64)) -> Result<Reply> {
         let what = json!({ "account_id": account, "amount_minor": amount, "how": "stored", "invoice_id": bill });
         let said = self.w.post_as(FINANCE, "/v1/payments", what).await?;
         self.w.deliver().await?;
