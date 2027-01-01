@@ -79,7 +79,7 @@ function Beside({ app: a, cannot = true }: { app: App; cannot?: boolean }) {
   );
 }
 
-const Guide = ({ app: a }: { app: App }) => <ol className="guide">{a.guide.map((g) => <li key={g}>{g}</li>)}</ol>;
+const Guide = ({ app: a }: { app: App }) => <ol className="numbered">{a.guide.map((g) => <li key={g}>{g}</li>)}</ol>;
 
 function Connect({ app: a, club, source, saved, files }: { app: App; club?: string | null; source: string; saved: Connection | null; files: string }) {
   const go = useNavigate();
