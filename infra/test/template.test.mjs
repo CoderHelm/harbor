@@ -73,6 +73,15 @@ test("a server with many teams has no accounts of its own, never sleeps and is n
   const db = where(t.Resources.Database.Properties, "HoldsMany");
   assert.deepEqual([db.DeletionProtection, db.BackupRetentionPeriod], [true, 35]);
   assert.equal(where(t.Resources.Database.Properties, "HoldsOne").DeletionProtection, undefined);
+  // One organization's is protected at the end, so that a first install that fails can be taken back by AWS alone.
+  const { Condition, Properties, DependsOn } = t.Resources.Protected;
+  assert.deepEqual([Condition, Properties.Kind, Properties.Cluster, Properties.Version], ["IsForAClub", "protected", { Ref: "Database" }, "v1.2.3"]);
+  assert.ok(["Room", "FirstAdmin", "Worker"].every((id) => DependsOn.includes(id)));
+  for (const id of ["Boundary", "HelperRole"]) {
+    const lets = (...yes) => JSON.stringify(where(t.Resources[id].Properties, ...yes)).includes("rds:ModifyDBCluster");
+    assert.deepEqual([lets("HoldsOne", "IsForAClub"), lets("HoldsOne", "IsDemo"), lets("HoldsMany")], [true, false, false], id);
+  }
+  assert.ok(!only("HoldsMany", "MakesDatabases").includes("Protected") && !only("HoldsOne", "IsDemo").includes("Protected"));
   const { RuleCondition, Assertions } = t.Rules.ManyTeamsNeed;
   assert.deepEqual(RuleCondition, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] });
   assert.match(JSON.stringify(Assertions), /"DatabaseMin"},"0"/);
@@ -328,17 +337,84 @@ test("only the program that looks after teams reaches the copies of them", () =>
   assert.deepEqual(reach, ["KeeperRole"]);
 });
 
-test("the limit already leaves room for a firewall in another region, by this install's own names, and no function has it yet", () => {
+test("the firewall limits one address, says so in words, and only counts what a club really sends", () => {
+  const wall = (...yes) => where(t.Resources.Wall.Properties, "HasFirewall", ...yes), rules = (...yes) => Object.fromEntries(wall(...yes).Rules.map((r) => [r.Name, r]));
+  const own = rules("HoldsOne");
+  assert.deepEqual(Object.keys(own), ["one-address", "signing-in", "bad-addresses", "bad-inputs", "common", "sql"]);
+  assert.deepEqual([...Object.keys(rules("HoldsMany")).filter((n) => !own[n]), ...Object.keys(rules("HoldsOne", "IsDemo")).filter((n) => !own[n])], ["one-team", "new-visits"]);
+  assert.equal(rules("HoldsMany")["one-team"].Statement.RateBasedStatement.Limit, 60000);
+  assert.deepEqual([own["one-address"], own["signing-in"]].map((r) => r.Statement.RateBasedStatement.Limit), [60000, 6000]);
+  for (const r of [...Object.values(rules("HoldsMany")), ...Object.values(rules("HoldsOne", "IsDemo"))].filter((x) => x.Statement.RateBasedStatement)) {
+    const { ResponseCode, CustomResponseBodyKey, ResponseHeaders } = r.Action.Block.CustomResponse;
+    assert.deepEqual([ResponseCode, ResponseHeaders], [429, [{ Name: "Retry-After", Value: "120" }]], r.Name);
+    const said = JSON.parse(wall().CustomResponseBodies[CustomResponseBodyKey].Content);
+    assert.deepEqual([said.type, said.status], ["too_many", 429]);
+    assert.match(said.detail, /Try again in a few minutes\.$/);
+  }
+  const counted = (name) => own[name].Statement.ManagedRuleGroupStatement.RuleActionOverrides.map((o) => (assert.deepEqual(o.ActionToUse, { Count: {} }), o.Name));
+  // In a body only the size, HTML, paths and addresses are let through. What asks for AWS's own keys is not.
+  assert.deepEqual(counted("common"), ["SizeRestrictions_BODY", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "SizeRestrictions_QUERYSTRING", "NoUserAgent_HEADER"]);
+  // People search for "50% off -- today" and "Smith or Jones". The words of a search only count, on every page that has one.
+  assert.deepEqual(counted("sql").toSorted(), ["SQLiExtendedPatterns_BODY", "SQLiExtendedPatterns_HEADER", "SQLiExtendedPatterns_QUERYARGUMENTS", "SQLi_BODY", "SQLi_COOKIE", "SQLi_QUERYARGUMENTS"]);
+});
+
+test("signing in, codes and links count for the smaller limit, and the question every page asks does not", () => {
+  const { OrStatement } = where(t.Resources.Wall.Properties, "HasFirewall").Rules.find((r) => r.Name === "signing-in").Statement.RateBasedStatement.ScopeDownStatement;
+  const holds = (s, method, path) => s.RegexMatchStatement ? new RegExp(s.RegexMatchStatement.RegexString).test(path)
+    : s.AndStatement ? s.AndStatement.Statements.every((x) => holds(x, method, path)) : ("Method" in s.ByteMatchStatement.FieldToMatch ? method : path) === s.ByteMatchStatement.SearchString;
+  const counts = (method, path) => OrStatement.Statements.some((s) => holds(s, method, path));
+  const app = ["signin", "signing", "developer/mod", "developer/oauth", "hosted/teams/front", "messages/setup"].map((f) => readFileSync(new URL(`../../crates/harbor-server/src/${f}.rs`, import.meta.url), "utf8")).join();
+  for (const [method, path] of [["POST", "/v1/session"], ["POST", "/v1/session/begin"], ["POST", "/v1/session/return"], ["GET", "/v1/sign"], ["POST", "/v1/sign/code"], ["POST", "/v1/sign/code/check"], ["POST", "/v1/oauth/token"], ["POST", "/v1/oauth/code"], ["POST", "/v1/hosting/links"], ["POST", "/v1/hosting/codes"], ["POST", "/v1/hosting/session"], ["GET", "/v1/unsubscribe/x"], ["POST", "/v1/method-links/open"]]) {
+    assert.ok(counts(method, path), path);
+    if (!/unsubscribe|method-links/.test(path)) assert.ok(app.includes(`"${path}"`), `${path} is not an address of Harbor any more`);
+  }
+  for (const path of ["/v1/session", "/v1/session/options", "/v1/session/profile", "/v1/sign-in/rule", "/v1/desk/floor", "/v1/hosting/session", "/", "/sign-in", "/v1/signatures"]) assert.ok(!counts("GET", path), path);
+  // A visitor of the demo who looks around as a member has only the limit for every address.
+  for (const path of ["/v1/demo/me", "/v1/demo/me/sign-links", "/v1/demo/me/documents/signed", "/v1/demo/me/card", "/v1/demo/pictures/pool"]) for (const method of ["GET", "POST"]) assert.ok(!counts(method, path), path);
+});
+
+test("the firewall's log keeps what was refused or counted, by its own name, and nothing that lets somebody in", () => {
+  const { WallLog, WallLogs, Wall } = t.Resources;
+  assert.deepEqual([WallLog, WallLogs, Wall].map((r) => r.Condition), ["HasFirewall", "HasFirewall", "HasFirewall"]);
+  // AWS takes no other start of the name.
+  assert.equal(WallLog.Properties.LogGroupName["Fn::Sub"], "aws-waf-logs-harbor-${Stage}");
+  assert.equal(WallLogs.Properties.LoggingFilter.DefaultBehavior, "DROP");
+  const hidden = Wall.Properties.DataProtectionConfig.DataProtections;
+  assert.ok(hidden.every((h) => h.Action === "SUBSTITUTION" && !h.ExcludeRuleMatchDetails && !h.ExcludeRateBasedDetails));
+  assert.deepEqual(hidden.map((h) => h.Field.FieldType), ["SINGLE_HEADER", "QUERY_STRING", "BODY"]);
+  const headers = hidden[0].Field.FieldKeys;
+  for (const h of ["authorization", "cookie", "x-harbor-key", "x-harbor-link", "x-harbor-pass", "x-harbor-machine", "x-harbor-pair", "x-api-key"]) assert.ok(headers.includes(h), h);
+});
+
+test("outside us-east-1 the helper alone looks after the firewall, by this install's own names, on or off", () => {
   const limit = (...yes) => where(t.Resources.Boundary.Properties.PolicyDocument, ...yes);
   const reach = (...yes) => limit(...yes).Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("wafv2:")));
   assert.deepEqual(reach("HoldsOne"), [], "in us-east-1 CloudFormation makes it");
   const there = reach("HoldsOne", "AwayFromEdge");
-  assert.ok(there.length > 0);
+  assert.deepEqual(there.flatMap((s) => s.Action), ["wafv2:CreateWebACL", "wafv2:UpdateWebACL", "wafv2:DeleteWebACL", "wafv2:TagResource", "wafv2:ListWebACLs"]);
   for (const s of there) for (const a of [s.Action].flat()) if (a !== "wafv2:ListWebACLs") assert.ok(s.Resource.every((r) => /:us-east-1:\$\{AWS::AccountId\}:global\/(webacl\/harbor-\$\{Stage\}\/|managedruleset\/)/.test(r["Fn::Sub"])), a);
-  // What AWS cannot narrow by a name is only for a service that asks in the function's name.
-  const open = limit("HoldsOne", "AwayFromEdge").Statement.filter((s) => [s.Action].flat().includes("logs:PutResourcePolicy"));
-  assert.deepEqual(open.map((s) => s.Condition), [{ Bool: { "aws:ViaAWSService": "true" } }]);
-  for (const [id, role] of of("AWS::IAM::Role")) if (id !== "DeployRole") assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+  // No log there, so nothing may be set up for one.
+  assert.ok(!/LogDelivery|PutResourcePolicy|aws-waf-logs/.test(text(limit("HoldsOne", "AwayFromEdge"))));
+  for (const [id, role] of of("AWS::IAM::Role")) if (!["DeployRole", "HelperRole"].includes(id)) assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+  // The firewall is taken away after the roles were changed, so the right does not hang on whether it is on.
+  const helper = (...yes) => where(t.Resources.HelperRole.Properties, ...yes).Policies.flatMap((p) => p.PolicyDocument.Statement).filter((s) => [s.Action].flat().some((a) => a.startsWith("wafv2:")));
+  assert.deepEqual([helper("HoldsOne"), helper("HoldsOne", "AwayFromEdge")], [[], there]);
+});
+
+test("the firewall is the same in every region, and stands before anybody can come in", () => {
+  const { AwayWall, Edge, Wall } = t.Resources, there = (...yes) => JSON.parse(where(AwayWall.Properties.Wall, ...yes));
+  assert.deepEqual([AwayWall.Condition, AwayWall.Properties.Kind], ["HasFirewallAway", "wall"]);
+  for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsDemo"], ["HoldsMany"]]) {
+    const { Name, Scope, Tags, ...here } = where(Wall.Properties, ...kind), other = there(...kind);
+    assert.deepEqual(other, here, kind.join());
+    // AWS would keep a sample of a request, with its address, in the United States.
+    assert.ok([other, ...other.Rules].every((r) => r.VisibilityConfig.SampledRequestsEnabled === false), kind.join());
+    assert.ok(!JSON.stringify(other).match(/Fn::|"Ref"|\$\{/), "it goes to AWS as it is");
+  }
+  const attached = (...yes) => where(Edge.Properties.DistributionConfig, ...yes).WebACLId;
+  assert.deepEqual([attached(), attached("HasFirewall"), attached("HasFirewallAway")], [undefined, { "Fn::GetAtt": ["Wall", "Arn"] }, { "Fn::GetAtt": ["AwayWall", "Arn"] }]);
+  const { HasFirewall, HasFirewallAway, AwayFromEdge } = t.Conditions;
+  assert.deepEqual([HasFirewallAway["Fn::And"][0], HasFirewallAway["Fn::And"][1]], [HasFirewall["Fn::And"][0], AwayFromEdge]);
 });
 
 test("the limit lets a function look after its own list of staff on every kind of install, and no other", () => {
@@ -402,6 +478,22 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
 });
 
+test("the narrow limit of a demo counts new copies, and not what a member's pages read", () => {
+  const rule = where(t.Resources.Wall.Properties.Rules, "IsDemo").find((r) => r.Name === "new-visits");
+  const says = (s, path) => {
+    if (s.AndStatement) return s.AndStatement.Statements.every((one) => says(one, path));
+    if (s.OrStatement) return s.OrStatement.Statements.some((one) => says(one, path));
+    if (s.NotStatement) return !says(s.NotStatement.Statement, path);
+    const { PositionalConstraint: how, SearchString: word } = s.ByteMatchStatement;
+    assert.ok(["EXACTLY", "STARTS_WITH"].includes(how), how);
+    return how === "EXACTLY" ? path === word : path.startsWith(word);
+  };
+  const counts = (path) => says(rule.Statement.RateBasedStatement.ScopeDownStatement, path);
+  for (const path of ["/v1/demo", "/v1/demo/", "/v1/demo/staff", "/v1/demo/member", "/v1/demo/members", "/v1/demo/old-system.zip", "/v1/demo/picturesque"]) assert.ok(counts(path), path);
+  for (const path of ["/v1/demo/me", "/v1/demo/me/classes", "/v1/demo/me/bookings/7", "/v1/demo/pictures/pool", "/v1/session", "/"]) assert.ok(!counts(path), path);
+  assert.deepEqual(where(t.Resources.Wall.Properties, "HasFirewall", "HoldsOne", "IsDemo").Rules.filter((r) => r.Statement.RateBasedStatement).map((r) => [r.Name, r.Statement.RateBasedStatement.Limit]), [["one-address", 1000], ["signing-in", 6000], ["new-visits", 100]]);
+});
+
 test("a demo has nothing that could reach a payment provider", () => {
   const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsForAClub").map(([id]) => id);
   for (const id of ["PaymentKeys", "Payments", "PaymentsHolding", "PaymentsPolicy", "PaymentsStuck", "Teller", "TellerFeed", "TellerLog", "TellerRole"]) assert.ok(only.includes(id), id);
@@ -437,7 +529,7 @@ test("a zone in the account is enough for an address, and an own certificate sti
 test("in every kind of install the edge says who calls, on every way to the server", () => {
   const { SayAddress, Edge, Migration, Api } = t.Resources;
   assert.equal(SayAddress.Condition, undefined);
-  for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsForAClub", "HasHostname", "HasFirewall"], ["HoldsOne", "IsDemo", "MakesDatabases"], ["HoldsMany", "MakesDatabases", "HasHostname"]]) {
+  for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsForAClub", "HasHostname", "HasFirewall"], ["HoldsOne", "IsForAClub", "HasFirewallAway"], ["HoldsOne", "IsDemo", "MakesDatabases"], ["HoldsMany", "MakesDatabases", "HasHostname"]]) {
     const config = where(Edge.Properties.DistributionConfig, ...kind);
     for (const b of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
       assert.deepEqual(b.FunctionAssociations, [{ EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["SayAddress", "FunctionMetadata.FunctionARN"] } }], `${kind} ${b.PathPattern}`);
@@ -747,6 +839,10 @@ test("the docs name the number of alarms, and what AWS charges for them", () => 
   };
   const [alarms, numbers] = count("IsForAClub", "RunsByTheClock"), costs = read("costs.md");
   assert.ok(costs.includes(`| ${alarms} alarms, Amazon CloudWatch |`) && costs.includes(`They look at ${numbers}, so $${(numbers / 10).toFixed(2)}.`), `${alarms} alarms on ${numbers} numbers`);
+  const rules = (...yes) => where(t.Resources.Wall.Properties, "HasFirewall", ...yes).Rules.length;
+  assert.ok(costs.includes(`each of its ${rules("HoldsOne")} rules`) && costs.includes(`so $${5 + rules("HoldsOne")}. `) && read("demo.md").includes(`| $${5 + rules("HoldsOne", "IsDemo")}.00 |`));
+  const [database, secrets, watching] = [43.8, 0.8, numbers / 10], total = (wall) => Math.round(database + wall + secrets + watching);
+  assert.ok(costs.includes(`about **$${total(5 + rules("HoldsOne"))} a month**, and to about **$${total(7.3)}** from February 2027`));
   const [inDemo, seen] = count("MakesDatabases"), demo = read("demo.md");
   assert.ok(demo.includes(`[${inDemo} alarms]`) && demo.includes(`look at ${seen} numbers`) && demo.includes(`| $${(seen / 10).toFixed(2)} |`), `${inDemo} alarms on ${seen} numbers`);
 });
