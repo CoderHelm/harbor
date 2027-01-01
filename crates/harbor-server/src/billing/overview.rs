@@ -72,8 +72,6 @@ pub struct BillingOverview {
     pub returns: Option<ReturnRate>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     pub left_out: Vec<LeftOutOfRun>,
-    /// Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before.
-    pub no_last_day: i64,
     #[serde(flatten)]
     pub waits: Waits,
     pub sums: Option<BookSums>,
@@ -100,9 +98,6 @@ pub struct ClubBilling {
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     #[sqlx(skip)]
     pub left_out: Vec<LeftOutOfRun>,
-    /// Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before.
-    #[sqlx(skip)]
-    pub no_last_day: i64,
     /// The newest billing run.
     #[sqlx(skip)]
     pub run: Option<RunRow>,
@@ -142,9 +137,9 @@ fn waiting() -> String {
     )
 }
 
-/// How many wait that the newest run does not count, and how many are to decide on under Months not billed, for each club that has some.
+/// How many payers only an older run left out, and how many months nobody was billed for, for each club that has some.
 fn found(open: &HashMap<Uuid, StillOpen>) -> Value {
-    let of = |o: &StillOpen| json!({ "older": o.older + o.no_last_day, "months": o.runs.iter().map(|l| l.payers).sum::<i64>() + o.no_last_day });
+    let of = |o: &StillOpen| json!({ "older": o.older, "months": o.runs.iter().map(|l| l.payers).sum::<i64>() });
     open.iter().map(|(club, o)| (club.to_string(), of(o))).collect::<serde_json::Map<_, _>>().into()
 }
 
@@ -176,7 +171,7 @@ pub struct ClubBillingRow {
     pub id: Uuid,
     pub name: String,
     pub currency: String,
-    /// Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days, and the members without a last billed day.
+    /// Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
     pub waits: i64,
     /// Debts whose steps have come to one that needs a person.
     pub needs_person: i64,
@@ -206,9 +201,6 @@ pub struct ClubBillingRow {
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     #[sqlx(skip)]
     pub left_out: Vec<LeftOutOfRun>,
-    /// Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before.
-    #[sqlx(skip)]
-    pub no_last_day: i64,
     /// The newest billing run.
     #[sqlx(skip)]
     pub run: Option<RunRow>,
@@ -290,8 +282,7 @@ async fn whole(db: &mut PgConnection, mut every: Vec<ClubBillingRow>, open: &mut
     let mut rows: Vec<ClubBillingRow> = ids.iter().filter_map(|id| every.iter().position(|c| c.id == *id).map(|n| every.swap_remove(n))).collect();
     let mut runs = runs::newest(db, Some(ids)).await?;
     for row in &mut rows {
-        let open = open.remove(&row.id).unwrap_or_default();
-        (row.left_out, row.no_last_day) = (open.runs, open.no_last_day);
+        row.left_out = open.remove(&row.id).unwrap_or_default().runs;
         row.run = runs.iter().position(|r| r.club_id == row.id).map(|n| runs.swap_remove(n));
     }
     Ok(rows)
@@ -317,7 +308,6 @@ pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result
             other => other,
         });
         let first = [
-            (c.no_last_day, "member has no last billed day", "members have no last billed day"),
             (c.stopped, "billing run waits for a person", "billing runs wait for a person"),
             (c.answer_soon, "dispute to answer within three days", "disputes to answer within three days"),
             (c.waits_long, "payer has waited for more than a week", "payers have waited for more than a week"),
@@ -344,12 +334,9 @@ pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result
             .collect();
         let mut months: Vec<String> = c.left_out.iter().map(|l| month(l.month)).collect();
         months.dedup();
-        if c.no_last_day > 0 {
-            months.push(format!("{} without a last billed day", if c.no_last_day == 1 { "1 member".into() } else { format!("{} members", c.no_last_day) }));
-        }
         json!({
             "name": c.name, "currency": c.currency, "waits": c.waits, "first": first.join(", "), "month": run.map(|r| month(r.period_start)), "state": state,
-            "payers": run.map(|r| r.payers), "total_minor": run.map(|r| r.total_minor), "not_billed": c.left_out.iter().map(|l| l.payers).sum::<i64>() + c.no_last_day, "months": months.join(", "),
+            "payers": run.map(|r| r.payers), "total_minor": run.map(|r| r.total_minor), "not_billed": c.left_out.iter().map(|l| l.payers).sum::<i64>(), "months": months.join(", "),
             "unmatched": c.unmatched, "late": c.late, "last_payout_on": c.last_payout_on, "to_deposit_minor": c.to_deposit_minor, "needs": needs.join(", "),
         })
     });
@@ -403,8 +390,7 @@ pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Cl
     let mut open = tries::still_open(&mut db, own.as_deref()).await?;
     let mut runs = runs::newest(&mut db, own).await?;
     for club in &mut clubs {
-        let open = open.remove(&club.club_id).unwrap_or_default();
-        (club.left_out, club.no_last_day) = (open.runs, open.no_last_day);
+        club.left_out = open.remove(&club.club_id).unwrap_or_default().runs;
         club.run = runs.iter().position(|r| r.club_id == club.club_id).map(|n| runs.swap_remove(n));
     }
     Ok(Json(clubs))
@@ -454,22 +440,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<Glance
     let by_itself = by_itself::about(&mut db, club.id).await?;
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
-    let StillOpen { runs: left_out, no_last_day, .. } = tries::still_open(&mut db, Some(&[club.id])).await?.remove(&club.id).unwrap_or_default();
+    let left_out = tries::left_out(&mut db, club.id).await?;
     let sums = if q.sums { Some(sums(&mut db, club.id, first).await?) } else { None };
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview {
-        currency: club.currency,
-        next_month,
-        has_provider,
-        nobody_charges,
-        by_itself,
-        returns,
-        left_out,
-        no_last_day,
-        waits,
-        sums,
-        runs,
-    }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, by_itself, returns, left_out, waits, sums, runs }))
 }
