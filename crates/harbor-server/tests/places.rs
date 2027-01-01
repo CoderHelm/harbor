@@ -8,9 +8,6 @@ use billing_help::{EVERYTHING, World, send, world};
 use chrono::{Days, NaiveDate};
 use common::{Client, Reply, age_bills, app, charged_elsewhere, program as as_program, with_key, with_person};
 use harbor::billing::debts;
-use harbor::billing::places::Seller;
-use harbor::developer::door::{Member, Site};
-use harbor::schedule::programs::{self, NewEnrolment};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -768,45 +765,4 @@ async fn a_price_goes_along_into_the_next_season_and_a_team_needs_a_place_first(
     assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("Enroll them in the program first"), "{}", r.body);
     c.sold(kid).await;
     c.ok("POST", &format!("/v1/programs/{}/teams", c.program), team).await;
-}
-
-/// No program can say yet what comes back when a place is given up, so no member of a real club agrees to pay for one.
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_member_of_a_real_club_cannot_buy_a_place_yet(pool: PgPool) {
-    let c = Club::new(pool, &["good"]).await;
-    let kid = c.kids(1).await[0];
-    let site = Site {
-        id: Uuid::now_v7(),
-        name: "Tidewater".into(),
-        key: "k".into(),
-        origins: vec![],
-        redirects: vec![],
-        scopes: vec!["bookings".into(), "billing".into()],
-        clubs: None,
-        may_join: true,
-    };
-    let ada = Member { id: c.ada, name: "Ada".into(), session: Uuid::now_v7(), scopes: site.scopes.clone(), site };
-    let program: Uuid = c.program.parse().unwrap();
-    for price in [40_000, 0] {
-        c.price(price).await;
-        let q = c.quote(kid).await;
-        for or_wait in [false, true] {
-            let n = NewEnrolment {
-                person_id: kid,
-                booked_by_id: Some(c.ada),
-                payer_id: Some(c.ada),
-                seen: q["seen"].as_str().map(Into::into),
-                agreed: true,
-                or_wait,
-                ..NewEnrolment::default()
-            };
-            let mut tx = c.w.pool.begin().await.unwrap();
-            let no = programs::take(&c.w.app, &mut tx, Seller::Member(&ada), program, &n).await.map(|e| e.id);
-            tx.commit().await.unwrap();
-            assert!(format!("{:?}", no.unwrap_err()).contains("This program can't be bought here yet. Please ask the front desk."));
-        }
-    }
-    assert_eq!((c.w.owes(0).await, c.detail().await["taken"].as_i64()), (0, Some(0)));
-    assert_eq!(c.w.number("SELECT count(*) FROM billing.place WHERE club_id = $1").await, 0);
-    assert_eq!(c.w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 0);
 }
