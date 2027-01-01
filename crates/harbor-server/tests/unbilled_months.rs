@@ -1164,3 +1164,19 @@ async fn an_extra_is_found_while_the_plan_is_billed_elsewhere(pool: PgPool) {
     assert_eq!(listed(&w).await, [(ago(2), w.accounts[0], 1_500)]);
     assert_eq!((every_day(&w).await, w.owes(0).await), (0, 0));
 }
+
+/// Who pays for what may be incomplete then, so a month is not billed by hand either.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_month_is_billed_by_hand_while_an_import_is_not_finished(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let then = passed_over(&w, 0).await;
+    let owes = w.owes(0).await;
+    let at = address(&w, 0, then, "bill").await;
+    sqlx::query("UPDATE platform.import_batch SET half_written = true, state = 'failed'").execute(&w.pool).await.unwrap();
+    let no = w.ask("POST", &at, json!({ "amount_minor": PRICE })).await;
+    assert_eq!((no.status, no.body["detail"].as_str()), (StatusCode::CONFLICT, Some(harbor::imports::HALF_WRITTEN)));
+    assert_eq!((w.owes(0).await, listed(&w).await.len()), (owes, 1));
+    sqlx::query("UPDATE platform.import_batch SET half_written = false, state = 'done'").execute(&w.pool).await.unwrap();
+    w.done("POST", &at, json!({ "amount_minor": PRICE })).await;
+    assert_eq!(w.owes(0).await, owes + PRICE);
+}
