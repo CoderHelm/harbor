@@ -1045,6 +1045,33 @@ async fn days_before_the_first_bill_are_found_again(pool: PgPool) {
     w.sound().await;
 }
 
+/// A club's first run comes months after Harbor has to bill. What it passes over is found again when it is lost, and nothing from
+/// before the day Harbor began to charge.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn months_before_the_first_run_are_found_again(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    through(&w, 0, Some(end_of(ago(4)))).await;
+    sold_here(&w, 1, ago(3)).await;
+    w.billed().await;
+    let all = listed(&w).await;
+    let found = |all: &[(NaiveDate, Uuid, i64)]| all.iter().map(|l| (l.0, l.2)).collect::<Vec<_>>();
+    assert_eq!(found(&all), [(ago(3), PRICE), (ago(3), PRICE), (ago(2), PRICE), (ago(2), PRICE)]);
+    assert_eq!(every_day(&w).await, 0);
+    assert_eq!((lost(&w).await, every_day(&w).await), (4, 4));
+    assert_eq!(listed(&w).await, all);
+
+    sqlx::query(
+        "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), $1, 'payments', 'here', $2::date + time '12:00')",
+    )
+    .bind(w.club)
+    .bind(ago(2))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!((lost(&w).await, every_day(&w).await), (4, 2));
+    assert_eq!(found(&listed(&w).await), [(ago(2), PRICE), (ago(2), PRICE)]);
+}
+
 /// Somebody joined after the last run. The next one bills those days, so they are on no list.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_month_the_next_run_bills_is_not_listed(pool: PgPool) {
