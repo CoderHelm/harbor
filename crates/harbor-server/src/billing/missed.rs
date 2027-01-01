@@ -206,6 +206,11 @@ struct Month {
 }
 
 impl Month {
+    /// The first day of the plan that is open here. Files say nothing about an extra or a fee.
+    fn days(&self) -> Option<(Uuid, NaiveDate)> {
+        self.owed.iter().filter(|o| o.1.what == For::Plan).map(|o| o.1.from).min().map(|from| (self.membership_id, from))
+    }
+
     fn amount(&self) -> i64 {
         self.owed.iter().map(|o| o.1.amount()).sum()
     }
@@ -714,6 +719,9 @@ async fn let_one_go(
     one_at_a_time(tx, caller).await?;
     let (club, m, _, more) = Box::pin(held(tx, caller, id, month, joining_fee)).await?;
     same(&club, &m, told)?;
+    if !said_paid::asked_about(tx, m.days().as_slice()).await?.is_empty() {
+        return Err(Error::conflict(said_paid::SAY_FIRST));
+    }
     limit(caller, &club, told + gone_today(tx, caller, club.id).await?)?;
     let actor = caller.actor();
     settle(tx, &m, more, "let_go", Some(why), &actor).await?;
@@ -903,6 +911,7 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>, bil
     .collect();
     let asked: Vec<(Uuid, NaiveDate)> = open.iter().map(|m| (m.membership_id, m.month)).collect();
     let waits = slips::waits(db, club.id, &asked).await?;
+    let in_question = said_paid::asked_about(db, &open.iter().filter_map(Month::days).collect::<Vec<_>>()).await?;
     // Many small amounts together are one large one.
     let all: i64 = open.iter().filter(|m| many.told(m)).map(Month::amount).sum();
     let too_much = if billing { None } else { limit(caller, &club, all + gone_today(db, caller, club.id).await?).err() };
@@ -926,6 +935,8 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>, bil
         });
         let why = if parts.len() != many.parts(id).count() || !parts.iter().all(|m| many.told(m)) {
             Some(("changed", "The amount has changed".to_string()))
+        } else if !billing && in_question.contains(&id) {
+            Some(("said_paid", said_paid::SAY_FIRST.into()))
         } else if let Some(why) = &too_much {
             Some(("limit", why.clone()))
         } else if !billing {
