@@ -55,7 +55,7 @@ The money at the desk is split the same way:
 
 The list of sales has no totals, for any role.
 
-What is sold belongs to **Front desk**, Manage doors, entry and what is sold, which Club manager includes. It allows adding an item, changing it and its price, and removing it. The front desk can count stock, enter deliveries and move stock, but can't set prices.
+What is sold belongs to **Front desk**, Manage doors, entry and what is sold, which Club manager includes. It allows seeing the desks, doors and items of a club, adding an item, changing it and its price, and removing it. It doesn't show sales, stock history or who came in. The front desk can count stock, enter deliveries and move stock, but can't set prices.
 
 An update never changes what your staff can do without asking you. If a new permission fits a role, or a role can do more than it needs, **Roles** asks you once. Until you answer, the role doesn't change.
 
@@ -68,6 +68,8 @@ An update never changes what your staff can do without asking you. If a new perm
 ![The role Front desk, with a row for each area and a tick for each thing it can do](../images/role-wide-light.webp)
 
 A change to a role takes effect right away for everyone who has it.
+
+A permission to change something comes with the permission to see it. When you tick **Edit** under **Members**, Harbor ticks **See** as well and keeps it ticked, and says what needs it. If a role can change things it can't see, its page says what is missing. Save the role to add it.
 
 ## Require the company directory
 

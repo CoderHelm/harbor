@@ -29,6 +29,8 @@ Everything a key does is under **Activity**, with its name.
 
 A key has the permissions you give it, at the clubs you give it. A club that joins a region later is not added to it. Give it as few as it needs. Each route in the reference says what it asks for. Without it the answer is `403`.
 
+A key gets only what you tick. With `people.write` alone it can add people and not read them, which suits a form on a website. `seen_with` in `GET /v1/keys/permissions` names what a key needs as well to see what it changes.
+
 | Permission | What it allows |
 | --- | --- |
 | `people.read` | See members and contact details |
@@ -42,7 +44,7 @@ A key has the permissions you give it, at the clubs you give it. A club that joi
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
 | `desk.use` | See the front desk: who came in, sales and stock. Count the stock, write down deliveries, and make guest passes |
-| `access.manage` | See entry rules, doors and machines, and add a door |
+| `access.manage` | See entry rules, desks, doors, machines and what a desk sells, and add a door |
 | `documents.read` | See signed papers |
 | `documents.write` | Ask for signatures, and add or take off files |
 | `messages.send` | Write and send messages |

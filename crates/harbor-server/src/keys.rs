@@ -62,6 +62,8 @@ pub struct KeyPermission {
     pub sensitive: bool,
     /// A key with it needs a last day, at most one year ahead.
     pub needs_last_day: bool,
+    /// What a key needs as well to see what it changes. Nothing adds it.
+    pub seen_with: Vec<String>,
 }
 
 /// What a key can be given. What is missing here is only for people.
@@ -70,7 +72,14 @@ pub async fn permissions(caller: Caller) -> Result<Json<Vec<KeyPermission>>> {
     caller.need("settings.manage")?;
     let for_keys = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p));
     Ok(Json(
-        for_keys.map(|p| KeyPermission { name: p.to_string(), sensitive: auth::SENSITIVE.contains(p), needs_last_day: auth::needs_a_last_day(p) }).collect(),
+        for_keys
+            .map(|p| KeyPermission {
+                name: p.to_string(),
+                sensitive: auth::SENSITIVE.contains(p),
+                needs_last_day: auth::needs_a_last_day(p),
+                seen_with: auth::seen_with(p).iter().map(|r| r.to_string()).collect(),
+            })
+            .collect(),
     ))
 }
 
