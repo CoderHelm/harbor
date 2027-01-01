@@ -5,7 +5,7 @@
 //! billed or not. Charging follows, with its own record made before the provider is asked.
 //! Starting again goes on with whoever is left.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -15,7 +15,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
-use harbor_core::membership::{Cadence, Item, Line as DueLine};
+use harbor_core::membership::{Cadence, Item, Line as DueLine, within};
 use harbor_core::shares::{self, Pays};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::accounts::{account_for, company_account};
+use super::accounts::{account_for, account_to_be};
 use super::corrections::{self, Fix};
 use super::failures::UNREAD;
 use super::fees::{self, Which};
@@ -182,7 +182,10 @@ pub(super) struct Ways {
 impl Ways {
     async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
         let named: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
-            "SELECT m.id, m.account_id, w.method_id FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w WHERE m.id = ANY($1)",
+            // What a membership names stays with the club it came from. At another club its payer is charged as they usually are there.
+            "SELECT m.id, m.account_id, w.method_id FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w
+             WHERE m.id = ANY($1) AND NOT (w.rule = 'other_payer' AND EXISTS (SELECT 1 FROM billing.payment_method p JOIN billing.account o ON o.id = p.account_id JOIN billing.account a ON a.id = m.account_id
+               WHERE p.id = m.payment_method_id AND o.person_id = a.person_id))",
         )
         .bind(memberships)
         .fetch_all(&mut *db)
@@ -219,6 +222,12 @@ impl Ways {
 struct Split {
     membership_id: Uuid,
     account_id: Uuid,
+    /// The person or company behind the account, who can have one at each club.
+    payer: Uuid,
+    person_id: Option<Uuid>,
+    company_id: Option<Uuid>,
+    club_id: Uuid,
+    currency: String,
     share_ppm: Option<i32>,
     amount_minor: Option<i64>,
     rest: bool,
@@ -230,7 +239,16 @@ struct Split {
 pub(super) struct Payers {
     splits: HashMap<Uuid, Vec<Split>>,
     companies: HashMap<(Uuid, String), Uuid>,
+    /// The accounts of the others at the club that bills, when their part was agreed on at another one.
+    here: HashMap<(Uuid, String), Uuid>,
     taken: Taken,
+}
+
+impl Payers {
+    /// The person or company behind each account that has none of its own yet, or was looked up for this club.
+    pub(super) fn behind(&self) -> HashMap<Uuid, Uuid> {
+        self.companies.iter().chain(&self.here).map(|((payer, _), account)| (*account, *payer)).collect()
+    }
 }
 
 /// Which bills a fixed amount was taken from already. It counts once for each month of a membership, or year when it is paid by the year.
@@ -245,9 +263,9 @@ pub(crate) enum Before<'a> {
 /// What payers of a fixed amount were billed for the plan, less what they got back. The fee on joining stands with the days and is not a part of it.
 #[derive(Default)]
 struct Taken {
-    /// By membership, account and the first day of the month or year.
+    /// By membership, payer and the first day of the month or year. Two clubs can bill parts of the same one.
     periods: HashMap<(Uuid, Uuid, NaiveDate), i64>,
-    /// By the billed days and account.
+    /// By the billed days and payer.
     days: HashMap<Uuid, HashMap<Uuid, i64>>,
 }
 
@@ -263,43 +281,54 @@ impl Taken {
         }
         let Some(from) = of.values().flatten().map(|p| p.0).min() else { return Ok(out) };
         let rows: Vec<(Uuid, Uuid, NaiveDate, Option<Uuid>, i64)> = sqlx::query_as(
-            "SELECT d.id, d.membership_id, d.first_day, x.account_id, coalesce(sum(x.net_minor + CASE WHEN d.prices_include_tax THEN x.tax_minor ELSE 0 END), 0)::bigint
+            "SELECT d.id, d.membership_id, d.first_day, coalesce(a.person_id, a.company_id, a.id), coalesce(sum(x.net_minor + CASE WHEN d.prices_include_tax THEN x.tax_minor ELSE 0 END), 0)::bigint
              FROM billing.billed_days d LEFT JOIN LATERAL (
                SELECT i.account_id, l.net_minor, l.tax_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
                  WHERE l.billed_days_id = d.id AND coalesce(l.once_key, '') NOT LIKE 'once:%'
                UNION ALL SELECT c.account_id, c.net_minor, c.tax_minor FROM billing.correction c WHERE c.billed_days_id = d.id) x ON true
-             WHERE d.membership_id = ANY($1) AND d.first_day >= $2 AND d.billed_by = 'harbor' AND d.addon_id IS NULL GROUP BY d.id, x.account_id",
+             LEFT JOIN billing.account a ON a.id = x.account_id
+             WHERE d.membership_id = ANY($1) AND d.first_day >= $2 AND d.billed_by = 'harbor' AND d.addon_id IS NULL GROUP BY d.id, coalesce(a.person_id, a.company_id, a.id)",
         )
         .bind(&fixed)
         .bind(from)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
         let mut began: HashMap<Uuid, NaiveDate> = HashMap::new();
-        for (id, membership, first_day, account, minor) in rows {
+        for (id, membership, first_day, payer, minor) in rows {
             // A bill of another month or year is not asked about.
             let Some(period) = of[&membership].iter().filter(|p| p.0 <= first_day && first_day <= p.1).map(|p| p.0).max() else { continue };
             began.insert(id, period);
             let days = out.days.entry(id).or_default();
-            if let Some(account) = account {
-                days.insert(account, minor);
-                *out.periods.entry((membership, account, period)).or_default() += minor;
+            if let Some(payer) = payer {
+                days.insert(payer, minor);
+                *out.periods.entry((membership, payer, period)).or_default() += minor;
             }
         }
-        for f in fixes {
-            if let Some(period) = began.get(&f.days) {
-                *out.periods.entry((f.membership_id, f.account_id, *period)).or_default() += f.amount;
+        let about: Vec<&Fix> = fixes.iter().filter(|f| began.contains_key(&f.days)).collect();
+        if !about.is_empty() {
+            let payers = payers_of(db, &about.iter().map(|f| f.account_id).collect::<Vec<_>>()).await?;
+            for f in about {
+                let payer = payers.get(&f.account_id).copied().unwrap_or(f.account_id);
+                *out.periods.entry((f.membership_id, payer, began[&f.days])).or_default() += f.amount;
             }
         }
         Ok(out)
     }
 }
 
-/// What happens to a company that pays and has no account yet.
+/// The person or company behind each account.
+pub(super) async fn payers_of(db: &mut PgConnection, accounts: &[Uuid]) -> Result<HashMap<Uuid, Uuid>> {
+    let sql = "SELECT id, coalesce(person_id, company_id, id) FROM billing.account WHERE id = ANY($1)";
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(sql).bind(accounts).fetch_all(db).await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// What happens to a payer who has no account at the club yet.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum NewPayers {
-    /// It gets one, for a bill that is kept.
+    /// They get one, for a bill that is kept.
     Made,
-    /// It is named by the account it would get, and nothing is written.
+    /// They are named by the account they would get, and nothing is written.
     Named,
 }
 
@@ -308,10 +337,16 @@ pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed], be
     who_pays(db, club, owed, NewPayers::Made, before).await
 }
 
+/// The same for something that is only looked at.
+pub(super) async fn payers_named(db: &mut PgConnection, club: &Club, owed: &[Owed], before: Before<'_>) -> Result<Payers> {
+    who_pays(db, club, owed, NewPayers::Named, before).await
+}
+
 async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers, before: Before<'_>) -> Result<Payers> {
     let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect();
     let rows: Vec<Split> = sqlx::query_as(
-        "SELECT membership_id, account_id, share_ppm, amount_minor, rest, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
+        "SELECT s.membership_id, s.account_id, coalesce(a.person_id, a.company_id, a.id) AS payer, a.person_id, a.company_id, a.club_id, a.currency::text AS currency, s.share_ppm, s.amount_minor, s.rest, s.starts_on, s.ends_on
+         FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE s.membership_id = ANY($1) ORDER BY s.created_at, s.id",
     )
     .bind(ids)
     .fetch_all(&mut *db)
@@ -320,8 +355,9 @@ async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPay
     for s in rows {
         splits.entry(s.membership_id).or_default().push(s);
     }
+    let here = at_this_club(db, club, owed, &mut splits, new).await?;
     let mut companies = HashMap::new();
-    let paying: HashSet<(Uuid, String)> =
+    let paying: BTreeSet<(Uuid, String)> =
         owed.iter().flat_map(|o| &o.lines).filter(|l| l.company_minor != 0).filter_map(|l| Some((l.company_id?, l.currency.clone()))).collect();
     for (company, currency) in paying {
         let account = if new == NewPayers::Made {
@@ -333,7 +369,7 @@ async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPay
                 .bind(&currency)
                 .fetch_optional(&mut *db)
                 .await?;
-            known.unwrap_or_else(|| company_account(company, club.id, &currency))
+            known.unwrap_or_else(|| account_to_be(company, club.id, &currency))
         };
         companies.insert((company, currency), account);
     }
@@ -341,7 +377,63 @@ async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPay
         Before::Nothing => Taken::default(),
         Before::Bills(fixes) => Taken::read(db, owed, &splits, fixes).await?,
     };
-    Ok(Payers { splits, companies, taken })
+    Ok(Payers { splits, companies, here, taken })
+}
+
+/// A membership that moved is billed by its new club, so everybody who pays a part of it pays it there, from their own account at that
+/// club. The part itself still names the account of the club where it was agreed on.
+async fn at_this_club(
+    db: &mut PgConnection,
+    club: &Club,
+    owed: &[Owed],
+    splits: &mut HashMap<Uuid, Vec<Split>>,
+    new: NewPayers,
+) -> Result<HashMap<(Uuid, String), Uuid>> {
+    // Only what is asked for now, so that nobody gets an account for a part that is over or begins later.
+    let mut asked: HashMap<Uuid, (HashSet<NaiveDate>, &str)> = HashMap::new();
+    for o in owed {
+        let currency = o.lines.first().map_or(club.currency.as_str(), |l| l.currency.as_str());
+        asked.entry(o.membership_id).or_insert_with(|| (HashSet::new(), currency)).0.insert(o.from);
+    }
+    let mut wanted: BTreeMap<(Uuid, String), (Option<Uuid>, Option<Uuid>)> = BTreeMap::new();
+    for (membership, all) in splits.iter_mut() {
+        let Some((days, currency)) = asked.get(membership) else { continue };
+        // A fixed amount was agreed on in the money of its own club, and is never read as the same number in another.
+        all.retain(|s| {
+            s.club_id == club.id || (days.iter().any(|d| within(s.starts_on, s.ends_on, *d)) && (s.amount_minor.is_none() || s.currency == *currency))
+        });
+        for s in all.iter_mut().filter(|s| s.club_id != club.id) {
+            s.currency = (*currency).to_string();
+            wanted.insert((s.payer, s.currency.clone()), (s.person_id, s.company_id));
+        }
+    }
+    let mut here = HashMap::new();
+    if wanted.is_empty() {
+        return Ok(here);
+    }
+    let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT coalesce(person_id, company_id), currency::text, id FROM billing.account WHERE club_id = $1 AND (person_id = ANY($2) OR company_id = ANY($2))",
+    )
+    .bind(club.id)
+    .bind(wanted.keys().map(|k| k.0).collect::<Vec<_>>())
+    .fetch_all(&mut *db)
+    .await?;
+    let known: HashMap<(Uuid, String), Uuid> = rows.into_iter().map(|(payer, currency, id)| ((payer, currency), id)).collect();
+    // In one order, so that two who make the same accounts take turns.
+    for (key, (person, company)) in wanted {
+        let account = match known.get(&key) {
+            Some(id) => *id,
+            None if new == NewPayers::Made => account_for(db, (club.id, &key.1), person, company).await?,
+            None => account_to_be(key.0, club.id, &key.1),
+        };
+        here.insert(key, account);
+    }
+    for s in splits.values_mut().flatten().filter(|s| s.club_id != club.id) {
+        if let Some(account) = here.get(&(s.payer, s.currency.clone())) {
+            s.account_id = *account;
+        }
+    }
+    Ok(here)
 }
 
 /// Who pays how much of an amount. The parts always come to the amount. `left` is what is left of the fixed amounts.
@@ -468,12 +560,12 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
         let mut left: HashMap<Uuid, i64> = HashMap::new();
         for s in &splits {
             let Some(whole) = s.amount_minor else { continue };
-            let used = taken.entry((o.membership_id, s.account_id, o.period.0)).or_default();
+            let used = taken.entry((o.membership_id, s.payer, o.period.0)).or_default();
             let open = match payers.taken.days.get(&o.id) {
                 None => whole - *used,
                 Some(billed) => {
                     // Billed days are divided anew only when they cost something else, and nobody gives up a part to another bill.
-                    let had = billed.get(&s.account_id).copied().unwrap_or(0);
+                    let had = billed.get(&s.payer).copied().unwrap_or(0);
                     *used -= had;
                     if billed.values().sum::<i64>() == o.amount() { had } else { had.max(whole - *used) }
                 }
@@ -496,13 +588,14 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
             match costs.first().filter(|_| !splits.is_empty() && amount > 0) {
                 Some(first) => {
                     let more = if costs.len() == 1 { detail(o, first) } else { None };
-                    for (payer, minor) in share(amount, account, &splits, o.from, &left) {
-                        if let Some(open) = left.get_mut(&payer).filter(|open| **open > 0) {
+                    for (other, minor) in share(amount, account, &splits, o.from, &left) {
+                        if let Some(open) = left.get_mut(&other).filter(|open| **open > 0) {
                             let part = minor.min(*open);
                             *open -= part;
+                            let payer = splits.iter().find(|s| s.account_id == other).map_or(other, |s| s.payer);
                             *taken.entry((o.membership_id, payer, o.period.0)).or_default() += part;
                         }
-                        give(payer, first.plan_id, minor, describe(o, first), joined(Some(side(minor, amount, &first.currency)), more.clone()));
+                        give(other, first.plan_id, minor, describe(o, first), joined(Some(side(minor, amount, &first.currency)), more.clone()));
                     }
                 }
                 None => {
@@ -657,17 +750,20 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let keys: Vec<Key> = due.keys().chain(was.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
     // One that is only named has no row to read its currency from.
     let currencies: HashMap<Uuid, &String> =
-        paying_now.companies.iter().chain(&paid_before.companies).map(|((_, currency), account)| (*account, currency)).collect();
+        [&paying_now, &paid_before].iter().flat_map(|p| p.companies.iter().chain(&p.here)).map(|((_, currency), account)| (*account, currency)).collect();
+    let people: HashSet<Uuid> =
+        [&paying_now, &paid_before].iter().flat_map(|p| p.splits.values().flatten()).filter(|s| s.person_id.is_some()).map(|s| s.account_id).collect();
     let paying: Vec<Paying> = sqlx::query_as(
-        "SELECT k.account AS id, m.id AS method_id, coalesce(a.currency::text, k.currency) AS currency, CASE WHEN a.id IS NULL OR a.collect = 'invoice' THEN 'invoice' ELSE coalesce(m.kind, 'none') END AS how, coalesce(m.expires_on < $2, false) AS expired,
+        "SELECT k.account AS id, m.id AS method_id, coalesce(a.currency::text, k.currency) AS currency, CASE WHEN a.collect = 'invoice' OR a.id IS NULL AND k.by_invoice THEN 'invoice' ELSE coalesce(m.kind, 'none') END AS how, coalesce(m.expires_on < $2, false) AS expired,
            EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') AS owes
-         FROM unnest($1::uuid[], $3::uuid[], $4::text[]) k(account, method, currency) LEFT JOIN billing.account a ON a.id = k.account LEFT JOIN billing.payment_method m ON m.id = k.method
+         FROM unnest($1::uuid[], $3::uuid[], $4::text[], $5::boolean[]) k(account, method, currency, by_invoice) LEFT JOIN billing.account a ON a.id = k.account LEFT JOIN billing.payment_method m ON m.id = k.method
          WHERE a.id IS NOT NULL OR k.currency IS NOT NULL ORDER BY k.account, m.id",
     )
     .bind(keys.iter().map(|k| k.0).collect::<Vec<_>>())
     .bind(club.today)
     .bind(keys.iter().map(|k| k.1).collect::<Vec<_>>())
     .bind(keys.iter().map(|k| currencies.get(&k.0).map(|c| c.as_str())).collect::<Vec<Option<&str>>>())
+    .bind(keys.iter().map(|k| !people.contains(&k.0)).collect::<Vec<bool>>())
     .fetch_all(&mut *db)
     .await?;
 
@@ -2359,6 +2455,11 @@ mod tests {
             let split = |(fixed, n): &(bool, i64)| Split {
                 membership_id: Uuid::nil(),
                 account_id: Uuid::now_v7(),
+                payer: Uuid::now_v7(),
+                person_id: None,
+                company_id: None,
+                club_id: Uuid::nil(),
+                currency: "USD".into(),
                 share_ppm: (!fixed).then_some(*n as i32),
                 amount_minor: fixed.then_some(*n),
                 rest: false,
