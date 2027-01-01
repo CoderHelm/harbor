@@ -67,7 +67,8 @@ function Pick({ apps, to }: { apps: App[]; to: string }) {
   );
 }
 
-const Cannot = ({ app: a }: { app: App }) => a.lacks.length > 0 && <Aside title="What it cannot bring"><div className="apart">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</div></Aside>;
+const WhyNot = ({ app: a }: { app: App }) => <div className="apart">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</div>;
+const Cannot = ({ app: a }: { app: App }) => a.lacks.length > 0 && <Aside title="What it cannot bring"><WhyNot app={a} /></Aside>;
 
 /** What a connector brings and what it cannot, before anybody types a key. */
 function Beside({ app: a, cannot = true }: { app: App; cannot?: boolean }) {
@@ -165,7 +166,7 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
         )}
       </Section>
       {/* On a phone the column beside is below the buttons, and this is to be read before they are pressed. */}
-      {a && narrow && <Cannot app={a} />}
+      {a && narrow && a.lacks.length > 0 && <Section title="What it cannot bring"><WhyNot app={a} /></Section>}
       {c.doors_without_id.length > 0 && (
         <Section title="Doors without an ID">
           <p>Type the ID that {c.name} uses for each of these before the first scan, on the page of the club under <strong>Connected data</strong>. Until then Harbor asks {c.name} about the person and names no door.</p>

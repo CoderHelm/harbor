@@ -95,7 +95,7 @@ function Gates({ move: m }: { move: Move }) {
       <List
         label="Readiness checks" first="Check" rows={m.gates} id={(g) => g.key} name={(g) => g.title} sub={(g) => local(g.evidence)}
         columns={[
-          { name: "Status", phone: true, cell: (g) => (g.passed ? "Passed" : g.passed_over ? <>Skipped<small>{g.passed_over}, {g.passed_over_by}</small></> : "Open") },
+          { name: "Status", phone: true, cell: (g) => (g.passed ? "Passed" : g.passed_over ? <>Skipped<small>{g.passed_over.replace(/\.$/, "")}, {g.passed_over_by}</small></> : "Open") },
           { name: "Skip", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Restore<span className="hidden"> {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Skip<span className="hidden"> {g.title}</span></TextButton>) },
         ]}
       />
