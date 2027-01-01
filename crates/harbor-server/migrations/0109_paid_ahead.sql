@@ -60,7 +60,7 @@ CREATE VIEW billing.days_in_question AS
   SELECT s.id, s.membership_id, m.club_id, s.source, s.paid_to, s.batch_id, s.told_at, t.settled_to, x.ahead, y.too, x.ahead OR y.too IS NOT DISTINCT FROM 'open' AS holds
   FROM billing.said_paid s JOIN memberships.membership m ON m.id = s.membership_id
     CROSS JOIN LATERAL (SELECT billing.settled_to(m.id) AS settled_to) t
-    CROSS JOIN LATERAL (SELECT t.settled_to < s.paid_to AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on > t.settled_to) AS ahead) x
+    CROSS JOIN LATERAL (SELECT t.settled_to < s.paid_to AND NOT (m.state = 'ended' AND (m.ends_on IS NULL OR m.void_from IS NOT NULL)) AND (m.ends_on IS NULL OR m.ends_on > t.settled_to) AS ahead) x
     CROSS JOIN LATERAL (SELECT billing.billed_too(m.id, s.after, s.paid_to) AS too) y
   WHERE s.answered_at IS NULL AND s.gone_at IS NULL AND (x.ahead OR y.too IS NOT NULL);
 
