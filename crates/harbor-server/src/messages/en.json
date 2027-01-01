@@ -600,6 +600,125 @@
     ],
     "sms": "{{club}} reminder: {{class}}, {{starts}}. Cannot make it? Please cancel."
   },
+  "rental_approved": {
+    "subject": "Your request is approved: {{title}}",
+    "preview": "The space is reserved for you.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your request is approved. The space is reserved for you:",
+      "{{dates}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: your request for {{title}} is approved. Please check your email."
+  },
+  "rental_declined": {
+    "subject": "About your request: {{title}}",
+    "preview": "We cannot offer you this space.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are sorry. We cannot offer you the space you asked for:",
+      "{{dates}}",
+      "{{reason}}",
+      "Would another day work? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: we cannot offer you the space for {{title}}. Please check your email."
+  },
+  "rental_held": {
+    "subject": "We are holding {{count}} for {{title}}",
+    "preview": "Held until {{held_until}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are holding these dates for you until {{held_until}}. Tell us before then if you want them. Otherwise the space is free for others again.",
+      "{{dates}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: we are holding {{count}} for {{title}} until {{held_until}}."
+  },
+  "rental_confirmed": {
+    "subject": "Confirmed: {{title}}, {{count}}",
+    "preview": "Here are your dates.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your rental is confirmed. These are your dates:",
+      "{{dates}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: {{title}} is confirmed, {{count}}."
+  },
+  "rental_moved": {
+    "subject": "New date for {{title}}",
+    "preview": "One date has moved.",
+    "body": [
+      "Hello {{first_name}},",
+      "One date of your rental has moved. It is now:",
+      "{{dates}}",
+      "| Before | {{old_date}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "{{others}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: one date of {{title}} has moved. It was {{old_date}}. Please check your email."
+  },
+  "rental_date_cancelled": {
+    "subject": "Date cancelled: {{title}}",
+    "preview": "This date is no longer reserved for you.",
+    "body": [
+      "Hello {{first_name}},",
+      "This date of your rental is cancelled:",
+      "{{dates}}",
+      "{{by_club}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "{{others}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: one date of {{title}} is cancelled. Please check your email."
+  },
+  "rental_cancelled": {
+    "subject": "Cancelled: {{title}}, {{count}}",
+    "preview": "These dates are cancelled.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your rental is cancelled. These dates are no longer reserved for you:",
+      "{{dates}}",
+      "{{by_club}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: {{title}} is cancelled, {{count}}."
+  },
+  "rental_hold_ends": {
+    "subject": "Your hold for {{title}} ends soon",
+    "preview": "It ends at {{held_until}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are holding dates for you until {{held_until}}. Tell us before then if you want to keep them:",
+      "{{dates}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "Something is not right? Reply to this email or call us."
+    ],
+    "sms": "{{club}}: your hold for {{title}} ends at {{held_until}}. Tell us if you want to keep it."
+  },
+  "rental_hold_ended": {
+    "subject": "Your hold for {{title}} has ended",
+    "preview": "The dates are free for others again.",
+    "body": [
+      "Hello {{first_name}},",
+      "Nobody confirmed this rental in time, so these dates are no longer held for you:",
+      "{{dates}}",
+      "| Rental | {{title}}, number {{number}}",
+      "| For | {{renter}}",
+      "Do you still want them? Tell us, and we will see what is free."
+    ],
+    "sms": "{{club}}: your hold for {{title}} has ended."
+  },
   "course_joined": {
     "subject": "{{for_whom}} is enrolled in {{course}}",
     "preview": "It starts on {{starts_on}}.",
