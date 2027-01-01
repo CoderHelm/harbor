@@ -153,7 +153,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             .ok_or_else(|| Error::not_found("billing run"))?;
     let members = format!(
         "SELECT m.id, m.account_id, a.person_id, {PAYER} AS payer, billing.harbor_from(m.id) AS harbor_from,
-           (SELECT i.note FROM billing.run_item i WHERE i.run_id = $4 AND m.id = ANY(i.memberships) AND i.note IS NOT NULL LIMIT 1) AS note
+           (SELECT i.note FROM billing.run_item i WHERE i.run_id = $4 AND (m.id = ANY(i.memberships) OR m.id = ANY(i.in_part)) AND i.note IS NOT NULL LIMIT 1) AS note
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
          WHERE {AT_CLUB} AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $2 OR m.id IN (SELECT s.membership_id FROM billing.missed_days s WHERE s.club_id = $1 AND {WITHOUT_DAYS}))
            AND NOT (m.state = 'ended' AND m.ends_on IS NULL) ORDER BY payer, m.id"
