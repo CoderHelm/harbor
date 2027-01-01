@@ -6,25 +6,25 @@ import { BookingSheet } from "./booking";
 import { ageOn, type Booking, dayAt, useBookings, useChildren, useMe, useNames, usePapers, useVisit } from "./data";
 import { BookingRow } from "./home";
 import { SignButton } from "./papers";
-import { Nothing, Part, Row } from "./parts";
+import { both, Nothing, Part, Row } from "./parts";
 
 const mays: [string, string][] = [["book_for", "book classes"], ["sign_for", "sign papers"]];
 
 /** Everyone the member may look after, with what is ahead for each. */
 export function Family() {
-  const children = useChildren();
+  const children = useChildren(), visit = useVisit(), asked = both(children, visit);
   return (
     <>
       <h1 tabIndex={-1}>Family</h1>
-      {children.isPending || children.error || !children.data.length
-        ? <Part title="Children" asked={children}><Nothing>Nobody is linked to you. To add a child, please see the front desk.</Nothing></Part>
-        : children.data.map((c) => <One key={c.id} c={c} />)}
+      {asked.isPending || asked.error || !children.data?.length || !visit.data
+        ? <Part title="Children" asked={asked}><Nothing>Nobody is linked to you. To add a child, please see the front desk.</Nothing></Part>
+        : children.data.map((c) => <One key={c.id} c={c} zone={visit.data.club.time_zone} />)}
     </>
   );
 }
 
-function One({ c }: { c: Schemas["Child"] }) {
-  const bookings = useBookings(), papers = usePapers().data?.filter((p) => p.person_id === c.id) ?? [], names = useNames(), zone = useVisit().data?.club.time_zone ?? "UTC";
+function One({ c, zone }: { c: Schemas["Child"]; zone: string }) {
+  const bookings = useBookings(), papers = usePapers().data?.filter((p) => p.person_id === c.id) ?? [], names = useNames();
   const [open, setOpen] = useState<Booking>();
   const ahead = bookings.data?.bookings.filter((b) => b.person_id === c.id).slice(0, 5) ?? [], age = ageOn(dayAt(new Date(), zone), c.birth_date);
   const may = mays.filter(([right]) => c.rights.includes(right)).map(([, word]) => word);

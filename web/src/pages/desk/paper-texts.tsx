@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { count, date, dayOf } from "../../format";
+import { useDay } from "../../club";
+import { count, date } from "../../format";
 import { useEverywhere, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Failed, Now, Section, TextButton, toast } from "../../ui";
 import { Sure, useChange } from "./common";
@@ -13,12 +14,13 @@ type Version = Schemas["Version"];
 export const liveOf = (t: Template) => t.versions.find((v) => v.state === "live");
 export const draftOf = (t: Template) => t.versions.find((v) => v.state === "draft");
 const waitingOf = (t: Template) => t.versions.filter((v) => v.state === "waits").at(-1);
-const began = (v: Version) => date(v.starts_on ?? dayOf(v.published_at!));
+type Day = (moment: string) => string;
+const began = (v: Version, day: Day) => date(v.starts_on ?? day(v.published_at!));
 
 /** Which version people sign now, and which one comes. */
-export function standsNow(t: Template) {
+export function standsNow(t: Template, day: Day) {
   const live = liveOf(t), next = waitingOf(t);
-  return [live ? `Version ${live.number} is in use since ${began(live)}.` : "Not in use yet.", next && `Version ${next.number} starts on ${date(next.starts_on!)}.`].filter(Boolean).join(" ");
+  return [live ? `Version ${live.number} is in use since ${began(live, day)}.` : "Not in use yet.", next && `Version ${next.number} starts on ${date(next.starts_on!)}.`].filter(Boolean).join(" ");
 }
 
 /** Somebody asked, and nobody answered since. */
@@ -29,6 +31,7 @@ export const approved = (t: Template) => !t.second_person || Boolean(t.review?.a
 
 /** Whoever wrote a draft asks, and someone else reads it and answers. */
 export function Review({ template: t, draft }: { template: Template; draft: Version }) {
+  const day = useDay("");
   const me = useSession().data?.id;
   const [sending, setSending] = useState(false);
   const fresh = ["templates"], r = t.review, wrote = Boolean(r?.writers.includes(me));
@@ -39,7 +42,7 @@ export function Review({ template: t, draft }: { template: Template; draft: Vers
   if (!waits(t)) return r.approved === false ? <Now title={`${r.answered_by} sent it back`}><p>{r.answer_note}</p></Now> : null;
   return (
     <Now title={wrote ? "Someone else has to approve this" : `${r.asked_by} asks you to approve this`} action={!wrote && <><Button onClick={() => { answer.clear(); setSending(true); }}>Send back</Button><Button kind="main" busy={answer.busy} onClick={() => answer.go({ approved: true })}>Approve</Button></>}>
-      <p>{r.asked_note ?? (wrote ? `${r.asked_by} asked on ${date(dayOf(r.asked_at!))}.` : "It can be published once you approve it.")}</p>
+      <p>{r.asked_note ?? (wrote ? `${r.asked_by} asked on ${date(day(r.asked_at!))}.` : "It can be published once you approve it.")}</p>
       {answer.error && !sending && <Failed error={answer.error} />}
       {sending && (
         <Dialog title="Send it back" onClose={() => setSending(false)}>
@@ -88,13 +91,14 @@ export function Publish({ template: t, draft, signs, onClose }: { template: Temp
 
 /** Every version there was. An earlier one can be read, and a new draft can begin with its words. */
 export function Versions({ template: t, onStart, loses }: { template: Template; onStart?: (v: Version) => void; loses?: boolean }) {
+  const day = useDay("");
   const [reading, setReading] = useState<Version>();
   const [off, setOff] = useState<Version>();
   const stop = useChange((number: number, key) => ask(api.POST("/v1/document-templates/{id}/call-off", { params: { path: { id: t.id } }, headers: key, body: { number } })), { fresh: ["templates", "unsigned"], done: () => { setOff(undefined); toast("Cancelled."); } });
   const all = t.versions.filter((v) => v.state !== "draft");
   const says = (v: Version) => [
-    v.state === "live" ? `In use since ${began(v)}` : v.state === "waits" ? `Starts on ${date(v.starts_on!)}` : v.state === "called_off" ? "Cancelled before it started" : `In use from ${began(v)}`,
-    `published ${v.published_by ? `by ${v.published_by} ` : ""}on ${date(dayOf(v.published_at!))}`,
+    v.state === "live" ? `In use since ${began(v, day)}` : v.state === "waits" ? `Starts on ${date(v.starts_on!)}` : v.state === "called_off" ? "Cancelled before it started" : `In use from ${began(v, day)}`,
+    `published ${v.published_by ? `by ${v.published_by} ` : ""}on ${date(day(v.published_at!))}`,
   ].join(", ");
   return (
     <Section title="Published versions">
