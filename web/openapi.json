@@ -79637,10 +79637,18 @@
               "enrolments",
               "waitlist",
               "next_sessions",
+              "coaches",
               "teams",
               "games"
             ],
             "properties": {
+              "coaches": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProgramCoach"
+                },
+                "description": "Everyone who teaches a session or game still to come."
+              },
               "enrolments": {
                 "type": "array",
                 "items": {
@@ -84383,6 +84391,23 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "ProgramCoach": {
+        "type": "object",
+        "description": "Someone who teaches in a program.",
+        "required": [
+          "instructor_id",
+          "name"
+        ],
+        "properties": {
+          "instructor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
