@@ -86,6 +86,8 @@ struct BookingRow {
     in_line: Option<i32>,
     from_pack: bool,
     in_program: bool,
+    moved_from: Option<DateTime<Utc>>,
+    called_off: bool,
     #[sqlx(flatten)]
     shown: Shown,
 }
@@ -100,17 +102,21 @@ fn coach(name: &str) -> Option<String> {
     })
 }
 
-/// A class, with the ages it is for.
+/// A class, with the ages it is for and what a place in it can cost.
 #[derive(Serialize)]
-pub struct ForAges {
+pub struct Shows {
     #[serde(flatten)]
     class: Class,
     min_age: Option<i32>,
     max_age: Option<i32>,
+    /// Until when a place can be given up at no cost. Nothing when it never has one.
+    free_until: Option<DateTime<Utc>>,
+    late_cost: Option<String>,
+    missed_cost: Option<String>,
 }
 
 impl ClassRow {
-    fn seen(self, now: DateTime<Utc>) -> ForAges {
+    fn seen(self, now: DateTime<Utc>, currency: &str) -> Shows {
         let (s, starts) = (&self.shown, self.shown.starts_at);
         let state = match () {
             () if s.session_state == "cancelled" => "cancelled",
@@ -120,6 +126,17 @@ impl ClassRow {
             () if self.waiting < self.waitlist_size && now <= s.terms.waitlist_until(starts) => "waitlist",
             () => "full",
         };
+        // What another system asks is not known here.
+        let cost = |what: &str, act: &str| match (what, s.terms.fee_minor) {
+            _ if s.kept_elsewhere => None,
+            ("fee", Some(fee)) => Some(format!("{act} costs {} {currency}.", money::format(fee, currency))),
+            ("lose_session", _) => Some(format!("{act} uses up the session if you book with a pack.")),
+            _ => None,
+        };
+        let (late, missed) = (&s.terms.late_cancel, &s.terms.no_show);
+        let (late_cost, missed_cost) =
+            if late == missed { (cost(late, "Cancelling late or not coming"), None) } else { (cost(late, "Cancelling late"), cost(missed, "Not coming")) };
+        let free_until = late_cost.is_some().then(|| s.terms.free_until(starts));
         let class = Class {
             id: self.id,
             group: self.group_name,
@@ -135,7 +152,7 @@ impl ClassRow {
             name: self.name,
             room: self.shown.room,
         };
-        ForAges { class, min_age: self.min_age, max_age: self.max_age }
+        Shows { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost }
     }
 }
 
@@ -162,6 +179,8 @@ impl BookingRow {
             ("lose_session", _) => Some("This counts as a late cancellation.".into()),
             _ => None,
         };
+        // Once it was given up or has begun, the old time is no news.
+        let ahead = ["booked", "waiting"].contains(&self.state.as_str()) && now < self.shown.starts_at;
         MemberBooking {
             id: self.id,
             person_id: self.person_id,
@@ -175,6 +194,8 @@ impl BookingRow {
             free_until: late_cost.is_some().then(|| terms.free_until(self.shown.starts_at)),
             late_cost,
             can_cancel,
+            moved_from: self.moved_from.filter(|_| ahead),
+            cancelled_by_club: self.called_off,
             name: self.name,
             time_zone: self.time_zone,
             room: self.shown.room,
@@ -206,7 +227,7 @@ pub struct Find {
 pub struct Timetable {
     from: NaiveDate,
     to: NaiveDate,
-    classes: Vec<ForAges>,
+    classes: Vec<Shows>,
 }
 
 /// The classes of a club, from one day to another, both included.
@@ -214,6 +235,7 @@ pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> 
     me.asks("bookings")?;
     let mut db = app.pool.acquire().await?;
     let (_, today) = club_today(&mut db, &me.site, q.club_id).await?;
+    let currency: String = sqlx::query_scalar("SELECT currency::text FROM platform.club WHERE id = $1").bind(q.club_id).fetch_one(&mut *db).await?;
     let from = q.from.unwrap_or(today);
     let to = q.to.unwrap_or(from + Days::new(6));
     if to < from || (to - from).num_days() >= MOST_DAYS {
@@ -231,7 +253,7 @@ pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> 
     .fetch_all(&mut *db)
     .await?;
     let now = Utc::now();
-    Ok(Json(Timetable { from, to, classes: rows.into_iter().map(|r| r.seen(now)).collect() }))
+    Ok(Json(Timetable { from, to, classes: rows.into_iter().map(|r| r.seen(now, &currency)).collect() }))
 }
 
 /// The bookings that match, in an order of their own.
@@ -241,7 +263,7 @@ fn booking_rows(rest: &str) -> String {
         "SELECT b.id, b.person_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, s.club_id, c.time_zone, c.currency::text AS currency, b.state,
            CASE WHEN b.state = 'waiting' THEN (SELECT count(*)::int FROM bookings.booking w WHERE w.session_id = b.session_id AND w.state = 'waiting'
              AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END AS in_line,
-           b.pack_used AS from_pack, b.enrolment_id IS NOT NULL AS in_program, {kept} AS kept_elsewhere, {SHOWN}
+           b.pack_used AS from_pack, b.enrolment_id IS NOT NULL AS in_program, b.moved_from, b.called_off, {kept} AS kept_elsewhere, {SHOWN}
          FROM bookings.booking b JOIN ({FROM}) ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          WHERE s.state <> 'planned' AND {rest}"
     )
@@ -258,7 +280,7 @@ pub async fn of(db: &mut PgConnection, people: &[Uuid], when: When, after: Optio
     };
     // The one to go on from has to be theirs too, or it would tell when somebody else's is.
     let rest = format!(
-        "b.person_id = ANY($1) AND {ahead} (s.ends_at > now() AND b.state <> 'cancelled')
+        "b.person_id = ANY($1) AND {ahead} ((s.ends_at > now() AND b.state <> 'cancelled') OR (b.called_off AND s.on_date >= platform.today(s.club_id)))
            AND ($2::uuid IS NULL OR (s.starts_at, b.id) {past} (SELECT s2.starts_at, b2.id FROM bookings.booking b2 JOIN bookings.session s2 ON s2.id = b2.session_id
              WHERE b2.id = $2 AND b2.person_id = ANY($1))) ORDER BY {order} LIMIT $3"
     );

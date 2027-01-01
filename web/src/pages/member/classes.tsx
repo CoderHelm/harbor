@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { local } from "../../format";
 import { useKeptEach } from "../../kept";
 import { Button, Dialog, Failed } from "../../ui";
-import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, nth, renew, said, say, useBookings, useClubs, useNames, useVisit, weekday } from "./data";
+import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, minutes, next, renew, said, say, useBookings, useClubs, useNames, useVisit, weekday } from "./data";
 import { BookingSheet } from "./booking";
 import { Fact, Nothing, Waits } from "./parts";
 import { usePeople, Who } from "./who";
@@ -18,7 +19,7 @@ function useNow() {
 
 /** The classes of a day. Two weeks ahead, a week is asked for at a time. */
 export function Classes() {
-  const visit = useVisit().data, asked = useClubs(), clubs = asked.data, bookings = useBookings().data?.bookings ?? [];
+  const visit = useVisit().data, asked = useClubs(), clubs = asked.data, bookings = useBookings().data?.bookings.filter((b) => !b.cancelled_by_club) ?? [];
   const [picked, setClub] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const club = clubs?.find((c) => c.id === (picked ?? visit?.club.id));
@@ -84,7 +85,7 @@ function Line({ c, zone, own, picture, onOpen, onBooking }: { c: Class; zone: st
       {picture ? <img src={picture} alt="" loading="lazy" /> : <i aria-hidden="true">{c.group}</i>}
       <button type="button" className="m-class" onClick={onOpen}><b>{c.name}</b><small>{said(c.room, c.coach)}</small></button>
       <span className="m-act">
-        {own.length ? <><button type="button" className="link" onClick={() => onBooking(own[0]!)}>{waiting ? "Waiting" : "Booked"}</button><small>{waiting && own[0]!.in_line ? `${nth(own[0]!.in_line)} on the waitlist` : own.map((b) => names.get(b.person_id)).join(", ")}</small></>
+        {own.length ? <><button type="button" className="link" onClick={() => onBooking(own[0]!)}>{waiting ? "Waiting" : "Booked"}</button><small>{waiting ? inLine(own[0]!) : own.map((b) => names.get(b.person_id)).join(", ")}</small></>
           : <>{c.state === "open" && <Button kind="main" onClick={onOpen} aria-label={`Book ${c.name}, ${hour(c.starts_at, zone)}`}>Book</Button>}{c.state === "waitlist" && <Button onClick={onOpen} aria-label={`Join waitlist for ${c.name}, ${hour(c.starts_at, zone)}`}>Waitlist</Button>}<small>{word(c, zone)}</small></>}
       </span>
     </li>
@@ -100,7 +101,8 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
   const free = rest.filter((p) => !p.why);
   const [picked, setWho] = useState<string>();
   const who = free.find((p) => p.id === picked) ?? free[0];
-  const wait = c.state === "waitlist", each = useKeptEach(), zone = club.time_zone;
+  const bookable = ["open", "waitlist"].includes(c.state), wait = c.state === "waitlist", each = useKeptEach(), zone = club.time_zone;
+  const late = Boolean(c.free_until) && Date.parse(c.free_until!) <= Date.now();
   const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>();
   // One key for one person, so pressing twice books once.
   const book = async (person: string) => {
@@ -108,7 +110,7 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
     setError(undefined);
     try {
       const b = await each(person, (key) => call<Booking>("/bookings", { class_id: c.id, person_id: person, or_wait: wait }, key));
-      say(b.state === "waiting" ? `${c.name}: ${b.in_line ? `${nth(b.in_line)} ` : ""}on the waitlist.` : `${c.name} is booked.`);
+      say(b.state === "waiting" ? `${c.name}: ${String(inLine(b)).toLowerCase()}.` : `${c.name} is booked.`);
       onClose();
     } catch (e) {
       setError(e);
@@ -126,12 +128,14 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
         {c.coach && <Fact name="Coach">{c.coach}</Fact>}
         <Fact name="Places">{c.state === "open" ? `${c.places_left} of ${c.places} left` : word(c, zone)}</Fact>
         {ages && <Fact name="Ages">{ages}</Fact>}
+        {bookable && c.free_until && !late && <Fact name="Free to cancel until">{dayWord(dayAt(c.free_until, zone), zone)}, {hour(c.free_until, zone)}</Fact>}
       </dl>
+      {bookable && (c.late_cost || c.missed_cost) && <p className="m-about">{late && "It is already too late to cancel this class for free. "}{local([c.late_cost, c.missed_cost].filter(Boolean).join(" "))}</p>}
       {c.description && <p className="m-about">{c.description}</p>}
       {own.length > 0 && <ul className="m-own">{own.map((b) => <li key={b.id}><span>{people.find((p) => p.id === b.person_id)?.name}: {b.state === "waiting" ? "on the waitlist" : "booked"}</span><button type="button" className="link" onClick={() => onBooking(b)}>Change</button></li>)}</ul>}
-      {["open", "waitlist"].includes(c.state) && people.length > 1 && rest.length > 0 && <Who legend="Who is coming" people={rest} value={who?.id} onChange={(id) => { setWho(id); setError(undefined); }} />}
+      {bookable && people.length > 1 && rest.length > 0 && <Who legend="Who is coming" people={rest} value={who?.id} onChange={(id) => { setWho(id); setError(undefined); }} />}
       {error !== undefined && <Failed error={error} />}
-      {["open", "waitlist"].includes(c.state) && who && <div className="m-foot"><Button kind="main" busy={busy} onClick={() => book(who.id)}>{wait ? (people.length > 1 ? `Join waitlist for ${who.name}` : "Join waitlist") : people.length > 1 ? `Book for ${who.name}` : "Book"}</Button></div>}
+      {bookable && who && <div className="m-foot"><Button kind="main" busy={busy} onClick={() => book(who.id)}>{wait ? (people.length > 1 ? `Join waitlist for ${who.name}` : "Join waitlist") : people.length > 1 ? `Book for ${who.name}` : "Book"}</Button></div>}
     </Dialog>
   );
 }

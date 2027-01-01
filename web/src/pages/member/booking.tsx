@@ -2,8 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { local } from "../../format";
 import { useKept } from "../../kept";
-import { Button, Dialog, Failed } from "../../ui";
-import { type Booking, call, dayAt, dayWord, hour, renew, say, useNames } from "./data";
+import { Button, Dialog, Failed, LinkButton } from "../../ui";
+import { type Booking, call, changed, dayAt, dayWord, hour, renew, say, useNames } from "./data";
 import { Fact } from "./parts";
 
 /** One booking, and giving it up. What that costs is said before, and stands in the button that does it. */
@@ -16,10 +16,12 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
     say(b.state === "waiting" ? "You left the waitlist." : "Booking cancelled.");
     onClose();
   }, () => void renew(client));
+  const news = changed(b);
   const day = dayAt(b.starts_at, b.time_zone);
   const word = b.state === "waiting" ? "Leave waitlist" : "Cancel booking";
   return (
     <Dialog title={sure ? `${word}?` : b.name} onClose={onClose}>
+      {news && <p className="m-news">{news}</p>}
       <dl>
         {sure && <Fact name="Class">{b.name}</Fact>}
         <Fact name="Time">{dayWord(day, b.time_zone)}, {hour(b.starts_at, b.time_zone)} to {hour(b.ends_at, b.time_zone)}</Fact>
@@ -32,7 +34,7 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
       {leave.error && <Failed error={leave.error} />}
       <div className="m-foot">
         {sure ? <><Button onClick={onClose}>{b.state === "waiting" ? "Stay on the waitlist" : "Keep booking"}</Button><Button kind="main" busy={leave.isPending} onClick={() => leave.mutate()}>{word}</Button></>
-          : b.can_cancel ? <Button onClick={() => setSure(true)}>{word}</Button> : <p className="quiet">To change this booking, please see the front desk.</p>}
+          : b.cancelled_by_club ? <LinkButton kind="main" to="/my/classes">Find another class</LinkButton> : b.can_cancel ? <Button onClick={() => setSure(true)}>{word}</Button> : <p className="quiet">To change this booking, please see the front desk.</p>}
       </div>
     </Dialog>
   );
