@@ -15,7 +15,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::minutes::{MOST, Stay};
+use super::minutes::{Asked, MOST, Stay};
 use super::{By, Site, begin, event, filled, holds, lock_schedule, rules, sessions, site, time, within};
 use crate::access::blocked;
 use crate::app::App;
@@ -350,7 +350,7 @@ pub async fn book(tx: &mut PgConnection, by: &By, me: Uuid, person: Uuid, body: 
     if sessions::space_taken(tx, &site, space.id, stay, Uuid::nil()).await?.is_some() {
         return Err(Error::conflict(TAKEN));
     }
-    let hold = holds::hold(tx, by, &site, space.id, KIND, TITLE, (starts, ends), (None, None)).await?;
+    let hold = holds::hold(tx, by, &site, space.id, KIND, TITLE, Asked::usual(starts, ends)).await?;
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO spaces.booking (id, hold_id, person_id, booked_by_id, cancel_until) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)

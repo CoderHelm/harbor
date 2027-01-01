@@ -52613,6 +52613,106 @@
         ]
       }
     },
+    "/v1/spaces/{id}/ahead": {
+      "get": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "See what other minutes around each use of a space would mean for what is booked there. Nothing is changed.",
+        "operationId": "readSpaceAhead",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "setup_minutes",
+            "in": "query",
+            "description": "Minutes to set it up before each use, 240 at most.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "clearing_minutes",
+            "in": "query",
+            "description": "Minutes to clear it after each use, 240 at most.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceAhead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/spaces/{id}/online": {
       "get": {
         "tags": [
@@ -61177,6 +61277,7 @@
           "starts_local",
           "on_date",
           "minutes",
+          "setup_minutes",
           "turnover_minutes",
           "capacity",
           "waitlist_size",
@@ -61292,6 +61393,11 @@
             ],
             "format": "uuid"
           },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes the room is kept free before it, to set it up."
+          },
           "space": {
             "type": [
               "string",
@@ -61335,7 +61441,8 @@
           },
           "turnover_minutes": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Minutes the room is kept free after it."
           },
           "uncovered": {
             "type": "boolean",
@@ -69971,7 +70078,9 @@
           "kind_name",
           "title",
           "starts_local",
-          "minutes"
+          "minutes",
+          "setup_minutes",
+          "turnover_minutes"
         ],
         "properties": {
           "booking_id": {
@@ -70011,6 +70120,11 @@
             "format": "uuid",
             "description": "Who it is for. Only for those who may read people at this club."
           },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes the room is kept free before it, and after it."
+          },
           "space": {
             "type": "string"
           },
@@ -70023,6 +70137,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "turnover_minutes": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -78123,6 +78241,14 @@
             "type": "integer",
             "format": "int32"
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep it free before and after. What the space asks for when these are left out, and none for `upkeep`."
+          },
           "space_id": {
             "type": "string",
             "format": "uuid"
@@ -78132,6 +78258,13 @@
           },
           "title": {
             "type": "string"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -79039,6 +79172,14 @@
           "publishes": {
             "type": "boolean"
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before each of them. What the room asks for when it is left out."
+          },
           "space_id": {
             "type": [
               "string",
@@ -79055,6 +79196,14 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free after each of them. When it is left out, what the room or the activity asks for, whichever is longer."
           },
           "weekdays": {
             "type": "array",
@@ -79694,7 +79843,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "The activity's own length, places and turnover when these are left out."
+            "description": "The activity's own length and places when these are left out."
           },
           "note": {
             "type": [
@@ -79719,6 +79868,14 @@
           "publish": {
             "type": "boolean",
             "description": "Let people see it at once. Planned when it is left out."
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before it. What the room asks for when it is left out."
           },
           "space_id": {
             "type": [
@@ -79748,7 +79905,8 @@
               "integer",
               "null"
             ],
-            "format": "int32"
+            "format": "int32",
+            "description": "Minutes to keep the room free after it. When it is left out, what the room or the activity asks for, whichever is longer."
           },
           "waitlist_size": {
             "type": [
@@ -82661,6 +82819,14 @@
             "type": "boolean",
             "description": "Its sessions are seen at once, without a review."
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes the room is kept free before and after each of them, when they were chosen for this pattern. Empty when it takes what the room and the activity ask for."
+          },
           "space": {
             "type": [
               "string",
@@ -82683,6 +82849,13 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "version": {
             "type": "integer",
@@ -82743,6 +82916,14 @@
               "null"
             ]
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before each of them. In another room they take what that room asks for when this is left out."
+          },
           "space_id": {
             "type": [
               "string",
@@ -82764,6 +82945,14 @@
               "null"
             ],
             "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The same after each of them."
           },
           "weekdays": {
             "type": [
@@ -91805,6 +91994,14 @@
               }
             ]
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before it. In another room it takes what that room asks for when this is left out, unless it had minutes of its own."
+          },
           "space_id": {
             "type": [
               "string",
@@ -91852,7 +92049,8 @@
               "integer",
               "null"
             ],
-            "format": "int32"
+            "format": "int32",
+            "description": "The same after it."
           },
           "waitlist_size": {
             "type": [
@@ -94310,6 +94508,8 @@
           "name",
           "state",
           "spots",
+          "setup_minutes",
+          "clearing_minutes",
           "cells",
           "touches",
           "version"
@@ -94329,6 +94529,10 @@
               "format": "int32"
             },
             "description": "Only for a part: the squares it covers, counted from 1, row by row."
+          },
+          "clearing_minutes": {
+            "type": "integer",
+            "format": "int32"
           },
           "club_id": {
             "type": "string",
@@ -94368,6 +94572,11 @@
             "format": "int32",
             "description": "Only for a space that has parts: how many squares its picture has from top to bottom, and across."
           },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes it is kept free before each use, to set it up, and after each use, to clear it."
+          },
           "spots": {
             "type": "array",
             "items": {
@@ -94389,6 +94598,40 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SpaceAhead": {
+        "type": "object",
+        "description": "What other minutes around each use of a space would mean for what is booked there already.",
+        "required": [
+          "keep",
+          "too_close",
+          "pairs",
+          "weekly"
+        ],
+        "properties": {
+          "keep": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many bookings from now on were made with other minutes than these. They keep their own."
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Meeting"
+            },
+            "description": "The first 20 pairs of them, in the order of time."
+          },
+          "too_close": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many bookings from now on stand closer to the next one than these minutes allow. They stay where they are."
+          },
+          "weekly": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many weekly classes stand that close every week. They go on as they are, in the weeks still to come as well."
           }
         }
       },
@@ -94529,6 +94772,14 @@
           "name"
         ],
         "properties": {
+          "clearing_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The same after each use, to clear it. When an activity asks for longer, that counts."
+          },
           "closed": {
             "type": "boolean"
           },
@@ -94548,6 +94799,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep it free before each use, to set it up, 240 at most. Left as they are when this is left out.\nWhat is booked already keeps its own. `GET /v1/spaces/{id}/ahead` tells what that is."
           },
           "spots": {
             "type": [
@@ -94626,7 +94885,7 @@
               "string",
               "null"
             ],
-            "description": "The name of a new part."
+            "description": "The name of a new part. It is set up and cleared in the same minutes as the whole, until you change that."
           }
         }
       },
