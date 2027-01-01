@@ -112,6 +112,7 @@ pub const MOVES: &[(&str, &str)] = &[
 /// Days of the calendar: the months that are billed and the hour they are billed at, how long a card can be used, and since when a tax is asked for.
 /// What another system says it did has the days that system gave.
 /// How far a provider's list has been read is about the provider, and the demo asks none.
+/// The demo is never restored.
 pub const STAYS: &[(&str, &str)] = &[
     ("billing.billed_days", "first_day last_day"),
     ("billing.by_itself", "month once_at said_late said_month"),
@@ -126,6 +127,7 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.payment_method", "expires_on"),
     ("billing.proof_run", "next_run"),
     ("billing.provider_look", "created_at listed_to read_to updated_at worked_at"),
+    ("billing.put_back", "found_at knows_until resumed_at"),
     ("billing.run", "due_at period_end period_start"),
     ("billing.split", "ends_on starts_on"),
     ("billing.tax_rate", "ends_on starts_on"),
