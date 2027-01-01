@@ -96,9 +96,10 @@
 @media (min-width: 900px) {
   .my:not(.m-phone .my) { --side: 40px;
     .m-tabs { display: none; }
-    .m-bar { display: flex; align-items: center; gap: 36px; width: 100%; max-width: 1600px; height: 64px; margin: 0 auto; padding: 0 var(--side); } .m-page > .m-bar { max-width: none; margin: 0; padding-inline: max(var(--side), calc(50% - 760px)); border-bottom: 1px solid var(--line); }
+    .m-bar { display: flex; align-items: center; gap: 36px; width: 100%; max-width: 1600px; height: 64px; margin: 0 auto; padding: 0 var(--side); } .m-page > .m-bar { max-width: none; margin: 0; padding-inline: max(var(--side), calc(50% - 840px)); border-bottom: 1px solid var(--line); }
     .m-club { display: flex; align-items: center; gap: 10px; } .m-bar nav { flex: 1; display: flex; gap: 28px; } .m-bar nav a, .m-me { display: flex; align-items: center; height: 64px; font-weight: 500; color: var(--mute); } .m-bar nav a:hover { color: var(--ink); } .m-bar nav [aria-current] { color: var(--ink); box-shadow: inset 0 -2px var(--link); } .m-me { color: var(--ink); }
-    .m-main { max-width: 1600px; margin: 0 auto; padding: 28px var(--side) 72px; } .m-main:has(> .m-split) { max-width: 1760px; } .m-main > .m-class { max-width: 640px; }
+    /* Every page begins at the same edge as the bar, also the one that is wider */
+    .m-main { max-width: 1600px; margin: 0 0 0 max(0px, calc(50% - 880px)); padding: 28px var(--side) 72px; } .m-main:has(> .m-split) { max-width: 1760px; } .m-main > .m-class { max-width: 640px; }
     .m-only-wide { display: block; } .m-two { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 440px); gap: clamp(40px, 7vw, 120px); align-items: start; } .m-two > .m-part { margin-top: 20px; } .m-two aside > .m-part:first-child, .m-two > div > .m-part:first-child { margin-top: 0; } .m-two > .m-part ~ aside > .m-part:first-child { margin-top: 20px; } .m-two:has(.m-sums) aside > .m-part:first-child { margin-top: 12px; } .m-form { max-width: 560px; } .m-two .m-next { border-top: 2px solid var(--ink); }
     .m-row { min-height: 56px; padding: 8px 0; } .m-names { margin: 0; padding: 0; }
     .m-split.m-open { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 40px; align-items: start; } .m-mine-week { display: none; } @media (min-width: 1600px) { .m-split { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 40px; align-items: start; } .m-mine-week { display: block; } }

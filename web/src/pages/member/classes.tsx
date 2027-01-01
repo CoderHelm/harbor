@@ -27,7 +27,7 @@ function useChosen() {
 
 /** The classes of a club: a day at a time on a phone, and a whole week by hour where there is room. Two weeks ahead, a week is asked for at a time. */
 export function Classes() {
-  const { id } = useParams(), wide = useWide(), beside = useBeside(), at = useChosen(), go = useNavigate(), { state } = useLocation() as { state?: { c?: Class; club?: Club } | null };
+  const { id } = useParams(), wide = useWide(), beside = useBeside(), at = useChosen(), go = useNavigate(), { state, key } = useLocation() as { key: string; state?: { c?: Class; club?: Club } | null };
   const visit = useVisit().data, requests = useRequests().data, asked = useClubs(), clubs = asked.data, { people } = useFamily();
   const bookings = useBookings().data?.bookings.filter((b) => !b.cancelled_by_club) ?? [];
   const club = clubs?.find((c) => c.id === (at.club ?? visit?.club.id)), zone = club?.time_zone ?? "UTC", now = useNow(), today = dayAt(now, zone), second = next(today, 7);
@@ -57,7 +57,7 @@ export function Classes() {
   const its = together(bookings.filter((b) => b.club_id === club?.id && (!person || b.person_id === person.id) && Date.parse(b.ends_at) > now && dayAt(b.starts_at, b.time_zone) >= from && dayAt(b.starts_at, b.time_zone) <= next(from, 6)), people);
   // On a very wide window the place beside the week is always there, so nothing in it ever moves.
   const mine = <aside className="m-panel m-mine-week" aria-label="Booked in this week"><h2>{person && !person.you ? `Booked for ${person.name}` : "Booked in this week"}</h2>{its.length ? <Coming all={its} /> : <Nothing>Nothing yet.</Nothing>}</aside>;
-  if (one && !beside) return <><button type="button" className="m-back" aria-label="Back" onClick={() => (window.history.state?.idx ? go(-1) : go(`/my/classes${at.search}`))}><Drawn name="back" /></button>{one}</>;
+  if (one && !beside) return <><button type="button" className="m-back" aria-label="Back" onClick={() => (key !== "default" ? go(-1) : go(`/my/classes${at.search}`))}><Drawn name="back" /></button>{one}</>;
   const list = error ? <Failed error={error.error} again={() => error.refetch()} /> : waits ? <Waits rows={9} />
     : wide ? <Week {...shown} days={Array.from({ length: 7 }, (_, n) => next(from, n))} today={today} />
       : <Day {...shown} day={day} today={today} now={now} />;

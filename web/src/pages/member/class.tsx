@@ -19,9 +19,11 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
   const client = useQueryClient(), each = useKeptEach(), requests = useRequests().data, people = usePeople("book_for"), zone = club.time_zone;
   const own = useBookings().data?.bookings.filter((b) => b.class_id === c.id && !b.cancelled_by_club) ?? [];
   const bookable = ["open", "waitlist"].includes(c.state), wait = c.state === "waitlist", cover = useCover(c.id, bookable);
-  const [picked, setPicked] = useState<string[]>(), [change, setChange] = useState<Booking>(), [came, setCame] = useState<Came[]>();
+  const [picked, setPicked] = useState<string[]>(), [change, setChange] = useState<Booking>(), [told, setCame] = useState<Came[]>();
   const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>();
 
+  // A place that was given up again on this page is not said to be there any more.
+  const still = told?.filter((x) => !x.booking || own.some((b) => b.id === x.booking!.id)), came = still?.length ? still : undefined;
   const ages = c.min_age && c.max_age ? `${c.min_age} to ${c.max_age}` : c.min_age ? `${c.min_age} and older` : c.max_age ? `up to ${c.max_age}` : undefined;
   const fits = (born?: string | null) => { const age = ageOn(c.date, born); return age === undefined || ((c.min_age ?? 0) <= age && age <= (c.max_age ?? 200)); };
   const rows = people.map((who) => {
