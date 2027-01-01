@@ -134,7 +134,7 @@ pub struct RuleSaid {
     pub document_id: Uuid,
     /// `member`, with a guardian for a child, `payer`, or `guardian`: only children, and a guardian signs for them.
     pub signer: String,
-    /// `joining`, `booking`, or `entry`: whoever has not signed is stopped at the door.
+    /// `joining`, `booking`, or `entry`: whoever has not signed cannot check in.
     pub when: String,
     /// After so many months it has to be signed again. Null never.
     pub expires_months: Option<i32>,

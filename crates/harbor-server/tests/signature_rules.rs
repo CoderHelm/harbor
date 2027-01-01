@@ -88,7 +88,7 @@ async fn a_rule_counts_once_a_person_publishes_it(pool: PgPool) {
     assert_eq!(asked().await, "ok", "nobody is asked before it is published");
 
     let path = format!("/v1/signature-rules/{rule}");
-    let by_key = p.if_match(1, "POST", &format!("{path}/publish"), json!({})).await;
+    let by_key = p.by_key().await.if_match(1, "POST", &format!("{path}/publish"), json!({})).await;
     assert_eq!(by_key.status, 403, "never by a key: {}", by_key.body);
     let live = send(&p.app, &boss, 1, "POST", &format!("{path}/publish"), json!({})).await;
     assert_eq!((live.status.as_u16(), &live.body["state"], &live.body["version"]), (200, &json!("live"), &json!(2)), "{}", live.body);

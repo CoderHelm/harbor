@@ -90432,7 +90432,7 @@
           },
           "when": {
             "type": "string",
-            "description": "`joining`, `booking`, or `entry`: whoever has not signed is stopped at the door."
+            "description": "`joining`, `booking`, or `entry`: whoever has not signed cannot check in."
           }
         }
       },
