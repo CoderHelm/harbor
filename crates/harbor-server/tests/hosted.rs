@@ -314,6 +314,54 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
     end(&main).await;
 }
 
+/// What the screens say at check-in can be tried in a copy, with pictures of that copy only.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_check_in_screens_can_be_tried_in_a_copy(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club ORDER BY name LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let path = format!("/v1/access/screens?club_id={club}");
+    let first = a.get(&path).await;
+    assert_eq!((first.status.as_u16(), &first.body["own"]), (200, &json!(false)), "{}", first.body);
+    let theirs = b.get(&path).await.body;
+
+    // A picture only the other visitor has.
+    let elsewhere = Uuid::now_v7();
+    let add = "INSERT INTO catalog.image (id, name, alt, state, size_bytes, width, height, added_by) VALUES ($1, 'mine.png', 'A lane marker', 'ready', 100, 40, 20, '{}')";
+    sqlx::query(add).bind(elsewhere).execute(&of_b.pool).await.unwrap();
+    let own = a.get("/v1/content/images").await.body["images"][0]["id"].clone();
+    let key = || vec![("idempotency-key".to_string(), Uuid::now_v7().to_string())];
+    let wants = |logo: Value| {
+        let settings = json!({ "words": { "waiting": "Hold your card here" }, "answers": "strong", "accent": "teal", "logo": logo });
+        json!({ "club_id": club, "version": first.body["version"], "settings": settings })
+    };
+    a.extra = key();
+    let refused = a.send("PUT", "/v1/access/screens", wants(json!(elsewhere))).await;
+    assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("logo")), "{}", refused.body);
+    a.extra = key();
+    let saved = a.send("PUT", "/v1/access/screens", wants(own.clone())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    a.extra.clear();
+    let now = a.get(&path).await.body;
+    assert_eq!((&now["own"], &now["settings"]["logo"]), (&json!(true), &own), "{now}");
+    assert_eq!((&now["settings"]["words"]["waiting"], &now["settings"]["answers"]), (&json!("Hold your card here"), &json!("strong")));
+    assert_eq!(b.get(&path).await.body, theirs);
+
+    a.extra = key();
+    let back = a.send("POST", "/v1/access/screens/follow", json!({ "club_id": club, "version": now["version"] })).await;
+    assert_eq!(back.status, 200, "{}", back.body);
+    a.extra.clear();
+    let after = a.get(&path).await.body;
+    assert_eq!((&after["own"], &after["settings"]), (&json!(false), &first.body["settings"]));
+    assert_eq!(b.get(&path).await.body, theirs);
+    end(&main).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     let main = app(pool);
