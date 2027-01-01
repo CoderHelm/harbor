@@ -30,12 +30,14 @@ function sayMoment(text: string, timeZone?: string, soon = false) {
   const time = parts.findIndex((p) => p.type === "hour");
   return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
 }
-/** A moment by the clock of this device. */
+/** A moment by the clock of this device: only for what belongs to no single club, such as a key, a sign in or the log of everything that was done. */
 export const moment = (text: string) => sayMoment(text);
 /** A moment by the clock of a club. */
 export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
-/** The time of a moment by the clock of a club, without its day. */
-export const clockIn = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone }).format(new Date(text));
+/** A time zone in short, such as EST. */
+export const zoneName = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
+/** Whether a clock there and the clock of this device say the same. */
+export const sameClock = (text: string, timeZone: string) => momentIn(text, timeZone) === moment(text);
 /** The same within the next days, which needs no year. */
 export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
 
@@ -111,9 +113,10 @@ export const length = (minutes: number) => (minutes < 120 ? `${minutes} min` : [
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
 export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${date(text)}`;
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+/** The time on this device, such as when a page was brought up to date. */
 export const clock = (text: string) => time.format(new Date(text));
 
-/** The day it is on this device. What a club writes or decides goes by `useToday`. */
+/** The day it is on this device. What a club writes or decides goes by `useToday` and `useClock`. */
 export const today = () => dayOf(new Date().toISOString());
 /** 06:00 as people write it here. */
 export const hour = (text: string) => hourOf.format(new Date(`1970-01-01T${text}Z`));
@@ -128,5 +131,5 @@ export const dayOf = (moment: string) => {
   const d = new Date(moment);
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
 };
-/** The time for a moment of today and the day for an earlier one, so that a column of them can be compared. */
-export const dayOrTime = (text: string) => (dayOf(text) === today() ? clock(text) : date(dayOf(text)));
+/** The time at a club, without the day. */
+export const clockIn = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone }).format(new Date(text));
