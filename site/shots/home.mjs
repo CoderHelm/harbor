@@ -76,10 +76,13 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
-/** Somebody who owes money and is not let in for it stands at the desk, in the club that asks about it from the first day. Whoever has a photo is taken first, then whoever has the least to say, so that all of it fits. */
+/** Somebody who owes money and is not let in for it stands at the desk, in the club that asks about it from the first day. Nobody who was there earlier that day, since they stand in the list as checked in. Whoever has a photo is taken first, then whoever has the least to say, so that all of it fits. */
 const turnedAway = async (p) => {
   const owe = (await get(`/v1/people?standing=owes&club_id=${foundry}&limit=100`)).people;
-  const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${foundry}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
+  const day = (at) => p.evaluate((at) => new Date(at ?? Date.now()).toLocaleDateString("en-CA", { timeZone: "America/Denver" }), at), today = await day();
+  const all = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${foundry}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes"), cards = [];
+  for (const c of all) if (!c.last_in || (await day(c.last_in)) !== today) cards.push(c);
+  if (!cards.length) throw new Error("Everybody who owes money was there today.");
   const who = cards.find((c) => c.photo) ?? cards.toSorted((a, b) => a.household.length + a.classes.length - b.household.length - b.classes.length)[0];
   await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
   await p.locator(".desk [role=option]").first().waitFor();
