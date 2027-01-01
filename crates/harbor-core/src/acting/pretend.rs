@@ -131,6 +131,17 @@ fn no(why: &'static str, words: &'static str) -> (u16, &'static str, &'static st
     (409, why, words)
 }
 
+fn details(said: &Value) -> Details {
+    let text = |name: &str| said[name].as_str().map(str::to_owned);
+    Details {
+        first_name: text("first_name"),
+        last_name: text("last_name"),
+        birth_date: said["birth_date"].as_str().and_then(|d| d.parse().ok()),
+        email: text("email"),
+        phone: text("phone"),
+    }
+}
+
 const GONE: (u16, &str, &str) = (404, "not_found", "It is not here.");
 
 impl System {
@@ -334,13 +345,13 @@ impl System {
                 Ok(rows.map(|p| json!({ "id": p.id, "state": p.state, "amount_minor": p.amount_minor, "at": p.at, "note": p.note })).collect())
             }
             "/people/new" => {
-                let details: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
+                let details = details(&body["details"]);
                 let id = self.id("person");
                 self.people.insert(id.clone(), Person { details, mark: Some(text("note")), ..Default::default() });
                 Ok(json!({ "id": id }))
             }
             "/people/change" => {
-                let new: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
+                let new = details(&body["details"]);
                 let old = &mut self.people.get_mut(&text("person")).ok_or(GONE)?.details;
                 old.first_name = new.first_name.or(old.first_name.take());
                 old.last_name = new.last_name.or(old.last_name.take());
@@ -404,13 +415,20 @@ impl Membership {
     }
 }
 
-impl Other for System {
-    fn answer(&mut self, call: &Call, now: DateTime<Utc>) -> Reply {
-        let body = serde_json::from_str(&call.body).unwrap_or(Value::Null);
-        match self.handle(&call.path, &body, now) {
+impl System {
+    /// What it says to somebody who asks it directly, with the question already read.
+    pub fn asked(&mut self, path: &str, body: &Value, now: DateTime<Utc>) -> Reply {
+        match self.handle(path, body, now) {
             Ok(said) => Reply { status: 200, body: json!({ "ok": said }).to_string() },
             Err((status, why, words)) => Reply { status, body: json!({ "why": why, "words": words }).to_string() },
         }
+    }
+}
+
+impl Other for System {
+    fn answer(&mut self, call: &Call, now: DateTime<Utc>) -> Reply {
+        let body = serde_json::from_str(&call.body).unwrap_or(Value::Null);
+        self.asked(&call.path, &body, now)
     }
 
     fn changes(&self) -> u64 {

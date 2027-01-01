@@ -189,11 +189,11 @@ mod tests {
 
     #[test]
     fn only_a_value_we_gave_out_lately_counts() {
-        let own = Own { address: None, proof_key: "one".into() };
+        let own = Own { address: None, proof_key: crate::auth::secret() };
         let nonce = own.nonce();
         assert!(own.gave(&nonce));
-        assert!(!Own { address: None, proof_key: "two".into() }.gave(&nonce));
-        assert!(!own.gave("") && !own.gave("AAAA") && !own.gave(&nonce[..nonce.len() - 2]));
+        assert!(!Own { address: None, proof_key: crate::auth::secret() }.gave(&nonce));
+        assert!(!own.gave(&nonce[..0]) && !own.gave(&nonce[..4]) && !own.gave(&nonce[..nonce.len() - 2]));
         for off in [-NONCE_LASTS - 1, 60] {
             let at = (Utc::now().timestamp() + off).to_be_bytes();
             let made = [&at[..], hmac::sign(&own.sealing(), &at).as_ref()].concat();

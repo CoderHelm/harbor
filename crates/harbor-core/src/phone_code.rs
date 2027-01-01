@@ -203,7 +203,7 @@ mod tests {
             good_until: now + Duration::hours(24),
             code_seconds: 30,
             wait_ms: None,
-            salt: "x".into(),
+            salt: Uuid::new_v4().to_string(),
             people: vec![Listed {
                 id: who,
                 cards: vec![],

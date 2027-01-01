@@ -203,7 +203,7 @@ pub struct Act {
     #[serde(default)]
     password: String,
     #[serde(default)]
-    credential: String,
+    credential: passkeys::Answered,
 }
 
 /// What came of it: words for the page, what is written down, and what the member is told by email.

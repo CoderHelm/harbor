@@ -348,7 +348,9 @@ pub async fn password(
     }
     let began = tokio::time::Instant::now();
     // Longer than any password here can be.
-    let typed = if form.password.len() <= 1000 { form.password.as_str() } else { "" };
+    let typed = Some(form.password.as_str()).filter(|p| p.len() <= 1000);
+    // Stands in for one that is too long, so that this takes as long and fits nobody.
+    let nobodys = crate::auth::secret();
     let mut hashes: Vec<(Uuid, String)> = Vec::new();
     if ways.password != Mode::Off {
         hashes = sqlx::query_as(
@@ -358,7 +360,7 @@ pub async fn password(
         .fetch_all(&app.pool)
         .await?;
     }
-    let (proven, way) = match passwords::fitting(typed, hashes).await?.as_slice() {
+    let (proven, way) = match passwords::fitting(typed.unwrap_or(&nobodys), hashes).await?.as_slice() {
         // Two people with one email and one password cannot be told apart, so they use a code.
         [one] => (Some(*one), "password"),
         [] if ways.old_password => match old {
@@ -401,7 +403,7 @@ pub async fn password(
 
 /// Shows the password to the system the club comes from: for people who have none here, five times at most, and
 /// never again once it was right.
-async fn old_password(app: &App, old: &Old, email: &str, password: &str) -> Result<Option<Uuid>> {
+async fn old_password(app: &App, old: &Old, email: &str, password: Option<&str>) -> Result<Option<Uuid>> {
     let people: Vec<Uuid> = adults(&mut *app.pool.acquire().await?, email).await?.into_iter().map(|p| p.0).collect();
     let people: Vec<Uuid> = sqlx::query_scalar(
         "INSERT INTO members.old_password AS o (person_id) SELECT unnest($1::uuid[]) EXCEPT SELECT person_id FROM members.password
@@ -410,9 +412,7 @@ async fn old_password(app: &App, old: &Old, email: &str, password: &str) -> Resu
     .bind(&people)
     .fetch_all(&app.pool)
     .await?;
-    if people.is_empty() || password.is_empty() {
-        return Ok(None);
-    }
+    let Some(password) = password.filter(|p| !p.is_empty() && !people.is_empty()) else { return Ok(None) };
     let person = match tokio::time::timeout(OLD_SYSTEM, old.who(email, password, &people)).await {
         Ok(Ok(person)) => person.filter(|p| people.contains(p)),
         Ok(Err(e)) => {
@@ -449,7 +449,7 @@ pub struct PasskeyForm {
     attempt: Uuid,
     /// What the browser's passkey answered.
     #[serde(default)]
-    credential: String,
+    credential: passkeys::Answered,
 }
 
 /// What the page's script has to ask the browser for: a passkey to sign in with, or a new one once it is

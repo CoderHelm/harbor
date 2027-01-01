@@ -31,8 +31,9 @@ pub mod settings;
 pub mod shelf;
 pub mod signed_in;
 
+use axum::extract::DefaultBodyLimit;
 use sqlx::PgPool;
-use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 
 use crate::app::App;
@@ -46,7 +47,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(settings::read, settings::save))
         .routes(routes!(settings::app_proof, settings::save_app_proof))
         .routes(routes!(settings::make_secret))
-        .routes(routes!(own_sign_in::show, own_sign_in::save, own_sign_in::remove))
+        .routes(routes!(own_sign_in::show, own_sign_in::save, own_sign_in::remove).layer(DefaultBodyLimit::max(own_sign_in::MOST_BYTES)))
         .routes(routes!(own_sign_in::link))
         .routes(routes!(provider::list, provider::add))
         .routes(routes!(provider::remove))

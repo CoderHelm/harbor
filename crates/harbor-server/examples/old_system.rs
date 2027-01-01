@@ -13,9 +13,9 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use harbor::connected::wire;
-use harbor_core::acting::faults::{Fault, Other};
+use harbor_core::acting::Reply;
+use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{CODE, System};
-use harbor_core::acting::{Call, Reply};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -80,10 +80,9 @@ async fn next(State(pool): State<PgPool>, Path(club): Path<Uuid>, Json(faults): 
 
 /// Its own staff do something there, such as take a payment, while Harbor knows nothing of it. No fault touches this.
 async fn staff(State(pool): State<PgPool>, Path((club, what)): Path<(Uuid, String)>, Json(body): Json<Value>) -> Result<Response, Broken> {
-    let call = Call::json(format!("/{what}"), &body, true);
     let found = wire::invented(&pool, club, |system| {
         system.arrive(Utc::now());
-        system.other.answer(&call, Utc::now())
+        system.other.asked(&format!("/{what}"), &body, Utc::now())
     });
     Ok(or_none(found.await?.map(|Reply { status, body }| (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), body))))
 }

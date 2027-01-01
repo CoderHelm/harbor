@@ -3,10 +3,13 @@
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::Utc;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
-use webauthn_rs::prelude::{DiscoverableAuthentication, Passkey, PasskeyRegistration, Webauthn, WebauthnBuilder};
+use webauthn_rs::prelude::{
+    DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential, Webauthn, WebauthnBuilder,
+};
 
 use super::door::refuse;
 use super::proof::Own;
@@ -19,6 +22,27 @@ const MOST_BYTES: usize = 20_000;
 /// How long a question to a browser may be answered, in seconds. It is kept with the browser's own attempt or
 /// visit, and whoever takes it out empties the place.
 const OPEN: i64 = 300;
+
+/// What a browser sent back, read together with the form it came in. Its length is looked at before anything reads it.
+#[derive(Default)]
+pub enum Answered {
+    /// Nothing, or nothing a browser would send.
+    #[default]
+    No,
+    New(Box<RegisterPublicKeyCredential>),
+    Use(Box<PublicKeyCredential>),
+}
+
+impl<'de> Deserialize<'de> for Answered {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(from)?;
+        if text.len() > MOST_BYTES {
+            return Ok(Self::No);
+        }
+        let made = serde_json::from_str(&text).ok().map(Self::New);
+        Ok(made.or_else(|| serde_json::from_str(&text).ok().map(Self::Use)).unwrap_or_default())
+    }
+}
 
 fn question<T: serde::Serialize>(state: &T, person: Option<Uuid>) -> Result<Value> {
     Ok(json!({ "state": serde_json::to_value(state)?, "person": person, "until": Utc::now().timestamp() + OPEN }))
@@ -53,10 +77,10 @@ pub fn ask_for_one(own: &Own) -> Result<(Value, Value)> {
 
 /// Whose passkey answered, and the email it stands on. When the answer is wrong, whose passkey it was said to be, if
 /// anybody's.
-pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &str) -> Result<std::result::Result<(Uuid, String), Option<Uuid>>> {
-    let (Some(state), Some(answer)) = (asked::<DiscoverableAuthentication>(state, None), sent(answer)) else { return Ok(Err(None)) };
+pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &Answered) -> Result<std::result::Result<(Uuid, String), Option<Uuid>>> {
+    let (Some(state), Answered::Use(answer)) = (asked::<DiscoverableAuthentication>(state, None), answer) else { return Ok(Err(None)) };
     let known = here(own)?;
-    let Ok((handle, credential)) = known.identify_discoverable_authentication(&answer) else { return Ok(Err(None)) };
+    let Ok((handle, credential)) = known.identify_discoverable_authentication(answer) else { return Ok(Err(None)) };
     let row: Option<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT k.id, k.person_id, k.email, k.passkey FROM members.passkey k JOIN members.handle h ON h.person_id = k.person_id
          WHERE k.credential_id = $1 AND h.handle = $2 FOR UPDATE OF k",
@@ -67,7 +91,7 @@ pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &s
     .await?;
     let Some((id, person, email, kept)) = row else { return Ok(Err(None)) };
     let mut passkey: Passkey = serde_json::from_value(kept)?;
-    let done = match known.finish_discoverable_authentication_v2(&answer, state, &passkey) {
+    let done = match known.finish_discoverable_authentication_v2(answer, state, &passkey) {
         Ok(done) if done.user_verified() => done,
         Ok(_) => return Ok(Err(Some(person))),
         Err(e) => {
@@ -107,9 +131,9 @@ pub async fn ask_for_new(db: &mut PgConnection, own: &Own, person: Uuid, email: 
 }
 
 /// Keeps a new passkey. False when the answer is wrong or late, or was asked for by somebody else.
-pub async fn keep_new(db: &mut PgConnection, own: &Own, state: Value, person: Uuid, email: &str, device: &str, answer: &str) -> Result<bool> {
-    let (Some(state), Some(answer)) = (asked::<PasskeyRegistration>(state, Some(person)), sent(answer)) else { return Ok(false) };
-    let made = match here(own)?.finish_passkey_registration(&answer, &state) {
+pub async fn keep_new(db: &mut PgConnection, own: &Own, state: Value, person: Uuid, email: &str, device: &str, answer: &Answered) -> Result<bool> {
+    let (Some(state), Answered::New(answer)) = (asked::<PasskeyRegistration>(state, Some(person)), answer) else { return Ok(false) };
+    let made = match here(own)?.finish_passkey_registration(answer, &state) {
         Ok(made) => made,
         Err(e) => {
             tracing::warn!(error = %e, "a new passkey was refused");
@@ -130,6 +154,18 @@ pub async fn keep_new(db: &mut PgConnection, own: &Own, state: Value, person: Uu
     Ok(kept.rows_affected() == 1)
 }
 
-fn sent<T: serde::de::DeserializeOwned>(answer: &str) -> Option<T> {
-    serde_json::from_str(answer).ok().filter(|_| answer.len() <= MOST_BYTES)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_that_is_too_long_is_not_read() {
+        let answer = |more: usize| {
+            let text = json!({ "id": "AAAA", "rawId": "AAAA", "type": "public-key", "extensions": {},
+                "response": { "authenticatorData": "AAAA", "clientDataJSON": "AAAA", "signature": "AAAA", "userHandle": null } });
+            serde_json::from_value::<Answered>(json!(format!("{text}{}", " ".repeat(more)))).unwrap()
+        };
+        assert!(matches!(answer(0), Answered::Use(_)));
+        assert!(matches!(answer(MOST_BYTES), Answered::No));
+    }
 }

@@ -780,6 +780,8 @@ async fn a_club_brings_its_own_sign_in(pool: PgPool) {
     let secret = staff.post(&format!("/v1/apps/{}/secret", w.id), json!({})).await.body["secret"].as_str().unwrap().to_string();
     let saved = staff.send("PUT", &path, None, Some(body.clone())).await;
     assert_eq!((saved.status.as_u16(), saved.body["audience"].as_str()), (200, Some(HOME)), "{}", saved.body);
+    let long = json!({ "issuer": ISSUER, "keys": own.keys(), "more": "x".repeat(64_000) });
+    assert_eq!(staff.send("PUT", &path, None, Some(long)).await.status, 413, "nothing that long is read");
     let swap = async |token: &str| {
         w.run("DELETE FROM members.rate").await;
         w.token(&[], &[("client_secret", &secret), ("grant_type", EXCHANGE), ("subject_token_type", JWT), ("subject_token", token)]).await

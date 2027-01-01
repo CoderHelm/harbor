@@ -101,31 +101,30 @@ mod tests {
     #[test]
     fn a_password_that_others_would_try_is_refused() {
         let about = ["ada@example.com", "Ada Moss", "Tidewater"];
-        for bad in [
-            "short",
-            "passwordpassword",
-            "Tidewater Ada Moss 1980",
-            "aaaaaaaaaaaaaaaaaaaa",
-            "123456789012345678",
-            "adamossadamossadamoss",
-            "qwertyuiopqwertyuiop",
-        ] {
+        let file = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/passwords.txt")).unwrap();
+        let listed = |kind: &str| -> Vec<&str> { file.lines().filter_map(|l| l.split_once(' ')).filter(|l| l.0 == kind).map(|l| l.1).collect() };
+        let (never, not_alone, with_code, alone) = (listed("never"), listed("not_alone"), listed("with_code"), listed("alone"));
+        assert_eq!((never.len(), not_alone.len(), with_code.len(), alone.len()), (5, 6, 1, 3));
+        for bad in never.iter().chain(&not_alone).chain(&with_code) {
             assert!(weak(bad, Mode::Alone, &about).is_some(), "{bad}");
         }
-        for good in ["lantern orbit gravel tulip", "väg himmel blomma träd", "x7Qp!vR2m#Lk9zTw"] {
-            assert_eq!(weak(good, Mode::Alone, &about), None, "{good}");
-        }
-        assert!(weak("m7#Vq2xL", Mode::Alone, &about).is_some() && weak("m7#Vq2xL", Mode::WithCode, &about).is_none());
-        for bad in ["password1", "qwerty123", "adamoss1", "abcd1234"] {
+        for bad in &never {
             assert!(weak(bad, Mode::WithCode, &about).is_some(), "{bad}");
         }
-        assert!(weak(&"lantern orbit ".repeat(20), Mode::Alone, &about).is_some());
+        for good in &with_code {
+            assert_eq!(weak(good, Mode::WithCode, &about), None, "{good}");
+        }
+        for good in &alone {
+            assert_eq!(weak(good, Mode::Alone, &about), None, "{good}");
+        }
+        assert!(weak(&crate::auth::secret().repeat(5), Mode::Alone, &about).is_some(), "more than 200 characters");
     }
 
     #[test]
     fn a_hash_says_how_it_was_made() {
-        let hash = make("lantern orbit gravel tulip").unwrap_or_default();
+        let password = crate::auth::secret();
+        let hash = make(&password).unwrap();
         assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{hash}");
-        assert_ne!(hash, make("lantern orbit gravel tulip").unwrap_or_default());
+        assert_ne!(hash, make(&password).unwrap());
     }
 }

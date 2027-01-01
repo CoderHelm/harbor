@@ -7,7 +7,6 @@ use axum::http::{HeaderMap, StatusCode};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
-use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +28,8 @@ pub const JWT: &str = "urn:ietf:params:oauth:token-type:jwt";
 /// How long such a token may be good for.
 const LONGEST: i64 = 600;
 const CLOCK: i64 = 60;
+/// Five keys with their certificates are never longer.
+pub const MOST_BYTES: usize = 64_000;
 
 /// A club's own sign-in, for one of its apps.
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -63,6 +64,17 @@ fn algorithms(key: &Value) -> &'static [Algorithm] {
     }
 }
 
+/// The public half of a key, from the parts that its kind has.
+fn public_half(key: &Value) -> Option<DecodingKey> {
+    let part = |name: &str| key[name].as_str();
+    match key["kty"].as_str()? {
+        "RSA" => DecodingKey::from_rsa_components(part("n")?, part("e")?).ok(),
+        "EC" => DecodingKey::from_ec_components(part("x")?, part("y")?).ok(),
+        "OKP" => DecodingKey::from_ed_components(part("x")?).ok(),
+        _ => None,
+    }
+}
+
 fn check_keys(keys: &Value) -> Result<()> {
     let bad = |why: &str| Err(Error::invalid("keys", why));
     let Some(all) = keys["keys"].as_array().filter(|k| (1..=5).contains(&k.len())) else {
@@ -89,8 +101,7 @@ fn check_keys(keys: &Value) -> Result<()> {
             _ => return bad("Give every key its own kid."),
         }
     }
-    let known = serde_json::from_value::<JwkSet>(keys.clone()).ok();
-    if !known.is_some_and(|k| k.keys.iter().all(|k| DecodingKey::from_jwk(k).is_ok())) {
+    if all.iter().any(|key| public_half(key).is_none()) {
         return bad("One of the keys cannot be read.");
     }
     Ok(())
@@ -240,7 +251,7 @@ pub async fn read(tx: &mut PgConnection, site: &Site, token: &str) -> Result<Sai
     if !algorithms(key).contains(&head.alg) {
         return Err(bad("it is signed in a way this key is not for"));
     }
-    let key = serde_json::from_value(key.clone()).ok().and_then(|k| DecodingKey::from_jwk(&k).ok()).ok_or_else(|| bad("its key cannot be read"))?;
+    let key = public_half(key).ok_or_else(|| bad("its key cannot be read"))?;
     let mut rules = Validation::new(head.alg);
     rules.set_issuer(&[&own.issuer]);
     rules.set_audience(&[&own.audience]);
@@ -337,6 +348,8 @@ mod tests {
             with("d", json!("AAAA")),
             with("kid", Value::Null),
             with("x", json!("AAAA")),
+            with("x", Value::Null),
+            json!({ "keys": [{ "kty": "EC", "crv": "P-256", "kid": "a", "x": good["x"] }] }),
         ] {
             assert!(check_keys(&bad).is_err(), "{bad}");
         }
