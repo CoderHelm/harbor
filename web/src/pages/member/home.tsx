@@ -5,7 +5,7 @@ import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
 import { type Booking, dayAt, dayWord, hour, minutes, nth, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
 import { SignButton } from "./papers";
-import { everything, PayButton } from "./pay";
+import { PayButton } from "./bills";
 import { Fact, Part, Row, Waits } from "./parts";
 
 export const when = (b: Booking) => `${dayWord(dayAt(b.starts_at, b.time_zone), b.time_zone)}, ${hour(b.starts_at, b.time_zone)}`;
@@ -31,8 +31,8 @@ export function Home() {
   const first = all.find((b) => b.state === "booked");
   const rest = all.filter((b) => b !== first).slice(0, 4);
   const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [];
-  // The next class as the list of classes shows it, or the club when nothing is booked. Another room would mislead.
-  const picture = visit?.pictures[first ? first.name : ""];
+  // What the next class is, or the club when nothing is booked.
+  const picture = visit && ((first && visit.pictures[first.name]) || visit.pictures[""]);
   return (
     <>
       <h1 className="hidden">Home</h1>
@@ -55,7 +55,7 @@ export function Home() {
             <Part title="To do" asked={papers.error ? papers : balance.error ? balance : papers.isPending ? papers : balance}>
               <ul>
                 {papers.data?.map((p) => <Row key={p.id + p.person_id} title={p.title} text={`To sign, for ${names.get(p.person_id) ?? "you"}`} end={<SignButton paper={p} />} />)}
-                {owes.map((b) => <Row key={b.club_id + b.currency} title={`${money(b.owes_minor, b.currency)} to pay`} text={b.club} end={<PayButton bill={everything(b)} />} />)}
+                {owes.map((b) => <Row key={b.club_id + b.currency} title={`${money(b.owes_minor, b.currency)} to pay`} text={b.club} end={<PayButton balance={b} />} />)}
               </ul>
             </Part>
           )}
