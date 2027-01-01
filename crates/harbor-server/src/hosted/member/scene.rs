@@ -82,14 +82,19 @@ struct One {
     club_id: Uuid,
     account_id: Uuid,
     has_card: bool,
+    /// A member for long enough to have come to classes for weeks.
+    long: bool,
+    /// What the member and a child could both have this week, in order. Nothing else is booked for them at those times.
+    #[sqlx(skip)]
+    together: Vec<Uuid>,
 }
 
 /// Whoever holds a membership and pays it alone, a parent whose membership is for a child as well before others, at the club with the most to do. The rest is a wish as well: a card
-/// that works, nothing owed, a child with lessons, a paper to sign.
+/// that works, nothing owed, a child with lessons, a paper to sign. A class that they and a child can both have comes first of all.
 async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
     let some: Vec<One> = sqlx::query_as(
-        "SELECT x.id, x.name, x.club_id, x.account_id, x.has_card FROM (
-           SELECT p.id, p.first_name || ' ' || p.last_name AS name, m.club_id, a.id AS account_id, m.commitment_ends_on,
+        "SELECT x.id, x.name, x.club_id, x.account_id, x.has_card, x.long FROM (
+           SELECT p.id, p.first_name || ' ' || p.last_name AS name, m.club_id, a.id AS account_id, m.commitment_ends_on, m.starts_on <= platform.today(m.club_id) - 35 AS long,
              EXISTS (SELECT 1 FROM billing.payment_method w WHERE w.account_id = a.id AND w.is_default AND w.ended_at IS NULL AND w.kind = 'card' AND w.provider = 'demo'
                AND w.token_ref !~ '_(declined|expired|stolen|silent|pending)$' AND (w.expires_on IS NULL OR w.expires_on > platform.today(m.club_id) + 40)) AS has_card,
              (SELECT coalesce(sum(l.amount_minor), 0) FROM billing.ledger_entry l WHERE l.account_id = a.id AND l.ledger_code = 'receivable') = 0 AS owes_nothing,
@@ -108,13 +113,13 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
              AND NOT EXISTS (SELECT 1 FROM billing.split h WHERE h.membership_id = m.id)
              AND NOT EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = p.id AND b.lifted_at IS NULL)
              AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= platform.today(m.club_id)))) x
-         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.on_it > 0 DESC, x.to_do DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 12",
+         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.on_it > 0 DESC, x.to_do DESC, x.long DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 40",
     )
     .bind(NOT_MOVED)
     .fetch_all(&mut *tx)
     .await?;
-    let mut first = None;
-    for one in some {
+    let mut best: Option<((bool, bool, bool), One)> = None;
+    for mut one in some {
         let children: Vec<Uuid> =
             sqlx::query_scalar("SELECT r.to_person_id FROM people.relationship r WHERE r.from_person_id = $1 AND 'sign_for' = ANY(r.rights)")
                 .bind(one.id)
@@ -122,12 +127,43 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
                 .await?;
         let everybody: Vec<Uuid> = children.into_iter().chain([one.id]).collect();
         let waits = !papers::open(tx, one.id, &everybody).await?.is_empty();
-        if waits {
-            return Ok(Some(one));
+        one.together = together(tx, &one).await?;
+        let has = (!one.together.is_empty(), one.long, waits);
+        if best.as_ref().is_none_or(|(most, _)| has > *most) {
+            best = Some((has, one));
         }
-        first = first.or(Some(one));
+        if has == (true, true, true) {
+            break;
+        }
     }
-    Ok(first)
+    Ok(best.map(|(_, one)| one))
+}
+
+/// The classes of the next days that have room for the member and a child of theirs, and that both may book.
+async fn together(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
+    let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT s.id, y.id FROM people.relationship r JOIN people.person y ON y.id = r.to_person_id AND y.status = 'active' AND NOT people.is_adult(y)
+           JOIN bookings.session s ON s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND s.taken + 2 <= s.capacity
+             AND s.starts_at BETWEEN now() + interval '26 hours' AND now() + interval '6 days'
+           JOIN bookings.activity_at t ON t.id = s.activity_id AND t.club_id = s.club_id
+         WHERE r.from_person_id = $2 AND 'book_for' = ANY(r.rights) AND (t.min_age IS NULL OR t.min_age <= extract(year FROM age(s.on_date, y.birth_date)))
+         ORDER BY s.starts_at, s.id, y.id",
+    )
+    .bind(one.club_id)
+    .bind(one.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut both = Vec::new();
+    for (class, child) in all {
+        if both.contains(&class) {
+            continue;
+        }
+        let s = sessions::one(tx, class).await?;
+        if standing(tx, &s, one.id).await?.1.is_empty() && standing(tx, &s, child).await?.1.is_empty() {
+            both.push(class);
+        }
+    }
+    Ok(both)
 }
 
 async fn card_and_bill(tx: &mut PgConnection, one: &One, actor: &Value) -> Result<()> {
@@ -169,8 +205,8 @@ async fn came(tx: &mut PgConnection, one: &One) -> Result<()> {
            AND NOT EXISTS (SELECT 1 FROM bookings.booking b JOIN bookings.session o ON o.id = b.session_id WHERE b.person_id = $2 AND b.state <> 'cancelled' AND o.on_date = s.on_date)
            AND EXISTS (SELECT 1 FROM bookings.session n WHERE n.activity_id = s.activity_id AND n.club_id = s.club_id AND n.state = 'published' AND n.offering_id IS NULL
              AND n.taken < n.capacity AND extract(isodow FROM n.on_date) = extract(isodow FROM s.on_date)
-             AND (n.starts_at AT TIME ZONE c.time_zone)::time = (s.starts_at AT TIME ZONE c.time_zone)::time AND n.starts_at > now() + interval '26 hours' AND n.starts_at < now() + interval '8 days')
-         GROUP BY a.group_id, a.id, 2, (s.starts_at AT TIME ZONE c.time_zone)::time HAVING count(*) >= 2 ORDER BY count(*) DESC, 1, 2, 3",
+             AND platform.local(n.starts_at, c.zone_moments, c.zone_offsets)::time = platform.local(s.starts_at, c.zone_moments, c.zone_offsets)::time AND n.starts_at > now() + interval '26 hours' AND n.starts_at < now() + interval '8 days')
+         GROUP BY a.group_id, a.id, 2, platform.local(s.starts_at, c.zone_moments, c.zone_offsets)::time HAVING count(*) >= 2 ORDER BY count(*) DESC, 1, 2, 3",
     )
     .bind(one.club_id)
     .bind(one.id)
@@ -209,9 +245,12 @@ async fn bookings(tx: &mut PgConnection, one: &One, actor: &Value) -> Result<()>
     let near: Vec<(Uuid, Uuid, NaiveDate, bool)> = sqlx::query_as(
         "SELECT s.id, s.activity_id, s.on_date, s.taken >= s.capacity FROM bookings.session s
          WHERE s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND (s.taken < s.capacity OR s.waiting < s.waitlist_size)
-           AND s.starts_at BETWEEN now() + interval '26 hours' AND now() + interval '6 days' ORDER BY s.starts_at, s.id LIMIT 90",
+           AND s.starts_at BETWEEN now() + interval '26 hours' AND now() + interval '6 days'
+           AND NOT EXISTS (SELECT 1 FROM bookings.session t WHERE t.id = ANY($2) AND t.starts_at < s.ends_at AND t.ends_at > s.starts_at)
+         ORDER BY s.starts_at, s.id LIMIT 90",
     )
     .bind(one.club_id)
+    .bind(&one.together)
     .fetch_all(&mut *tx)
     .await?;
     let (mut booked, mut waits): (Vec<(Uuid, NaiveDate)>, bool) = (Vec::new(), false);

@@ -593,7 +593,13 @@ async fn for_all(a: &mut Visitor, place: &App, places: i32) -> (Value, Vec<Value
             .unwrap();
         return (c.clone(), free);
     }
-    panic!("no class this week is for a parent and a child")
+    // Why not, for each of them, so that a red run says what stands in the way.
+    let mut why = Vec::new();
+    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["min_age"].is_null()) {
+        let cover = a.get(&format!("/classes/{}/cover", c["id"].as_str().unwrap())).await;
+        why.push(json!([c["name"], c["starts_at"], c["state"], cover]));
+    }
+    panic!("no class this week is for a parent and a child: {}", json!(why))
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
