@@ -334,6 +334,63 @@ async fn several_amounts_take_what_the_days_cost_and_no_more(pool: PgPool) {
     w.sound().await;
 }
 
+/// A company pays the part, as an employer does. It is asked about like anybody else, and pays only what was not on its bill there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_company_that_pays_a_part_is_asked_about_too(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let company: Uuid =
+        sqlx::query_scalar("INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), 'Quayside Books') RETURNING id").fetch_one(&w.pool).await.unwrap();
+    let account: Uuid =
+        sqlx::query_scalar("INSERT INTO billing.account (id, company_id, club_id, currency) VALUES (gen_random_uuid(), $1, $2, 'USD') RETURNING id")
+            .bind(company)
+            .bind(w.club)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, amount_minor, starts_on) VALUES (gen_random_uuid(), $1, $2, $3, $4)")
+        .bind(membership(&w, 0).await)
+        .bind(account)
+        .bind(PART)
+        .bind(ago(5))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    there(&w, 0, on(10)).await;
+    assert_eq!(asked(&w).await[0]["parts"], json!([{ "account_id": account, "payer": "Quayside Books", "of_minor": PART, "in_files_minor": null }]));
+    let of_company =
+        async || w.number(&format!("SELECT coalesce(sum(total_minor), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND account_id = '{account}'")).await;
+    billed(&w).await;
+    assert_eq!((net(&w, 0).await, of_company().await, net(&w, 1).await), (0, 0, PRICE), "only the others are billed");
+    let (rest, all) = (after(10), json!({ "account_id": account, "of_minor": PART, "billed_minor": PART }));
+    w.done("POST", &address(&w, "rest").await, says(rest, &[all])).await;
+    assert_eq!((net(&w, 0).await, of_company().await), (rest, 0), "its whole amount was on the bill there");
+    w.sound().await;
+}
+
+/// A club that goes back leaves no question behind. When Harbor charges again, what is still open is asked, and nothing that was said
+/// is asked twice.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_that_goes_back_is_asked_nothing(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    ten_days(&w).await;
+    assert_eq!(asked(&w).await.len(), 1);
+    common::charged_elsewhere(&w.pool, true).await;
+    assert_eq!(asked(&w).await, Vec::<Value>::new());
+    let (rest, parts) = (after(10), [part(&w, 1, PART, 1_613)]);
+    let refused = w.ask("POST", &address(&w, "rest").await, says(rest, &parts)).await;
+    assert!(refused.status.is_client_error(), "{}", refused.body);
+    assert_eq!((net(&w, 0).await, net(&w, 1).await), (0, 0), "the other system bills it");
+    common::charged_elsewhere(&w.pool, false).await;
+    assert_eq!(asked(&w).await.len(), 1);
+    w.done("POST", &address(&w, "rest").await, says(rest, &parts)).await;
+    for elsewhere in [true, false] {
+        common::charged_elsewhere(&w.pool, elsewhere).await;
+        assert_eq!(asked(&w).await, Vec::<Value>::new());
+    }
+    assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - 3_387, 3_387));
+    w.sound().await;
+}
+
 /// The days that were billed cost less afterwards. The amount still counts once with what was billed there.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_later_correction_counts_what_was_said(pool: PgPool) {
