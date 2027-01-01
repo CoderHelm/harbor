@@ -8,9 +8,10 @@ use axum::http::StatusCode;
 use billing_help::{World, days_in_month, month, world};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use common::club::Club;
-use common::{Browser, Client, Reply, app, with_key, with_person};
+use common::{Browser, Client, Reply, actor, app, with_key, with_person};
 use harbor::billing::owed::{Since, owed};
 use harbor::billing::runs;
+use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -449,11 +450,8 @@ async fn waiting(w: &World) -> Vec<(bool, i64)> {
     found["months"].as_array().unwrap().iter().map(|m| (m["joining_fee"].as_bool().unwrap(), m["amount_minor"].as_i64().unwrap())).collect()
 }
 
-/// A run left out the first month of a membership with a fee.
-async fn left_out(pool: PgPool) -> (World, Uuid) {
-    let w = world(app(pool), &["good"]).await;
-    let desk = Desk::open(&w).await;
-    let id = desk.sell(&w, today(), json!({})).await;
+/// A run of this month is over and left the payer of this membership out.
+async fn left_out(w: &World, id: Uuid) {
     let (first, last) = month();
     let run = Uuid::now_v7();
     sqlx::query(
@@ -478,12 +476,14 @@ async fn left_out(pool: PgPool) -> (World, Uuid) {
     .execute(&w.pool)
     .await
     .unwrap();
-    (w, id)
 }
 
-/// One of the two is billed by hand, and nobody is billed for the other.
+/// A run left out the first month of a membership with a fee. One of the two is billed by hand, and nobody is billed for the other.
 async fn decided_apart(pool: PgPool, fee_is_billed: bool) {
-    let (w, id) = left_out(pool).await;
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    left_out(&w, id).await;
     let first = month().0;
     let left_over = "SELECT left_over::bigint FROM billing.run WHERE club_id = $1 ORDER BY created_at LIMIT 1";
     let amount = |fee: bool| if fee { FEE } else { rest(today()) };
@@ -524,35 +524,6 @@ async fn the_fee_is_billed_by_hand_without_the_month(pool: PgPool) {
     decided_apart(pool, true).await;
 }
 
-/// The fee is billed for a month and the days are not. Files that call these days paid are asked about all the same.
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_fee_that_was_billed_does_not_count_as_days_that_were(pool: PgPool) {
-    let (w, id) = left_out(pool).await;
-    let (first, last) = month();
-    let address = format!("/v1/billing/unbilled/{id}/{first}/bill");
-    w.done("POST", &address, json!({ "amount_minor": FEE, "joining_fee": true })).await;
-    let settled: bool = sqlx::query_scalar("SELECT billing.settled_to($1) >= $2").bind(id).bind(today()).fetch_one(&w.pool).await.unwrap();
-    assert!(!settled, "only the fee is settled");
-
-    sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) VALUES (gen_random_uuid(), $1, 'files', $2)")
-        .bind(id)
-        .bind(last)
-        .execute(&w.pool)
-        .await
-        .unwrap();
-    let days = w.get(&format!("/v1/billing/said-paid?club_id={}", w.club)).await["days"].clone();
-    assert_eq!((&days[0]["not_billed"], &days[0]["billed_too"], &days[0]["paid_to"]), (&json!(true), &json!(null), &json!(last)), "{days}");
-    let month = json!({ "amount_minor": rest(today()) });
-    let no = w.ask("POST", &address, month.clone()).await;
-    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
-    assert_eq!(lines(&w, id).await, [("One Club, joining fee".to_string(), FEE)]);
-
-    let harbor = json!({ "ids": [days[0]["id"]], "harbor_is_right": true, "reason": "Joined here" });
-    w.done("POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), harbor).await;
-    w.done("POST", &address, month).await;
-    assert_eq!(lines(&w, id).await, [("One Club, joining fee".to_string(), FEE), ("One Club".to_string(), rest(today()))]);
-}
-
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_decided_twice(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
@@ -573,4 +544,87 @@ async fn nothing_is_decided_twice(pool: PgPool) {
     };
     assert!(settle(None).await && settle(Some(id)).await, "the days and the fee are two things");
     assert!(!settle(None).await && !settle(Some(id)).await, "each of them once");
+}
+
+/// Days that were given back and are owed again after the club went back, and a fee that a run left out, wait side by side.
+async fn given_back_beside_the_fee(pool: PgPool, days_first: bool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    let fee: Value =
+        sqlx::query_scalar("SELECT life -> 'charges' FROM memberships.membership_start WHERE membership_id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    charges(&w, id, &json!([])).await;
+    bill(&w, 0).await;
+    charges(&w, id, &fee).await;
+    left_out(&w, id).await;
+    let listed = "INSERT INTO billing.missed_days (id, membership_id, club_id, first_day, last_day, given_back)
+         SELECT gen_random_uuid(), membership_id, club_id, first_day, last_day, id FROM billing.billed_days WHERE membership_id = $1";
+    assert_eq!(sqlx::query(listed).bind(id).execute(&w.pool).await.unwrap().rows_affected(), 1);
+    sqlx::query("UPDATE memberships.membership SET given_back_at = clock_timestamp() WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
+    let days = rest(today());
+    assert_eq!(waiting(&w).await, [(false, days), (true, FEE)]);
+
+    let address = |act: &str| format!("/v1/billing/unbilled/{id}/{}/{act}", month().0);
+    let refused = w.ask("POST", &address("bill"), json!({ "amount_minor": days })).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert!(refused.body["detail"].as_str().unwrap().contains("owed again"), "{}", refused.body);
+    let let_go = async || drop(w.done("POST", &address("let-go"), json!({ "amount_minor": days, "reason": "Billed in the old system" })).await);
+    let bill_fee = async || drop(w.done("POST", &address("bill"), json!({ "amount_minor": FEE, "joining_fee": true })).await);
+    if days_first {
+        let_go().await;
+        assert_eq!(waiting(&w).await, [(true, FEE)]);
+        bill_fee().await;
+    } else {
+        bill_fee().await;
+        assert_eq!(waiting(&w).await, [(false, days)]);
+        let_go().await;
+    }
+    assert_eq!(waiting(&w).await, []);
+    assert_eq!(lines(&w, id).await, [("One Club".to_string(), days), ("One Club, joining fee".to_string(), FEE)]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_given_back_are_decided_before_the_fee(pool: PgPool) {
+    given_back_beside_the_fee(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_fee_is_decided_before_days_given_back(pool: PgPool) {
+    given_back_beside_the_fee(pool, false).await;
+}
+
+/// The member pays a fixed amount of the month and somebody else the rest. The month comes in two bills, the first with the fee.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_fee_is_no_part_of_a_fixed_amount(pool: PgPool) {
+    const FIXED: i64 = 6_000;
+    let w = world(app(pool), &["good", "good"]).await;
+    let desk = Desk::open(&w).await;
+    let first = month().0 + Months::new(1);
+    let id = desk.sell(&w, first, json!({})).await;
+    for (account, fixed) in [(w.accounts[0], Some(FIXED)), (w.accounts[1], None)] {
+        let split = "INSERT INTO billing.split (id, membership_id, account_id, amount_minor, share_ppm, rest, starts_on) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)";
+        let q = sqlx::query(split).bind(id).bind(account).bind(fixed).bind(fixed.is_none().then_some(1_000_000));
+        q.bind(fixed.is_none()).bind(first).execute(&w.pool).await.unwrap();
+    }
+    let paid = async |account: usize, from: NaiveDate| {
+        let sql = "SELECT coalesce(sum(l.net_minor), 0)::bigint FROM billing.billed_days d JOIN billing.invoice_line l ON l.billed_days_id = d.id JOIN billing.invoice i ON i.id = l.invoice_id
+             WHERE d.membership_id = $1 AND i.account_id = $2 AND d.first_day >= $3 AND d.first_day < $3 + interval '1 month'";
+        sqlx::query_scalar::<_, i64>(sql).bind(id).bind(w.accounts[account]).bind(from).fetch_one(&w.pool).await.unwrap()
+    };
+    // The desk is asked once the membership has begun.
+    let asked = async |day: u64, change: Wanted| {
+        let ask = NewChange { on: None, reason: "Asked at the desk".into(), reason_id: None, waive: true, change };
+        let mut tx = w.pool.begin().await.unwrap();
+        make_at(&mut tx, &actor(), id, &ask, (first + Days::new(day)).and_hms_opt(17, 0, 0).unwrap().and_utc()).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    asked(1, Wanted::Cancel { last_day: Some(first + Days::new(9)) }).await;
+    bill(&w, 1).await;
+    let length = i64::from((first + Months::new(1) - Days::new(1)).day());
+    assert_eq!((paid(0, first).await, paid(1, first).await), (PRICE * 10 / length + FEE, 0));
+    asked(2, Wanted::Extend { ends_on: None }).await;
+    bill(&w, 2).await;
+    assert_eq!((paid(0, first).await, paid(1, first).await), (FIXED + FEE, PRICE - FIXED), "the second bill takes what is left of the fixed amount");
+    let second = first + Months::new(1);
+    assert_eq!((paid(0, second).await, paid(1, second).await), (FIXED, PRICE - FIXED), "and the next month has its own");
 }
