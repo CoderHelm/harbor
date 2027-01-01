@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Area, type Bulk, Button, type Chosen, ChosenBar, type Col, Dialog, Empty, Failed, howMany, Icon, Loading, Many, nobody, Page, Problem, Rows, type Selected, toast, ViewLine } from "../../ui";
+import { InPart } from "./in-part";
 import { type ClubLine, OneClub, priceWords, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Month = Schemas["UnbilledMonth"];
@@ -76,7 +77,8 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const picked = howMany(selected, rows?.length ?? 0);
   return (
     <Page title="Months not billed" about={club.name} views={months.length > 1 && <ViewLine views={views} />}>
-      {!total ? !q.data.not_known.length && <Empty title="No months to decide on">If a billing run misses a month, the month shows up here.</Empty> : (
+      {!chosen && q.data.in_part.length > 0 && <InPart rows={q.data.in_part} club={club.id} />}
+      {!total ? !q.data.not_known.length && !q.data.in_part.length && <Empty title="No months to decide on">If a billing run misses a month, the month shows up here.</Empty> : (
         <>
           <p className="quiet unbilled-sum">{sum} before any added tax.{fewer} Each month stays on this list until you bill it or decide not to.</p>
           {!chosen && gone.length > 0 && (

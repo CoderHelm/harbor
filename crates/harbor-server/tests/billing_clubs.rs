@@ -109,6 +109,8 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/bookings/{}/waive-fee", why(), s(booking)),
         ("/v1/billing/unbilled/{}/2030-01-01/bill", json!({ "amount_minor": 1 }), s(member)),
         ("/v1/billing/unbilled/{}/2030-01-01/let-go", json!({ "amount_minor": 1, "reason": "x" }), s(member)),
+        ("/v1/billing/unbilled/{}/2030-01-01/rest", json!({ "amount_minor": 1, "parts": [], "reason": "x" }), s(member)),
+        ("/v1/billing/unbilled/{}/2030-01-01/rest/preview", json!({ "amount_minor": 1, "parts": [] }), s(member)),
     ] {
         asks.push(("POST", path.into(), Some(body), id));
     }
