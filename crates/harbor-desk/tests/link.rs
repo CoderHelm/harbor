@@ -124,6 +124,7 @@ async fn place(pool: PgPool) -> Place {
         may_call: Arc::default(),
         address: None,
         asking: Default::default(),
+        home: Default::default(),
         place: None,
         team: None,
     };

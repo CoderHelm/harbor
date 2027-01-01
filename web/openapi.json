@@ -3588,6 +3588,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "despite_restore",
+            "in": "query",
+            "description": "Charge it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -3623,6 +3632,16 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5142,6 +5161,125 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/put-back": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Whether the database was restored to an earlier time and Harbor waits for a person before it charges anybody by itself.",
+        "operationId": "getPutBack",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutBackNow"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/put-back/{id}/go-on": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Let Harbor charge by itself again after a restore. Only a person who just signed in can, once the payments are compared.",
+        "operationId": "goOnAfterRestore",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutBackNow"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -64698,6 +64836,10 @@
             "type": "string",
             "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today. For a dispute with `no_end`,\n`won` or `lost`, as it stands at the provider."
           },
+          "despite_restore": {
+            "type": "boolean",
+            "description": "Charge it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person."
+          },
           "provider_says_final": {
             "type": "boolean",
             "description": "For `not_collected` within ten days: the provider said that it will not try again."
@@ -65265,6 +65407,10 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "despite_restore": {
+            "type": "boolean",
+            "description": "Take it although the database was put back to an earlier state and an earlier payment may be missing."
           },
           "invoice_id": {
             "type": [
@@ -76752,6 +76898,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "despite_restore": {
+            "type": "boolean",
+            "description": "Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person."
+          },
           "method_id": {
             "type": "string",
             "format": "uuid",
@@ -76841,6 +76991,10 @@
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "despite_restore": {
+            "type": "boolean",
+            "description": "Take it although the database was put back to an earlier state and an earlier payment may be missing."
           },
           "owed_minor": {
             "type": [
@@ -78129,6 +78283,10 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "despite_restore": {
+            "type": "boolean",
+            "description": "Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person."
           },
           "even_if_open": {
             "type": "boolean",
@@ -85327,6 +85485,52 @@
           "try",
           "link"
         ]
+      },
+      "PutBack": {
+        "type": "object",
+        "required": [
+          "id",
+          "why",
+          "found_at"
+        ],
+        "properties": {
+          "found_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "knows_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The newest payment in the restored database. Compare every payment since then with the payment provider."
+          },
+          "why": {
+            "type": "string",
+            "description": "`older` when payments or billing runs are missing that Harbor asked for, `elsewhere` when the database came from another install, or `restored` when somebody said so with `harbor restored`."
+          }
+        }
+      },
+      "PutBackNow": {
+        "type": "object",
+        "properties": {
+          "put_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PutBack",
+                "description": "Empty unless the database was restored and nobody has resumed yet. Until then Harbor charges nobody by itself."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "Qualification": {
         "type": "object",

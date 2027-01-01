@@ -1045,6 +1045,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/put-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the database was restored to an earlier time and Harbor waits for a person before it charges anybody by itself. */
+        get: operations["getPutBack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/put-back/{id}/go-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let Harbor charge by itself again after a restore. Only a person who just signed in can, once the payments are compared. */
+        post: operations["goOnAfterRestore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/return-rates": {
         parameters: {
             query?: never;
@@ -13314,6 +13348,8 @@ export interface components {
              *     `won` or `lost`, as it stands at the provider.
              */
             action: string;
+            /** @description Charge it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person. */
+            despite_restore?: boolean;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
             provider_says_final?: boolean;
             /** @description For `allow` after the payer had taken the permission back: how and when they agreed again. */
@@ -13531,6 +13567,8 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
+            /** @description Take it although the database was put back to an earlier state and an earlier payment may be missing. */
+            despite_restore?: boolean;
             /**
              * Format: uuid
              * @description The bill it is for. The oldest ones when left out.
@@ -17553,6 +17591,8 @@ export interface components {
             amount_minor: number;
             /** Format: uuid */
             club_id: string;
+            /** @description Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person. */
+            despite_restore?: boolean;
             /**
              * Format: uuid
              * @description The card or bank account on file that was named to them.
@@ -17592,6 +17632,8 @@ export interface components {
             again?: boolean;
             /** Format: uuid */
             club_id: string;
+            /** @description Take it although the database was put back to an earlier state and an earlier payment may be missing. */
+            despite_restore?: boolean;
             /**
              * Format: int64
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
@@ -18052,6 +18094,8 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
+            /** @description Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person. */
+            despite_restore?: boolean;
             /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
             /** @description `stored` for a way to pay on file, or `cash`, `check` or `wire`. */
@@ -20527,6 +20571,22 @@ export interface components {
         };
         /** @enum {string} */
         Purpose: "sign_in" | "again" | "try" | "link";
+        PutBack: {
+            /** Format: date-time */
+            found_at: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The newest payment in the restored database. Compare every payment since then with the payment provider.
+             */
+            knows_until?: string | null;
+            /** @description `older` when payments or billing runs are missing that Harbor asked for, `elsewhere` when the database came from another install, or `restored` when somebody said so with `harbor restored`. */
+            why: string;
+        };
+        PutBackNow: {
+            put_back?: components["schemas"]["PutBack"] | null;
+        };
         Qualification: {
             /** Format: uuid */
             id: string;
@@ -27276,7 +27336,10 @@ export interface operations {
     };
     chargeDebt: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Charge it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person. */
+                despite_restore?: boolean;
+            };
             header?: never;
             path: {
                 id: string;
@@ -27314,6 +27377,15 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28281,6 +28353,93 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPutBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutBackNow"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    goOnAfterRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutBackNow"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

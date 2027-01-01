@@ -2446,14 +2446,14 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, String, String, i32, Value, bool, bool, bool)> = sqlx::query_as(
-        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL, refused,
+    let row: Option<(Uuid, String, String, i32, Value, bool, bool)> = sqlx::query_as(
+        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL,
            state = 'running' AND EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = $1 AND next_at IS NOT NULL) FROM billing.run WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    let (club, kind, state, version, created_by, waits, refused, tries_later) = row.ok_or_else(|| Error::not_found("billing run"))?;
+    let (club, kind, state, version, created_by, waits, tries_later) = row.ok_or_else(|| Error::not_found("billing run"))?;
     for permission in caller.bills_a_club() {
         caller.need_of(permission, club, "billing run")?;
     }

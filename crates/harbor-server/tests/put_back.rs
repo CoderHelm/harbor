@@ -145,7 +145,7 @@ async fn without_the_file_nobody_is_charged(pool: PgPool) {
     hour(&w).await;
     let took = taken(&w).await;
     sqlx::query("UPDATE billing.on_record SET asked_kept = true").execute(&w.pool).await.unwrap();
-    w.app.files.delete(&beside(&w)).await.unwrap();
+    w.app.files.remove(&beside(&w)).await.unwrap();
     hour(&w).await;
     assert_eq!((taken(&w).await, put_back(&w).await["why"].as_str()), (took, Some("older")), "the file that was there is gone");
 }
