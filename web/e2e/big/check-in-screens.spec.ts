@@ -74,7 +74,7 @@ test("a word that does not do is said at its field, and a club can follow the ot
 });
 
 /** A scan screen of a club with these settings. The card that ends in 1 is a yes, 2 a no and 3 can't be read. */
-async function screen(page: Page, first: Partial<Settings>, name: string | null = someone(1).name.split(" ")[0]!) {
+async function screen(page: Page, first: Partial<Settings>, name: string | null = someone(1).name.split(" ")[0]!, /** Until then the letters of the page do not come. */ letters?: Promise<void>) {
   const state = { settings: { ...plain, ...first } as Settings };
   await page.addInitScript(() => {
     localStorage.setItem("harbor-scan-mode", JSON.stringify({ camera: false }));
@@ -87,7 +87,8 @@ async function screen(page: Page, first: Partial<Settings>, name: string | null 
     return r.fulfill({ json: { answer, entry_id: `entry-${text}`, first_name: answer === "yes" && state.settings.first_name ? name : null, photo: null, photo_missing: false } });
   });
   await page.route("**/v1/desk/screen/entries/*", (r) => r.fulfill({ json: { let_in: false, first_name: null } }));
-  await page.goto("/desk/scan");
+  if (letters) await page.route(/\.woff2/, async (route) => { await letters; await route.continue(); });
+  await page.goto("/desk/scan", { waitUntil: letters ? "commit" : "load" });
   await expect(page.locator(".scan-mode.waiting")).toBeVisible();
   return state;
 }
@@ -116,6 +117,20 @@ test("the longest words stay on the screen, on a phone and a tablet", async ({ p
       await expect(page.locator(".scan-mode.waiting")).toBeVisible({ timeout: 8_000 });
     }
   }
+});
+
+test("letters that come late still leave every word on the screen", async ({ page }) => {
+  let come = () => {};
+  const held = new Promise<void>((done) => { come = done; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await screen(page, { words: { waiting: "W".repeat(40) } }, null, held);
+  const says = word(page), size = () => says.evaluate((e) => (e as HTMLElement).style.getPropertyValue("--step") + (e as HTMLElement).style.width);
+  await still(page);
+  const before = await size();
+  come();
+  await expect.poll(size).not.toBe(before);
+  const right = await says.evaluate((e) => { const words = document.createRange(); words.selectNodeContents(e); return words.getBoundingClientRect().right; });
+  expect(right).toBeLessThanOrEqual(391);
 });
 
 test("the name stands in the sentence in one size and is never cut in two", async ({ page }) => {

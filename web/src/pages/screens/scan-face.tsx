@@ -35,7 +35,9 @@ function Word({ children, of, long = of.length > 14 }: { children: ReactNode; of
     fit();
     const seen = new ResizeObserver(fit);
     seen.observe(box);
-    return () => seen.disconnect();
+    // Letters that arrive late are wider than the ones that stood in for them.
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => { seen.disconnect(); document.fonts.removeEventListener("loadingdone", fit); };
   }, [of]);
   return <strong ref={its} className={long ? "long" : undefined}>{children}</strong>;
 }
