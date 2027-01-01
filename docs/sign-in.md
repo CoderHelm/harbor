@@ -152,7 +152,28 @@ A role is a list of things someone can do. It is given for every club or for the
 
 Everyone can see where they are signed in under their own name, and end it there.
 
-**One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it, also when somebody just came in: a sign in that the provider remembered lets them in, and before a serious action they are asked once more. A plain OpenID Connect provider is asked to say it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
+### Confirm it's you
+
+Before a serious action, such as changing roles or making a copy of everything, Harbor checks that it's still you. You sign in with your provider again and carry on where you were. You won't be asked again for 10 minutes.
+
+| How you sign in | How you confirm it's you |
+| --- | --- |
+| Password and authenticator app, or Okta | Sign in again |
+| A one time link | Use a new link |
+| Microsoft | Sign in again, if you added the optional claim `auth_time`. If not, use a passkey |
+| Another OpenID Connect provider | Sign in again, if the provider says when you last signed in. If not, use a passkey |
+| Google | Use a passkey, because Google can't be made to ask for a password again |
+
+You don't need this for anything else in Harbor.
+
+**Add a passkey.** Open your account and press **Add a passkey**. You use your finger, your face or the device's PIN. Add a passkey on each device you use.
+
+- If you confirmed it's you in the last 10 minutes, you can use a new passkey right away.
+- If your provider can't confirm it's you, you can use your first passkey after a day, or as soon as another administrator allows it. They open **Settings**, **Staff** and your name, check with you that you added it, and press **Allow now**.
+- Until then, you and every administrator of all clubs see a notice about the passkey at the top of every page. If you didn't add it, press **Remove passkey** and tell an administrator.
+- If you lose a device, use a passkey on another device or add a new one, which has the same wait. Remove the old passkey in your account, or ask an administrator to remove it.
+
+Passkeys need an address with a name, such as `https://harbor.example.com`, not an address of only numbers. You can't sign in to Harbor with a passkey.
 
 ## API keys
 
