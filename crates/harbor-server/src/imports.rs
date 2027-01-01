@@ -647,7 +647,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                     _ if what == Fate::Kept
                         && let Some(h) = here.get(&row.id) =>
                     {
-                        kept.push(Kept { row, target: h.target })
+                        kept.push(NotFollowed { row, target: h.target })
                     }
                     _ => counts.add(what),
                 }
@@ -1121,7 +1121,7 @@ async fn load_chunk(
     let mut ready = Vec::new();
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
-    let mut kept: Vec<Kept> = Vec::new();
+    let mut kept: Vec<NotFollowed> = Vec::new();
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
         .map(|row| match around.open.merge(w.spec.name, row)? {
@@ -1182,7 +1182,7 @@ async fn load_chunk(
         if what == Fate::Kept
             && let Some(h) = found
         {
-            kept.push(Kept { row, target: h.target });
+            kept.push(NotFollowed { row, target: h.target });
             continue;
         }
         if what == Fate::Same {
@@ -1419,7 +1419,7 @@ async fn load_chunk(
 }
 
 /// A row of the files that Harbor does not follow, because somebody changed it in Harbor.
-struct Kept<'a> {
+struct NotFollowed<'a> {
     row: &'a Row,
     target: Uuid,
 }
@@ -1433,7 +1433,7 @@ async fn keep(
     source: &str,
     batch: Option<Uuid>,
     file: &str,
-    kept: &[Kept<'_>],
+    kept: &[NotFollowed<'_>],
     links: &Links,
     around: &Around,
     counts: &mut Counts,
@@ -1444,9 +1444,9 @@ async fn keep(
         counts.kept += kept.len() as i64;
         return Ok(());
     }
-    let of = |k: &Kept| if file == "memberships" { Some(k.target) } else { links.find("memberships", k.row.text("membership_id")?) };
+    let of = |k: &NotFollowed| if file == "memberships" { Some(k.target) } else { links.find("memberships", k.row.text("membership_id")?) };
     let charged = charged_here(db, kept.iter().filter_map(of).collect()).await?;
-    let (asked, rest): (Vec<&Kept>, Vec<&Kept>) = kept.iter().partition(|k| of(k).is_some_and(|m| charged.contains(&m)));
+    let (asked, rest): (Vec<&NotFollowed>, Vec<&NotFollowed>) = kept.iter().partition(|k| of(k).is_some_and(|m| charged.contains(&m)));
     counts.kept += rest.len() as i64;
     if asked.is_empty() {
         return Ok(());
