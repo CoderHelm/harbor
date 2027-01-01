@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -13,15 +13,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::lost::{self, LostPayment};
-use super::provider::What;
+use super::provider::{self, What};
 use super::{harbor, on_record};
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, Sent, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 
 pub const STOPPED: &str = "The database was restored to an earlier time, so Harbor does not charge this by itself. Nothing was taken.";
@@ -309,6 +309,17 @@ pub(super) async fn warn_back(db: &mut PgConnection, payment: Uuid, despite: boo
     Ok(())
 }
 
+/// The same for a sale that somebody brings back to the desk.
+pub(crate) async fn warn_return(db: &mut PgConnection, sale: Uuid) -> Result<()> {
+    let may: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.put_back b, desk.sale s WHERE b.resumed_at IS NULL AND s.id = $1 AND s.created_at < b.found_at)",
+    )
+    .bind(sale)
+    .fetch_one(db)
+    .await?;
+    if may { Err(Error::invalid("despite_restore", "Harbor was restored from a backup. This sale may already have been returned.")) } else { Ok(()) }
+}
+
 /// Refuses what only a person may decide to begin again.
 pub(super) async fn first_resume(db: &mut PgConnection) -> Result<()> {
     if is_put_back(db).await? { Err(Error::conflict(FIRST_RESUME)) } else { Ok(()) }
@@ -334,9 +345,34 @@ pub struct PutBack {
     /// The backup is older than the list is complete, so whoever resumes has to say that they compared that time themselves.
     #[sqlx(skip)]
     pub compare: bool,
+    /// Accounts at a provider that Harbor can't ask for disputes. Whoever resumes has to say for each that they compared them there.
+    #[sqlx(skip)]
+    pub disputes: Vec<DisputesAt>,
     /// The first payments that Harbor asked for and doesn't know the end of. `GET /v1/billing/put-back/payments` lists all of them.
     #[sqlx(skip)]
     pub asked: Vec<LostPayment>,
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct DisputesAt {
+    /// One of Harbor's payment accounts there. Several clubs can share it.
+    pub id: Uuid,
+    pub provider: String,
+    /// What the account is called at the provider, or the club when it has no name.
+    pub name: String,
+}
+
+/// Every account whose disputes only a person can compare, also one that is off and took payments not long ago.
+async fn disputes_at(db: &mut PgConnection) -> Result<Vec<DisputesAt>> {
+    Ok(sqlx::query_as(
+        "SELECT DISTINCT ON (a.provider, a.key_name, a.settings ->> 'merchant_account') a.id, a.provider, coalesce(a.settings ->> 'merchant_account', c.name) AS name
+         FROM billing.provider_account a JOIN platform.club c ON c.id = a.club_id
+         WHERE a.provider <> ALL($1) AND (a.state = 'on' OR EXISTS (SELECT 1 FROM billing.payment p WHERE p.club_id = a.club_id AND p.provider_account_id = a.id AND p.created_at > now() - interval '120 days'))
+         ORDER BY a.provider, a.key_name, a.settings ->> 'merchant_account', a.id",
+    )
+    .bind(provider::LISTS)
+    .fetch_all(db)
+    .await?)
 }
 
 #[derive(Serialize, ToSchema)]
@@ -356,9 +392,17 @@ async fn now(db: &mut PgConnection, caller: &Caller) -> Result<PutBackNow> {
         Err(_) => Default::default(),
     };
     let Some(put_back) = put_back else { return Ok(PutBackNow { put_back: None, unanswered }) };
+    let disputes = if caller.need_any(&["billing.read", "billing.write"]).is_ok() { disputes_at(db).await? } else { Vec::new() };
     let reads = lost::reads(db, put_back.id).await?;
-    let put_back =
-        PutBack { complete: reads.complete(), trouble: reads.trouble(), complete_from: reads.complete_from, compare: reads.confirm, asked, ..put_back };
+    let put_back = PutBack {
+        complete: reads.complete(),
+        trouble: reads.trouble(),
+        complete_from: reads.complete_from,
+        compare: reads.confirm,
+        disputes,
+        asked,
+        ..put_back
+    };
     Ok(PutBackNow { put_back: Some(put_back), unanswered })
 }
 
@@ -369,23 +413,26 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<PutBack
     Ok(Json(now(&mut *app.pool.acquire().await?, &caller).await?))
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct GoOn {
     /// That the payments from before the list is complete were compared with the payment provider. Needed when `compare` is true.
     #[serde(default)]
     pub compared: bool,
+    /// The ids from `disputes` whose disputes since the backup were compared at the provider. Needed for each of them.
+    #[serde(default)]
+    pub disputes: Vec<Uuid>,
 }
 
 /// Let Harbor charge by itself again after a restore. Only a person who just signed in can, once the payments are compared.
-#[utoipa::path(post, path = "/v1/billing/put-back/{id}/go-on", operation_id = "goOnAfterRestore", tag = "Billing", params(("id" = Uuid, Path), GoOn),
+#[utoipa::path(post, path = "/v1/billing/put-back/{id}/go-on", operation_id = "goOnAfterRestore", tag = "Billing", params(("id" = Uuid, Path)), request_body = GoOn,
     responses((status = 200, body = PutBackNow), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<GoOn>, headers: HeaderMap) -> Result<Answer> {
+pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<GoOn>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.need("billing.write")?;
     caller.proved_person()?;
+    let Json(q) = body?;
     lost::now(&app).await?;
-    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/put-back/{id}/go-on {}", q.compared));
+    let mut change = begin_change!(app, caller, headers, q, &format!("POST /v1/billing/put-back/{id}/go-on"));
     let tx = &mut change.tx;
     let open: Option<bool> =
         sqlx::query_scalar("SELECT resumed_at IS NULL FROM billing.put_back WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
@@ -401,7 +448,21 @@ pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 "Harbor's list does not reach back to the backup. Once you resume, Harbor charges everybody whose payment is not recorded here by then, also if they have paid. Compare the payments and refunds of that time with your payment provider, record what is missing, and say that you did.",
             ));
         }
-        let actor = caller.actor();
+        let (at, actor) = (disputes_at(tx).await?, caller.actor());
+        if let Some(one) = at.iter().find(|a| !q.disputes.contains(&a.id)) {
+            return Err(Error::invalid(
+                "disputes",
+                format!(
+                    "Harbor can't find out about disputes that reached {} at {} since the backup. Compare them there, and say that you did.",
+                    one.name,
+                    provider::name(&one.provider)
+                ),
+            ));
+        }
+        for one in &at {
+            let said = json!({ "provider": one.provider, "name": one.name });
+            audit(tx, &actor, "billing.disputes_compared", ("provider_account", one.id), None, None, Some(said)).await?;
+        }
         sqlx::query("UPDATE billing.put_back SET resumed_at = now(), resumed_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
         on_record::begin_anew(tx).await?;
         let said = (reads.confirm && q.compared).then(|| json!({ "compared": true, "complete_from": reads.complete_from }));

@@ -5,7 +5,7 @@ import api, { ask, sure as signedIn, type Schemas } from "../../api";
 import { moment } from "../../format";
 import { useMay } from "../../session";
 import { Button, LinkButton, Now, Tick, toast } from "../../ui";
-import { toLookUp } from "./lost";
+import { providers, toLookUp } from "./lost";
 import { Sure, useCan, useDo, WhoCan } from "./shared";
 
 const needs = ["settings.manage", "billing.write"];
@@ -35,8 +35,8 @@ export function PutBack() {
 }
 
 function Paused({ of, waiting, here }: { of: Schemas["PutBack"]; waiting: number; here: boolean }) {
-  const can = useCan(null), [sure, setSure] = useState(false), [compared, setCompared] = useState(false);
-  const go = useDo((_: void, key) => signedIn(() => api.POST("/v1/billing/put-back/{id}/go-on", { headers: key, params: { path: { id: of.id }, query: { compared } } })), () => { setSure(false); toast("Automatic charges resumed."); });
+  const can = useCan(null), [sure, setSure] = useState(false), [compared, setCompared] = useState(false), [disputes, setDisputes] = useState<string[]>([]);
+  const go = useDo((_: void, key) => signedIn(() => api.POST("/v1/billing/put-back/{id}/go-on", { headers: key, params: { path: { id: of.id } }, body: { compared, disputes } })), () => { setSure(false); toast("Automatic charges resumed."); });
   const gap = of.compare && of.complete_from && of.knows_until ? `${moment(of.knows_until)} to ${moment(of.complete_from)}` : `the time before ${moment(of.complete_from)}`;
   return (
     <Now problem title="Automatic charges are paused" action={needs.every(can) && of.complete && <Button kind="main" onClick={() => setSure(true)}>Resume</Button>}>
@@ -48,6 +48,7 @@ function Paused({ of, waiting, here }: { of: Schemas["PutBack"]; waiting: number
         <Sure title="Resume automatic charges?" button="Resume" busy={go.isPending} error={go.error} onYes={() => go.mutate()} onClose={() => setSure(false)}>
           {gap && <p>Harbor will charge everybody whose payment is not recorded here by now, also if they have paid. Its own list does not cover {gap}.</p>}
           {gap && <Tick label="I compared the payments and refunds of that time with the payment provider" checked={compared} onChange={(e) => setCompared(e.target.checked)} />}
+          {of.disputes.length > 0 && <fieldset className="choices"><legend>Harbor can't find out about disputes that arrived since the backup here. Compare them at the provider.</legend>{of.disputes.map((d) => <Tick key={d.id} label={`I compared the disputes of ${d.name} at ${providers[d.provider] ?? d.provider}`} checked={disputes.includes(d.id)} onChange={(e) => setDisputes(e.target.checked ? [...disputes, d.id] : disputes.filter((id) => id !== d.id))} />)}</fieldset>}
           {waiting > 0 && <p>{toLookUp(waiting)} {waiting === 1 ? "has" : "have"} no answer yet. Harbor charges {waiting === 1 ? "that payer" : "those payers"} nothing by itself until somebody gives one.</p>}
           <p>Automatic billing and open billing runs continue at every club.</p>
         </Sure>

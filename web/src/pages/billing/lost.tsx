@@ -7,7 +7,7 @@ import { Area, Button, type Col, Dialog, Empty, Failed, Field, Loading, Page, Pr
 import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Lost = Schemas["LostPayment"];
-const providers: Record<string, string> = { stripe: "Stripe", adyen: "Adyen", demo: "Demo" };
+export const providers: Record<string, string> = { stripe: "Stripe", adyen: "Adyen", demo: "Demo" };
 const where = (p: Lost) => (p.provider ? providers[p.provider] ?? p.provider : "the payment provider");
 const who = (p: Lost) => p.name ?? "Not in this copy";
 const kind = (p: Lost) => (p.refund_of ? "Refund" : "Payment");

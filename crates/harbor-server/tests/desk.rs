@@ -316,7 +316,15 @@ async fn what_has_no_bill_gets_the_days_of_grace_too(pool: PgPool) {
     // What is given back at the desk is taken off its own sale and leaves the older part as it is.
     let back = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 1, "to_shelf": true }],
         "payments": [{ "method": "on_account", "amount_minor": 2160, "payer_id": p.ada }] });
-    person.made(&format!("/v1/desk/sales/{}/returns", id(&sold)), back).await;
+    let path = format!("/v1/desk/sales/{}/returns", id(&sold));
+    sqlx::query("INSERT INTO billing.put_back (id, why) VALUES (gen_random_uuid(), 'restored')").execute(db).await.unwrap();
+    // After a restore whoever stands at the desk reads first that it may have been returned already.
+    let no = person.send("POST", &path, Some(back.clone())).await;
+    assert_eq!((no.status.as_u16(), no.body["field"].as_str()), (422, Some("despite_restore")), "{}", no.body);
+    let mut back = back;
+    back["despite_restore"] = json!(true);
+    person.made(&path, back).await;
+    sqlx::query("UPDATE billing.put_back SET resumed_at = now()").execute(db).await.unwrap();
     see(false, 5000, Some(3)).await;
 
     // A bill keeps its own day beside it.

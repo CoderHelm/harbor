@@ -60,9 +60,9 @@ async fn answer(w: &World, id: Uuid, body: Value) -> common::Reply {
 }
 
 /// Resumes, and says more with it.
-async fn resume(w: &World, more: &str) -> common::Reply {
+async fn resume(w: &World, more: Value) -> common::Reply {
     let id = put_back(w).await["id"].as_str().unwrap().to_owned();
-    w.ask("POST", &format!("/v1/billing/put-back/{id}/go-on{more}"), json!({})).await
+    w.ask("POST", &format!("/v1/billing/put-back/{id}/go-on"), more).await
 }
 
 async fn batches(w: &World) -> Vec<(String, Value)> {
@@ -301,11 +301,11 @@ async fn nobody_resumes_while_a_file_cannot_be_read(pool: PgPool) {
     assert!(lost::gather(&program(&w.app).await).await.is_err());
     let of = put_back(&w).await;
     assert_eq!((of["complete"].as_bool(), of["trouble"].is_string()), (Some(false), true), "{of}");
-    assert!(!resume(&w, "").await.status.is_success());
+    assert!(!resume(&w, json!({})).await.status.is_success());
     w.app.files.put(&bad, b"[]".to_vec()).await.unwrap();
     gather(&w).await;
     assert_eq!(put_back(&w).await["complete"], true);
-    assert_eq!(resume(&w, "").await.status, StatusCode::OK);
+    assert_eq!(resume(&w, json!({})).await.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -317,9 +317,15 @@ async fn a_copy_from_before_the_list_needs_a_person_who_compared(pool: PgPool) {
     gather(&w).await;
     let of = put_back(&w).await;
     assert_eq!((of["compare"].as_bool(), of["complete_from"].is_string()), (Some(true), true), "{of}");
-    let no = resume(&w, "").await;
+    let no = resume(&w, json!({})).await;
     assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("compared")), "{}", no.body);
-    assert_eq!(resume(&w, "?compared=true").await.status, StatusCode::OK);
+    // Nobody but a person can know about disputes there.
+    let no = resume(&w, json!({ "compared": true })).await;
+    assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("disputes")), "{}", no.body);
+    assert_eq!(of["disputes"].as_array().unwrap().len(), 1, "{of}");
+    assert_eq!(resume(&w, json!({ "compared": true, "disputes": [of["disputes"][0]["id"]] })).await.status, StatusCode::OK);
+    let said = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'billing.disputes_compared' AND actor ->> 'kind' = 'staff' AND $1 IS NOT NULL");
+    assert_eq!(said.await, 1);
 }
 
 /// A pretend Stripe that keeps what it took and lists it, the newest first.
@@ -418,7 +424,7 @@ async fn stripes_whole_list_is_read_before_anybody_resumes(pool: PgPool) {
     gather(&copy).await;
     let of = put_back(&copy).await;
     assert_eq!((of["complete"].as_bool(), of["trouble"].is_string()), (Some(false), true), "{of}");
-    let no = resume(&copy, "").await;
+    let no = resume(&copy, json!({})).await;
     assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
     let since: i64 = books.lock().unwrap().asked[0]["created[gte]"].parse().unwrap();
     assert!(since <= (chrono::Utc::now() - chrono::Duration::hours(26)).timestamp(), "a day before the newest payment");
@@ -476,7 +482,7 @@ async fn the_list_of_another_account_proves_nothing(pool: PgPool) {
     gather(&copy).await;
     let of = put_back(&copy).await;
     assert!(of["trouble"].as_str().unwrap().contains("another account"), "{of}");
-    assert_eq!((resume(&copy, "").await.status, waiting(&copy).await.len()), (StatusCode::CONFLICT, 1));
+    assert_eq!((resume(&copy, json!({})).await.status, waiting(&copy).await.len()), (StatusCode::CONFLICT, 1));
     gone(copy).await;
 }
 
@@ -637,7 +643,7 @@ async fn what_somebody_gave_back_at_stripe_itself_is_never_left_out(pool: PgPool
     billing::put_back::look(&program(&copy.app).await).await.unwrap();
     gather(&copy).await;
     assert_eq!(put_back(&copy).await["complete"], false);
-    assert_eq!((resume(&copy, "").await.status, copy.owes(1).await), (StatusCode::CONFLICT, PRICE), "it is not written down as paid in full");
+    assert_eq!((resume(&copy, json!({})).await.status, copy.owes(1).await), (StatusCode::CONFLICT, PRICE), "it is not written down as paid in full");
 
     books.lock().unwrap().answers = None;
     sqlx::query("UPDATE billing.put_back_list SET asked_at = now() - interval '2 minutes'").execute(&copy.pool).await.unwrap();

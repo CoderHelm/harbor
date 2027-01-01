@@ -46,6 +46,7 @@ A restored database doesn't know which payments and refunds were made after the 
 | Members paying online | Are told that the club can't take payments at the moment and that nothing was charged |
 | Staff taking a payment | See the last payment Harbor knows of, and can take it after asking the payer |
 | Staff refunding a payment | Are told that an earlier refund may be missing, and can refund it after checking |
+| Returns at the desk | Say that the sale may already have been returned, and go through the second time |
 | API keys | Can't take or refund payments |
 | Answers from the payment provider | Are still recorded |
 
@@ -60,7 +61,8 @@ To resume:
 
 1. Open **Billing**. The notice at the top says how far Harbor is. If a file can't be read or the provider doesn't answer, it says so, and Harbor tries again by itself.
 2. Open the payments and refunds that have no answer yet. Look each one up at the provider by its reference and say what became of it. You can also do this after you resume.
-3. Choose **Resume**. An administrator who has just signed in can do this, or somebody whose role may change settings and take payments at every club. Automatic billing and open billing runs continue where they were.
+3. If you use Adyen, compare the disputes that arrived there since the backup. Harbor can't ask Adyen for them, so you confirm each account when you resume, and your name is kept in **Activity**. Harbor reads Stripe's disputes itself.
+4. Choose **Resume**. An administrator who has just signed in can do this, or somebody whose role may change settings and take payments at every club. Automatic billing and open billing runs continue where they were.
 
 Until a payment or refund has an answer, Harbor charges that payer nothing by itself, and they can't pay online. Staff who refund a payment see whether an earlier refund of it has no answer yet. Everybody else is charged as usual.
 

@@ -623,6 +623,9 @@ pub struct NewReturn {
     pub reason: String,
     /// How the money goes back. Together exactly what these lines cost.
     pub payments: Vec<PayWith>,
+    /// Take it back although the database was put back to an earlier state and an earlier return may be missing.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// What a part of a line is worth when it comes back. The last part takes what rounding left over.
@@ -688,6 +691,9 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     caller.need_of("desk.use", sold.head.club_id, "sale")?;
     if sold.head.kind != "sale" {
         return Err(Error::conflict("Only a sale can be returned."));
+    }
+    if !body.despite_restore {
+        put_back::warn_return(tx, id).await?;
     }
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());

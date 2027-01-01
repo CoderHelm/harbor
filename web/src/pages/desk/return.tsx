@@ -4,6 +4,7 @@ import api, { ask, read, type Schemas } from "../../api";
 import { money } from "../../format";
 import { useMay, useSession } from "../../session";
 import { Area, Button, Dialog, Failed, Field, LinkButton, Loading, TextButton, Tick, toast } from "../../ui";
+import { MaybePaid } from "../billing/shared";
 import { pointsOf, useChange, usePoints, useWhen } from "./common";
 import { useWay, WayFields } from "./pay";
 import { sendReturn } from "./unanswered";
@@ -31,12 +32,14 @@ export function Return({ sale, club, onClose, onBack, onDone }: { sale: Schemas[
   const same = sale.payments.map((p) => { const part = Math.min(still, p.left_minor); still -= part; return { p, part }; }).filter((x) => x.part > 0);
   const elsewhere = other || still > 0;
   const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, payer_id: p.payer_id ?? undefined, ...(p.gift_card_id ? { gift_card_id: p.gift_card_id } : { reference: p.reference ?? undefined }) }));
-  const give = useChange(async (_: null, key) => sendReturn({ key, by, club: club.id, total, change: 0, of: sale.id, receipt: sale.number, back: { point_id: (await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined))?.find((p) => p.kind === "desk")?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken[line_id] })), payments } }), {
+  const give = useChange(async (despite: boolean, key) => sendReturn({ key, by, club: club.id, total, change: 0, of: sale.id, receipt: sale.number, back: { point_id: (await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined))?.find((p) => p.kind === "desk")?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken[line_id] })), payments, despite_restore: despite } }), {
     fresh: ["sales", "list", "stock", "drawers", "person"], done: (made) => { if (made) toast(`${money(total, currency)} refunded.`); onDone?.(); onClose(); },
   });
+  const maybe = give.wrong("despite_restore");
+  if (maybe) return <MaybePaid title="Returned already?" said={maybe} button={`Refund ${money(total, currency)} all the same`} busy={give.busy} onGo={() => give.go(true)} onClose={onClose} />;
   return (
     <Dialog title={`Return from receipt ${sale.number}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (total) give.go(null); }} noValidate>
+      <form onSubmit={(e) => { e.preventDefault(); if (total) give.go(false); }} noValidate>
         <ul className="lines">
           {sale.lines.filter((l) => l.returned < l.quantity).map((l) => (
             <li key={l.id}><span><strong>{l.name}</strong>{(back[l.id] ?? 0) > 0 && <Tick label="Damaged, not put back in stock" aria-label={`Damaged, not put back in stock: ${l.name}`} checked={broken[l.id] ?? false} onChange={(e) => setBroken({ ...broken, [l.id]: e.target.checked })} />}</span>
