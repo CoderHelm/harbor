@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, Said, Site, begin, event, filled, optional, sessions, site, take_schedule, time, within};
+use super::{By, Said, Site, begin, event, filled, sessions, site, take_schedule, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, expected_version};
