@@ -962,7 +962,7 @@ async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
     let today = time::today(site.zone);
     let school = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Saltmarsh School', 'Wren Adair', 'sport@saltmarsh.example.com')",
+        "INSERT INTO people.company (id, name, sort, contact_name, contact_email) VALUES ($1, 'Saltmarsh School', 'school', 'Wren Adair', 'sport@saltmarsh.example.com')",
     )
     .bind(school)
     .execute(&mut *tx)
@@ -972,6 +972,24 @@ async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
             .bind(site.id)
             .fetch_optional(&mut *tx)
             .await?;
+    // Who books and signs for the school. Not a member, so nothing else is on their page.
+    let wren = Uuid::now_v7();
+    sqlx::query("INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) VALUES ($1, 'Wren', 'Adair', '1984-05-17', $2)")
+        .bind(wren)
+        .bind(site.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'email', 'sport@saltmarsh.example.com', true)")
+        .bind(Uuid::now_v7())
+        .bind(wren)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO people.company_contact (id, company_id, person_id, roles) VALUES ($1, $2, $3, '{books,signs,bills}')")
+        .bind(Uuid::now_v7())
+        .bind(school)
+        .bind(wren)
+        .execute(&mut *tx)
+        .await?;
     let tuesday = (1..=7).map(|n| today + Days::new(n)).find(|d| d.weekday() == chrono::Weekday::Tue).unwrap_or(today);
     let evenings = (0..10).map(|week| (tuesday + Days::new(7 * week), clock(17, 0), 90)).collect();
     for (room, company, person, title, people, until, dates) in [
@@ -995,7 +1013,16 @@ async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
             continue;
         }
         let until = until.map(|days| time::span(site.zone, today, today + Days::new(days)).1);
-        let agreed = rentals::Agreed { club: site.id, person, company, title: title.into(), people: Some(people), until, adult_said: false };
+        let agreed = rentals::Agreed {
+            club: site.id,
+            person,
+            company,
+            title: title.into(),
+            people: Some(people),
+            until,
+            adult_said: false,
+            booked_by: company.map(|_| wren),
+        };
         agreed.save(tx, &slots).await?;
     }
     Ok(())
@@ -1051,6 +1078,7 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
     let some: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT p.id FROM people.person p WHERE home_club_id = $1 AND birth_date < now() - interval '20 years'
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = p.id AND m.state = 'active')
+           AND NOT EXISTS (SELECT 1 FROM people.company_contact WHERE person_id = p.id)
          ORDER BY md5(first_name || last_name) LIMIT 6",
     )
     .bind(town.sites["Harbour"].id)
