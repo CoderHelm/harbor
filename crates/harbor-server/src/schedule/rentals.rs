@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, Said, Site, begin, event, filled, optional, sessions, site, take_schedule, time, within};
+use super::{By, Said, Site, begin, event, filled, sessions, site, take_schedule, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, expected_version};
@@ -23,6 +23,8 @@ use crate::people;
 /// What everybody reads who is not staff, where a space is kept for a rental.
 pub const RESERVED: &str = "Reserved";
 const MOST: usize = 200;
+/// How many hours before the end of a hold the renter hears of it.
+const SOON: i64 = 24;
 
 const NEXT: &str = "(SELECT min(starts_at) FROM rentals.date WHERE agreement_id = r.id AND state = 'kept' AND ends_at > now())";
 
@@ -105,10 +107,23 @@ pub struct RentalDate {
     pub begun: bool,
 }
 
+/// Who hears of a rental: the person who rents, or the contact who booked it for a company.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct RentalContact {
+    pub person_id: Uuid,
+    pub name: String,
+    /// False when there is no email address on file, so that messages do not reach them.
+    pub has_email: bool,
+    /// Whether they still book for the company. Always true for a person who rents.
+    pub books: bool,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct RentalAgreement {
     #[serde(flatten)]
     pub about: RentalAgreementRow,
+    /// Null when a company rents and nobody was chosen, so that nobody hears of it.
+    pub contact: Option<RentalContact>,
     /// Why it was cancelled.
     pub reason: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -162,8 +177,16 @@ async fn agreement(db: &mut PgConnection, id: Uuid) -> Result<RentalAgreement> {
            (extract(epoch FROM d.ends_at - d.starts_at) / 60)::int AS minutes, d.state, d.by_hand, d.reason, d.starts_at <= now() AS begun
          FROM rentals.date d JOIN bookings.space s ON s.id = d.space_id JOIN platform.club c ON c.id = s.club_id WHERE d.agreement_id = $1 ORDER BY d.starts_at, d.id"
     );
-    let dates = sqlx::query_as(fixed(sql)).bind(id).fetch_all(db).await?;
-    Ok(RentalAgreement { about, reason, created_at, dates })
+    let dates = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
+    let contact = sqlx::query_as(
+        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, r.company_id IS NULL OR rentals.books_for(r.company_id, p.id) AS books,
+           EXISTS (SELECT 1 FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL) AS has_email
+         FROM rentals.agreement r JOIN people.person p ON p.id = coalesce(r.person_id, r.booked_by_id) WHERE r.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(RentalAgreement { about, contact, reason, created_at, dates })
 }
 
 /// One rental with all of its dates. Only a person can read it, since it names the renter.
@@ -218,6 +241,8 @@ pub struct NewRentalAgreement {
     /// Who rents: a person or a company, exactly one.
     pub person_id: Option<Uuid>,
     pub company_id: Option<Uuid>,
+    /// The contact of the company who books it and gets the messages. Nobody gets them when it is left out.
+    pub booked_by_id: Option<Uuid>,
     #[schema(example = "Winter training")]
     pub title: String,
     pub people: Option<i32>,
@@ -362,10 +387,29 @@ fn hold_ends(site: &Site, day: NaiveDate, first: DateTime<Utc>) -> Result<DateTi
     Ok(ends)
 }
 
+/// Whoever hears today that a hold ends tomorrow needs no second message about it.
+fn told_already(until: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let now = Utc::now();
+    (until < now + Duration::hours(SOON + 12)).then_some(now)
+}
+
+/// Someone who books for the company, as whoever changes the rental chose them.
+async fn books_for(tx: &mut PgConnection, company: Option<Uuid>, person: Uuid) -> Result<Uuid> {
+    let known: Option<Uuid> = sqlx::query_scalar(
+        "SELECT person_id FROM people.company_contact WHERE company_id = $1 AND person_id = $2 AND ended_at IS NULL AND 'books' = ANY (roles) FOR SHARE",
+    )
+    .bind(company)
+    .bind(person)
+    .fetch_optional(tx)
+    .await?;
+    known.ok_or_else(|| Error::invalid("booked_by_id", "This person does not book for the company. Choose another contact."))
+}
+
 pub(super) struct Agreed {
     pub club: Uuid,
     pub person: Option<Uuid>,
     pub company: Option<Uuid>,
+    pub booked_by: Option<Uuid>,
     pub title: String,
     pub people: Option<i32>,
     /// Held until then, or confirmed.
@@ -378,8 +422,8 @@ impl Agreed {
     pub async fn save(&self, tx: &mut PgConnection, slots: &[Slot]) -> Result<(Uuid, Vec<Uuid>)> {
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO rentals.agreement (id, club_id, number, person_id, company_id, title, people, state, held_until, adult_said)
-             SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5, $6, CASE WHEN $7::timestamptz IS NULL THEN 'confirmed' ELSE 'held' END, $7, $8
+            "INSERT INTO rentals.agreement (id, club_id, number, person_id, company_id, title, people, state, held_until, adult_said, booked_by_id, hold_told_at)
+             SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5, $6, CASE WHEN $7::timestamptz IS NULL THEN 'confirmed' ELSE 'held' END, $7, $8, $9, $10
              FROM rentals.agreement WHERE club_id = $2",
         )
         .bind(id)
@@ -390,6 +434,8 @@ impl Agreed {
         .bind(self.people)
         .bind(self.until)
         .bind(self.adult_said)
+        .bind(self.booked_by)
+        .bind(self.until.and_then(told_already))
         .execute(&mut *tx)
         .await?;
         let holds: Vec<Uuid> = slots.iter().map(|_| Uuid::now_v7()).collect();
@@ -455,6 +501,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             return Err(Error::invalid("company_id", "There is no such company."));
         }
     }
+    if let Some(id) = body.booked_by_id {
+        books_for(tx, body.company_id, id).await?;
+    }
     take_schedule(tx, site.id, None).await?;
     if let Some(id) = body.request_id {
         let row: Option<(String, Uuid)> = sqlx::query_as(
@@ -477,6 +526,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         club: site.id,
         person: body.person_id,
         company: body.company_id,
+        booked_by: body.booked_by_id,
         title: title.clone(),
         people: body.people,
         until,
@@ -490,7 +540,8 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             .execute(&mut **tx)
             .await?;
         audit(tx, &actor, "rental.answered", ("rental_request", request), body.person_id, None, Some(json!({ "state": "approved" }))).await?;
-        event(tx, &actor, "rental.approved", ("rental_request", request), 2, json!({ "club_id": site.id, "hold_id": holds.first() })).await?;
+        event(tx, &actor, "rental.approved", ("rental_request", request), 2, json!({ "club_id": site.id, "hold_id": holds.first(), "agreement_id": id }))
+            .await?;
     }
     let made = agreement(tx, id).await?;
     let about =
@@ -506,25 +557,26 @@ struct Kept {
     state: String,
     version: i32,
     person: Option<Uuid>,
+    company: Option<Uuid>,
     adult_said: bool,
 }
 
 /// The rental, held, with the club's schedule. Its own hold does not end while it is being changed.
 async fn held(tx: &mut PgConnection, caller: &Caller, headers: &HeaderMap, id: Uuid) -> Result<Kept> {
     let expected = expected_version(headers)?;
-    let row: Option<(Uuid, String, i32, Option<Uuid>, bool)> =
-        sqlx::query_as("SELECT club_id, state, version, person_id, adult_said FROM rentals.agreement WHERE id = $1 FOR UPDATE")
+    let row: Option<(Uuid, String, i32, Option<Uuid>, Option<Uuid>, bool)> =
+        sqlx::query_as("SELECT club_id, state, version, person_id, company_id, adult_said FROM rentals.agreement WHERE id = $1 FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    let (club, state, version, person, adult_said) = row.ok_or_else(|| Error::not_found("rental"))?;
+    let (club, state, version, person, company, adult_said) = row.ok_or_else(|| Error::not_found("rental"))?;
     caller.need_of("bookings.write", club, "rental")?;
     if version != expected {
         return Err(Error::stale());
     }
     let site = site(tx, club).await?;
     take_schedule(tx, club, Some(id)).await?;
-    Ok(Kept { site, state, version, person, adult_said })
+    Ok(Kept { site, state, version, person, company, adult_said })
 }
 
 impl Kept {
@@ -538,10 +590,17 @@ impl Kept {
 
     /// Notes the change with one version for the rental and all of its dates.
     async fn save(&self, tx: &mut PgConnection, actor: &By, id: Uuid, what: &str, before: Option<Value>, after: Value) -> Result<Answer> {
+        self.say(tx, actor, id, what, before, after, json!({})).await
+    }
+
+    /// `more` goes with the event, and names nobody.
+    #[allow(clippy::too_many_arguments)]
+    async fn say(&self, tx: &mut PgConnection, actor: &By, id: Uuid, what: &str, before: Option<Value>, after: Value, mut more: Value) -> Result<Answer> {
+        more["club_id"] = json!(self.site.id);
         let version = self.version + 1;
         sqlx::query("UPDATE rentals.agreement SET version = $2, updated_at = now() WHERE id = $1").bind(id).bind(version).execute(&mut *tx).await?;
         audit(tx, actor, what, ("rental_agreement", id), self.person, before, Some(after)).await?;
-        event(tx, actor, what, ("rental_agreement", id), version, json!({ "club_id": self.site.id })).await?;
+        event(tx, actor, what, ("rental_agreement", id), version, more).await?;
         Answer::new(StatusCode::OK, version, &agreement(tx, id).await?)
     }
 }
@@ -592,18 +651,53 @@ pub async fn hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let first: Option<DateTime<Utc>> =
         sqlx::query_scalar("SELECT min(starts_at) FROM rentals.date WHERE agreement_id = $1 AND state = 'kept'").bind(id).fetch_one(&mut **tx).await?;
     let until = hold_ends(&its.site, body.held_until, first.unwrap_or_else(Utc::now))?;
-    sqlx::query("UPDATE rentals.agreement SET held_until = $2 WHERE id = $1").bind(id).bind(until).execute(&mut **tx).await?;
+    sqlx::query("UPDATE rentals.agreement SET held_until = $2, hold_told_at = $3 WHERE id = $1")
+        .bind(id)
+        .bind(until)
+        .bind(told_already(until))
+        .execute(&mut **tx)
+        .await?;
     let answer = its.save(tx, &actor, id, "rental.held", None, json!({ "held_until": time::write(its.site.zone, until) })).await?;
     change.finish(&app, answer).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
+pub struct RentalContactChange {
+    /// A contact who books for the company.
+    pub booked_by_id: Uuid,
+}
+
+/// Choose who hears of a rental of a company from now on. Needs `If-Match`. Only a person can do this.
+#[utoipa::path(post, path = "/v1/rental-agreements/{id}/contact", operation_id = "changeRentalContact", tag = "Schedule",
+    params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RentalContactChange,
+    responses((status = 200, body = RentalAgreement), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+pub async fn contact(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RentalContactChange>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/rental-agreements/{id}/contact"));
+    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let its = held(tx, &caller, &headers, id).await?;
+    if its.company.is_none() {
+        return Err(Error::conflict("A person rents this, and gets the messages."));
+    }
+    let who = books_for(tx, its.company, body.booked_by_id).await?;
+    sqlx::query("UPDATE rentals.agreement SET booked_by_id = $2 WHERE id = $1").bind(id).bind(who).execute(&mut **tx).await?;
+    let (name,): (String,) = sqlx::query_as("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(who).fetch_one(&mut **tx).await?;
+    let answer = its.save(tx, &actor, id, "rental.contact_changed", None, json!({ "contact": name })).await?;
+    change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct RentalCancel {
-    /// Why. It stays in the history.
+    /// Why. It stays in the history, and the renter does not see it.
     pub reason: String,
     /// Whether the club calls it off, and not the renter.
     #[serde(default)]
     pub by_club: bool,
+    /// Whether the renter hears of it. They do when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tell: Option<bool>,
 }
 
 impl RentalCancel {
@@ -651,7 +745,8 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let_dates_go(tx, &dates, body.state(), &reason).await?;
     ends(tx, id, "cancelled", &reason).await?;
     let after = json!({ "reason": reason, "by_club": body.by_club, "dates": dates.len() });
-    let answer = its.save(tx, &actor, id, "rental.cancelled", None, after).await?;
+    let more = json!({ "by_club": body.by_club, "dates": dates, "tell": body.tell.unwrap_or(true) });
+    let answer = its.say(tx, &actor, id, "rental.cancelled", None, after, more).await?;
     change.finish(&app, answer).await
 }
 
@@ -689,21 +784,38 @@ impl One {
             .await?)
     }
 
+    /// As a message needs it.
+    fn at(&self) -> Value {
+        json!({ "space_id": self.space_id, "starts_at": self.starts_at, "ends_at": self.ends_at })
+    }
+
     fn says(&self, site: &Site) -> Value {
         json!({ "space": self.space, "starts_local": time::write(site.zone, self.starts_at), "minutes": (self.ends_at - self.starts_at).num_minutes() })
     }
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct RentalMove {
+    pub space_id: Uuid,
+    /// When it starts on the club's clock, such as `2030-01-31T18:00`.
+    pub starts_local: String,
+    #[schema(minimum = 15, maximum = 1440)]
+    pub minutes: i32,
+    /// Whether the renter hears of it. They do when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tell: Option<bool>,
+}
+
 /// Move one date of a rental to another time or space of the club. Needs `If-Match` with the version of the rental. Only a person can do this.
 #[utoipa::path(post, path = "/v1/rental-agreements/{id}/dates/{date}/move", operation_id = "moveRentalDate", tag = "Schedule",
-    params(("id" = Uuid, Path), ("date" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewRentalDate,
+    params(("id" = Uuid, Path), ("date" = Uuid, Path), ("If-Match" = String, Header)), request_body = RentalMove,
     responses((status = 200, body = RentalAgreement), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn move_date(
     State(app): State<App>,
     caller: Caller,
     Path((id, date)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    body: Sent<NewRentalDate>,
+    body: Sent<RentalMove>,
 ) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     caller.person()?;
@@ -713,7 +825,8 @@ pub async fn move_date(
     let its = held(tx, &caller, &headers, id).await?;
     its.lives()?;
     let was = One::read(tx, id, date).await?;
-    let slots = look(tx, &its.site, std::slice::from_ref(&body), was.hold_id).await?;
+    let wanted = NewRentalDate { space_id: body.space_id, starts_local: body.starts_local, minutes: body.minutes };
+    let slots = look(tx, &its.site, &[wanted], was.hold_id).await?;
     all_free(&slots)?;
     let to = &slots[0];
     if (to.space, to.starts, to.ends) == (was.space_id, was.starts_at, was.ends_at) {
@@ -740,8 +853,9 @@ pub async fn move_date(
         .bind(to.starts)
         .execute(&mut **tx)
         .await?;
-    let now = One::read(tx, id, date).await?.says(&its.site);
-    let answer = its.save(tx, &actor, id, "rental.moved", Some(was.says(&its.site)), now).await?;
+    let now = One::read(tx, id, date).await?;
+    let more = json!({ "date_id": date, "was": was.at(), "now": now.at(), "tell": body.tell.unwrap_or(true) });
+    let answer = its.say(tx, &actor, id, "rental.moved", Some(was.says(&its.site)), now.says(&its.site), more).await?;
     change.finish(&app, answer).await
 }
 
@@ -772,7 +886,8 @@ pub async fn cancel_date(
         ends(tx, id, "cancelled", &reason).await?;
     }
     let after = json!({ "reason": reason, "by_club": body.by_club });
-    let answer = its.save(tx, &actor, id, "rental.date_cancelled", Some(was.says(&its.site)), after).await?;
+    let more = json!({ "date_id": date, "was": was.at(), "by_club": body.by_club, "tell": body.tell.unwrap_or(true) });
+    let answer = its.say(tx, &actor, id, "rental.date_cancelled", Some(was.says(&its.site)), after, more).await?;
     change.finish(&app, answer).await
 }
 
@@ -795,7 +910,7 @@ pub async fn let_ended_go(tx: &mut PgConnection, club: Uuid, except: Option<Uuid
         ends(tx, id, "ended", "The hold ended.").await?;
         sqlx::query("UPDATE rentals.agreement SET version = $2, updated_at = now() WHERE id = $1").bind(id).bind(version + 1).execute(&mut *tx).await?;
         audit(tx, &actor, "rental.hold_ended", ("rental_agreement", id), person, None, Some(json!({ "dates": dates.len() }))).await?;
-        event(tx, &actor, "rental.hold_ended", ("rental_agreement", id), version + 1, json!({ "club_id": club })).await?;
+        event(tx, &actor, "rental.hold_ended", ("rental_agreement", id), version + 1, json!({ "club_id": club, "dates": dates })).await?;
     }
     Ok(())
 }
@@ -810,5 +925,23 @@ pub async fn follow(app: &App) -> Result<()> {
         take_schedule(&mut tx, club, None).await?;
         tx.commit().await?;
     }
+    ending_soon(app).await
+}
+
+/// Says once for each hold that it ends soon. One that is being changed right now is looked at the next time.
+async fn ending_soon(app: &App) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let soon: Vec<(Uuid, i32, Uuid)> = sqlx::query_as(
+        "UPDATE rentals.agreement SET hold_told_at = now() WHERE id IN (SELECT id FROM rentals.agreement WHERE state = 'held' AND hold_told_at IS NULL AND held_until > now()
+           AND held_until <= now() + make_interval(hours => $1) ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED) RETURNING id, version, club_id",
+    )
+    .bind(SOON as i32)
+    .fetch_all(&mut *tx)
+    .await?;
+    let actor = By::from(json!({ "kind": "system", "name": "Harbor" }));
+    for (id, version, club) in soon {
+        event(&mut tx, &actor, "rental.hold_ends_soon", ("rental_agreement", id), version, json!({ "club_id": club })).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
