@@ -130,6 +130,11 @@ test("late in the day the classes that are over make room for tomorrow", async (
   const shared = page;
   page = await context.newPage();
   page.on("pageerror", (e) => trouble.push(e.message));
+  // The copy is open until after the last class, or the page would take it for ended when this runs at night.
+  await page.route("**/v1/demo", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...await answer.json(), ends_at: new Date(Date.parse(last) + 3 * 3_600_000).toISOString() } });
+  });
   try {
     // In the middle of a class of today: it has started, and nobody can book it any more.
     await page.clock.setFixedTime(new Date((Date.parse(first.starts_at) + Date.parse(first.ends_at)) / 2));
