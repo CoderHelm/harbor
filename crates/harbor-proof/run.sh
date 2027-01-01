@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places parts slow worlds beside companies_beside people links while_asked by_itself by_itself_stopped by_itself_waits by_itself_mended letting_go carried left_out settlement stopped one_bill steps billed_again teams updated files unbilled settled_days open_again shared_parts dispute_ends disk}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places parts slow worlds beside companies_beside people links while_asked by_itself by_itself_stopped by_itself_waits by_itself_mended letting_go carried left_out settlement stopped one_bill steps billed_again teams updated files unbilled months_missed settled_days open_again shared_parts dispute_ends disk}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -173,6 +173,7 @@ prove refused "$@"
 prove disk "$@"
 prove dispute_ends "$@"
 prove unbilled "$@"
+prove months_missed "$@"
 prove settled_days "$@"
 prove open_again "$@"
 prove shared_parts "$@"

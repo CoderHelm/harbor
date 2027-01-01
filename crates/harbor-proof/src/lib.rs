@@ -15,6 +15,7 @@ pub mod fee;
 pub mod files;
 mod history;
 pub mod link;
+pub mod many;
 pub mod old;
 pub mod page;
 pub mod parts;

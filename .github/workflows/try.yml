@@ -2,7 +2,7 @@ name: A file that is being written
 
 on:
   push:
-    branches: [try-first-settled-breaks]
+    branches: [try-stories]
 
 permissions:
   contents: read
@@ -11,10 +11,10 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  breaks:
-    name: breaks_again
+  server_new:
+    name: server_new
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,13 +24,78 @@ jobs:
         with:
           shared-key: stories-server
           save-if: false
-      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
-      - run: |
-          only=()
-          while IFS= read -r name; do [ -z "$name" ] || only+=(--only "$name"); done <<< "$BREAKS"
-          python3 -u crates/harbor-proof/breaks.py --on server "${only[@]}"
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --bin harbor
+      - name: The stories
+        run: crates/harbor-proof/run.sh
         env:
-          BREAKS: |
-            a month before the one a person decided about is forgotten
-            the days of a bill by hand are kept without their tax
-          PROOF_PRODUCT: 964da4a078a04558fd62f80910fbeb96776e12b8
+          PROOF_PARTS: months_missed unbilled
+          PROOF_LIMIT: "3000"
+
+  aws_new:
+    name: aws_new
+    needs: server_new
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-aws
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --features aws --bin harbor
+      - name: The stories
+        run: crates/harbor-proof/run.sh
+        env:
+          PROOF_PATH: aws
+          PROOF_PARTS: months_missed unbilled
+          PROOF_LIMIT: "3000"
+
+  server_old:
+    name: server_old
+    needs: server_new
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-server
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --bin harbor
+      - name: The stories
+        run: crates/harbor-proof/run.sh
+        env:
+          PROOF_PARTS: left_out settled_days open_again shared_parts
+          PROOF_LIMIT: "3000"
+
+  aws_old:
+    name: aws_old
+    needs: aws_new
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-aws
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --features aws --bin harbor
+      - name: The stories
+        run: crates/harbor-proof/run.sh
+        env:
+          PROOF_PATH: aws
+          PROOF_PARTS: left_out settled_days open_again shared_parts
+          PROOF_LIMIT: "3000"

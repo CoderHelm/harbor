@@ -176,6 +176,10 @@ name = "open_again"
 required-features = ["stories"]
 
 [[test]]
+name = "months_missed"
+required-features = ["stories"]
+
+[[test]]
 name = "settled_days"
 required-features = ["stories"]
 

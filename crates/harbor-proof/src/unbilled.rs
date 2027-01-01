@@ -29,7 +29,7 @@ pub enum Decides {
 }
 
 impl Decides {
-    fn asks(self, about: &Unbilled) -> (String, Value) {
+    pub(crate) fn asks(self, about: &Unbilled) -> (String, Value) {
         let path = format!("/v1/billing/unbilled/{}/{}", about.membership, about.month);
         let (path, mut body) = match self {
             Decides::ToBill => (format!("{path}/bill"), json!({ "amount_minor": about.amount })),
