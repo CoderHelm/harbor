@@ -825,8 +825,8 @@ export const REFERENCE = [
     ] },
     { slug: "roles", name: "Roles", object: "Role", about: "Named lists of permissions.", routes: [
       ["listRoles", "List roles", "Lists the roles."],
-      ["addRole", "Create a role", "Creates a role."],
-      ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on."],
+      ["addRole", "Create a role", "Creates a role. A permission to change something brings the permission to see it, and the answer has the full list."],
+      ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on. What its permissions need to see is added, as when a role is created."],
       ["changeRoleDirectory", "Require the directory for a role", "Sets whether a role counts only for people who signed in with the company directory. Only a person can do this."],
       ["removeRole", "Delete a role", "Deletes a role that is not in use."],
     ] },
@@ -1013,7 +1013,7 @@ export const SAMPLES = {
 
   // Staff, keys and sign-in
   "OwnRole.name": "Front desk", "OwnRole.about": "Members, bookings and check-in.", "RoleTerms.name": "Front desk", "RoleChange.role": "Front desk", "GroupRule.role": "Front desk", "GroupRule.label": "Front desk", group_value: "harbor-front-desk", permissions: "people.read",
-  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
+  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.seen_with": [], "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
   "Provider.name": "Tidewater sign-in", "NewProvider.name": "Tidewater sign-in", "NewProvider.kind": "openid", "NewProvider.address": "https://harbor.tidewater.example.com", "Provider.kind": "openid", "Provider.address": "https://harbor.tidewater.example.com", ".address": "https://harbor.tidewater.example.com", "Trip.url": "https://login.tidewater.example.com/authorize?client_id=harbor-tidewater", "Begin.address": "https://harbor.tidewater.example.com", issuer: "https://login.tidewater.example.com", client_id: "harbor-tidewater", domains: "tidewater.example.com", proof_values: "mfa",
   return_address: "https://harbor.tidewater.example.com/sign-in", "Return.state": "Yq7dV2mB0x", "LinkSignIn.token": "c0ZkN3pWb1R4", device: "Firefox on Windows", idle_minutes: 15, session_hours: 12, "HostedHelpFor.hours": 24, "UpdateTo.version": "0.9.0",
 
@@ -1079,7 +1079,7 @@ export const SAMPLES = {
   "MembershipException.reason": "Works on a ship until June.", "MembershipException.state": "waiting", "MembershipException.asked_by": "Lena Marsh", "MembershipExceptions.waiting": 1, "ExceptionAnswer.approved": true, "ExceptionAnswer.note": "Agreed for this season.",
   "ContentChecked.counted": ["It applies to 1,240 memberships at 6 clubs.", "31 freezes are longer than this and stay as they are."],
   "ContentDifference.kind": "booking_policy", "ContentDifference.title": "Classes", "ContentUnlike.places": ["Tidewater Harbour"], "ContentUnlike.published": "12 hours before", "ContentUnlike.applied": "6 hours before",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
+  "SeenWith.permission": "people.write", "SeenWith.reads": ["people.read"], "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.
