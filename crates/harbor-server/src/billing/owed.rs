@@ -1035,16 +1035,17 @@ struct Asked {
     id: Uuid,
     /// The first day Harbor billed.
     first: Option<NaiveDate>,
-    /// As long as Harbor has billed nothing, this is what the file said.
-    billed_through: Option<NaiveDate>,
+    /// The last day another system billed, as far as it is known.
+    there_until: Option<NaiveDate>,
     /// Whether it came from another system with a price.
     brought: bool,
 }
 
 /// Every day of a club's memberships in a month before its newest run that costs something, while it is on no bill, waits for nobody and
 /// was not decided. `listed` are the days that wait with the run that left them out. This asks for the days themselves and not for the
-/// last billed one, so a hole between two bills is found too. It begins with Harbor's first bill, since the days before that are looked
-/// at when that bill is made. Without a bill it begins after the last day another system billed, or on the day Harbor began to charge.
+/// last billed one, so a hole before the first bill or between two bills is found too. It begins on the first day of the membership,
+/// after the last day another system billed or on the day Harbor began to charge, whichever is the latest. An extra was sold by Harbor,
+/// so what another system billed says nothing about it.
 pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<Overlooked>> {
     let runs: (Option<NaiveDate>, Option<NaiveDate>) =
         sqlx::query_as("SELECT min(period_start), max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
@@ -1057,18 +1058,20 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
     // Nearly every membership has all its days on record, and only the others are worked out.
     const BROUGHT: &str = brought_with_a_price!();
     let sql = format!(
-        "SELECT m.id, b.first, m.billed_through, {BROUGHT} AS brought FROM memberships.membership m
-           CROSS JOIN LATERAL (SELECT min(first_day) AS first FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') b
-           CROSS JOIN LATERAL (SELECT greatest(m.starts_on, coalesce(b.first, m.billed_through + 1), $2) AS from_day, least(m.ends_on, $3) AS to_day) x
+        "SELECT m.id, b.first, b.there_until, {BROUGHT} AS brought FROM memberships.membership m
+           CROSS JOIN LATERAL (SELECT min(first_day) AS first, CASE WHEN count(*) = 0 THEN m.billed_through ELSE max(there_until) END AS there_until
+             FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') b
+           CROSS JOIN LATERAL (SELECT greatest(m.starts_on, $2) AS from_day, greatest(m.starts_on, b.there_until + 1, $2) AS plan_from, least(m.ends_on, $3) AS to_day) x
          WHERE {AT_CLUB} AND ($4::uuid IS NULL OR m.id = $4) AND x.from_day <= x.to_day AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
-           AND (NOT $5 OR (b.first IS NULL AND m.billed_through IS NULL))
+           AND (NOT $5 OR b.there_until IS NULL)
            AND (EXISTS (SELECT 1 FROM memberships.membership_addon a
                  CROSS JOIN LATERAL (SELECT greatest(a.starts_on, x.from_day) AS from_day, least(a.ends_on, x.to_day, CASE WHEN a.cadence = 'once' THEN a.starts_on END) AS to_day) y
                WHERE a.membership_id = m.id AND y.from_day <= y.to_day
                  AND NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id = a.id
                       UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id = a.id) d), '{{}}') @> daterange(y.from_day, y.to_day, '[]'))
-             OR NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL
-                  UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id IS NULL AND change_id IS NULL) d), '{{}}') @> daterange(x.from_day, x.to_day, '[]'))
+             OR x.plan_from <= x.to_day
+               AND NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL
+                  UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id IS NULL AND change_id IS NULL) d), '{{}}') @> daterange(x.plan_from, x.to_day, '[]'))
          ORDER BY m.id"
     );
     let only = if let Whose::Known(only) = whose { only } else { None };
@@ -1106,22 +1109,32 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
             let harbor_from = from_day.get(&k.membership_id).copied();
             let ours = harbor_from.unwrap_or(NaiveDate::MIN);
             let Some(a) = asked.get(&k.membership_id) else { continue };
-            let known = !a.brought || a.first.is_some() || a.billed_through.is_some() || harbor_from.is_some();
-            if known == (whose == Whose::NotKnown) {
+            let known = !a.brought || a.there_until.is_some() || a.first.is_none() && harbor_from.is_some();
+            if known && whose == Whose::NotKnown {
                 continue;
             }
             let mut done = done.remove(&k.membership_id).unwrap_or_default();
             done.extend(listed.get(&k.membership_id).into_iter().flatten().cloned());
-            let begin = a.first.or(a.billed_through.and_then(|d| d.succ_opt())).unwrap_or(life.starts_on).max(life.starts_on).max(ours);
-            for p in unbilled(life, begin, last, 1, &closed(life, &done, begin)) {
+            done.extend(a.there_until.map(|to| Billed { addon_id: None, from: NaiveDate::MIN, to }));
+            let mut closed = closed(life, &done, ours);
+            if !known {
+                // What Harbor billed first is Harbor's, and so is all that comes after it. Nobody knows about the days before.
+                let (from, to) = match (whose, a.first) {
+                    (Whose::NotKnown, first) => (first, NaiveDate::MAX),
+                    (_, first) => (Some(NaiveDate::MIN), first.and_then(|f| f.pred_opt()).unwrap_or(NaiveDate::MAX)),
+                };
+                closed.extend(from.map(|from| Billed { addon_id: None, from, to }));
+            }
+            for p in unbilled(life, life.starts_on.max(ours), last, 1, &closed) {
                 let term = life.term_on(p.from);
                 if term.club_id == club
                     && p.from >= floor
+                    && (whose != Whose::NotKnown || p.addon_id.is_none())
                     && charged.contains(&term.account_id)
                     && p.lines.iter().any(|l| l.amount_minor + l.company_minor != 0)
                     && !paid_there(life, &p, &done, ours)
                 {
-                    let days = missed(life, &p, known);
+                    let days = missed(life, &p, true);
                     out.push(Overlooked { membership_id: k.membership_id, account_id: term.account_id, billed: a.first.is_some(), days });
                 }
             }
