@@ -106,6 +106,11 @@ pub struct MemberBooking {
     #[schema(example = "You lose the session.")]
     pub late_cost: Option<String>,
     pub can_cancel: bool,
+    /// The start they booked, when the club has moved the class since.
+    pub moved_from: Option<DateTime<Utc>>,
+    /// The club cancelled the class. It stays among the upcoming ones until its day is over.
+    #[serde(default)]
+    pub cancelled_by_club: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
