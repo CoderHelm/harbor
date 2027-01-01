@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { date, money, monthName, soon } from "../../format";
 import { Area, Button, Dialog, List, MoneyField, Problem, Section, toast } from "../../ui";
@@ -17,7 +18,7 @@ const amounts = (w: Waits) => list(w.parts.map((p) => `${money(p.of_minor, w.cur
 
 /** Months of which the old system billed the first days, while somebody pays a fixed amount. Harbor bills the rest after the answer. */
 export function InPart({ rows, club }: { rows: Waits[]; club: string }) {
-  const [open, setOpen] = useState<Waits>(), id = (w: Waits) => `${w.membership_id} ${w.month}`;
+  const asked = useSearchParams()[0].get("asked"), [open, setOpen] = useState<Waits | undefined>(() => rows.find((w) => w.membership_id === asked)), id = (w: Waits) => `${w.membership_id} ${w.month}`;
   return (
     <Section title="Billed in part before Harbor">
       <p className="quiet">Your old system billed the first days of these months. Harbor bills the rest once you say how much of the fixed amount was in that bill. Until then the whole membership waits, and everything else is billed.</p>

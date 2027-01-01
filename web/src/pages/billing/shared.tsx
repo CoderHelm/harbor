@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Navigate, useLocation } from "react-router";
+import { Navigate, useLocation, useSearchParams } from "react-router";
 import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, local, many, money } from "../../format";
@@ -63,8 +63,8 @@ type Every = { columns: Col<ClubLine>[]; views: View[]; sort: string; actions?: 
 /** Billing is done one club at a time, since each has its own numbers, taxes and bank. With all clubs chosen it opens with a line about each. */
 export function OneClub({ title, every, children }: { title: string; every: Every; children: (club: Schemas["Club"]) => ReactNode }) {
   const { clubs, club } = useClub(), only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
-  const { pathname } = useLocation(), asked = useClubAsked();
-  if (asked) return <Navigate to={pathname} replace />;
+  const { pathname } = useLocation(), [params] = useSearchParams(), asked = useClubAsked();
+  if (asked) return <Navigate to={{ pathname, search: String(new URLSearchParams([...params].filter(([name]) => name !== "club"))) }} replace />;
   if (only) return children(only);
   return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} about={["name", ...every.columns.flatMap((c) => c.sort ?? [])]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
 }

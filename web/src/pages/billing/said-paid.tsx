@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useClock } from "../../club";
 import { count as number, date, many, money, monthName } from "../../format";
@@ -32,14 +32,15 @@ export const useSaidPaid = ({ club, importId, on = true }: { club?: string; impo
 /** Days that the files of another system call paid, while Harbor has not billed them or has billed them too. The memberships in
  * `beside` are asked about together with what else changes of them. */
 export function SaidPaid({ club, importId, beside = [] }: { club?: string; importId?: string; beside?: (string | null | undefined)[] }) {
-  const [open, setOpen] = useState<Days>(), at = useClock();
+  // A link from a billing run names the memberships it is about. Undefined is nothing pressed yet.
+  const asked = useSearchParams()[0].get("asked")?.split(","), [pressed, setOpen] = useState<Days | null>(), at = useClock();
   const q = useSaidPaid({ club, importId });
   // Whoever may load files may not have to do with bills.
   if (q.error && importId) return null;
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   const days = q.data?.days.filter((d) => !beside.includes(d.membership_id));
   if (!q.data || !days?.length) return null;
-  const { count, days: all } = q.data;
+  const { count, days: all } = q.data, open = pressed === undefined ? days.find((d) => asked?.includes(d.membership_id)) : pressed;
   return (
     <Section title="Paid in the other system?">
       <p className="quiet">The files say that these days are paid. Harbor charges nobody by itself for days it has not billed, until you say who is right.</p>
@@ -49,25 +50,25 @@ export function SaidPaid({ club, importId, beside = [] }: { club?: string; impor
         { name: "Said on", right: true, cell: (d) => date(at.day(d.told_at, d.club_id)) },
       ]} />
       {count > all.length && <p className="quiet">The oldest {number(all.length)} of {number(count)}. The others come once these are answered.</p>}
-      {open && <Who key={open.id} days={open} like={alike(days, open)} onClose={() => setOpen(undefined)} />}
+      {open && <Who key={open.id} days={open} like={alike(days, open)} onClose={() => setOpen(null)} />}
     </Section>
   );
 }
 
 export function Who({ days: d, like, onClose }: { days: Days; like: Days[]; onClose: () => void }) {
-  const [right, setRight] = useState(""), [all, setAll] = useState(""), [reason, setReason] = useState(""), [old, setOld] = useState(false);
+  const [right, setRight] = useState(""), [all, setAll] = useState(""), [reason, setReason] = useState(""), [old, setOld] = useState(false), [tried, setTried] = useState(false);
   const can = useCan(d.club_id), may = rights.every(can), who = d.person ?? d.payer ?? "this member", change = d.differs.length > 0;
   const asks = change && d.not_billed && right === "harbor", ready = right && reason.trim() && (!asks || old);
   const ids = all ? like.map((l) => l.id) : [d.id];
   const does = useDo((_: void, key) => sure(() => api.POST("/v1/clubs/{id}/billing/said-paid", { params: { path: { id: d.club_id } }, headers: key, body: { ids, harbor_is_right: right === "harbor", at_prices_minor: asks ? d.prices_minor : undefined, reason } })), () => { toast("Saved."); onClose(); });
   return (
     <Dialog title={`Has ${who} paid up to ${date(d.paid_to)}?`} onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && ready) does.mutate(); }}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); setTried(true); if (!does.isPending && ready) does.mutate(); }}>
         <Facts rows={[["Plan", d.plan], ["Paid by", d.payer], ["In the files", `Paid up to ${date(d.paid_to)}`], ["In Harbor", harbor(d)], ...d.differs.map((c): [string, string] => [Part(c), `${said(c.before)} in Harbor, ${said(c.now)} in the files`])]} />
         {change && <p>The files also change something else: {d.differs.map(part).join(" and ")}. Nobody has said yes to that. Your answer here is only about the days.{d.not_billed && " To bill them with the change, say yes to it on the import first."} {d.import_id && <Link className="link" to={`/move/${d.import_id}`}>Open the import</Link>}</p>}
         {d.billed_too === "closed" && <p><Problem>These days may be paid twice.</Problem> Harbor gives nothing back by itself. If both took the money, give it back once.</p>}
         {may ? <>
-          <Choose label="Who is right" value={right} onChange={(e) => { setRight(e.target.value); setOld(false); }}>
+          <Choose label="Who is right" value={right} error={tried && !right ? "Choose who is right." : undefined} onChange={(e) => { setRight(e.target.value); setOld(false); }}>
             <option value="">Choose</option>
             <option value="files">The files. These days are paid{d.not_billed ? ", so Harbor never bills them" : ""}</option>
             <option value="harbor">Harbor. The other system was not paid{d.not_billed ? ", so Harbor bills them" : ""}</option>
@@ -76,11 +77,11 @@ export function Who({ days: d, like, onClose }: { days: Days; like: Days[]; onCl
             <option value="">{who} only</option>
             <option value="all">{many(like.length, "member")} with the same days</option>
           </Choose>}
-          {asks && <><Tick label={all ? `${bill(d)}, for ${many(like.length, "member")}` : bill(d)} checked={old} onChange={(e) => setOld(e.target.checked)} /><p className="quiet">A yes to the change counts for the days after these.</p></>}
-          <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+          {asks && <><Tick label={all ? `${bill(d)}, for ${many(like.length, "member")}` : bill(d)} checked={old} onChange={(e) => setOld(e.target.checked)} />{tried && !old && <p role="alert"><Problem>Tick this to bill these days at that price.</Problem></p>}<p className="quiet">A yes to the change counts for the days after these.</p></>}
+          <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={tried && !reason.trim() ? "Say how you know." : wrong(does.error, "reason")} />
           <Wrong error={does.error} fields={["reason"]} />
         </> : <WhoCan to="answer this" needs={rights} club={d.club_id} />}
-        <footer><Button onClick={onClose}>{may ? "Cancel" : "Close"}</Button>{may && <Button type="submit" kind="main" busy={does.isPending} disabled={!ready}>Save</Button>}</footer>
+        <footer><Button onClick={onClose}>{may ? "Cancel" : "Close"}</Button>{may && <Button type="submit" kind="main" busy={does.isPending}>Save</Button>}</footer>
       </form>
     </Dialog>
   );

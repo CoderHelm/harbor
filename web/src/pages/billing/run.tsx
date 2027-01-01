@@ -43,6 +43,12 @@ const bad = ["declined", "unknown", "held"];
 const waits = (i: Item) => i.waits_for.length > 0 || (i.billed_in_part.length > 0 && !i.lines.length && i.state === "new");
 /** One of their memberships waits, and the others are billed. */
 const oneWaits = (i: Item) => !waits(i) && i.billed_in_part.length > 0 && i.state === "new";
+/** Where the question is that this payer waits for. Without one it is an amount to confirm, beside the list. */
+const question = (i: Item, all: Item[], club: string) => {
+  if (!i.waits_for.length) return i.billed_in_part.length ? `/unbilled?club=${club}&asked=${i.billed_in_part[0]!.membership_id}` : undefined;
+  const about = i.said_paid_to ? i : all.find((o) => o.said_paid_to && i.waits_for.some((w) => w.id === o.id));
+  return about && `/owed?filter=decide&asked=${[...new Set(about.lines.flatMap((l) => l.membership_id ?? []))].slice(0, 20).join(",")}`;
+};
 const leftOver: Record<string, string> = { not_billed: "Not billed", no_last_day: "No last billed day", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", fixed_above: "Billed more than their fixed amount", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
 const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
 const settled: Record<string, string> = { paid: "Paid", written_off: "Written off", on_its_way: "On its way", invoiced: "Sent an invoice" };
@@ -314,6 +320,7 @@ function Payers({ run: r }: { run: Run }) {
   const items = q.data?.items ?? [], one = items.find((i) => i.id === open);
   const chosen = query.waits ? "Waits for an answer" : query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
   const started = r.state !== "ready" && r.kind === "bill";
+  const asked = (i: Item, words: string) => { const to = question(i, items, r.club_id); return <Problem>{to ? <Link to={to}>{words}</Link> : words}</Problem>; };
   // A link from another page comes to this list, once what stands above it is there.
   const here = useRef<HTMLDivElement>(null), { hash, key } = useLocation(), above = useIsFetching({ queryKey: ["billing", "check", r.id] }), ready = Boolean(q.data) && !above;
   const came = useRef("");
@@ -326,8 +333,8 @@ function Payers({ run: r }: { run: Run }) {
         </Search>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>
-            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || (waits(i) ? inPart(i) : "Nothing to pay")} short={(i) => (waits(i) || oneWaits(i) ? <Problem>{waits(i) ? "Waits for an answer" : "One membership waits for an answer"}</Problem> : started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
-              { name: started ? "Status" : "Look at", cell: (i) => (waits(i) ? <><Problem>Waits for an answer</Problem><small>{[asks(i), ...i.odd.filter((o) => o !== "large" && o !== "raised").map((o) => odd[o] ?? o)].join(". ")}</small></> : oneWaits(i) ? <><Problem>{inPart(i)} waits for an answer</Problem><small>{["The others are billed", ...(i.odd.length ? [oddWords(i.odd)] : [])].join(". ")}</small></> : started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
+            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || (waits(i) ? inPart(i) : "Nothing to pay")} short={(i) => (waits(i) || oneWaits(i) ? asked(i, waits(i) ? "Waits for an answer" : "One membership waits for an answer") : started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
+              { name: started ? "Status" : "Look at", cell: (i) => (waits(i) ? <>{asked(i, "Waits for an answer")}<small>{[asks(i), ...i.odd.filter((o) => o !== "large" && o !== "raised").map((o) => odd[o] ?? o)].join(". ")}</small></> : oneWaits(i) ? <>{asked(i, `${inPart(i)} waits for an answer`)}<small>{["The others are billed", ...(i.odd.length ? [oddWords(i.odd)] : [])].join(". ")}</small></> : started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
               { name: "Pays with", cell: (i) => i.method ?? how[i.how] },
               { name: "Last month", right: true, cell: (i) => money(i.previous_minor, i.currency) },
               { name: "This month", right: true, cell: (i) => (waits(i) && !i.lines.length ? "" : money(i.net_minor, i.currency)) },
@@ -370,8 +377,8 @@ function OnePayer({ item: i, run: r, onClose, show }: { item: Item; run: Run; on
   return (
     <SidePanel title={i.payer ?? "Unknown"} about={waits(i) ? "Waits for an answer" : itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>
       {i.note && <p className="problem">{i.note}</p>}
-      {i.said_paid_to && <p>The other system says this is paid up to {date(i.said_paid_to)}. <Link className="link" to="/owed?filter=decide">See the questions</Link></p>}
-      {i.billed_in_part.length > 0 && <p>Waits for an answer, because the old system billed a part of the month: {inPart(i)}.{i.lines.length > 0 && " The other memberships are billed."} <Link className="link" to="/unbilled">Open Months not billed</Link></p>}
+      {i.said_paid_to && <p>The other system says this is paid up to {date(i.said_paid_to)}. <Link className="link" to={question(i, [], r.club_id) ?? "/owed?filter=decide"}>See the questions</Link></p>}
+      {i.billed_in_part.length > 0 && <p>Waits for an answer, because the old system billed a part of the month: {inPart(i)}.{i.lines.length > 0 && " The other memberships are billed."} <Link className="link" to={`/unbilled?club=${r.club_id}&asked=${i.billed_in_part[0]!.membership_id}`}>Open Months not billed</Link></p>}
       {whom.length > 0 && <p>Not billed until somebody answers for {whom.map((w, n) => <Fragment key={w.id}>{n > 0 && " and "}<button type="button" className="link" onClick={() => show(w)}>{w.payer ?? "Unknown"}</button></Fragment>)}, who shares a membership with this payer. They are billed together.</p>}
       {r.kind === "bill" && ["new", "held"].includes(i.state) && i.odd.some((o) => o === "large" || o === "raised") && <Confirm item={i} run={r} />}
       {(i.lines.length > 0 || !waits(i)) && <Sum lines={[...i.lines.filter((l) => !l.to_credit).map((l): [ReactNode, ReactNode] => [<>{l.description}{(l.detail || l.from) && <small>{l.detail ?? `${date(l.from!)} to ${date(l.to!)}`}</small>}</>, money(l.net_minor, i.currency)]), ["Tax", money(i.tax_minor, i.currency)]]} total={["This month", money(i.total_minor, i.currency)]} />}

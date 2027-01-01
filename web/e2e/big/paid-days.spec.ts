@@ -58,12 +58,25 @@ test("a preview names who waits for an answer and leaves them out of its sum", a
   await expect(row("Paul Bell")).not.toContainText("answer");
   await expect(page.locator("#payers").getByRole("status")).toHaveText("5 payers, $397.00, of which $179.00 waits for an answer");
   await seen(page, "preview");
+  // The reason leads to the very question, also of whoever waits because of somebody else.
+  const asked = page.getByRole("dialog");
+  await says(page, "billing/said-paid", { count: 1, days: [days(1, "Priya Nolan", [])] } satisfies Schemas["SaidPaid"]);
+  await says(page, "billing/unbilled", { count: 0, months: [], in_months: [], not_known: [], in_part: [{ ...rest, parts: [{ ...rest.parts[0]!, in_files_minor: null }] }] } satisfies Schemas["UnbilledMonths"]);
+  for (const width of [1440, 390]) for (const [name, title] of [["Priya Nolan", "Has Priya Nolan paid up to Dec 31, 2026?"], ["Omar Reyes", "Has Priya Nolan paid up to Dec 31, 2026?"], ["Iris Moran", /^How much of the \$50.00 for December/]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await row(name).getByRole("link", { name: "Waits for an answer" }).filter({ visible: true }).click();
+    await expect(asked.getByRole("heading")).toHaveText(title);
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await expect(asked).toHaveCount(0);
+    await page.goBack();
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByLabel("People to look at").getByRole("button", { name: /^Waits for an answer/ }).click();
   await expect(row("Paul Bell")).toHaveCount(0);
   await page.locator("#payers").getByRole("button", { name: /^Iris Moran/ }).click();
   const panel = page.getByRole("complementary", { name: "Iris Moran" });
   await expect(panel).toContainText("Waits for an answer, because the old system billed a part of the month: All Clubs of Iris Moran.");
-  await expect(panel.getByRole("link", { name: "Open Months not billed" })).toHaveAttribute("href", "/unbilled");
+  await expect(panel.getByRole("link", { name: "Open Months not billed" })).toHaveAttribute("href", `/unbilled?club=${CLUB}&asked=${id(303)}`);
   await expect(panel).not.toContainText("$");
   await seen(page, "preview-one", true);
 });
@@ -148,9 +161,14 @@ test("an import asks about the days and about the price, and takes either answer
   const box = page.getByRole("dialog"), save = box.getByRole("button", { name: "Save" });
   await box.getByLabel("How you know").fill("Nothing came in for December");
   await box.getByLabel("Who is right").selectOption("harbor");
-  await expect(save).toBeDisabled();
-  await box.getByLabel("Bill December at $129.00, the price before this change").check();
-  await expect(save).toBeEnabled();
+  const old = box.getByLabel("Bill December at $129.00, the price before this change");
+  await expect(old).not.toBeChecked();
+  await save.click();
+  await expect(box.getByRole("alert")).toHaveText("Tick this to bill these days at that price.");
+  expect(sent).toEqual([]);
+  await seen(page, "not-ticked", true);
+  await old.check();
+  await expect(box.getByRole("alert")).toHaveCount(0);
   await seen(page, "harbor-is-right", true);
   await save.click();
   await expect(box).toHaveCount(0);
