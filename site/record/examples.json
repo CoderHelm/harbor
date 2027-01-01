@@ -2250,6 +2250,14 @@
    "permissions": [
     "people.read",
     "people.write"
+   ],
+   "seen_with": [
+    {
+     "permission": "people.write",
+     "reads": [
+      "people.read"
+     ]
+    }
    ]
   }
  },
