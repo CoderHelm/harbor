@@ -685,6 +685,14 @@ pub struct Roles {
     pub roles: Vec<Role>,
     /// Every permission a role can have.
     pub permissions: Vec<String>,
+    /// What saving a role adds to these permissions, because nobody can use them without seeing what they change.
+    pub seen_with: Vec<SeenWith>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SeenWith {
+    pub permission: String,
+    pub reads: Vec<String>,
 }
 
 const ROLE: &str =
@@ -706,7 +714,9 @@ async fn role(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Role> {
 pub async fn roles(State(app): State<App>, caller: Caller) -> Result<Json<Roles>> {
     caller.clubs("staff.manage")?;
     let roles = sqlx::query_as(crate::db::fixed(format!("{ROLE} ORDER BY r.everything DESC, r.created_at, r.name"))).fetch_all(&app.pool).await?;
-    Ok(Json(Roles { roles, permissions: PERMISSIONS.iter().map(|p| p.to_string()).collect() }))
+    let words = |list: &[&str]| list.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    let seen_with = auth::SEEN_WITH.iter().map(|(p, reads)| SeenWith { permission: p.to_string(), reads: words(reads) }).collect();
+    Ok(Json(Roles { roles, permissions: words(PERMISSIONS), seen_with }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -714,6 +724,7 @@ pub struct RoleTerms {
     pub name: String,
     #[serde(default)]
     pub about: String,
+    /// What `seen_with` names for them is added when it is missing.
     pub permissions: Vec<String>,
 }
 
@@ -725,6 +736,8 @@ fn role_admin(caller: &Caller, body: Option<&mut RoleTerms>) -> Result<()> {
     if let Some(body) = body {
         body.name = body.name.trim().into();
         body.about = body.about.trim().into();
+        let reads: Vec<String> = body.permissions.iter().flat_map(|p| auth::seen_with(p)).map(|p| p.to_string()).collect();
+        body.permissions.extend(reads);
         body.permissions.sort();
         body.permissions.dedup();
         if body.name.is_empty() || body.name.len() > 80 {
