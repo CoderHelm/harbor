@@ -24367,18 +24367,19 @@ export interface components {
         UnbilledMonths: {
             /**
              * Format: int64
-             * @description How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for.
+             * @description How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for. Empty with `rows_only`, as are `in_months`
+             *     and `not_known`.
              */
-            count: number;
+            count?: number | null;
             /** @description What each month comes to, also what is not shown. */
-            in_months: components["schemas"]["UnbilledIn"][];
+            in_months?: components["schemas"]["UnbilledIn"][] | null;
             months: components["schemas"]["UnbilledMonth"][];
             /**
              * @description Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which
              *     days are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the
              *     last billed day. The first 500.
              */
-            not_known: components["schemas"]["BilledUntilUnknown"][];
+            not_known?: components["schemas"]["BilledUntilUnknown"][] | null;
         };
         /** @description A class that needs somebody else. */
         Uncovered: {
@@ -29598,6 +29599,8 @@ export interface operations {
                 club_id: string;
                 /** @description Only this month, by any of its days. */
                 month?: string | null;
+                /** @description Only the first 500 rows, without anything that has to be added up over all of them. At a club with many this answers much sooner. */
+                rows_only?: boolean;
             };
             header?: never;
             path?: never;

@@ -53,32 +53,34 @@ const words = (m: Line) => `${who(m)} ${m.payer ?? ""} ${what(m)}`;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const can = useCan(club.id), [params, setParams] = useSearchParams(), only = params.get("month"), open = params.get("open");
-  const read = (month?: string) => ({ queryKey: ["billing", "unbilled", club.id, month], queryFn: () => ask(api.GET("/v1/billing/unbilled", { params: { query: { club_id: club.id, month } } })) });
+  const read = (month?: string, rows_only = false) => ({ queryKey: ["billing", "unbilled", club.id, month, rows_only], queryFn: () => ask(api.GET("/v1/billing/unbilled", { params: { query: { club_id: club.id, month, rows_only } } })) });
   const q = useQuery(read()), months = q.data?.in_months ?? none, its = months.find((m) => m.month === only), chosen = its?.month;
+  // The first rows come before everything is added up.
+  const first = useQuery({ ...read(only ?? undefined, true), enabled: !q.data || Boolean(chosen) });
   // The oldest of all are here already. The whole of one month is asked for.
-  const one = useQuery({ ...read(chosen), enabled: Boolean(chosen) }), shown = chosen ? one : q, left = Boolean(its?.ended) && params.get("who") === "left";
+  const one = useQuery({ ...read(chosen), enabled: Boolean(chosen) }), whole = chosen ? one : q, shown = whole.data ?? first.data, left = Boolean(its?.ended) && params.get("who") === "left";
   const [typed, setTyped] = useState(""), [selected, setSelected] = useState<Selected>(nobody), [doing, setDoing] = useState<{ what: Chosen<Line>; bill: boolean }>();
   const rows = useMemo(() => {
     const asked = typed.toLowerCase().split(/\s+/).filter(Boolean);
-    return shown.data?.months.map((m): Line => ({ ...m, id: `${m.membership_id} ${m.month}${m.joining_fee ? " fee" : ""}` })).filter((m) => (!left || m.ended_on) && asked.every((w) => words(m).toLowerCase().includes(w)));
-  }, [shown.data, typed, left]);
+    return shown?.months.map((m): Line => ({ ...m, id: `${m.membership_id} ${m.month}${m.joining_fee ? " fee" : ""}` })).filter((m) => (!left || m.ended_on) && asked.every((w) => words(m).toLowerCase().includes(w)));
+  }, [shown, typed, left]);
   useEffect(() => setSelected(nobody), [rows]);
   if (q.error || one.error) return <Page title="Months not billed"><Failed error={q.error ?? one.error} again={() => { void q.refetch(); if (chosen) void one.refetch(); }} /></Page>;
-  if (!q.data) return <Page title="Months not billed"><Loading rows={8} /></Page>;
+  if (!q.data && !first.data?.months.length) return <Page title="Months not billed"><Loading rows={8} /></Page>;
   const address = (next: Record<string, string>) => `/unbilled${Object.keys(next).length ? `?${new URLSearchParams(next)}` : ""}`, here: Record<string, string> = chosen ? { month: chosen, ...(left && { who: "left" }) } : {};
   const views = [{ key: "all", name: "All", to: address({}), on: !chosen }, ...months.map((m) => ({ key: m.month, name: month(m.month, true), to: address({ month: m.month }), on: m.month === chosen }))];
   const gone = months.filter((m) => m.ended), total = months.reduce((n, m) => n + m.count, 0), amount = (minor: number) => money(minor, club.currency);
   const sum = its ? (left ? `${many(its.ended, "member")} who left, ${amount(its.ended_minor)}` : `${count(its.count)} not billed, ${amount(its.amount_minor)}`) : `${count(total)} not billed, ${amount(months.reduce((n, m) => n + m.amount_minor, 0))}`;
-  const fewer = shown.data && shown.data.count > shown.data.months.length ? ` This page shows the ${chosen ? "first" : "oldest"} ${count(shown.data.months.length)}.` : "";
-  const row = rows?.find((m) => m.id === open), may = can("billing.write"), ticks = Boolean(chosen) && may;
+  const fewer = whole.data && (whole.data.count ?? 0) > whole.data.months.length ? ` This page shows the ${chosen ? "first" : "oldest"} ${count(whole.data.months.length)}.` : "";
+  const row = rows?.find((m) => m.id === open), may = can("billing.write"), ticks = Boolean(chosen && one.data) && may;
   const run = (bill: boolean) => (what: Chosen<Line>) => setDoing({ what, bill });
   const bulk: Bulk<Line>[] = [{ name: "Bill", action: "unbilled.bill", run: run(true) }, { name: "Don't bill", action: "unbilled.let-go", run: run(false) }];
   const picked = howMany(selected, rows?.length ?? 0);
   return (
     <Page title="Months not billed" about={club.name} views={months.length > 1 && <ViewLine views={views} />}>
-      {!total ? !q.data.not_known.length && <Empty title="No months to decide on">If a billing run misses a month, the month shows up here.</Empty> : (
+      {q.data && !total ? !q.data.not_known?.length && <Empty title="No months to decide on">If a billing run misses a month, the month shows up here.</Empty> : (
         <>
-          <p className="quiet unbilled-sum">{sum} before any added tax.{fewer} Each month stays on this list until you bill it or decide not to.</p>
+          <p className="quiet unbilled-sum">{q.data ? `${sum} before any added tax.${fewer}` : "Adding up all months."} Each month stays on this list until you bill it or decide not to.</p>
           {!chosen && gone.length > 0 && (
             <ul className="unbilled-left" aria-label="Members who left">
               {gone.map((m) => <li key={m.month}><Link className="link" to={address({ month: m.month, who: "left" })}>{month(m.month, true)}: {many(m.ended, "member")} who left, {amount(m.ended_minor)}</Link></li>)}
@@ -93,7 +95,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
           <WhoCan to="bill a month or decide not to" needs={["billing.write"]} club={club.id} />
         </>
       )}
-      {!chosen && q.data.not_known.length > 0 && <NotKnown rows={q.data.not_known} />}
+      {!chosen && Boolean(q.data?.not_known?.length) && <NotKnown rows={q.data!.not_known!} />}
       {row && <Decide row={row} may={may} onClose={() => setParams((p) => { p.delete("open"); return p; }, { replace: true })} />}
       {doing && chosen && <Together {...doing} month={chosen} club={club.id} onClose={() => setDoing(undefined)} />}
     </Page>

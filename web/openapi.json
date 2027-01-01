@@ -6911,6 +6911,15 @@
               ],
               "format": "date"
             }
+          },
+          {
+            "name": "rows_only",
+            "in": "query",
+            "description": "Only the first 500 rows, without anything that has to be added up over all of them. At a club with many this answers much sooner.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -96070,19 +96079,22 @@
       "UnbilledMonths": {
         "type": "object",
         "required": [
-          "count",
-          "months",
-          "in_months",
-          "not_known"
+          "months"
         ],
         "properties": {
           "count": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for."
+            "description": "How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for. Empty with `rows_only`, as are `in_months`\nand `not_known`."
           },
           "in_months": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "$ref": "#/components/schemas/UnbilledIn"
             },
@@ -96095,7 +96107,10 @@
             }
           },
           "not_known": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "$ref": "#/components/schemas/BilledUntilUnknown"
             },

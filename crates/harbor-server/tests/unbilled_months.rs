@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{EVERYTHING, World, ago, change, club, club_files, end_of, left_out, membership, month, send, world};
+use billing_help::{EVERYTHING, World, ago, change, club, club_files, end_of, left_out, membership, month, not_billed, send, world};
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, Utc};
 use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
 use harbor::app::Job;
@@ -39,7 +39,7 @@ async fn passed_over(w: &World, n: usize) -> NaiveDate {
 
 /// Each month that waits, whose it is and what it comes to.
 async fn listed(w: &World) -> Vec<(NaiveDate, Uuid, i64)> {
-    let found = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    let found = not_billed(w).await;
     let rows = found["months"].as_array().unwrap();
     assert_eq!(found["count"].as_u64(), Some(rows.len() as u64));
     let mut out = Vec::new();
@@ -675,6 +675,39 @@ async fn the_look_at_every_day_goes_on_where_it_stopped(pool: PgPool) {
     assert_eq!((listed(&w).await, listed(&other).await), all);
     assert_eq!(w.number("SELECT count(*) FROM billing.missed_days WHERE club_id = $1").await, 5);
     assert_eq!((every_day(&w).await, every_day(&other).await), (0, 0));
+}
+
+/// The first rows of a long list come from the members who begin it, also when nothing is owed any more by half of those.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_first_rows_of_a_long_list_are_the_same_by_themselves(pool: PgPool) {
+    let w = world(app(pool), &["good"; 620]).await;
+    // Runs left some of them out as well, for the last two months.
+    for n in [3, 77, 401, 619] {
+        through(&w, n, Some(ago(2) - Days::new(1))).await;
+        left_out(&w, n, 2).await;
+        left_out(&w, n, 1).await;
+    }
+    let (four, three, begin) = (ago(4), ago(3), ago(6));
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SET LOCAL session_replication_role = replica;
+         UPDATE memberships.membership SET starts_on = least(starts_on, '{begin}'::date);
+         UPDATE memberships.membership_price_line SET starts_on = least(starts_on, '{begin}'::date);
+         UPDATE memberships.membership_person SET starts_on = least(starts_on, '{begin}'::date);
+         INSERT INTO billing.missed_days (id, membership_id, club_id, first_day, last_day)
+           SELECT gen_random_uuid(), m.id, m.club_id, d, (d + interval '1 month')::date - 1 FROM memberships.membership m, unnest('{{{four},{three}}}'::date[]) d;
+         INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
+           SELECT gen_random_uuid(), id, '{four}', '{four_last}', 'harbor', {PRICE}, club_id, '{{}}', true, '[]' FROM (SELECT *, row_number() OVER (ORDER BY id) AS n FROM memberships.membership) m WHERE n % 2 = 0",
+        four_last = end_of(four)
+    )))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let whole = not_billed(&w).await;
+    assert_eq!(whole["count"], 310 + 620 + 2 * 4);
+    assert_eq!(whole["months"].as_array().unwrap().len(), 500);
+    assert_eq!(whole["months"][310]["month"], json!(three), "the cut is in the second month");
 }
 
 /// Asks for one thing for many, and gives back the look.

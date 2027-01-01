@@ -196,7 +196,7 @@ fn may_owe(club: &str, first: &str, last: &str) -> String {
 }
 
 /// The first day of the month before. A bill looks one month back at most, and somebody has to look at anything older.
-fn floor_of(first: NaiveDate) -> NaiveDate {
+pub(super) fn floor_of(first: NaiveDate) -> NaiveDate {
     first - Months::new(1)
 }
 
@@ -537,13 +537,31 @@ pub(super) struct Kept {
     last_day: NaiveDate,
 }
 
+/// A row that nobody has decided about. Counting asks only about the few that have such days, where NOT EXISTS reads every billed day.
+macro_rules! waits_for_a_person {
+    () => {
+        "settled_at IS NULL AND (given_back IS NULL OR (SELECT count(*) FROM billing.days_to_settle d WHERE d.id = given_back) = 0)"
+    };
+}
+
+/// The first day that waits for a person, for each membership of a club. Only days from `first` to `last` count.
+pub(super) async fn kept_from(db: &mut PgConnection, club: Uuid, (first, last): (NaiveDate, NaiveDate)) -> Result<Vec<(Uuid, NaiveDate)>> {
+    let sql = concat!(
+        "SELECT membership_id, min(first_day) FROM billing.missed_days WHERE club_id = $1 AND first_day <= $3 AND last_day >= $2 AND ",
+        waits_for_a_person!(),
+        " GROUP BY 1"
+    );
+    Ok(sqlx::query_as(sql).bind(club).bind(first).bind(last).fetch_all(db).await?)
+}
+
 /// What is still owed for each of these, by what is known now. Nothing is, for days somebody billed since, or that cost nothing.
-pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<(Kept, Vec<Owed>)>> {
-    let rows: Vec<Kept> = sqlx::query_as(
+pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<&[Uuid]>) -> Result<Vec<(Kept, Vec<Owed>)>> {
+    let rows: Vec<Kept> = sqlx::query_as(concat!(
         "SELECT id, club_id, membership_id, addon_id, given_back IS NOT NULL AS billed_before, extra, first_day, last_day FROM billing.missed_days
-         WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2)
-           AND NOT EXISTS (SELECT 1 FROM billing.days_to_settle d WHERE d.id = given_back) ORDER BY membership_id, first_day, id",
-    )
+         WHERE ",
+        waits_for_a_person!(),
+        " AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid[] IS NULL OR membership_id = ANY($2)) ORDER BY membership_id, first_day, id"
+    ))
     .bind(clubs)
     .bind(only)
     .fetch_all(&mut *db)
@@ -1117,9 +1135,12 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose<'
         // Hardly anybody is one of them, and a page asks, so nobody else is looked at.
         Whose::NotKnown(_) => {
             let harbors = "SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor'";
+            // Nearly everybody has a last billed day, so that is asked first and the rest only about the others.
             let sql = format!(
-                "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND {BROUGHT} AND NOT EXISTS ({harbors} AND d.there_until IS NOT NULL)
-                   AND (m.billed_through IS NULL OR EXISTS ({harbors}))"
+                "WITH m AS MATERIALIZED (SELECT m.id, m.billed_through FROM memberships.membership m WHERE m.id IN (SELECT id FROM memberships.membership WHERE club_id = $1
+                     UNION SELECT membership_id FROM memberships.membership_change WHERE kind = 'transfer_club' AND state <> 'undone' AND $1::text IN (details ->> 'club_id', details ->> 'from_club'))
+                   AND NOT EXISTS ({harbors} AND d.there_until IS NOT NULL))
+                 SELECT m.id FROM m WHERE {BROUGHT} AND (m.billed_through IS NULL OR EXISTS ({harbors}))"
             );
             sqlx::query_scalar(crate::db::fixed(sql)).bind(club).fetch_all(&mut *db).await?
         }

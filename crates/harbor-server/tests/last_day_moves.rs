@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, ago, change, club, end_of, left_out, membership, month, send, world};
+use billing_help::{World, ago, change, club, end_of, left_out, membership, month, not_billed, send, world};
 use chrono::{Datelike, Days, Months, NaiveDate, Utc};
 use common::{actor, app, with_person};
 use harbor::memberships::changes::{NewChange, Wanted, make_at};
@@ -50,7 +50,7 @@ async fn ends(w: &World, n: usize, day: Option<NaiveDate>) {
 /// What the page says a member still owes for a month that nobody billed.
 async fn waits(w: &World, n: usize, month: NaiveDate) -> i64 {
     let id = membership(w, n).await;
-    let found = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    let found = not_billed(w).await;
     let own = |m: &&Value| m["membership_id"] == json!(id) && m["month"] == json!(month);
     found["months"].as_array().unwrap().iter().filter(own).map(|m| m["amount_minor"].as_i64().unwrap()).sum()
 }

@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, days_in_month, month, world};
+use billing_help::{World, days_in_month, month, not_billed, world};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use common::club::Club;
 use common::{Browser, Client, Reply, actor, app, with_key, with_person};
@@ -446,7 +446,7 @@ async fn the_published_plan_says_it_and_a_club_can_have_its_own(pool: PgPool) {
 
 /// What waits for somebody to decide: whether it is the fee, and what it comes to.
 async fn waiting(w: &World) -> Vec<(bool, i64)> {
-    let found = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    let found = not_billed(w).await;
     found["months"].as_array().unwrap().iter().map(|m| (m["joining_fee"].as_bool().unwrap(), m["amount_minor"].as_i64().unwrap())).collect()
 }
 

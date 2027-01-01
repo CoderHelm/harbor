@@ -320,17 +320,60 @@ impl Month {
 
 /// The oldest month first.
 async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<Month>> {
-    let mut asked: Vec<(Uuid, NaiveDate, Uuid)> = Vec::new();
-    let mut runs: Vec<Uuid> = Vec::new();
-    let mut reach = Reach::default();
+    let asked = left_out(db, clubs, only).await?;
+    let only = only.map(|o| [o]);
+    worked_out(db, clubs, only.as_ref().map(|o| &o[..]), &asked).await
+}
+
+/// The club, the month of the run and the membership, and the run.
+type LeftOut = ((Uuid, NaiveDate, Uuid), Uuid);
+
+/// What runs left out, and which of them is asked about it.
+async fn left_out(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<LeftOut>> {
+    let (mut out, mut reach) = (Vec::new(), Reach::default());
     for h in tries::held(db, clubs, only).await? {
         for m in h.memberships.iter().filter(|m| only.is_none_or(|o| o == **m)) {
             if reach.asks(h.club_id, *m, h.month) {
-                asked.push((h.club_id, h.month, *m));
-                runs.push(h.run_id);
+                out.push(((h.club_id, h.month, *m), h.run_id));
             }
         }
     }
+    Ok(out)
+}
+
+/// The first `SHOWN` of what [`find`] finds at a club, without working out the others. Every membership begins at the earliest month it
+/// can have here, so once the next one begins after a row, nothing comes before that row any more.
+async fn find_first(db: &mut PgConnection, club: Uuid, month: Option<NaiveDate>) -> Result<Vec<Month>> {
+    // The database has no day before this one and none after that.
+    let days = month.map_or((NaiveDate::from_ymd_opt(1, 1, 1).unwrap_or_default(), NaiveDate::from_ymd_opt(9999, 12, 31).unwrap_or_default()), month_of);
+    let asked = left_out(db, Some(&[club]), None).await?;
+    let mut from: HashMap<Uuid, NaiveDate> = HashMap::new();
+    let runs = asked.iter().filter(|(a, _)| month.is_none_or(|m| owed::reaches(a.1, m))).map(|(a, _)| (a.2, owed::floor_of(a.1)));
+    for (membership, day) in owed::kept_from(db, club, days).await?.into_iter().chain(runs) {
+        let begins = month_of(day).0.max(days.0);
+        from.entry(membership).and_modify(|f| *f = begins.min(*f)).or_insert(begins);
+    }
+    let mut from: Vec<(NaiveDate, Uuid)> = from.into_iter().map(|(membership, begins)| (begins, membership)).collect();
+    from.sort_unstable();
+    let mut out: Vec<Month> = Vec::new();
+    for (n, some) in from.chunks(SHOWN).enumerate() {
+        let only: Vec<Uuid> = some.iter().map(|s| s.1).collect();
+        let these: HashSet<Uuid> = only.iter().copied().collect();
+        let asked: Vec<LeftOut> = asked.iter().filter(|(a, _)| these.contains(&a.2)).copied().collect();
+        out.extend(worked_out(db, Some(&[club]), Some(&only), &asked).await?.into_iter().filter(|m| month.is_none_or(|of| of == m.month)));
+        let next = from.get((n + 1) * SHOWN);
+        if next.is_none_or(|next| out.iter().filter(|m| (m.month, m.membership_id) < *next).count() >= SHOWN) {
+            break;
+        }
+    }
+    out.sort_by_key(|m| (m.month, m.membership_id, m.joining_fee));
+    out.truncate(SHOWN);
+    Ok(out)
+}
+
+/// What is owed of all this, by month and membership.
+async fn worked_out(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<&[Uuid]>, asked: &[LeftOut]) -> Result<Vec<Month>> {
+    let (asked, runs): (Vec<(Uuid, NaiveDate, Uuid)>, Vec<Uuid>) = asked.iter().copied().unzip();
     let mut out: BTreeMap<(NaiveDate, Uuid, Uuid, bool), Month> = BTreeMap::new();
     let mut add = |club_id: Uuid, run_id: Option<Uuid>, row: Option<Uuid>, o: Owed| {
         let (month, membership_id) = (month_of(o.from).0, o.membership_id);
@@ -405,15 +448,16 @@ pub struct UnbilledMonth {
 
 #[derive(Serialize, ToSchema)]
 pub struct UnbilledMonths {
-    /// How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for.
-    pub count: i64,
+    /// How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for. Empty with `rows_only`, as are `in_months`
+    /// and `not_known`.
+    pub count: Option<i64>,
     pub months: Vec<UnbilledMonth>,
     /// What each month comes to, also what is not shown.
-    pub in_months: Vec<UnbilledIn>,
+    pub in_months: Option<Vec<UnbilledIn>>,
     /// Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which
     /// days are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the
     /// last billed day. The first 500.
-    pub not_known: Vec<BilledUntilUnknown>,
+    pub not_known: Option<Vec<BilledUntilUnknown>>,
 }
 
 /// A membership from another system for which nobody knows until when it was billed there.
@@ -453,6 +497,9 @@ pub struct UnbilledFind {
     pub club_id: Uuid,
     /// Only this month, by any of its days.
     pub month: Option<NaiveDate>,
+    /// Only the first 500 rows, without anything that has to be added up over all of them. At a club with many this answers much sooner.
+    #[serde(default)]
+    pub rows_only: bool,
 }
 
 /// The months nobody was billed for at a club, the oldest first. Each stays here until it is billed, costs nothing any more, or a
@@ -463,7 +510,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Unbill
     caller.need_at("billing.read", q.club_id)?;
     let mut db = one_moment(&app.pool).await?;
     let club = settings::as_it_is(&mut db, q.club_id).await?;
-    let all = Box::pin(find(&mut db, Some(&[club.id]), None)).await?;
+    let only = q.month.map(|m| month_of(m).0);
+    let all = if q.rows_only { Box::pin(find_first(&mut db, club.id, only)).await? } else { Box::pin(find(&mut db, Some(&[club.id]), None)).await? };
     let listed = days_of(&all);
     let ended: HashMap<Uuid, NaiveDate> =
         sqlx::query_as("SELECT id, ends_on FROM memberships.membership WHERE id = ANY($1) AND ends_on < $2 AND state <> 'cancelled'")
@@ -489,7 +537,6 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Unbill
             i.ended_minor += amount;
         }
     }
-    let only = q.month.map(|m| month_of(m).0);
     let all: Vec<Month> = all.into_iter().filter(|m| only.is_none_or(|o| o == m.month)).collect();
     let count = all.len() as i64;
     let all: Vec<Month> = all.into_iter().take(if only.is_some() { OF_A_MONTH } else { SHOWN }).collect();
@@ -542,8 +589,11 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Unbill
             large,
         });
     }
-    let not_known = not_known(&mut db, club.id, &listed).await?;
-    Ok(Json(UnbilledMonths { count, months, in_months, not_known }))
+    if q.rows_only {
+        return Ok(Json(UnbilledMonths { count: None, months, in_months: None, not_known: None }));
+    }
+    let not_known = Some(not_known(&mut db, club.id, &listed).await?);
+    Ok(Json(UnbilledMonths { count: Some(count), months, in_months: Some(in_months), not_known }))
 }
 
 /// Looks up the month again and holds everybody it is about: the payers, the people, the membership. Also says whether anything

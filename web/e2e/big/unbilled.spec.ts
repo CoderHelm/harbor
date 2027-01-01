@@ -33,6 +33,28 @@ async function months(page: Page, not_known: object[] = []): Promise<Sent[]> {
   return sent;
 }
 
+test("the first rows are there before the months are added up", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await months(page);
+  let add = () => {};
+  const added = new Promise<void>((done) => { add = done; });
+  await page.route("**/v1/billing/unbilled?*", async (r) => {
+    if (new URL(r.request().url()).searchParams.get("rows_only") === "true") return r.fulfill(said({ count: null, months: all.slice(0, 12), in_months: null, not_known: null }));
+    await added;
+    return r.fulfill(said({ count: all.length, months: all, in_months, not_known: [] }));
+  });
+  await page.reload();
+  const rows = page.getByRole("grid").locator("[aria-rowindex]").filter({ hasText: "Sep 30, 2026" });
+  await expect(rows).toHaveCount(12);
+  await expect(page.getByText("Adding up all months.")).toBeVisible();
+  await expect(page.getByText(/not billed, \$/)).toHaveCount(0);
+  expect(await problems(page)).toEqual([]);
+  add();
+  await expect(page.getByText(/^20 not billed, \$/)).toBeVisible();
+  await expect(page.getByText("Adding up all months.")).toHaveCount(0);
+  await expect(rows).toHaveCount(12);
+});
+
 test("a month opens to the members who left, and one answer is given for all of them", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const sent = await months(page);

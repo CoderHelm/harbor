@@ -44,6 +44,21 @@ pub async fn membership(w: &World, n: usize) -> Uuid {
 }
 
 /// A finished run for a month that left this payer out.
+/// The list of months not billed. Its first rows, asked for by themselves, have to be the same ones.
+pub async fn not_billed(w: &World) -> Value {
+    let path = format!("/v1/billing/unbilled?club_id={}", w.club);
+    let whole = w.get(&path).await;
+    let first = |page: &Value| page["months"].as_array().unwrap().iter().take(500).cloned().collect::<Vec<_>>();
+    assert_eq!(first(&w.get(&format!("{path}&rows_only=true")).await), first(&whole));
+    for of in whole["in_months"].as_array().unwrap() {
+        let month = format!("{path}&month={}", of["month"].as_str().unwrap());
+        let rows = w.get(&format!("{month}&rows_only=true")).await;
+        assert_eq!(first(&rows), first(&w.get(&month).await));
+        assert_eq!((&rows["count"], &rows["in_months"], &rows["not_known"]), (&Value::Null, &Value::Null, &Value::Null));
+    }
+    whole
+}
+
 pub async fn left_out(w: &World, n: usize, months: u32) -> Uuid {
     let run = Uuid::now_v7();
     let id = membership(w, n).await;
