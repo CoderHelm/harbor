@@ -215,8 +215,10 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(b.get(&week).await.body["sessions"], before);
     let coach = a.get("/v1/instructors").await.body[0]["id"].as_str().unwrap().to_string();
     let photo = format!("/v1/instructors/{coach}/photo");
-    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 204);
-    assert_eq!(a.get(&photo).await.bytes, b"\x89PNG mine");
+    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 422);
+    assert_eq!(a.raw("PUT", &photo, "image/jpeg", common::phone_picture()).await.status, 204);
+    let kept = a.get(&photo).await.bytes;
+    assert_eq!((kept.starts_with(&[0xFF, 0xD8, 0xFF]), common::holds(&kept, common::TAKEN_WITH), common::holds(&kept, b"Exif")), (true, false, false));
     assert_eq!(b.get(&photo).await.status, 404);
     // Companies, whose people have memberships that they help pay.
     let companies = b.get("/v1/companies").await.body.clone();
@@ -309,6 +311,54 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
     }
     assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 409);
     assert_eq!(b.send("POST", "/v1/content/images", ask(100)).await.status, 201);
+    end(&main).await;
+}
+
+/// What the screens say at check-in can be tried in a copy, with pictures of that copy only.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_check_in_screens_can_be_tried_in_a_copy(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club ORDER BY name LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let path = format!("/v1/access/screens?club_id={club}");
+    let first = a.get(&path).await;
+    assert_eq!((first.status.as_u16(), &first.body["own"]), (200, &json!(false)), "{}", first.body);
+    let theirs = b.get(&path).await.body;
+
+    // A picture only the other visitor has.
+    let elsewhere = Uuid::now_v7();
+    let add = "INSERT INTO catalog.image (id, name, alt, state, size_bytes, width, height, added_by) VALUES ($1, 'mine.png', 'A lane marker', 'ready', 100, 40, 20, '{}')";
+    sqlx::query(add).bind(elsewhere).execute(&of_b.pool).await.unwrap();
+    let own = a.get("/v1/content/images").await.body["images"][0]["id"].clone();
+    let key = || vec![("idempotency-key".to_string(), Uuid::now_v7().to_string())];
+    let wants = |logo: Value| {
+        let settings = json!({ "words": { "waiting": "Hold your card here" }, "answers": "strong", "accent": "teal", "logo": logo });
+        json!({ "club_id": club, "version": first.body["version"], "settings": settings })
+    };
+    a.extra = key();
+    let refused = a.send("PUT", "/v1/access/screens", wants(json!(elsewhere))).await;
+    assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("logo")), "{}", refused.body);
+    a.extra = key();
+    let saved = a.send("PUT", "/v1/access/screens", wants(own.clone())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    a.extra.clear();
+    let now = a.get(&path).await.body;
+    assert_eq!((&now["own"], &now["settings"]["logo"]), (&json!(true), &own), "{now}");
+    assert_eq!((&now["settings"]["words"]["waiting"], &now["settings"]["answers"]), (&json!("Hold your card here"), &json!("strong")));
+    assert_eq!(b.get(&path).await.body, theirs);
+
+    a.extra = key();
+    let back = a.send("POST", "/v1/access/screens/follow", json!({ "club_id": club, "version": now["version"] })).await;
+    assert_eq!(back.status, 200, "{}", back.body);
+    a.extra.clear();
+    let after = a.get(&path).await.body;
+    assert_eq!((&after["own"], &after["settings"]), (&json!(false), &first.body["settings"]));
+    assert_eq!(b.get(&path).await.body, theirs);
     end(&main).await;
 }
 
@@ -850,7 +900,7 @@ async fn adyen_is_never_reached_from_a_copy(pool: PgPool) {
 }
 
 /// Tables that say who comes in and what they may do.
-const DOORS: [&str; 11] = [
+const DOORS: [&str; 12] = [
     "role",
     "role_grant",
     "group_rule",
@@ -859,6 +909,7 @@ const DOORS: [&str; 11] = [
     "sign_in_link",
     "sign_in_attempt",
     "staff_identity",
+    "staff_passkey",
     "api_key",
     // When somebody was last here is the one thing that changes.
     "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",
@@ -887,7 +938,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff) = (first(0), first(8), first(9));
+    let (role, key, staff) = (first(0), first(9), first(10));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -921,7 +972,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         } else {
             &staff
         };
-        let path = path.replace("{id}", its).replace("{rule}", NOBODY);
+        let path = path.replace("{id}", its).replace("{rule}", NOBODY).replace("{passkey}", NOBODY);
         a.extra = vec![("if-match".into(), "\"1\"".into()), ("idempotency-key".into(), (*name).into())];
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {

@@ -30,6 +30,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Id in a path or a body | The record is not in this database | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Search and lists | The same | The same test |
 | Sign in link | Links are in the team's own database | The same test |
+| Passkeys of staff, and the list of those that wait | The records are in the team's own database, and a passkey is made for one address | `no_route_opens_for_the_login_or_the_key_of_another_team` |
 | Token of a directory or of Cognito | Accepted only for the pool or the directory set up in this team, and back at the address where it began | `links_files_jobs_events_and_exports_stay_in_their_team` for links. `one_person_in_two_teams_has_nothing_of_one_at_the_other` for a directory that two teams share |
 | File, up and down | Every name has the team's id in it, put there by the file client, and a file client is made for one team | `links_files_jobs_events_and_exports_stay_in_their_team`, and in `infra/test/template.test.mjs` "on a server with many teams a function reaches a team's files only by becoming that team" |
 | Plans, prices, club hours and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address`, and `sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same` for prices, plans for sale and what was sold |

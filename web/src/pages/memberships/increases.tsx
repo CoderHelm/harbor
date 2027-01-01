@@ -1,13 +1,15 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
+import { type ReactNode, useDeferredValue, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { dayAt, todayAt, useClub, useToday } from "../../club";
 import { count, date, every, many, money } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { useGoAfter } from "../../kept";
-import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
+import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, PickerField, Search, Section, TextButton, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
+import { among } from "../../lists";
+import { currencyOf } from "../content/data";
 import { price, seen, usePlans } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
 
@@ -25,6 +27,9 @@ function useStanding() {
   return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.id === r.club_id)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : r.stands_still ? standings.stands_still : standings[r.state] ?? r.state);
 }
 
+/** Two short lists stand beside each other. The names in a long one need the whole line. */
+const Side = ({ by, children }: { by: boolean; children: ReactNode }) => (by ? <div className="two">{children}</div> : children);
+
 export function New({ onClose }: { onClose: () => void }) {
   const go = useGoAfter();
   const { clubs, id } = useClub();
@@ -39,7 +44,9 @@ export function New({ onClose }: { onClose: () => void }) {
   const [own, setOwn] = useState(false);
   const [reason, setReason] = useState("");
   const plan = plans.find((p) => p.id === planId);
-  const currency = clubs.find((c) => c.id === club)?.currency ?? plan?.currency ?? clubs[0]?.currency ?? "USD";
+  // Unknown until there is a club or a plan with a price, where the clubs have several.
+  const currency = clubs.find((c) => c.id === club)?.currency ?? plan?.currency ?? currencyOf(clubs, undefined);
+  const costs = (p: (typeof plans)[number]) => (p.usual_minor != null && p.currency ? price(p.usual_minor, p.currency, p.billing_cadence) : "");
   const share = Math.round(Number(percent.replace(",", ".")) * 100);
   const amount = kind === "percent" ? (share > 0 ? share : null) : minor;
   const today = useToday(club);
@@ -48,13 +55,14 @@ export function New({ onClose }: { onClose: () => void }) {
   const wrong = wrongIn(save);
   return (
     <Ask title="Add a price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
-      <div className="two">
-        <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
-        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
-      </div>
+      <Side by={plans.length <= 8 && clubs.length <= 8}>
+        {plans.length > 8 ? <PickerField label="Plan" find={among("plans", plans.map((p) => ({ id: p.id, name: p.name, state: costs(p) })))} value={planId ? [planId] : []} onChange={([to]) => setPlan(to ?? "")} error={wrong("plan_id")} />
+          : <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{[p.name, costs(p)].filter(Boolean).join(", ")}</option>)}</Choose>}
+        {clubs.length > 8 ? <PickerField label="Club" empty={all ? "All clubs" : "Choose"} find={among("clubs", clubs.map((c) => ({ id: c.id, name: c.name })))} value={club ? [club] : []} onChange={([to]) => setClub(to ?? (all ? "" : club))} error={wrong("club_id")} /> : clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+      </Side>
       <div className="two">
         <Choose label="How" value={kind} onChange={(e) => setKind(e.target.value)}><option value="to">A new price</option><option value="by">A sum more</option><option value="percent">A percentage more</option></Choose>
-        {kind === "percent" ? <Field label="Percent" inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value)} error={wrong("amount")} autoComplete="off" /> : <MoneyField label={kind === "to" ? "New price" : "More"} currency={currency} value={minor} onChange={setMinor} error={wrong("amount")} />}
+        {kind === "percent" ? <Field label="Percent" inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value)} error={wrong("amount")} autoComplete="off" /> : !currency ? <Field label={kind === "to" ? "New price" : "More"} hint="Choose a plan or a club first." disabled /> : <MoneyField label={kind === "to" ? "New price" : "More"} currency={currency} value={minor} onChange={setMinor} error={wrong("amount")} />}
       </div>
       <DateField label="From" value={from} onChange={setFrom} from={today} quick={[1, 2, 3].map(turn)} hint="Each member pays it from their next payment on or after this day." error={wrong("effective_on")} />
       <Tick label="Also members with a price of their own" checked={own} onChange={(e) => setOwn(e.target.checked)} />

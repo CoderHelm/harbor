@@ -105,3 +105,36 @@ updates:
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /packages
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "03:00"
+      timezone: America/New_York
+    # A version has to be out for a week first. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "javascript"]
+    commit-message:
+      prefix: "deps"
+    groups:
+      npm-minor:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      npm-major:
+        patterns: ["*"]
+        update-types: ["major"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # The same as in /web, and React 18 is tried on purpose.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]

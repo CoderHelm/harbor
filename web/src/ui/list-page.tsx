@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useLocation } from "react-router";
 import api, { read, sure } from "../api";
 import { count, many, rough } from "../format";
 import { lookAgain } from "../jobs";
@@ -19,7 +19,7 @@ import { Page, ViewLine } from "./page";
 import { Panel } from "./panel";
 import { type Action, Menu, Pop } from "./pop";
 import { Bone, Slow, State } from "./states";
-import { useTyped } from "./typed";
+import { useAsked, useTyped } from "./typed";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
 import { toast } from "./toast";
 
@@ -69,7 +69,7 @@ type Its<T> = {
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
 export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, tabs, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, elsewhere, menu, empty, always: held = [], kinds, about, besides, ahead, jump, adds }: Its<T>) {
-  const [params, setParams] = useSearchParams(), { pathname } = useLocation();
+  const [params, setParams] = useAsked(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   useByRegion();
   // Asked only of a server that says it has them, and views only for a list it keeps them of.
@@ -84,11 +84,14 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
     return [{ id: v.id, name: v.name, kinds: its, where: q.getAll("where").filter((w) => w !== its), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }];
   })];
   // Once something is changed the address says all of it, and the view is only where it began. A link that asks the same as a view is that view.
-  const own = params.has("own"), linked = own && !params.has("view") ? params.getAll("where").join() : "";
-  const view = all.find((v) => (linked ? v.where?.join() === linked : v.id === params.get("view"))) ?? views[0]!;
-  const where = own ? params.getAll("where") : view.where ?? [], search = (own ? params.get("search") : view.search) ?? "", sort = params.get("sort") ?? view.sort ?? usual;
+  const asksFor = (p: URLSearchParams) => {
+    const own = p.has("own"), linked = own && !p.has("view") ? p.getAll("where").join() : "";
+    const view = all.find((v) => (linked ? v.where?.join() === linked : v.id === p.get("view"))) ?? views[0]!;
+    return { own, view, where: own ? p.getAll("where") : view.where ?? [], search: (own ? p.get("search") : view.search) ?? "", sort: p.get("sort") ?? view.sort ?? usual };
+  };
+  const { own, view, where, search, sort } = asksFor(params);
   const set = (next: { where?: string[]; search?: string; sort?: string }) => setParams((p) => {
-    const now = { where, search, sort, ...next };
+    const now = { ...asksFor(p), ...next };
     p.set("own", "1");
     p.delete("where");
     for (const w of now.where) p.append("where", w);
@@ -160,7 +163,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           </>
         )}
       </div>
-      {without && <p className="view-note" role="status">This view also asks for {without}. That part is left out, because your role or this list no longer has it.</p>}
+      {without && <p className="view-note" role="status">This view also uses {without}. That part is ignored, because your role or this list no longer includes it.</p>}
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
           : list.ready && !total ? (narrowed ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => { setTyped(""); set({ where: meant, search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State>
@@ -170,9 +173,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       </div>
       {openId && panel && (beside ?? elsewhere) && <Guard turn={openId} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => (beside ? panel(beside, () => show()) : elsewhere?.(openId, () => show()))} /></Guard>}
       {taking && <TakeOut title={title} noun={noun} asks={{ list: name, ...question, columns: ["name", ...shown.map((c) => c.key)], format: "csv" }} onClose={() => setTaking(false)} />}
-      {changing === "name" && its && <ChangeView list={name} view={its} shares={shares} query={own ? query(search, keeps, sort) : undefined} onClose={() => setChanging(undefined)} onSaved={() => setParams(new URLSearchParams({ view: its.id }))} />}
-      {changing === "remove" && its && <RemoveView list={name} view={its} onClose={() => setChanging(undefined)} onDone={() => setParams(new URLSearchParams())} />}
-      {saving && <SaveView list={name} shares={shares} query={query(search, keeps, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
+      {changing === "name" && its && <ChangeView list={name} view={its} shares={shares} query={own ? query(search, keeps, sort) : undefined} onClose={() => setChanging(undefined)} onSaved={() => setParams(() => new URLSearchParams({ view: its.id }))} />}
+      {changing === "remove" && its && <RemoveView list={name} view={its} onClose={() => setChanging(undefined)} onDone={() => setParams(() => new URLSearchParams())} />}
+      {saving && <SaveView list={name} shares={shares} query={query(search, keeps, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(() => new URLSearchParams({ view: id }))} />}
     </Page>
   );
 }
@@ -210,7 +213,7 @@ function TakeOut({ title, noun, asks, onClose }: { title: string; noun: [string,
   type Start = { rows: { count: number; exact: boolean }; clubs_left_out: number; columns_left_out?: string[] };
   const client = useQueryClient();
   const look = useQuery({ queryKey: ["list-exports", JSON.stringify(asks)], queryFn: () => read<Start>("/v1/list-exports", {}, { ...asks, dry_run: true }), staleTime: 0, retry: false }), its = look.data;
-  const start = useKept((_: void, key) => sure(() => api.POST("/v1/list-exports", { body: { ...asks, dry_run: false }, headers: key })), async () => { await lookAgain(client); toast("The file is being written. It comes under Running work at the top."); onClose(); });
+  const start = useKept((_: void, key) => sure(() => api.POST("/v1/list-exports", { body: { ...asks, dry_run: false }, headers: key })), async () => { await lookAgain(client); toast("Your file is being prepared. You'll find it under Running work at the top."); onClose(); });
   return (
     <Dialog title={`Export ${title.toLowerCase()}`} onClose={onClose}>
       <form className="form" onSubmit={(e) => { e.preventDefault(); if (its?.rows.count && !start.isPending) start.mutate(); }}>
@@ -230,7 +233,7 @@ function TakeOut({ title, noun, asks, onClose }: { title: string; noun: [string,
   );
 }
 
-const SHARE = "Share it with everybody who may see this list";
+const SHARE = "Share it with everyone who can see this list";
 
 function ChangeView({ list, view, shares, query: asks, onClose, onSaved }: { list: string; view: Saved; shares: boolean; /** What the list is asked for now, when that is no longer the view. */ query?: string; onClose: () => void; onSaved: () => void }) {
   const client = useQueryClient();
@@ -256,7 +259,7 @@ function RemoveView({ list, view, onClose, onDone }: { list: string; view: Saved
   const remove = useKept((_: void, key) => read(`/v1/views/${view.id}`, {}, {}, "DELETE", key), async () => { onDone(); onClose(); await client.invalidateQueries({ queryKey: ["views", list] }); });
   return (
     <Dialog title={`Remove ${view.name}?`} onClose={onClose}>
-      <p>{view.shared ? "It goes away for everybody who may see this list." : "Only you see this view."} The rows of the list stay as they are.</p>
+      <p>{view.shared ? "It will be removed for everyone who can see this list." : "Only you see this view."} Nothing in the list itself changes.</p>
       {remove.error && <p className="problem" role="alert">{remove.error.message}</p>}
       <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={remove.isPending} onClick={() => remove.mutate()}>Remove</Button></footer>
     </Dialog>

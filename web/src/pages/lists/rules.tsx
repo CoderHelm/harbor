@@ -3,14 +3,14 @@ import { type ReactNode, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { ago, dayOrTime, local, money } from "../../format";
+import { ago, local, money } from "../../format";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Bone, Button, type Col, Empty, Failed, type FilterField, LinkButton, ListPage, Loading, Page, Panel, type View } from "../../ui";
 import { draftWord, newOne, pageOf, records, useAddress, useKinds } from "../content/data";
 import { New } from "../content/dialogs";
 import { Differences } from "../content/differences";
-import { club, options, useColumns, useCurrency } from "./shared";
+import { Changed, club, options, useColumns, useCurrency } from "./shared";
 import "../content.css";
 
 /** One rule, or a name that rules use. */
@@ -26,7 +26,7 @@ const clubs: Col<Rule> = { key: "club", name: "Clubs", width: 140, sort: "club",
 const last: Col<Rule>[] = [
   { key: "state", name: "Status", width: 90, sort: "state", cell: (r) => <span className={r.state === "gone" || r.state === "live" ? "quiet" : "stands"}>{states[r.state]}</span>, phone: "below", small: (r) => (r.state === "live" && !r.draft ? null : <b>{status(r)}</b>) },
   { key: "asked_at", name: "In review", width: 110, sort: "asked_at", cell: (r) => r.asked_at && ago(r.asked_at) },
-  { key: "changed_at", name: "Last change", width: 115, sort: "changed_at", cell: (r) => dayOrTime(r.changed_at) },
+  { key: "changed_at", name: "Last change", width: 115, sort: "changed_at", cell: (r) => <Changed at={r.changed_at} /> },
   { key: "changed_by", name: "By", width: 120, spare: 2, sort: "changed_by", cell: (r) => r.changed_by },
 ];
 const own: Record<Code, Col<Rule>[]> = {

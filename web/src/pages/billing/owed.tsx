@@ -88,7 +88,7 @@ export function Collecting({ filter, views }: { filter: string; views: View[] })
       </div>
       {list.first && <Behind list={list.first} />}
       <div className="table-box">
-        {list.error && !list.ready ? <State error={list.error} again={list.again} /> : list.ready && !list.total?.count ? <State title={search ? "No payer fits" : "Nobody right now"}>{search ? "Try another part of the name." : undefined}</State>
+        {list.error && !list.ready ? <State error={list.error} again={list.again} /> : list.ready && !list.total?.count ? <State title={search ? "No payers match" : "Nobody right now"}>{search ? "Try another part of the name." : undefined}</State>
           : <Table label="Unpaid" list={list} first={{ name: "Payer", width: 210, cell: (r) => r.its.payer ?? "Unknown" }} columns={layout.shown.map((c) => (c.key === "owes" ? { ...c, sum: "owes" } : c))} layout={layout.layout} onLayout={layout.set} onSort={() => undefined} current={beside?.id} onOpen={setOpen} to={(r) => (r.its.person_id ? `/members/${r.its.person_id}/payments` : "/companies")} />}
       </div>
       {beside && <Panel key={beside.id} title={beside.its.payer ?? "Unknown"} about={beside.its.club} to={beside.its.person_id ? `/members/${beside.its.person_id}/payments` : undefined} follows onClose={() => setOpen(undefined)}><BalanceOf debt={beside.its} />{beside.its.person_id && <Reach person={beside.its.person_id} />}</Panel>}

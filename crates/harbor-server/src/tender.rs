@@ -55,7 +55,7 @@ fn posting(t: &Tender<'_>) -> Result<Posting> {
         "cash" if t.drawer.is_none() => missing("drawer", "Open the drawer and count it first."),
         "cash" => Ok(Posting { ledger_code: "undeposited", account: None }),
         "check" | "wire" if t.reference.is_none() => {
-            missing("reference", if t.method == "check" { "Write the check number." } else { "Write the bank's reference." })
+            missing("reference", if t.method == "check" { "Enter the check number." } else { "Enter the bank's reference." })
         }
         "check" => Ok(Posting { ledger_code: "undeposited", account: None }),
         "wire" => Ok(Posting { ledger_code: "undeposited", account: None }),
@@ -63,9 +63,9 @@ fn posting(t: &Tender<'_>) -> Result<Posting> {
         "on_account" => Ok(Posting { ledger_code: "receivable", account: t.account }),
         "credit" if t.account.is_none() => missing("payer_id", "Choose whose credit to use."),
         "credit" => Ok(Posting { ledger_code: "credit", account: t.account }),
-        "gift_card" if t.card_move.is_none() => missing("code", "Write the code of the gift card."),
+        "gift_card" if t.card_move.is_none() => missing("code", "Enter the gift card code."),
         "gift_card" => Ok(Posting { ledger_code: "gift_cards", account: None }),
-        _ => missing("method", "That is not a way to pay."),
+        _ => missing("method", "That is not a payment method."),
     }
 }
 

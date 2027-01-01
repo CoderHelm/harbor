@@ -210,7 +210,7 @@ async fn check_ins_and_stock_go_into_a_file_for_whoever_may_export_and_never_for
     assert_eq!(all.len(), 8);
     // As the clock of the club showed it, which was still the day before.
     assert!(all[1].starts_with("2030-01-01 23:58,Ada Moss,") && all[1].contains(",Checked in,,"), "{}", all[1]);
-    assert!(all[2].contains(",Checked in anyway,Overdue,Pays on Friday,Front desk,Without a card,"), "{}", all[2]);
+    assert!(all[2].contains(",Checked in anyway,Payment overdue,Pays on Friday,Front desk,Without a card,"), "{}", all[2]);
     assert!(all[4].contains(",Card not read,") && all[4].contains(",Not read,,"), "{}", all[4]);
     let theirs = file(&p, &runs, json!({ "list": "desk/entries" })).await;
     assert_eq!((theirs.len(), theirs.iter().any(|l| l.contains("Tidewater South"))), (7, false), "only the club they run");

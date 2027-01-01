@@ -1,8 +1,8 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef } from "react";
-import api, { ask, Failure, type Key } from "../../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { moment, momentIn } from "../../format";
+import { moment, momentIn, zoneName } from "../../format";
 import { useKept } from "../../kept";
 import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
@@ -29,6 +29,10 @@ export type Here = () => Promise<string | undefined>;
 export const pointsOf = (club?: string) => queryOptions({ queryKey: ["points", club], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
 export const usePoints = (club?: string) => useQuery({ ...pointsOf(club), enabled: Boolean(club) });
 
+/** Which desk of the club this computer stands at. */
+export const POINT = "harbor-desk-point";
+export const desksOf = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
+
 /** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
 export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
   const look = large ? "face large" : "face";
@@ -43,12 +47,11 @@ export const clockThere = (text: string, zone?: string) => inZone(zone, { timeSt
 /** A time of today is a time, and any other has its day. */
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
 
-const zoneOf = (text: string, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
 /** Each club has its own clock. With clubs of more than one time zone in sight, a time says which one it is of. */
 export function useWhen() {
   const { clubs } = useScope();
-  const several = useMemo(() => { const now = new Date().toISOString(); return new Set([...new Set(clubs.map((c) => c.time_zone))].map((z) => zoneOf(now, z))).size > 1; }, [clubs]);
-  return useCallback((text: string, zone: string) => (several ? `${when(text, zone)} ${zoneOf(text, zone)}` : when(text, zone)), [several]);
+  const several = useMemo(() => { const now = new Date().toISOString(); return new Set([...new Set(clubs.map((c) => c.time_zone))].map((z) => zoneName(now, z))).size > 1; }, [clubs]);
+  return useCallback((text: string, zone: string) => (several ? `${when(text, zone)} ${zoneName(text, zone)}` : when(text, zone)), [several]);
 }
 type When = ReturnType<typeof useWhen>;
 /** Columns that show a time, made again only when it is said another way. */
@@ -75,4 +78,11 @@ export function save(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The time where the club is. */
+export function Clock({ zone }: { zone: string }) {
+  const [now, setNow] = useState(() => new Date().toISOString());
+  useEffect(() => { const t = setInterval(() => setNow(new Date().toISOString()), 5_000); return () => clearInterval(t); }, []);
+  return <time className="desk-clock">{clockThere(now, zone)}</time>;
 }

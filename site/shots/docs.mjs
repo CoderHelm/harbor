@@ -100,6 +100,22 @@ const work = async (p) => {
   await settled(p);
 };
 
+/** A member holds the code of their phone to the screen at the entrance, and the answer stays for the picture. */
+const heldUp = async (p) => {
+  // The browser that takes the picture has no screen to keep from going dark, and would say so.
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "wakeLock", { value: { request: async () => ({ release: async () => undefined }) } });
+    window.begun = [];
+    for (const kind of ["setTimeout", "setInterval"]) { const real = window[kind].bind(window); window[kind] = (...its) => { const n = real(...its); window.begun.push(n); return n; }; }
+  });
+  await p.getByRole("button", { name: "Start", exact: true }).click();
+  await p.getByText("Scan your card or phone").waitFor();
+  await p.keyboard.type((await get(`/v1/people/${single.id}/entry-code`)).code);
+  await p.keyboard.press("Enter");
+  await p.getByText(/^Welcome/).waitFor();
+  await p.evaluate(() => window.begun.forEach((n) => clearTimeout(n)));
+};
+
 /**
  * The page to open, what to do there, and what to show: a part, or the page to a height. `phone` is the height on a phone.
  * `every` shows all clubs and not one, `role` is who looks, and `menu` keeps the names in the menu.
@@ -114,6 +130,8 @@ const SHOTS = {
   history: { at: "/activity", go: async (p) => { await work(p); await p.goto(helped); }, high: 520, phone: 740 },
   household: { at: `/members/${family.id}/household`, high: 640, phone: 700 },
   desk: { at: "/desk", go: async (p) => { await p.getByRole("combobox").first().fill(`${single.first_name} ${single.last_name}`); await p.locator(".desk [role=option]").first().waitFor(); await p.keyboard.press("Enter"); await p.locator(".desk-person").waitFor(); }, show: (p) => p.locator(".desk"), wide: 1180, tall: 832, small: 842 },
+  "scan-mode": { at: "/desk/scan", go: heldUp, show: (p) => p.locator(".scan-mode"), wide: 1180, tall: 664, small: 760 },
+  "check-in-screens": { at: "/settings/check-in-screens", every: true, go: (p) => p.getByRole("region", { name: "Preview" }).getByRole("button", { name: "Checked in" }).click(), wide: 1280, high: 760, phone: 760 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
   sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 740, phone: 740 },
   freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").selectOption("Not using it"); await worked(p); }, show: box, tall: 1300 },

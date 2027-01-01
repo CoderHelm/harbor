@@ -6,7 +6,7 @@ import { among, find } from "../../lists";
 import { Button, DateField, Dialog, Effect, Failed, Field, FormWait, Group, Line, PickerField, Problem, Segments, Tick } from "../../ui";
 import { ask, changeSession, dayName, inWords, loose, match, useChange, useInstructors, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
 import { clash, dayOf, minutesOf, type Session, timeOf, weekday } from "./plan";
-import { type Heard, TellCoaches } from "./tell";
+import { heardOf, TellCoaches } from "./tell";
 
 export type Start = { local: string; space?: string | null; coach?: string; minutes?: number };
 type Lists = ReturnType<typeof useLists>;
@@ -52,7 +52,7 @@ function Hours({ time, onTime, length, onLength, usual, error }: { time: string;
 }
 
 const staffOf = (coach: string, reason: string, others: Session["staff"] = []): Schemas["Assign"][] =>
-  [...(coach ? [{ instructor_id: coach, role: "lead", reason: reason || null }] : []), ...others.filter((x) => x.instructor_id !== coach && x.role !== "lead").map((x) => ({ instructor_id: x.instructor_id, role: x.role }))];
+  [...(coach ? [{ instructor_id: coach, role: "lead", reason: reason || null }] : []), ...others.filter((x) => x.instructor_id !== coach && x.role === "assistant").map((x) => ({ instructor_id: x.instructor_id, role: x.role }))];
 
 /** Add a class, once or every week. */
 export function ClassForm({ club, start, weekly: always, offering, onClose }: { club: string; start: Start; weekly?: boolean; offering?: Schemas["Offering"]; onClose: () => void }) {
@@ -142,13 +142,10 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const later = all && pattern;
   const span = useSpan(s.club_id, day ?? "", day ?? "");
   const staff = coach === (lead?.instructor_id ?? "") && !reason ? undefined : staffOf(coach, reason, s.staff);
-  const everyone = useInstructors().data ?? [], added = (staff ?? []).filter((x) => !s.staff.some((w) => w.instructor_id === x.instructor_id)).map((x) => x.instructor_id), off = staff ? s.staff.filter((w) => !staff.some((x) => x.instructor_id === w.instructor_id)) : [];
-  // Harbor writes to coaches when one class gets a new coach, and not for a whole series or a class that has begun.
-  const writes = !later && added.length > 0, heard: Heard = { told: [], not: [] };
-  if (new Date(s.starts_at) > new Date()) for (const id of [...added, ...off.map((w) => w.instructor_id)]) {
-    const x = everyone.find((c) => c.id === id);
-    (writes && x?.staff_user_id ? heard.told : heard.not).push(x?.name ?? off.find((w) => w.instructor_id === id)!.name);
-  }
+  const everyone = useInstructors().data ?? [], had = later ? later.staff : s.staff, swapped = staff ? [...staff.filter((x) => !had.some((w) => w.instructor_id === x.instructor_id)), ...had.filter((w) => !staff.some((x) => x.instructor_id === w.instructor_id))] : [];
+  const moves = `${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "");
+  // Harbor doesn't write to coaches about a class that has begun.
+  const heard = heardOf(later || new Date(s.starts_at) > new Date() ? (moves ? [...had, ...(staff ?? [])] : swapped) : [], everyone);
   const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
   const change = useMemo((): Omit<Schemas["PatternChange"], "dry_run"> => ({
     from: s.on_date,
@@ -159,11 +156,11 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const asked = useDeferredValue(JSON.stringify(change));
   const send = (body: Schemas["PatternChange"], key?: Key) => ask(api.PATCH("/v1/schedule/patterns/{id}", { params: { path: { id: s.pattern_id! }, header: match(pattern!.version) }, headers: key, body }));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", s.pattern_id, pattern?.version, asked], enabled: Boolean(later), queryFn: () => send({ ...(JSON.parse(asked) as typeof change), dry_run: true }), placeholderData: (before) => before, retry: false });
-  const save = useChange<void, unknown>((_, key) => (later ? send({ ...change, dry_run: false }, key) : changeSession(s, {
+  const save = useChange<void, unknown>((_, key) => (later ? send({ ...change, ...(heard.told.length ? { tell_coaches: tell } : {}), dry_run: false }, key) : changeSession(s, {
     ...(`${day}T${time}` !== s.starts_local ? { starts_local: `${day}T${time}` } : {}), minutes: Number(length) || s.minutes, space_id: space, ...(s.offering_id ? {} : { capacity: Number(places) || s.capacity }), note, ...(staff ? { staff } : {}), ...(heard.told.length ? { tell_coaches: tell } : {}),
   }, key)), () => { onClose(); return later ? `${s.name} is changed from ${date(s.on_date)} on.` : `${s.name} is changed.`; });
   const error = save.error ?? (later ? look.error : null);
-  const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (`${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "") || staff);
+  const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (moves || staff);
   return (
     <Dialog title={`Change ${s.name}`} wide onClose={onClose}>
       {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (

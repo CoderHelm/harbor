@@ -4,14 +4,16 @@ import { useKept } from "../../kept";
 import { Button, Facts, Failed, List, Loading, Page, Section, TextButton, toast } from "../../ui";
 import { Language } from "../desk/message-text";
 import { Email } from "./email";
+import { OwnPasskeys } from "./passkeys";
 import { openTrip, useArrival } from "./door";
 import { useClubs, useOptions, when } from "./parts";
+import { useSession } from "../../session";
 import { clubNames } from "./rights";
 
 /** One's own account. */
 export function Profile() {
   const client = useQueryClient();
-  const [options, clubs] = [useOptions(), useClubs()];
+  const [options, clubs, session] = [useOptions(), useClubs(), useSession()];
   const me = useQuery({ queryKey: ["profile"], queryFn: () => ask(api.GET("/v1/session/profile")), refetchOnMount: "always" });
   const settle = () => client.invalidateQueries({ queryKey: ["profile"] });
   useArrival(settle);
@@ -36,6 +38,7 @@ export function Profile() {
             </p>
           )}
         </Section>
+        <OwnPasskeys rows={p.passkeys ?? []} session={session.data} />
         {reads.data && (
           <Section title="Messages to you">
             <Language label="Language" value={reads.data.language ?? ""} onChange={(l) => read.mutate(l)} empty="The language of your club" />

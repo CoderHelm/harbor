@@ -17,8 +17,9 @@ type Wish = Schemas["SplitWish"];
 
 const REST = 1_000_000;
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
-export const howMuch = (p: { share_ppm?: number | null; amount_minor?: number | null }, currency: string) =>
-  p.share_ppm === REST ? "Whatever is left" : p.share_ppm ? `${percent(p.share_ppm)} of the price` : `${money(p.amount_minor ?? 0, currency)} of each bill`;
+const each = (cadence: string) => (cadence === "yearly" ? "a year" : cadence === "monthly" ? "a month" : "of the price");
+export const howMuch = (p: { share_ppm?: number | null; amount_minor?: number | null }, currency: string, cadence?: string) =>
+  p.share_ppm === REST ? "Whatever is left" : p.share_ppm ? `${percent(p.share_ppm)} of the price` : `${money(p.amount_minor ?? 0, currency)}${cadence ? ` ${each(cadence)}` : ", a fixed amount"}`;
 const days = (from: string, to?: string | null) => (to ? `${date(from)} to ${date(to)}` : `From ${date(from)}`);
 
 const and = (names: string[]) => new Intl.ListFormat(undefined, { type: "conjunction" }).format([...new Set(names)]);
@@ -57,7 +58,7 @@ export function SharePage() {
           ...s.agreements.map((a): [string, ReactNode] => [a.company, <>{percent(a.basis_points * 100)} of the price, by an agreement{next(a.company)}<small>{days(a.starts_on, a.ends_on)}</small></>]),
           ...parts.map((p): [string, ReactNode] => [p.payer ?? "Unknown", (
             <span className="method" key={p.id}>
-              <span>{p === rest ? left(beside!) : howMuch(p, c)}{next(p.payer)}<small>{days(p.starts_on, p.ends_on)}{p.note && `. ${p.note}`}</small></span>
+              <span>{p === rest ? left(beside!) : howMuch(p, c, s.cadence)}{next(p.payer)}<small>{days(p.starts_on, p.ends_on)}{p.note && `. ${p.note}`}</small></span>
               {writes && <span className="links">
                 <TextButton aria-label={`Change what ${p.payer} pays`} onClick={() => setDoing(<Pays shares={s} part={p} onClose={close} />)}>Change</TextButton>
                 <TextButton aria-label={`${p.starts_on >= s.opens_on ? "Remove" : "End"} the part of ${p.payer}`} onClick={() => setDoing(<Ends shares={s} part={p} onClose={close} />)}>{p.starts_on >= s.opens_on ? "Remove" : "End"}</TextButton>
@@ -70,7 +71,7 @@ export function SharePage() {
       <Section title="Next bills">{s.bills.length ? <div className="half"><Bills shares={s} /></div> : <p className="quiet">Nothing more is billed for this membership.</p>}</Section>
       {s.changes.length > 0 && (
         <Section title="Changes">
-          <Facts rows={s.changes.map((h) => [zone ? momentIn(h.at, zone) : "", <>{said[h.what]?.(h.payer ?? "Somebody") ?? h.what}{h.by && ` by ${h.by}`}<small>{howMuch(h, c)}{h.starts_on && `. ${days(h.starts_on, h.ends_on)}`}{h.note && `. ${h.note}`}</small></>])} />
+          <Facts rows={s.changes.map((h) => [zone ? momentIn(h.at, zone) : "", <>{said[h.what]?.(h.payer ?? "Somebody") ?? h.what}{h.by && ` by ${h.by}`}<small>{howMuch(h, c, s.cadence)}{h.starts_on && `. ${days(h.starts_on, h.ends_on)}`}{h.note && `. ${h.note}`}</small></>])} />
         </Section>
       )}
       {doing}
@@ -155,8 +156,8 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
           </div>
         )}
         <div className="two">
-          {kind === "person" && <Choose label="How much" value={by} onChange={(e) => setBy(e.target.value as By)} error={way === "rest" ? wrong("share_ppm", "amount_minor") : undefined}><option value="amount">An amount of each bill</option><option value="percent">A percent of the price</option><option value="rest">The rest</option></Choose>}
-          {way === "amount" && <MoneyField label={kind === "company" ? "Amount of each bill" : "Amount"} currency={s.currency} value={amount} onChange={setAmount} error={wrong("amount_minor", "share_ppm")} hint={kind === "company" ? "For a percent, let the company pay by an agreement on the membership." : undefined} />}
+          {kind === "person" && <Choose label="How much" value={by} onChange={(e) => setBy(e.target.value as By)} error={way === "rest" ? wrong("share_ppm", "amount_minor") : undefined}><option value="amount">A fixed amount</option><option value="percent">A percent of the price</option><option value="rest">The rest</option></Choose>}
+          {way === "amount" && <MoneyField label={s.cadence === "once" ? "Amount" : `Amount ${each(s.cadence)}`} currency={s.currency} value={amount} onChange={setAmount} error={wrong("amount_minor", "share_ppm")} hint={kind === "company" ? "For a percent, let the company pay by an agreement on the membership." : undefined} />}
           {way === "percent" && <Field label="Percent" inputMode="decimal" autoComplete="off" value={share} onChange={(e) => setShare(e.target.value)} error={tooMuch ?? wrong("share_ppm", "amount_minor")} />}
         </div>
         <div className="two">

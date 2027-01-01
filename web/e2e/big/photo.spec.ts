@@ -13,6 +13,7 @@ const cards: Record<string, Case> = {
   "10000005": { ...needed, card: { age: 9, child: true } },
   "10000006": { card: { photo_declined: true, age: 9, child: true, born: "2017-03-02" } },
   "10000007": { card: { photo_declined: true, age: null, child: true } },
+  "10000009": {},
 };
 /** The desk with these cards. `sent` is what was asked of Harbor to check somebody in. */
 async function open(page: Page) {
@@ -77,7 +78,7 @@ test("the photo that was missing checks them in without a second press", async (
 test("whoever does not want a photo says so once, and staff check their ID", async ({ page }) => {
   const { sent } = await open(page);
   await scan(page, "10000001");
-  await press(page, "Doesn’t want a photo").click();
+  await press(page, "No photo, their choice").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("They can still come in. Check their ID at each visit instead.");
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
@@ -88,7 +89,7 @@ test("whoever does not want a photo says so once, and staff check their ID", asy
   // At the next visit nobody asks.
   await scan(page, "10000002");
   await expect(said(page)).toContainText("Checked in");
-  await expect(page.locator(".by-choice")).toContainText("No photo, by choice");
+  await expect(page.locator(".by-choice")).toContainText("Chose not to have a photo");
   await expect(page.locator(".by-choice")).toContainText("Check their ID");
   await expect(press(page, /^Skip for today/)).toHaveCount(0);
 });
@@ -105,22 +106,35 @@ test("a parent decides for a child, and a child who comes alone is not photograp
   await open(page);
   await scan(page, "10000004");
   await expect(press(page, /^Take a photo/)).toBeVisible();
-  await press(page, "Their parent doesn’t want a photo").click();
+  await press(page, "No photo, parent’s choice").click();
   await expect(page.getByRole("dialog")).toContainText("Ask for their birth date at each visit instead.");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await scan(page, "10000005");
   await expect(said(page)).toContainText("Ask a parent for a photo next time.");
-  await expect(press(page, "Their parent doesn’t want a photo")).toHaveCount(0);
+  await expect(press(page, "No photo, parent’s choice")).toHaveCount(0);
   await expect(page.locator(".answer").getByRole("button", { name: /^Take a photo|^Skip/ })).toHaveCount(0);
   await expect(press(page, /^Check in without a photo/)).toBeVisible();
   await press(page, "A parent is here").click();
-  await expect(press(page, "Their parent doesn’t want a photo")).toBeVisible();
+  await expect(press(page, "No photo, parent’s choice")).toBeVisible();
   await page.keyboard.press("Escape");
   // The birth date to compare stands there. Without one a parent is asked.
   await scan(page, "10000006");
-  await expect(page.locator(".by-choice")).toContainText(/Ask their birth date.*2017/);
+  await expect(page.locator(".by-choice")).toContainText(/No photo, parent’s choice.*Ask for their birth date.*2017/);
   await page.keyboard.press("Escape");
   await scan(page, "10000007");
   await expect(page.locator(".by-choice")).toContainText("Ask a parent");
+});
+
+test("whoever a scan screen asked to stop for a photo is found at the desk, checked in", async ({ page }) => {
+  const { sent } = await open(page), { id, name } = who(9);
+  const came = { entry_id: "came", person_id: id, name, photo: null, happened_at: `${NOW}T22:51:00Z`, how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: true };
+  await page.route("**/v1/desk/floor?*", (r) => r.fulfill({ json: { waiting: [], sent: [], came_in: [{ ...came, photo_needed: true }, { ...came, entry_id: "other", person_id: who(2).id, name: who(2).name, photo_needed: false }], in_today: 2, card_lengths: [8], machines: 0, not_working: [] } }));
+  const rows = page.getByRole("region", { name: "Checked in" }).getByRole("button");
+  await expect(rows.first()).toContainText("Photo needed", { timeout: 15_000 });
+  await expect(rows.nth(1)).not.toContainText(/photo/i);
+  await rows.first().click();
+  await expect(said(page)).toContainText("Checked in");
+  await expect(page.getByRole("button", { name: "Take a photo" }).first()).toBeVisible();
+  expect(sent).toEqual([]);
 });

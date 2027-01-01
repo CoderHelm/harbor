@@ -1379,20 +1379,52 @@ async fn the_desk_is_told_what_to_do(pool: PgPool) {
     assert_eq!(card["payers"][1]["name"], "Ada Moss");
     assert_eq!(p.post(&format!("/v1/desk/notes/{}/done", id(&note)), json!({})).await.status, 204);
     assert_eq!(codes(&read().await), ["birthday"]);
-    let photo = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3].to_vec();
-    let put = async |bytes: Vec<u8>| {
+    let photo = common::phone_picture();
+    let put = async |who: &common::Client, bytes: Vec<u8>| {
         let mut r = axum::http::Request::builder().method("PUT").uri(format!("/v1/people/{}/photo", p.leo));
-        for (n, v) in &p.staff.headers {
+        for (n, v) in &who.headers {
             r = r.header(n, v);
         }
         tower::ServiceExt::oneshot(harbor::app::router(p.app.clone()), r.body(axum::body::Body::from(bytes)).unwrap()).await.unwrap().status().as_u16()
     };
-    assert_eq!((put(photo.clone()).await, put(b"<svg onload=alert(1)>".to_vec()).await), (204, 422));
-    assert_eq!(p.staff.get(&format!("/v1/people/{}/photo", p.leo)).await.bytes, photo);
+    assert_eq!(put(&p.staff, b"<svg onload=alert(1)>".to_vec()).await, 422);
+    assert_eq!(put(&p.staff, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3].to_vec()).await, 422);
+    // Whoever sends it, a person or another system, only what the picture shows is kept.
+    let other = common::with_key(&p.app, &["desk.use"]).await;
+    for who in [&p.staff, &other] {
+        assert_eq!(put(who, photo.clone()).await, 204);
+        let kept = p.staff.get(&format!("/v1/people/{}/photo", p.leo)).await.bytes;
+        assert_eq!((common::holds(&photo, common::TAKEN_WITH), common::holds(&kept, common::TAKEN_WITH), common::holds(&kept, b"Exif")), (true, false, false));
+        assert!(kept.starts_with(&[0xFF, 0xD8, 0xFF]));
+    }
     // The desk says when it was added, by the clock of the club.
     let today: NaiveDate =
         sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1").bind(p.club).fetch_one(&p.app.pool).await.unwrap();
     assert_eq!((card["photo_from"].is_null(), &read().await["photo_from"]), (true, &json!(today)));
+}
+
+/// A photo is written again before it is kept, in one place. A second way in would have to do the same.
+#[test]
+fn a_photo_of_a_person_comes_in_by_one_way_only() {
+    fn files(at: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() { files(&path, found) } else { found.push(path) }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    files(&src, &mut all);
+    let writes = |words: &[&str]| {
+        let text = |p: &std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+        let mut found: Vec<String> =
+            all.iter().filter(|p| words.iter().any(|w| text(p).contains(w))).map(|p| p.strip_prefix(&src).unwrap().display().to_string()).collect();
+        found.sort();
+        found
+    };
+    // The demo's own are drawn.
+    assert_eq!(writes(&["INTO people.person_photo", "UPDATE people.person_photo"]), ["demo_faces.rs", "desk.rs"]);
+    assert_eq!(writes(&["SET photo_key"]), ["schedule/instructors.rs"]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1622,11 +1654,10 @@ async fn no_photo_by_choice_is_said_once_and_can_be_taken_back(pool: PgPool) {
     // Whoever has a photo has nothing to say no to here, and a photo that is added ends the choice.
     has_photo(db, p.ada).await;
     assert_eq!(p.staff.send("PUT", &of(p.ada), Some(json!({ "declined": true }))).await.status, 409);
-    let png = [&[0x89, b'P', b'N', b'G'][..], b"mine"].concat();
     let mut r = axum::http::Request::builder().method("PUT").uri(format!("/v1/people/{}/photo", p.leo));
     for (n, v) in &p.staff.headers {
         r = r.header(n, v);
     }
-    let put = tower::ServiceExt::oneshot(harbor::app::router(p.app.clone()), r.body(axum::body::Body::from(png)).unwrap()).await.unwrap();
+    let put = tower::ServiceExt::oneshot(harbor::app::router(p.app.clone()), r.body(axum::body::Body::from(common::phone_picture())).unwrap()).await.unwrap();
     assert_eq!((put.status().as_u16(), p.one::<i64>("SELECT count(*) FROM people.photo_refusal").await), (204, 0));
 }

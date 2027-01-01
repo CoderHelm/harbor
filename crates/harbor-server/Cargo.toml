@@ -73,6 +73,7 @@ utoipa-axum = "0.3.0"
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v7", "v8", "serde"] }
 webpki-roots = "1.0.12"
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]

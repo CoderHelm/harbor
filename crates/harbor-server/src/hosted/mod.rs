@@ -7,6 +7,7 @@
 
 pub mod front;
 pub mod keeper;
+mod member;
 pub mod teams;
 
 use std::sync::{Arc, Mutex, PoisonError};

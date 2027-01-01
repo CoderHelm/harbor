@@ -1,10 +1,11 @@
 import { type ReactNode, useState } from "react";
 import { Navigate, useParams } from "react-router";
-import { ago, date, dayOrTime, hour, phone, soon } from "../../format";
+import { ago, date, hour, phone, soon } from "../../format";
 import { useMay } from "../../session";
 import { type Bulk, Button, type Chosen, type Col, DateField, Field, type FilterField, LinkButton, ListPage, Many, Panel, Segments, type View } from "../../ui";
 import { useAddress, useKinds } from "../content/data";
 import { New } from "../content/dialogs";
+import { Changed } from "./shared";
 
 type Hours = { opens: string; closes: string };
 type Other = { on: string; hours: Hours | null; why: string | null };
@@ -19,7 +20,7 @@ const columns: Col<Club>[] = [
   { key: "next_on", name: "Next different day", width: 220, sort: "next_on", cell: (r) => other(r.ahead[0]), phone: "below" },
   { key: "why", name: "Why", width: 150, cell: (r) => r.ahead[0]?.why },
   { key: "phone", name: "Phone", width: 150, cell: (r) => r.phone && phone(r.phone) },
-  { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => r.changed_at && dayOrTime(r.changed_at) },
+  { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => r.changed_at && <Changed at={r.changed_at} club={r.id} /> },
   { key: "changed_by", name: "Changed by", width: 160, off: true, cell: (r) => r.changed_by },
 ];
 const views: View[] = [{ id: "all", name: "All" }, { id: "different", name: "Different days ahead", empty: "No different days ahead", where: ["next_on:empty:no"], sort: "next_on" }, { id: "missing", name: "Not set", empty: "No club is missing its hours", where: ["set:is:no"] }];

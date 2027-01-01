@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useId, useLayoutEffect, useRef, useState }
 import { useNavigate } from "react-router";
 import api, { ask } from "./api";
 import { areasFor } from "./areas";
+import { acrossFrom } from "./beside";
 import { may, useSession } from "./session";
 import { Button, stateWord, useOptions } from "./ui";
 
@@ -41,7 +42,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     </li>
   );
   return (
-    <dialog ref={box} className="palette" aria-label="Search" onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === box.current && onClose()}>
+    <dialog ref={box} className="palette" aria-label="Search" onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === box.current && !acrossFrom(box.current, e.clientX) && onClose()}>
       <input
         id={field} autoFocus role="combobox" aria-expanded="true" aria-controls={list} aria-activedescendant={all.length ? `${list}-${chosen}` : undefined} aria-label={members ? "Find a member or a page" : "Find a page"}
         placeholder={members ? "Name, email, phone or card number" : "Name of a page"} value={text} autoComplete="off" spellCheck={false}
