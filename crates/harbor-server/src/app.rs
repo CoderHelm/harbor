@@ -407,6 +407,9 @@ impl App {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
         }
+        if let Err(e) = Box::pin(billing::lost::gather(self)).await {
+            tracing::error!(error = %e, "the payments from before a restore could not all be read yet");
+        }
         if let Err(e) = Box::pin(billing::by_itself::look(self)).await {
             tracing::error!(error = %e, "the billing that starts by itself could not be looked at");
         }
@@ -889,6 +892,8 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
         .routes(routes!(billing::put_back::read))
         .routes(routes!(billing::put_back::go_on))
+        .routes(routes!(billing::lost::list))
+        .routes(routes!(billing::lost::answer))
         .routes(routes!(billing::by_itself::many::look))
         .routes(routes!(billing::by_itself::many::set))
         .routes(routes!(billing::slips::confirm))

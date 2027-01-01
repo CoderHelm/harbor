@@ -197,7 +197,7 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
     }
-    if put_back::is_put_back(tx).await? {
+    if put_back::waits(tx, payer.id).await? {
         return Err(Error::conflict(put_back::FOR_MEMBERS));
     }
     let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.pages_stopped WHERE club_id = $1 AND until > now())")

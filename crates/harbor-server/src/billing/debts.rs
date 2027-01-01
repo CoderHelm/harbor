@@ -165,7 +165,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
            AND (EXISTS (SELECT 1 FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable' GROUP BY account_id HAVING sum(amount_minor) > 0))
            AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending'))
            AND NOT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = a.id AND r.state IN ('running', 'paused') AND i.state IN ('new', 'invoiced', 'charging'))
-           AND NOT billing.is_refused(a.id) AND NOT billing.is_unclear(a.id) AND billing.overdue(a.id, billing.late_since(a.id, $2, $3)) > 0 ORDER BY a.id",
+           AND NOT billing.is_refused(a.id) AND NOT billing.is_unclear(a.id) AND NOT billing.may_have_paid(a.id) AND billing.overdue(a.id, billing.late_since(a.id, $2, $3)) > 0 ORDER BY a.id",
     )
     .bind(club)
     .bind(c.today)
@@ -185,7 +185,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let cases: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT d.id, d.account_id FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id
          WHERE d.club_id = $1 AND d.state = 'open' AND NOT platform.import_open($1) AND platform.may_charge(a.club_id, a.person_id)
-           AND NOT billing.is_refused(a.id) ORDER BY d.id",
+           AND NOT billing.is_refused(a.id) AND NOT billing.may_have_paid(a.id) ORDER BY d.id",
     )
     .bind(club)
     .fetch_all(&app.pool)

@@ -580,6 +580,10 @@ test("whatever asks for a payment can first write it down beside the database", 
     const reaches = (action, path) => statements(t.Resources[role]).some((s) => [s.Action].flat().includes(action) && [s.Resource].flat().some((r) => { const at = text(r).match(/-files-[^/]*\/([^"]*)/)?.[1]; return at?.endsWith("*") ? path.startsWith(at.slice(0, -1)) : at === path; }));
     assert.ok(reaches("s3:PutObject", "payments/asks/1.json"), role);
     for (const action of ["s3:GetObject", "s3:PutObject"]) assert.ok(reaches(action, "moves/asked/1.json"), `${role} ${action}`);
+    assert.ok(reaches("s3:PutObject", "moves/batches/2026-01-01/1/1.json"), role);
+    // Only the regular work takes old ones away.
+    assert.equal(reaches("s3:DeleteObject", "moves/batches/2026-01-01/1/1.json"), role === "WorkerRole");
+    assert.ok(!reaches("s3:DeleteObject", "moves/asked/1.json"), role);
   }
 });
 

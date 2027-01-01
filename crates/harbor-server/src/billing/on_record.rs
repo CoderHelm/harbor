@@ -5,7 +5,9 @@
 use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, NaiveDate, Utc};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -15,6 +17,8 @@ use crate::error::Result;
 /// The newest payments and bills that are kept. Far more than are on their way at once, so whichever moment a copy is from,
 /// one that came after it is among them.
 const KEPT: usize = 64;
+/// How long each batch of payments stays in a file of its own. A backup is at most 35 days old.
+pub(super) const DAYS: i64 = 40;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
@@ -37,23 +41,82 @@ fn beside(club: Uuid) -> String {
     format!("moves/asked/{club}.json")
 }
 
-/// A payment that was asked for beside the runs, with what it takes to write it down again when the provider says what became of it.
+/// A batch of payments that are about to be asked for, by the day. Nobody writes it a second time.
+fn batch(day: NaiveDate, club: Uuid) -> String {
+    format!("{BATCHES}/{day}/{club}/{}.json", Uuid::now_v7())
+}
+
+const BATCHES: &str = "moves/batches";
+
+/// A payment that is about to be asked for, with what it takes to write it down again when the provider says what became of it.
 #[derive(Clone, Serialize, Deserialize, FromRow)]
-struct Asked {
-    id: Uuid,
+pub(super) struct Asked {
+    pub id: Uuid,
     /// When it was written down here.
-    at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
-    account_id: Uuid,
-    invoice_id: Option<Uuid>,
-    method_id: Option<Uuid>,
-    terminal_id: Option<Uuid>,
-    provider_account_id: Option<Uuid>,
-    provider: Option<String>,
-    how: String,
-    amount_minor: i64,
-    currency: String,
-    cause: String,
+    pub at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub account_id: Uuid,
+    pub invoice_id: Option<Uuid>,
+    pub method_id: Option<Uuid>,
+    pub terminal_id: Option<Uuid>,
+    pub provider_account_id: Option<Uuid>,
+    pub provider: Option<String>,
+    pub how: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub cause: String,
+}
+
+const ASKED: &str = "SELECT id, clock_timestamp() AS at, created_at, account_id, invoice_id, method_id, terminal_id, provider_account_id, provider, how, amount_minor, currency::text AS currency, cause
+   FROM billing.payment WHERE id = ANY($1) ORDER BY id";
+
+/// The file of a batch. It has to be there before the first of them is asked for.
+async fn keep_batch(app: &App, club: Uuid, asked: &[Asked]) -> anyhow::Result<()> {
+    if asked.is_empty() {
+        return Ok(());
+    }
+    app.files.put_new(&batch(Utc::now().date_naive(), club), serde_json::to_vec(asked)?).await.map(drop)
+}
+
+/// Every payment that was asked for since that day, with its club.
+pub(super) async fn batches(app: &App, since: NaiveDate) -> Result<Vec<(Uuid, Asked)>> {
+    let days = since.iter_days().take_while(|day| *day <= Utc::now().date_naive());
+    let files: Vec<Vec<String>> =
+        stream::iter(days).map(|day| async move { app.files.list(&format!("{BATCHES}/{day}")).await }).buffered(4).try_collect().await?;
+    let read = stream::iter(files.into_iter().flatten()).map(|key| async move {
+        let club: Uuid = key.split('/').nth(3).and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("a file of payments has no club in its name"))?;
+        let bytes = app.files.get(&key).await?.ok_or_else(|| anyhow::anyhow!("a file of payments is gone"))?;
+        anyhow::Ok(serde_json::from_slice::<Vec<Asked>>(&bytes)?.into_iter().map(|a| (club, a)).collect::<Vec<_>>())
+    });
+    let all: Vec<Vec<(Uuid, Asked)>> = read.buffer_unordered(16).try_collect().await?;
+    Ok(all.into_iter().flatten().collect())
+}
+
+/// Whether the database knows of files that are not there. Then it came without them.
+pub(super) async fn files_are_gone(app: &App) -> Result<bool> {
+    let known: Vec<(Uuid, bool, bool)> =
+        sqlx::query_as("SELECT club_id, kept, asked_kept FROM billing.on_record WHERE kept OR asked_kept ORDER BY club_id").fetch_all(&app.pool).await?;
+    for (club, kept, asked_kept) in known {
+        if (kept && app.files.get(&file(club)).await?.is_none()) || (asked_kept && app.files.get(&beside(club)).await?.is_none()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Deletes batches nobody will look for any more. While the database stands after a restore, all of them stay.
+pub(super) async fn forget_batches(app: &App) -> Result<()> {
+    if super::put_back::is_put_back(&mut *app.pool.acquire().await?).await? {
+        return Ok(());
+    }
+    let oldest = Utc::now().date_naive() - chrono::Days::new(DAYS as u64 + 1);
+    // Whatever a day left behind while nothing ran goes on one of the next.
+    for day in oldest.iter_days().rev().take(7) {
+        for key in app.files.list(&format!("{BATCHES}/{day}")).await? {
+            app.files.remove(&key).await?;
+        }
+    }
+    Ok(())
 }
 
 enum Found {
@@ -99,7 +162,7 @@ async fn look(app: &App, db: &mut PgConnection, club: Uuid, kept: &Kept) -> Resu
     Ok(if known { Found::Known(record) } else { Found::Unknown(kept.let_go == Some(record.mark) || kept.resumed_at.is_some_and(|at| record.written_at <= at)) })
 }
 
-async fn read_beside(app: &App, club: Uuid) -> Result<Option<Vec<Asked>>> {
+pub(super) async fn read_beside(app: &App, club: Uuid) -> Result<Option<Vec<Asked>>> {
     let bytes = app.files.get(&beside(club)).await?;
     Ok(bytes.map(|b| serde_json::from_slice(&b)).transpose()?)
 }
@@ -140,18 +203,14 @@ pub(super) async fn ask_beside(app: &App, club: Uuid, payment: Uuid, stopped: bo
     if !stopped && !knows_beside(&mut tx, &kept, found.as_deref()).await? {
         return Ok(false);
     }
-    let this: Asked = sqlx::query_as(
-        "SELECT id, clock_timestamp() AS at, created_at, account_id, invoice_id, method_id, terminal_id, provider_account_id, provider, how, amount_minor, currency::text AS currency, cause
-         FROM billing.payment WHERE id = $1",
-    )
-    .bind(payment)
-    .fetch_one(&mut *tx)
-    .await?;
+    let this: Asked = sqlx::query_as(ASKED).bind([payment]).fetch_one(&mut *tx).await?;
     let mut asked = found.unwrap_or_default();
     asked.retain(|a| a.id != payment);
-    asked.push(this);
+    asked.push(this.clone());
     asked.drain(..asked.len().saturating_sub(KEPT));
-    app.files.put(&beside(club), serde_json::to_vec(&asked)?).await?;
+    let (newest, this) = (serde_json::to_vec(&asked)?, [this]);
+    let file = beside(club);
+    tokio::try_join!(app.files.put(&file, newest), keep_batch(app, club, &this))?;
     sqlx::query("INSERT INTO billing.on_record (club_id, asked_kept) VALUES ($1, true) ON CONFLICT (club_id) DO UPDATE SET asked_kept = true WHERE NOT on_record.asked_kept")
         .bind(club)
         .execute(&mut *tx)
@@ -170,8 +229,21 @@ pub(super) async fn bring_back(app: &App, tx: &mut PgConnection, accounts: &[Uui
     .bind(payment)
     .fetch_all(&mut *tx)
     .await?;
+    if clubs.is_empty() {
+        return Ok(());
+    }
+    let written: Option<(Uuid, Option<Value>, Option<Uuid>, String)> =
+        sqlx::query_as("SELECT club_id, asked, account_id, state FROM billing.lost_payment WHERE id = $1").bind(payment).fetch_optional(&mut *tx).await?;
     for club in clubs {
-        let Some(lost) = read_beside(app, club).await?.unwrap_or_default().into_iter().find(|a| a.id == payment) else { continue };
+        let lost: Option<Asked> = match &written {
+            // Somebody has sorted it out another way, so the notice is kept and books nothing.
+            Some((.., state)) if state == "settled" => None,
+            // Two payers can have become one since.
+            Some((at, Some(asked), Some(payer), _)) if *at == club => Some(Asked { account_id: *payer, ..serde_json::from_value(asked.clone())? }),
+            Some(_) => None,
+            None => read_beside(app, club).await?.unwrap_or_default().into_iter().find(|a| a.id == payment),
+        };
+        let Some(lost) = lost else { continue };
         let mut saving = Connection::begin(&mut *tx).await?;
         let saved = sqlx::query(
             "INSERT INTO billing.payment (id, created_at, club_id, account_id, invoice_id, method_id, terminal_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
@@ -197,7 +269,15 @@ pub(super) async fn bring_back(app: &App, tx: &mut PgConnection, accounts: &[Uui
         .execute(&mut *saving)
         .await;
         match saved {
-            Ok(_) => saving.commit().await?,
+            Ok(saved) => {
+                if saved.rows_affected() > 0 {
+                    sqlx::query("UPDATE billing.lost_payment SET state = 'booked', answered_at = now() WHERE id = $1")
+                        .bind(payment)
+                        .execute(&mut *saving)
+                        .await?;
+                }
+                saving.commit().await?;
+            }
             Err(e) => {
                 saving.rollback().await?;
                 tracing::warn!(%payment, error = %e, "a payment from before the restore could not be written down again");
@@ -275,14 +355,17 @@ impl Writing<'_> {
         if *written >= mine {
             return Ok(());
         }
-        let tx = alone(self.app, self.club).await?;
+        let mut tx = alone(self.app, self.club).await?;
         let found = match self.app.files.get(&file(self.club)).await? {
             Some(bytes) => Some(serde_json::from_slice(&bytes)?),
             None => None,
         };
         // They stay on the list until they are written, also when this one dies.
         let (upto, all) = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        self.put(found, &all).await?;
+        // A bill nobody is charged for is no payment.
+        let payments: Vec<Asked> = sqlx::query_as(ASKED).bind(&all).fetch_all(&mut *tx).await?;
+        let batch = async { Ok(keep_batch(self.app, self.club, &payments).await?) };
+        tokio::try_join!(self.put(found, &all), batch)?;
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner).1.drain(..all.len());
         *written = upto;
         tx.commit().await?;

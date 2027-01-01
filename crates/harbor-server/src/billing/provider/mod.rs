@@ -104,6 +104,8 @@ pub enum What {
     Works,
     /// What the provider has said lately, by its own list. Charges nothing.
     Missed(Missed),
+    /// Which payments of Harbor the provider has, by its own list of payments. Charges nothing.
+    Since(Since),
     /// A charge by whoever holds a card to the reader at the desk.
     DeskCharge(AtDesk),
     DeskState(AtDesk),
@@ -127,6 +129,32 @@ pub struct Missed {
     pub known: Vec<String>,
     pub lists: Option<Lists>,
 }
+
+/// A piece of a provider's own list of payments, the newest first.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Since {
+    pub since: DateTime<Utc>,
+    /// The last one of the piece before.
+    pub after: Option<String>,
+}
+
+/// A payment in a provider's list that names one of Harbor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Found {
+    pub reference: Uuid,
+    /// How the provider knows the payer, and what was charged.
+    pub payer: Option<String>,
+    pub token: Option<String>,
+    /// `card` or `bank`.
+    pub kind: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub created_at: DateTime<Utc>,
+    pub outcome: Outcome,
+}
+
+/// Providers that can list their payments. Harbor can't ask the others which ones they have.
+pub const LISTS: &[&str] = &[PRETEND, "stripe"];
 
 /// Disputes and fraud reports are also looked up themselves, since news is kept for a while only.
 #[derive(Clone, Serialize, Deserialize)]
@@ -254,6 +282,12 @@ pub enum Answer {
         more: bool,
         /// Why something could not be read.
         failed: Option<String>,
+    },
+    /// A piece of the provider's own list of payments.
+    Since {
+        found: Vec<Found>,
+        /// Where the next piece begins. Nothing when the list was read to its end.
+        next: Option<String>,
     },
     /// Payers that are not in here have not been looked up yet.
     Held(Vec<Held>),
@@ -551,6 +585,9 @@ pub(crate) trait Provider {
     async fn missed(&self, _: &Missed) -> Answer {
         cannot()
     }
+    async fn since(&self, _: &Since) -> Answer {
+        cannot()
+    }
     async fn desk_charge(&self, _: &AtDesk) -> Answer {
         cannot()
     }
@@ -575,6 +612,7 @@ pub(crate) trait Provider {
             What::Look(l) => self.look(l).await,
             What::Works => self.works().await,
             What::Missed(m) => self.missed(m).await,
+            What::Since(s) => self.since(s).await,
             What::DeskCharge(d) => self.desk_charge(d).await,
             What::DeskState(d) => self.desk_state(d).await,
             What::Notice { headers, body } => {
@@ -633,6 +671,7 @@ impl What {
             | What::Look(_)
             | What::Works
             | What::Missed(_)
+            | What::Since(_)
             | What::Payouts { .. }
             | What::Notice { .. } => Moves::Nothing,
             // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.

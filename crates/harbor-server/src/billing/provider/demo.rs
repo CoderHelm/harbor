@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{About, Answer, Charge, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
+use super::{
+    About, Answer, Charge, Found, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Since, StorePage, hmac_sha256, same,
+};
 use crate::files::Files;
 
 pub struct Demo<'a> {
@@ -109,6 +111,28 @@ impl Demo<'_> {
         self.keep(REFUNDS, r.reference, &kept).await?;
         crate::billing::stops::here().await;
         Ok(if token.contains("timeout") { silence() } else { Answer::Refund(RefundOutcome::Done { provider_ref }) })
+    }
+
+    async fn list_since(&self, since: NaiveDate) -> anyhow::Result<Answer> {
+        let mut found = Vec::new();
+        for key in self.files.list(CHARGES).await? {
+            let Some(reference) = key.rsplit('/').next().and_then(|name| name.strip_suffix(".json")).and_then(|id| id.parse().ok()) else { continue };
+            let Some(kept) = self.kept(CHARGES, reference).await? else { continue };
+            let Answer::Charge(outcome) = said(&kept) else { continue };
+            if kept.on >= since {
+                found.push(Found {
+                    reference,
+                    payer: None,
+                    token: Some(kept.token.clone()),
+                    kind: "card".into(),
+                    amount_minor: kept.amount_minor,
+                    currency: kept.currency.clone(),
+                    created_at: kept.on.and_time(chrono::NaiveTime::MIN).and_utc(),
+                    outcome,
+                });
+            }
+        }
+        Ok(Answer::Since { found, next: None })
     }
 
     /// One payout for each day that had charges, arriving the day after.
@@ -212,6 +236,9 @@ impl Provider for Demo<'_> {
     }
     async fn pay_page_close(&self, page: &PayPage) -> Answer {
         told(self.files.put(&closed(page), Vec::new()).await.map(|()| Answer::PageNow(PageNow::Closed)))
+    }
+    async fn since(&self, s: &Since) -> Answer {
+        told(self.list_since(s.since.date_naive()).await)
     }
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         match self.paid_out(since, until).await {

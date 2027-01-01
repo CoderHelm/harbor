@@ -16,6 +16,7 @@ pub mod fees;
 pub mod invoice_find;
 pub mod invoices;
 pub mod ledger;
+pub mod lost;
 pub mod matching;
 pub mod missed;
 pub mod news;
@@ -83,6 +84,8 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     // Before anything that could charge somebody. While nobody knows, nothing does.
     let unsure = part(app, "whether the database was put back", None, || async { put_back::look(app).await.map(drop) }).await;
     left.extend(unsure);
+    left.extend(part(app, "payments from before a restore", None, || lost::gather(app)).await);
+    left.extend(part(app, "old files of payments", None, || lost::tidy(app)).await);
     left.extend(part(app, "clubs that nobody charges", None, || crate::moving_payments::nobody::daily(app)).await);
     left.extend(part(app, "failed payments that hold nothing back", None, || failures::compare(app)).await);
     // The version before this one may still have been at work while the database was changed.

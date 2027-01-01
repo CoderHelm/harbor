@@ -10,8 +10,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, BY_LOOKING, Charge, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
-    StorePage, Whom, hmac_sha256, same, send, text,
+    About, Answer, BY_LOOKING, Charge, Found, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome,
+    Reply, Since, StorePage, Whom, hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -40,6 +40,9 @@ const LOOKED_FOR: &[&str] = &[
 
 /// One look reads for this long and leaves the rest to the next one, so that it ends before the function that asks does.
 const ONE_LOOK: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How many payments of a list one answer holds at most.
+const ONE_PIECE: usize = 1000;
 
 /// What Harbor reads, by Stripe's names. An address at Stripe is told only what was chosen for it.
 pub const EVENTS: &[&str] = &[
@@ -400,6 +403,47 @@ impl Stripe<'_> {
         }
     }
 
+    /// Harbor's own payments out of the list, for as long as one question may take.
+    async fn list_since(&self, s: &Since) -> Result<Answer, Answer> {
+        let unread = || Answer::Unknown { why: "Stripe's list of payments could not be read.".into() };
+        let begun = std::time::Instant::now();
+        let (mut found, mut after) = (Vec::new(), s.after.clone());
+        loop {
+            let mut query = vec![("created[gte]", s.since.timestamp().to_string()), ("limit", "100".to_string())];
+            query.extend(after.clone().map(|id| ("starting_after", id)));
+            let reply = self.get("/payment_intents", &query).await?;
+            if reply.status != 200 {
+                return Err(trouble(&reply));
+            }
+            let items = reply.body.get("data").and_then(Value::as_array).ok_or_else(unread)?;
+            for v in items {
+                let Some(reference) = our(v, "harbor_payment") else { continue };
+                // What Stripe has not settled yet counts as on its way.
+                let outcome = match intent(v) {
+                    Answer::Charge(outcome) => outcome,
+                    _ => Outcome::Pending { provider_ref: text(v, "/id").ok_or_else(unread)? },
+                };
+                found.push(Found {
+                    reference,
+                    payer: text(v, "/customer"),
+                    token: text(v, "/payment_method"),
+                    kind: if v.pointer("/payment_method_types/0").and_then(Value::as_str) == Some("card") { "card" } else { "bank" }.into(),
+                    amount_minor: v.get("amount").and_then(Value::as_i64).ok_or_else(unread)?,
+                    currency: text(v, "/currency").ok_or_else(unread)?.to_uppercase(),
+                    created_at: v.get("created").and_then(Value::as_i64).and_then(|t| DateTime::from_timestamp(t, 0)).ok_or_else(unread)?,
+                    outcome,
+                });
+            }
+            if items.is_empty() || reply.body.get("has_more").and_then(Value::as_bool) != Some(true) {
+                return Ok(Answer::Since { found, next: None });
+            }
+            after = Some(items.last().and_then(|v| text(v, "/id")).ok_or_else(unread)?);
+            if begun.elapsed() > ONE_LOOK || found.len() >= ONE_PIECE {
+                return Ok(Answer::Since { found, next: after });
+            }
+        }
+    }
+
     async fn take(&self, c: &Charge) -> Answer {
         or(self.post("/payment_intents", &charge_form(c), c.reference.to_string()).await, |r| read_charge(&r))
     }
@@ -699,6 +743,10 @@ impl Provider for Stripe<'_> {
 
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         or(self.find_payouts(since, until).await, Answer::Payouts)
+    }
+
+    async fn since(&self, s: &Since) -> Answer {
+        self.list_since(s).await.unwrap_or_else(|no| no)
     }
 
     async fn missed(&self, m: &Missed) -> Answer {

@@ -4,18 +4,19 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use harbor_core::money;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::lost::{self, LostPayment};
 use super::provider::What;
 use super::{harbor, on_record};
 use crate::app::{App, Job};
@@ -50,7 +51,7 @@ impl Home {
 }
 
 /// A copy of the demo and invented people pay nothing.
-fn watched(app: &App) -> bool {
+pub(super) fn watched(app: &App) -> bool {
     app.place.is_none() && app.team.as_ref().is_none_or(|t| !t.invents())
 }
 
@@ -143,9 +144,9 @@ pub(super) async fn way(app: &App, what: &What) -> Result<Way> {
     if !watched(app) {
         return Ok(Way::Leaves);
     }
-    let (club, cause, staff, fresh): (Uuid, String, bool, bool) = sqlx::query_as(
+    let (club, cause, staff, fresh, waits): (Uuid, String, bool, bool, bool) = sqlx::query_as(
         "SELECT p.club_id, p.cause, p.actor ->> 'kind' = 'staff' AND p.cause IN ('staff', 'desk'),
-           p.created_at > now() - interval '10 minutes' AND (SELECT count(*) FROM billing.provider_ask WHERE subject_id = p.id) <= 1
+           p.created_at > now() - interval '10 minutes' AND (SELECT count(*) FROM billing.provider_ask WHERE subject_id = p.id) <= 1, billing.may_have_paid(p.account_id)
          FROM billing.payment p WHERE p.id = $1",
     )
     .bind(payment)
@@ -159,12 +160,17 @@ pub(super) async fn way(app: &App, what: &What) -> Result<Way> {
         on_record::ask_beside(app, club, payment, true).await?;
     }
     // What a person asked for a while ago is not sent again behind their back.
-    Ok(if !stopped || (staff && fresh) { Way::Leaves } else { Way::Stays(STOPPED) })
+    Ok(if !(stopped || waits) || (staff && fresh) { Way::Leaves } else { Way::Stays(STOPPED) })
 }
 
-/// Whether whoever asks for this charge has to wait for a person to resume. Staff who take a payment themselves do not.
-pub(super) async fn holds(db: &mut PgConnection, cause: &str, actor: &Value) -> Result<bool> {
-    Ok(!(cause == "staff" && actor["kind"] == "staff") && is_put_back(db).await?)
+/// Whether the payer is charged nothing now: until a person resumes, and then until it is known what became of an earlier payment.
+pub(crate) async fn waits(db: &mut PgConnection, payer: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.is_put_back() OR billing.may_have_paid($1)").bind(payer).fetch_one(db).await?)
+}
+
+/// The same for whoever asks for this charge. Staff who take a payment themselves do not wait.
+pub(super) async fn holds(db: &mut PgConnection, payer: Uuid, cause: &str, actor: &Value) -> Result<bool> {
+    Ok(!(cause == "staff" && actor["kind"] == "staff") && waits(db, payer).await?)
 }
 
 /// Somebody put the database back together with its files, where nothing else can notice it. True when nobody had said so yet.
@@ -176,12 +182,29 @@ pub async fn restored(app: &App) -> Result<bool> {
 
 /// Staff can take a payment while the database stands, once they have read that an earlier one may be missing. A key cannot.
 pub(crate) async fn warn(db: &mut PgConnection, caller: &Caller, account: Uuid, despite: bool) -> Result<()> {
-    if despite && caller.person().is_ok() || !is_put_back(db).await? {
+    if despite && caller.person().is_ok() || !waits(db, account).await? {
         return Ok(());
     }
     caller
         .person()
         .map_err(|_| Error::conflict("The database was put back to an earlier state. Until somebody has compared the payments, only a person can take one."))?;
+    let lost: Option<(i64, String, NaiveDate)> = sqlx::query_as(
+        "SELECT l.amount_minor, l.currency::text, (l.asked_at AT TIME ZONE c.time_zone)::date FROM billing.lost_payment l JOIN platform.club c ON c.id = l.club_id
+         WHERE l.account_id = $1 AND l.state IN ('not_known', 'paid') ORDER BY l.asked_at DESC LIMIT 1",
+    )
+    .bind(account)
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some((minor, currency, on)) = lost {
+        return Err(Error::invalid(
+            "despite_restore",
+            format!(
+                "Harbor asked for {} {currency} on {} and doesn't know yet whether it was paid. Look at Billing or ask them first. Nothing was taken.",
+                money::format(minor, &currency),
+                on.format("%B %-d, %Y")
+            ),
+        ));
+    }
     let last: Option<(i64, String, NaiveDate)> = sqlx::query_as(
         "SELECT p.amount_minor, p.currency::text, (p.created_at AT TIME ZONE c.time_zone)::date FROM billing.payment p JOIN platform.club c ON c.id = p.club_id
          WHERE p.account_id = $1 AND p.state = 'paid' ORDER BY p.created_at DESC LIMIT 1",
@@ -216,45 +239,93 @@ pub struct PutBack {
     pub found_at: DateTime<Utc>,
     /// The newest payment in the restored database. Compare every payment since then with the payment provider.
     pub knows_until: Option<DateTime<Utc>>,
+    /// Whether Harbor has read its own files and every list a provider has. Before that nobody can resume.
+    #[sqlx(skip)]
+    pub complete: bool,
+    /// Why the list is not complete yet.
+    #[sqlx(skip)]
+    pub trouble: Option<String>,
+    /// The list of payments misses nothing from this moment on. Empty when it misses nothing at all.
+    #[sqlx(skip)]
+    pub complete_from: Option<DateTime<Utc>>,
+    /// The backup is older than the list is complete, so whoever resumes has to say that they compared that time themselves.
+    #[sqlx(skip)]
+    pub compare: bool,
+    /// The first payments that Harbor asked for and doesn't know the end of. `GET /v1/billing/put-back/payments` lists all of them.
+    #[sqlx(skip)]
+    pub asked: Vec<LostPayment>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct PutBackNow {
     /// Empty unless the database was restored and nobody has resumed yet. Until then Harbor charges nobody by itself.
     pub put_back: Option<PutBack>,
+    /// How many payments wait for somebody to say what became of them. Their payers are charged nothing by Harbor itself until then, also after the rest was resumed.
+    pub unanswered: i64,
 }
 
-async fn now(db: &mut PgConnection) -> Result<PutBackNow> {
-    let put_back = sqlx::query_as("SELECT id, why, found_at, knows_until FROM billing.put_back WHERE resumed_at IS NULL").fetch_optional(db).await?;
-    Ok(PutBackNow { put_back })
+async fn now(db: &mut PgConnection, caller: &Caller) -> Result<PutBackNow> {
+    let put_back: Option<PutBack> =
+        sqlx::query_as("SELECT id, why, found_at, knows_until FROM billing.put_back WHERE resumed_at IS NULL").fetch_optional(&mut *db).await?;
+    // The desk is told that charges wait, and not whose or how much.
+    let (asked, unanswered) = match caller.clubs("billing.read") {
+        Ok(clubs) => lost::first(db, &clubs).await?,
+        Err(_) => Default::default(),
+    };
+    let Some(put_back) = put_back else { return Ok(PutBackNow { put_back: None, unanswered }) };
+    let reads = lost::reads(db, put_back.id).await?;
+    let put_back =
+        PutBack { complete: reads.complete(), trouble: reads.trouble(), complete_from: reads.complete_from, compare: reads.confirm, asked, ..put_back };
+    Ok(PutBackNow { put_back: Some(put_back), unanswered })
 }
 
 /// Whether the database was restored to an earlier time and Harbor waits for a person before it charges anybody by itself.
 #[utoipa::path(get, path = "/v1/billing/put-back", operation_id = "getPutBack", tag = "Billing", responses((status = 200, body = PutBackNow), (status = 403, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<PutBackNow>> {
     caller.need_any(&["billing.read", "billing.write", "accounts.read", "desk.use"])?;
-    Ok(Json(now(&mut *app.pool.acquire().await?).await?))
+    Ok(Json(now(&mut *app.pool.acquire().await?, &caller).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct GoOn {
+    /// That the payments from before the list is complete were compared with the payment provider. Needed when `compare` is true.
+    #[serde(default)]
+    pub compared: bool,
 }
 
 /// Let Harbor charge by itself again after a restore. Only a person who just signed in can, once the payments are compared.
-#[utoipa::path(post, path = "/v1/billing/put-back/{id}/go-on", operation_id = "goOnAfterRestore", tag = "Billing", params(("id" = Uuid, Path)),
-    responses((status = 200, body = PutBackNow), (status = 403, body = Problem), (status = 404, body = Problem)))]
-pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+#[utoipa::path(post, path = "/v1/billing/put-back/{id}/go-on", operation_id = "goOnAfterRestore", tag = "Billing", params(("id" = Uuid, Path), GoOn),
+    responses((status = 200, body = PutBackNow), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<GoOn>, headers: HeaderMap) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.need("billing.write")?;
     caller.proved_person()?;
-    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/put-back/{id}/go-on"));
+    lost::now(&app).await?;
+    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/put-back/{id}/go-on {}", q.compared));
     let tx = &mut change.tx;
     let open: Option<bool> =
         sqlx::query_scalar("SELECT resumed_at IS NULL FROM billing.put_back WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
     if open.ok_or_else(|| Error::not_found("restore"))? {
+        let reads = lost::reads(tx, id).await?;
+        if !reads.complete() {
+            let why = reads.trouble().unwrap_or_else(|| "Harbor is still reading which payments were made since the backup.".into());
+            return Err(Error::conflict(format!("{why} Until it has read all of them, nobody can resume. It tries again every minute.")));
+        }
+        if reads.confirm && !q.compared {
+            return Err(Error::invalid(
+                "compared",
+                "The list does not reach back to the backup. Compare the payments of that time with your payment provider, and say that you did.",
+            ));
+        }
         let actor = caller.actor();
         sqlx::query("UPDATE billing.put_back SET resumed_at = now(), resumed_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
         on_record::begin_anew(tx).await?;
-        audit(tx, &actor, "billing.resumed", ("put_back", id), None, None, None).await?;
+        let said = (reads.confirm && q.compared).then(|| json!({ "compared": true, "complete_from": reads.complete_from }));
+        audit(tx, &actor, "billing.resumed", ("put_back", id), None, None, said).await?;
         event(tx, &actor, "billing.resumed", ("put_back", id), 2, json!({})).await?;
     }
-    let answer = Answer::unversioned(StatusCode::OK, &now(tx).await?)?;
+    let answer = Answer::unversioned(StatusCode::OK, &now(tx, &caller).await?)?;
     let answer = change.finish(&app, answer).await?;
     // Runs that were in the middle go on as they were.
     app.start(Job::Follow).await?;

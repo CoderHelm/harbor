@@ -672,6 +672,9 @@ async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
     if let What::Missed(asked) = &h.ask.what {
         return Box::pin(super::news::found(app, h, asked, until)).await;
     }
+    if let What::Since(asked) = &h.ask.what {
+        return Box::pin(super::lost::heard(app, h, asked)).await;
+    }
     let subject = until.written(|wait| Box::pin(write_answer(app, h, wait))).await?;
     if let Said::Charge(Outcome::Paid { provider_ref, .. }) = &h.said {
         look_again(app, h.ask.provider_account, Again::Paid { provider_ref, payment: Some(subject) }, until).await;
@@ -749,6 +752,7 @@ async fn write_answer(app: &App, h: &Heard, wait: Duration) -> Result<Uuid> {
         Said::Payouts(_) => "payouts",
         Said::Notices(_) => "notices",
         Said::Missed { .. } => "missed",
+        Said::Since { .. } => "since",
         Said::Held(_) => "held",
         Said::Works { .. } => "works",
         Said::Refused { .. } => "refused",
@@ -1104,7 +1108,7 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         payer_ref: Option<String>,
         kind: String,
     }
-    if put_back::holds(tx, want.cause, want.actor).await? {
+    if put_back::holds(tx, payer.id, want.cause, want.actor).await? {
         return Ok(Began::No(put_back::STOPPED));
     }
     if !may_charge(tx, payer.id).await? {
