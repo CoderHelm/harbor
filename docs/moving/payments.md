@@ -180,6 +180,12 @@ If Harbor has billed the same days already, they are on this list as well, becau
 
 Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
 
+**If the old system billed a part of a month** and somebody pays a fixed amount of that membership, Harbor asks how much of the amount was on that bill. Until you say so, Harbor bills nobody for the rest of that membership. Everyone else is billed.
+
+1. Open **Billing**, then **Months not billed**. The members are under **Billed in part before Harbor**.
+2. Open a member and enter what the old system billed of the amount. Count it whether it is paid or not, and leave out what was given back. Enter 0 if it billed nothing of it. An amount that is filled in comes from your files, so check it.
+3. Look at who pays what, say how you know, and press **Bill the rest**. Each payer gets an invoice, and no one is charged at that moment.
+
 ## Going back
 
 1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.
