@@ -101,8 +101,18 @@ type Its<T> = {
  * The table of every list. It draws only the rows in sight, so a million are as quick as ten, and the scroll bar says where one is.
  * Up and down walk through the rows and the panel follows. Enter opens the page, x chooses, Shift with a press chooses all between.
  */
-export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, menu, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
+export function Table<T extends { id: string }>({ label, list: newest, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, menu, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
   const phone = usePhone(), id = useId();
+  // The rows stand still from the press to the click, whatever answer comes between.
+  const [still, setStill] = useState<typeof newest>(), list = still ?? newest;
+  useEffect(() => {
+    if (!still) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const go = () => { t = setTimeout(() => setStill(undefined), 60); };
+    window.addEventListener("pointerup", go, true);
+    window.addEventListener("pointercancel", go, true);
+    return () => { clearTimeout(t); window.removeEventListener("pointerup", go, true); window.removeEventListener("pointercancel", go, true); };
+  }, [still]);
   const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(0);
   const columns = phone ? every : every.filter((c) => !layout.away.includes(c.key));
   const row = phone ? 60 : heights[layout.density], head = phone ? 0 : 32;
@@ -159,7 +169,8 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
 
   const pick = (n: number, range: boolean) => {
     const r = list.row(n);
-    if (!selected || !onSelected || !r) return;
+    // The answer to another question begins with nothing chosen.
+    if (!selected || !onSelected || !r || list.answers !== newest.answers) return;
     const on = range || !chosen(selected, r.id), all = "all" in selected;
     const ids = range && anchor.current >= 0 ? Array.from({ length: Math.abs(n - anchor.current) + 1 }, (_, i) => list.row(Math.min(n, anchor.current) + i)?.id).filter((x) => x !== undefined) : [r.id];
     const set = new Set(all ? selected.except : selected.ids);
@@ -225,6 +236,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
     <div
       ref={box} className={phone ? "table phone-rows" : "table"} role="grid" aria-label={label} tabIndex={0} aria-rowcount={list.total?.exact === false ? -1 : total + 1} aria-multiselectable={choose || undefined} aria-busy={list.busy || !list.ready}
       aria-activedescendant={at >= view.first && at <= view.last && list.row(at) ? `${id}-${at}` : undefined} onScroll={look} onKeyDown={press}
+      onPointerDown={(e) => { if (e.button === 0 && !e.ctrlKey && (e.target as Element).closest(".row")) setStill(list); }}
       // A press on a row leaves the keys with the table.
       onMouseDown={(e) => { if (!(e.target as Element).closest("input, .table-head")) { if (e.shiftKey) e.preventDefault(); box.current?.focus({ preventScroll: true }); } }}
     >

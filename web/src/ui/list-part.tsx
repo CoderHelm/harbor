@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { useSearchParams } from "react-router";
 import { count } from "../format";
 import { type Question, useList } from "../lists";
 import { Button } from "./button";
@@ -7,7 +6,7 @@ import { Icon } from "./icon";
 import { useKeys } from "./keys";
 import { State } from "./states";
 import { type Col, ColumnsButton, heights, Table, useLayout, usePhone } from "./table";
-import { useTyped } from "./typed";
+import { useAsked, useTyped } from "./typed";
 
 const SHOWN = 25;
 
@@ -17,7 +16,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
   first: { name: string; width: number; cell: (row: T) => string; sort?: string };
   columns: Col<T>[]; /** Conditions that always hold. */ always?: string[]; sort: string; to: (row: T) => string; /** What the search field looks in. No field without it. */ hint?: string; scope?: string;
 }) {
-  const [params, setParams] = useSearchParams(), layout = useLayout(`${name}-part`, columns), phone = usePhone();
+  const [params, setParams] = useAsked(), layout = useLayout(`${name}-part`, columns), phone = usePhone();
   const search = params.get("search") ?? "", sort = params.get("sort") ?? usual, page = Math.max(0, Number(params.get("page") ?? 1) - 1 || 0);
   const set = (key: string, value: string) => setParams((p) => { if (value) p.set(key, value); else p.delete(key); if (key !== "page") p.delete("page"); return p; }, { replace: true });
   const [typed, setTyped] = useTyped(search, (text) => set("search", text));

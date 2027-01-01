@@ -2,8 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, dayOf } from "../../format";
+import { useClub, useDay } from "../../club";
+import { date } from "../../format";
 import { useEverywhere } from "../../session";
 import { Area, Button, Choose, DateField, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { eventWords, Sure, useChange } from "./common";
@@ -196,7 +196,7 @@ function Publish({ kind: k, scope, version, onLater, onClose }: { kind: Schemas[
   return (
     <Dialog title={`Publish ${k.name}`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); publish.go(null); }}>
-        <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "Every club without its own text will send"} this text from then on. Messages that are already waiting do not change. You can go back to any version.</p>
+        <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "All clubs without their own text send"} this text from then on. Messages that are already waiting do not change. You can go back to any version.</p>
         <DateField label="Start date" optional value={day} onChange={(d) => { setDay(d); publish.clear(); }} hint="Leave empty to start now. Any other date starts at midnight at each club." error={publish.wrong("starts_on")} />
         {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={publish.busy}>Publish</Button></footer>
@@ -206,6 +206,7 @@ function Publish({ kind: k, scope, version, onLater, onClose }: { kind: Schemas[
 }
 
 function Versions({ data: d, scope }: { data: Loaded; scope: Scope }) {
+  const day = useDay(scope.club_id ?? "");
   const [asking, setAsking] = useState<number | null>();
   const [off, setOff] = useState<Schemas["MessageTextVersion"]>();
   const writes = useWrites(scope);
@@ -215,7 +216,7 @@ function Versions({ data: d, scope }: { data: Loaded; scope: Scope }) {
   if (!d.versions.length) return null;
   return (
     <Section title="Versions" aside={writes && own && !(d.kind.own && !scope.club_id) && <TextButton onClick={() => setAsking(null)}>Go back to {behind}</TextButton>}>
-      <ul className="lines">{d.versions.map((v) => <li key={v.number}><span><strong>{v.back ? `Back to ${behind}` : `Version ${v.number}`}</strong><small>{v.state === "waits" ? `Starts on ${date(v.starts_on!)}, published ` : v.state === "called_off" ? "Cancelled, published " : ""}{date(dayOf(v.published_at))}{v.published_by && ` by ${v.published_by}`}</small></span>{v.state === "live" ? <span>In use</span> : v.state === "waits" ? writes && <Button small onClick={() => { stop.clear(); setOff(v); }}>Cancel version</Button> : writes && !v.back && <Button small onClick={() => setAsking(v.number)}>Use it again</Button>}</li>)}</ul>
+      <ul className="lines">{d.versions.map((v) => <li key={v.number}><span><strong>{v.back ? `Back to ${behind}` : `Version ${v.number}`}</strong><small>{v.state === "waits" ? `Starts on ${date(v.starts_on!)}, published ` : v.state === "called_off" ? "Cancelled, published " : ""}{date(day(v.published_at))}{v.published_by && ` by ${v.published_by}`}</small></span>{v.state === "live" ? <span>In use</span> : v.state === "waits" ? writes && <Button small onClick={() => { stop.clear(); setOff(v); }}>Cancel version</Button> : writes && !v.back && <Button small onClick={() => setAsking(v.number)}>Use it again</Button>}</li>)}</ul>
       {off && <Sure title={`Cancel version ${off.number}?`} does="Cancel version" keep="Keep it" busy={stop.busy} onDo={() => stop.go(off.number)} onClose={() => setOff(undefined)}><p>It will not start on {date(off.starts_on!)}. The version stays in this list.</p>{stop.error && <Failed error={stop.error} />}</Sure>}
       {asking !== undefined && <Sure title={asking === null ? `Go back to ${behind}?` : `Use version ${asking} again?`} does="Use it" busy={back.busy} onDo={() => back.go(asking)} onClose={() => setAsking(undefined)}><p>It will be sent from now on. The versions stay in this list{d.draft ? ", and so does your draft" : ""}.</p>{back.error && <Failed error={back.error} />}</Sure>}
     </Section>

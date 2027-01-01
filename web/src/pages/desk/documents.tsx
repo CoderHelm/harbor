@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { age, count, date, dayOf, many } from "../../format";
+import { useClub, useDay } from "../../club";
+import { age, count, date, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Section, Tick, toast, Views } from "../../ui";
 import { ChooseClub } from "../choose-club";
@@ -60,12 +60,13 @@ function Unsigned() {
 }
 
 function Texts() {
+  const day = useDay("");
   const texts = useTemplates();
   if (texts.error) return <Failed error={texts.error} again={() => texts.refetch()} />;
   if (!texts.data) return <Loading />;
   if (!texts.data.length) return <Empty title="No texts yet">Waivers, contracts and letters are written here.</Empty>;
   return <List label="Texts" rows={texts.data} id={(t) => t.id} name={(t) => t.name} sub={(t) => kindWords[t.kind] ?? t.kind} to={(t) => `/documents/texts/${t.id}`} columns={[
-    { name: "In use", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>Since {date(t.live_on ?? dayOf(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
+    { name: "In use", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>Since {date(t.live_on ?? day(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
     ...(texts.data.some((t) => t.next) ? [{ name: "Next", cell: (t: Text) => t.next && <>Version {t.next}<small>From {date(t.next_on!)}</small></> }] : []),
     ...(texts.data.some((t) => t.draft) ? [{ name: "Draft", cell: (t: Text) => t.draft && "Changes not published" }] : []), { name: "Signed", right: true, cell: (t) => (t.kind === "letter" ? null : count(t.signed_count)) },
   ]} />;

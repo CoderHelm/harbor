@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
+import { useDay } from "../../club";
 import { useEverywhere } from "../../session";
 import { Area, Button, Choose, Failed, Field, Finish, IconButton, Loading, Menu, Page, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
@@ -36,7 +37,7 @@ function Read({ template: t }: { template: Schemas["Template"] }) {
 }
 
 function Write({ template: t }: { template: Schemas["Template"] }) {
-  const go = useNavigate();
+  const go = useNavigate(), day = useDay("");
   const draft = draftOf(t), from = draft ?? t.versions.find((v) => v.state !== "called_off"), ready = approved(t), waiting = waits(t);
   const start: Text = { title: from?.title ?? "", body: from?.body ?? "", questions: from?.questions ?? [] };
   const [text, setText] = useState(start);
@@ -50,7 +51,7 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
   const questions = text.questions ?? [];
   const setQ = (n: number, part: Partial<Question>) => setText({ ...text, questions: questions.map((q, i) => (i === n ? { ...q, ...part } : q)) });
   return (
-    <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${standsNow(t)}`} actions={<Menu words="More" items={[{ name: "Stop using it", do: () => setRetiring(true) }]} />}>
+    <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${standsNow(t, day)}`} actions={<Menu words="More" items={[{ name: "Stop using it", do: () => setRetiring(true) }]} />}>
       {draft && !changed && <Review template={t} draft={draft} />}
       <div className="writing">
         <form onSubmit={(e) => { e.preventDefault(); save.go(text); }} noValidate>
