@@ -80,7 +80,8 @@ async fn a_rule_counts_once_a_person_publishes_it(pool: PgPool) {
     member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
     let waiver = p.template("waiver", "Waiver", "I agree.", json!([])).await;
     let boss = with_person(&p.app, PUBLISHES).await;
-    let made = p.made("/v1/signature-rules", says(waiver, json!({ "when": "entry" }))).await;
+    let program = p.by_key().await;
+    let made = program.made("/v1/signature-rules", says(waiver, json!({ "when": "entry" }))).await;
     let rule = id(&made);
     assert_eq!((&made["state"], &made["document"], &made["kind"], &made["where"]), (&json!("draft"), &json!("Waiver"), &json!("document"), &Value::Null));
     assert_eq!(numbers(&one(&boss, rule).await), (2, 0, 0), "a draft says how many it would be");
@@ -88,7 +89,7 @@ async fn a_rule_counts_once_a_person_publishes_it(pool: PgPool) {
     assert_eq!(asked().await, "ok", "nobody is asked before it is published");
 
     let path = format!("/v1/signature-rules/{rule}");
-    let by_key = p.by_key().await.if_match(1, "POST", &format!("{path}/publish"), json!({})).await;
+    let by_key = program.if_match(1, "POST", &format!("{path}/publish"), json!({})).await;
     assert_eq!(by_key.status, 403, "never by a key: {}", by_key.body);
     let live = send(&p.app, &boss, 1, "POST", &format!("{path}/publish"), json!({})).await;
     assert_eq!((live.status.as_u16(), &live.body["state"], &live.body["version"]), (200, &json!("live"), &json!(2)), "{}", live.body);
@@ -127,7 +128,7 @@ async fn a_rule_counts_once_a_person_publishes_it(pool: PgPool) {
         .unwrap();
     assert_eq!(logged, ["requirement.saved", "requirement.added", "requirement.saved", "requirement.saved", "requirement.saved", "requirement.changed"]);
 
-    let end = p.post(&format!("/v1/document-requirements/{rule}/end"), json!({})).await;
+    let end = program.post(&format!("/v1/document-requirements/{rule}/end"), json!({})).await;
     assert_eq!(end.status, 403, "ending one is for a person too");
     assert_eq!(boss.send("POST", &format!("/v1/document-requirements/{rule}/end"), Some(json!({}))).await.status, 204);
     assert_eq!(boss.get(&path).await.status, 404);
