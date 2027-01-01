@@ -177,6 +177,12 @@ jobs:
             name: while_asked
             parts: while_asked
           - path: server
+            name: months_missed
+            parts: months_missed
+          - path: aws
+            name: months_missed
+            parts: months_missed
+          - path: server
             name: settled_days_1
             parts: settled_days
             share: 1/2
