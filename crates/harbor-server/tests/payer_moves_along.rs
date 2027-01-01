@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, club, end_of, membership, month, on, world};
 use chrono::{Days, Months, NaiveDate, NaiveTime};
-use common::{actor, app, folder, with_person};
+use common::{actor, app, charged_elsewhere, folder, with_person};
 use harbor::app::App;
 use harbor::billing::debts;
 use harbor::imports::run_folder;
@@ -322,7 +322,7 @@ async fn the_preview_of_a_move_says_who_has_no_way_to_pay_there(pool: PgPool) {
     shared(&here, id).await;
     sees_memberships(&mut here).await;
     let path = format!("/v1/memberships/{id}/changes/preview");
-    let wish = json!({ "reason": "Moved house", "change": { "kind": "transfer_club", "club_id": there.club } });
+    let wish = json!({ "reason": "Moved house", "kind": "transfer_club", "club_id": there.club });
     let seen = here.done("POST", &path, wish.clone()).await;
     assert_eq!(seen["no_way_to_pay"], "Ada0 Mossa and Ada1 Mossa have no way to pay at Tidewater b. Their bills wait until they add one.");
     card(&there, other(&here).await, "tok_good_other_b").await;
@@ -339,7 +339,7 @@ async fn a_fixed_amount_is_not_read_in_another_currency(pool: PgPool) {
     shared(&here, id).await;
     sees_memberships(&mut here).await;
     sqlx::query("UPDATE platform.club SET currency = 'EUR' WHERE id = $1").bind(there.club).execute(&there.pool).await.unwrap();
-    let wish = json!({ "reason": "Moved house", "change": { "kind": "transfer_club", "club_id": there.club, "price_minor": 11_900 } });
+    let wish = json!({ "reason": "Moved house", "kind": "transfer_club", "club_id": there.club, "price_minor": 11_900 });
     let refused = here.ask("POST", &format!("/v1/memberships/{id}/changes/preview"), wish).await;
     assert_eq!((refused.status.as_u16(), refused.body["field"].as_str()), (422, Some("club_id")));
 }
@@ -351,19 +351,19 @@ struct Sent<'a> {
     /// Club, price and currency of Ada's membership.
     ada: (&'a str, &'a str, &'a str),
     bens_price: &'a str,
-    /// What Ben pays of Ada's, with a currency or none.
-    part: &'a str,
+    /// What Ben pays of Ada's, with its currency. With nothing, the files have no list of who shares.
+    part: Option<&'a str>,
     /// Ben's last name, for a change that has nothing to do with money.
     ben: &'a str,
 }
 
-const BEFORE: Sent<'static> = Sent { b_is_in: "USD", ada: ("CA", "129.00", "USD"), bens_price: "129.00", part: "50.00,USD", ben: "Reed" };
+const BEFORE: Sent<'static> = Sent { b_is_in: "USD", ada: ("CA", "129.00", "USD"), bens_price: "129.00", part: Some("50.00,USD"), ben: "Reed" };
 
 async fn sent(app: &App, s: Sent<'_>) -> Uuid {
     let (joined, billed) = (month().0 - Months::new(5), month().0 - Days::new(1));
     let row = |id: &str, club: &str, payer: &str, price: &str| format!("{id},L1,{club},{payer},active,{joined},{billed},{price}\n");
     let (ada, ben) = (format!("{},{}", s.ada.1, s.ada.2), format!("{},USD", s.bens_price));
-    let files = folder(&[
+    let mut files = folder(&[
         ("clubs", &format!("id,name,time_zone,currency,country\nCA,{A},America/New_York,USD,US\nCB,{B},America/New_York,{},US\n", s.b_is_in)),
         ("people", &format!("id,first_name,last_name,birth_date\nada,Ada,Moss,1980-02-03\nben,Ben,{},1980-02-03\n", s.ben)),
         ("plans", "id,name,billing_cadence\nL1,One Club,monthly\n"),
@@ -376,8 +376,11 @@ async fn sent(app: &App, s: Sent<'_>) -> Uuid {
             ),
         ),
         ("membership_people", "id,membership_id,person_id\nP1,M1,ada\nP2,M2,ben\n"),
-        ("membership_payers", &format!("id,membership_id,person_id,pays,amount,currency\nS1,M1,ben,amount,{}\nS2,M1,ada,rest,,\n", s.part)),
     ]);
+    if let Some(part) = s.part {
+        let rows = format!("id,membership_id,person_id,pays,amount,currency\nS1,M1,ben,amount,{part}\nS2,M1,ada,rest,,\n");
+        files.insert("membership_payers.csv".into(), rows.into_bytes());
+    }
     let done = run_folder(app, &files, "files", false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
     done.id
@@ -409,39 +412,54 @@ async fn billed_by_b(app: App) -> Vec<(bool, bool, i64)> {
     sqlx::query_as(sql).bind(named(&pool, "memberships", "M1").await).bind(named(&pool, "people", "ben").await).bind(there).fetch_all(&pool).await.unwrap()
 }
 
+/// The first files, while the other system goes on charging both clubs. What its next files change is followed then.
+async fn brought(app: &App, before: Sent<'_>) {
+    let batch = sent(app, before).await;
+    assert_eq!(left_out(&app.pool, batch).await, Vec::<String>::new());
+    charged_elsewhere(&app.pool, true).await;
+}
+
+/// The rows that an import did not load, and why.
+async fn left_out(pool: &PgPool, batch: Uuid) -> Vec<String> {
+    let sql = "SELECT concat_ws(' ', file, source_key, column_name) || ': ' || message FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' ORDER BY id";
+    sqlx::query_scalar(sql).bind(batch).fetch_all(pool).await.unwrap()
+}
+
 /// The next files say that a membership is at another club now. The part is sent as it was, so nothing about it is written anew.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_moves_a_membership_and_the_new_club_bills_both(pool: PgPool) {
     let app = app(pool.clone());
-    sent(&app, BEFORE).await;
-    sent(&app, Sent { ada: ("CB", "129.00", "USD"), ..BEFORE }).await;
+    brought(&app, BEFORE).await;
+    let batch = sent(&app, Sent { ada: ("CB", "129.00", "USD"), ..BEFORE }).await;
+    assert_eq!(left_out(&pool, batch).await, Vec::<String>::new());
     assert_eq!(billed_by_b(app).await, [(false, true, 7_900), (true, true, 5_000)]);
 }
 
-/// Without a currency the part is the same row as before, so nobody can tell what 50.00 is now. The row is listed, and the rest is loaded.
+/// The next files do not say who shares, so nobody can tell what 50.00 is now. The row is listed, and the rest is loaded.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_cannot_move_a_fixed_amount_into_another_currency(pool: PgPool) {
     let app = app(pool.clone());
-    let before = Sent { b_is_in: "EUR", part: "50.00,", ..BEFORE };
-    sent(&app, before).await;
-    let batch = sent(&app, Sent { ada: ("CB", "119.00", "EUR"), bens_price: "139.00", ..before }).await;
+    let before = Sent { b_is_in: "EUR", ..BEFORE };
+    brought(&app, before).await;
+    let batch = sent(&app, Sent { ada: ("CB", "119.00", "EUR"), bens_price: "139.00", part: None, ..before }).await;
     let sql = "SELECT amount_minor, currency::text FROM memberships.membership_price_line WHERE membership_id = $1";
     let mut prices: Vec<(i64, String)> = Vec::new();
     for number in ["M1", "M2"] {
         prices.push(sqlx::query_as(sql).bind(named(&pool, "memberships", number).await).fetch_one(&pool).await.unwrap());
     }
     assert_eq!(prices, [(12_900, "USD".to_string()), (13_900, "USD".to_string())], "the first stays as it was, the second is loaded");
-    let sql = "SELECT source_key, column_name FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'memberships'";
-    let listed: Vec<(String, String)> = sqlx::query_as(sql).bind(batch).fetch_all(&pool).await.unwrap();
-    assert_eq!(listed, [("M1".to_string(), "currency".to_string())]);
+    let listed = left_out(&pool, batch).await;
+    assert!(listed.iter().any(|l| l.starts_with("memberships M1 currency:") && l.contains("Send their part too")), "{listed:?}");
+    assert!(!listed.iter().any(|l| l.contains(" M2 ")), "{listed:?}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_that_names_the_new_currency_of_a_part_moves_it(pool: PgPool) {
     let app = app(pool);
     let before = Sent { b_is_in: "EUR", ..BEFORE };
-    sent(&app, before).await;
-    sent(&app, Sent { ada: ("CB", "119.00", "EUR"), part: "40.00,EUR", ..before }).await;
+    brought(&app, before).await;
+    let batch = sent(&app, Sent { ada: ("CB", "119.00", "EUR"), part: Some("40.00,EUR"), ..before }).await;
+    assert_eq!(left_out(&app.pool, batch).await, Vec::<String>::new());
     assert_eq!(billed_by_b(app).await, [(false, true, 7_900), (true, true, 4_000)]);
 }
 
@@ -455,35 +473,36 @@ async fn all_of_it(pool: &PgPool) -> Vec<serde_json::Value> {
     sqlx::query_scalar(sql).bind(named(pool, "memberships", "M1").await).fetch_all(pool).await.unwrap()
 }
 
-/// Sends a move into another currency, with the part in it, and expects that only Ada's membership is refused.
-async fn is_refused(app: &App, before: Sent<'_>) {
+/// Sends a move into another currency, with the part in it, and expects that only Ada's membership stays as it was. Gives back what was
+/// not loaded.
+async fn stays(app: &App, before: Sent<'_>) -> Vec<String> {
     let pool = &app.pool;
     let stood = all_of_it(pool).await;
-    let batch = sent(app, Sent { ada: ("CB", "119.00", "EUR"), part: "40.00,EUR", ben: "Reeds", ..before }).await;
+    let batch = sent(app, Sent { ada: ("CB", "119.00", "EUR"), part: Some("40.00,EUR"), ben: "Reeds", ..before }).await;
     assert_eq!(all_of_it(pool).await, stood, "everything is as before");
-    let sql = "SELECT DISTINCT source_key FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'memberships'";
-    let listed: Vec<String> = sqlx::query_scalar(sql).bind(batch).fetch_all(pool).await.unwrap();
-    assert_eq!(listed, ["M1"]);
     let sql = "SELECT last_name FROM people.person WHERE id = $1";
     let ben: String = sqlx::query_scalar(sql).bind(named(pool, "people", "ben").await).fetch_one(pool).await.unwrap();
     assert_eq!(ben, "Reeds", "the rest of the files is loaded");
+    left_out(pool, batch).await
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_does_not_move_a_part_that_was_changed_here(pool: PgPool) {
     let app = app(pool.clone());
     let before = Sent { b_is_in: "EUR", ..BEFORE };
-    sent(&app, before).await;
+    brought(&app, before).await;
     let changed = "UPDATE billing.split SET amount_minor = 6000, version = version + 1 WHERE membership_id = $1 AND amount_minor IS NOT NULL";
     sqlx::query(changed).bind(named(&pool, "memberships", "M1").await).execute(&pool).await.unwrap();
-    is_refused(&app, before).await;
+    let listed = stays(&app, before).await;
+    assert!(listed.iter().any(|l| l.starts_with("memberships M1 currency:") && l.contains("End their part in Harbor first")), "{listed:?}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_does_not_move_a_part_that_harbor_billed(pool: PgPool) {
     let app = app(pool.clone());
     let before = Sent { b_is_in: "EUR", ..BEFORE };
-    sent(&app, before).await;
+    brought(&app, before).await;
     billed_by(app.clone(), named(&pool, "clubs", "CA").await).await;
-    is_refused(&app, before).await;
+    let listed = stays(&app, before).await;
+    assert!(!listed.iter().any(|l| l.starts_with("memberships ")), "what Harbor billed is passed over, and not refused: {listed:?}");
 }
