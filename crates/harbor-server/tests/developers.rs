@@ -1596,8 +1596,8 @@ async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
 fn the_demo_and_an_install_have_the_same_routes_for_a_member() {
     // A card in the demo is invented, and nobody signs in there or joins alone. In an install a card is typed on the provider's page.
     const ONLY_DEMO: [&str; 3] = ["/card", "/payments", "/{*rest}"];
-    const ONLY_INSTALL: [&str; 8] =
-        ["/entry-cards", "/memberships/quote", "/payment-pages", "/requests", "/requests/{id}", "/sessions", "/sessions/{id}", "/visits"];
+    const ONLY_INSTALL: [&str; 9] =
+        ["/entry-cards", "/identity", "/memberships/quote", "/payment-pages", "/requests", "/requests/{id}", "/sessions", "/sessions/{id}", "/visits"];
     let install: BTreeSet<String> = described()
         .into_iter()
         .filter_map(|r| r.path.strip_prefix("/v1/me").filter(|p| p.is_empty() || p.starts_with('/')).map(|p| p.replace(common::NOBODY, "{id}")))
