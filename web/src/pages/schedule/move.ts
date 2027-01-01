@@ -32,7 +32,7 @@ export function useMove(o: Options) {
   const set = useCallback((h: Held | null) => { now.current = h; setHeld(h); }, []);
   const to = useCallback((h: Held, place: Place, x = h.x, y = h.y) => {
     const { timetable, rooms } = latest.current;
-    const next = { ...h, to: place, x, y, clash: samePlace(place, h.from) ? null : clash(timetable, h.session, place, rooms) };
+    const next = { ...h, to: place, x, y, clash: samePlace(place, h.from) ? null : clash(timetable, { ...h.session, ...rooms.around(h.session, place.space_id) }, place, rooms) };
     set(next);
     return next;
   }, [set]);

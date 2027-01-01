@@ -41,7 +41,7 @@ const starts = [360, 375, 390, 420, 435, 450, 480, 510, 540, 555, 600, 630, 660,
 
 const roomNames = kinds.flatMap(([, rooms]) => rooms);
 const spaceKind = (name: string) => (/Studio|Room|Floor|Turf/.test(name) && !/Kids|Stretch|Meditation|Clinic/.test(name) ? "studio" : /Pool|Diving/.test(name) ? "pool" : /Court|Squash/.test(name) ? "court" : /Hall|Wall|Kids|Field|Rink/.test(name) ? "hall" : "quiet");
-const spaces: S["Space"][] = roomNames.map((name, n) => ({ id: uid(2, n), club_id: club, name, kind: spaceKind(name), holds: 40, state: "open", version: 1, spots: [], cells: [], touches: [] }));
+const spaces: S["Space"][] = roomNames.map((name, n) => ({ id: uid(2, n), club_id: club, name, kind: spaceKind(name), holds: 40, state: "open", version: 1, spots: [], cells: [], touches: [], setup_minutes: 0, clearing_minutes: 0 }));
 const groups: S["Group"][] = kinds.map(([name], n) => ({ id: uid(3, n), name, version: 1 }));
 const activities = kinds.flatMap(([, , classes], g) => classes.map(([name, minutes, capacity]) => ({ name, minutes, capacity, group_id: uid(3, g) }))).map((a, n): S["Activity"] => ({
   ...a, id: uid(4, n), club_id: null, clubs: [], kind: "class", picks_spot: false, qualification_id: uid(12, Number(a.group_id.slice(-3))), qualification_level: 0, rule_id: uid(5, 0), state: "offered", turnover_minutes: 5, waitlist_size: 10, version: 1,
@@ -76,7 +76,7 @@ function week(from: string) {
     const state = what < 2 ? "cancelled" : local > now && what < 9 ? "planned" : "published", nobody = state !== "cancelled" && roll(100) < 2;
     const n = out.length + (seen / 10_080) * 1000;
     out.push({
-      id: uid(7, n), club_id: club, activity_id: a.id, group_id: a.group_id, kind: "class", name: a.name, needs_coach: true, minutes: a.minutes, turnover_minutes: 5, capacity: a.capacity,
+      id: uid(7, n), club_id: club, activity_id: a.id, group_id: a.group_id, kind: "class", name: a.name, needs_coach: true, minutes: a.minutes, setup_minutes: 0, turnover_minutes: 5, capacity: a.capacity,
       space_id: uid(2, room), space: roomNames[room]!, on_date: day, starts_local: local, starts_at: `${local}:00-05:00`, ends_at: new Date(Date.parse(`${local}:00-05:00`) + a.minutes * 60_000).toISOString(),
       staff: nobody ? [] : [{ instructor_id: uid(6, coach), name: coaches[coach]!.name, role: "lead", away: false, cover_id: state === "published" && local > now && roll(100) < 4 ? uid(8, n) : null }],
       state, taken: state === "planned" ? 0 : Math.min(taken, a.capacity), waiting: busy < 9 && state === "published" ? 1 + roll(9) : 0, waitlist_size: 10, pattern_id: uid(9, n % 1000), version: 1, uncovered: nobody,
@@ -92,7 +92,7 @@ export function timetable(from: string, to: string): S["Timetable"] {
   for (let w = monday(from); w <= to; w = shift(w, 7)) sessions.push(...week(w).filter((s) => s.on_date >= from && s.on_date <= to));
   return {
     club_id: club, time_zone: zone, now_local: now, sessions, planned: 63, open_covers: 11, open_rentals: 0, uncovered: sessions.filter((s) => s.uncovered && s.state !== "cancelled" && s.starts_local > now).length,
-    holds: from <= "2027-01-13" && to >= "2027-01-13" ? [{ id: uid(10, 1), kind: "upkeep", kind_name: "Upkeep", minutes: 180, space: "Turf", space_id: uid(2, roomNames.indexOf("Turf")), starts_local: "2027-01-13T12:00", title: "New floor" }] : [],
+    holds: from <= "2027-01-13" && to >= "2027-01-13" ? [{ id: uid(10, 1), kind: "upkeep", kind_name: "Upkeep", minutes: 180, setup_minutes: 0, turnover_minutes: 0, space: "Turf", space_id: uid(2, roomNames.indexOf("Turf")), starts_local: "2027-01-13T12:00", title: "New floor" }] : [],
     // Some are away for the day, and some teach at another club, always on days without a class here.
     busy: Array.from({ length: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 }, (_, n) => shift(from, n)).flatMap((day) => {
       const here = new Set(sessions.filter((s) => s.on_date === day).flatMap((s) => s.staff.map((x) => x.instructor_id)));

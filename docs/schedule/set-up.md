@@ -28,6 +28,20 @@ If two bookings would be in each other's way, Harbor lists them. Move or cancel 
 
 A class on the whole counts for the whole in the reports, and not again for each part.
 
+### Keep time to set up and to clear
+
+Some rooms need time between two uses, such as 10 minutes to put up goals and 15 to clean. Nobody can be booked then.
+
+1. Open **Rooms** and choose the room.
+2. Fill in **Minutes to set up** and **Minutes to clear**.
+3. Read what it means for what is booked already, and press **Save changes**.
+
+Every new class, rental and closure for your own use gets these minutes. A closure for upkeep gets none. When a class type needs longer to clear the room, the longer time counts. For one class or one closure you can enter other minutes, also 0.
+
+What is booked already keeps the time it has. Weekly classes that follow each other more closely stay as they are, in the weeks to come as well. To change one, open it and enter the minutes under **Keep the room free**.
+
+The calendar shows this time with fine stripes before and after a class. Members do not see it.
+
 ## Booking rules
 
 A rule says when people can book and what it costs to change one's mind. Several classes can use the same rule.

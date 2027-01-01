@@ -1,6 +1,6 @@
 import { type CSSProperties, type KeyboardEvent, memo, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Schemas } from "../../../api";
-import { type Elsewhere, hourOf, lanes, minutesOf, type Place, type Session, startOf } from "../plan";
+import { edges, type Elsewhere, hourOf, lanes, minutesOf, type Place, type Session, startOf } from "../plan";
 import { Block, isPast, type Kinds, minuteOfDay } from "./block";
 import { type Handling, type Surface, useHands } from "./hands";
 import { inSight, sideBySide } from "./layout";
@@ -135,10 +135,18 @@ type InsideProps = { c: Column; left: number; width: number; block: number; from
 
 const Inside = memo(function Inside({ c, left, width, block, from, px, now, kinds, tells, open, stop, chosen }: InsideProps) {
   const { put, rest } = useMemo(() => sideBySide(c.sessions, spanOf, Math.max(1, Math.floor((width - STRIP) / block))), [c, width, block]);
-  const at = minutesOf(now), beside = useMemo(() => lanes(c.others ?? [], (x) => spanOf(x).from, (x) => spanOf(x).to), [c.others]);
+  const at = minutesOf(now), beside = useMemo(() => lanes(c.others ?? [], (x) => spanOf(x).from - x.setup_minutes, (x) => spanOf(x).to + x.turnover_minutes), [c.others]);
   const box = (x: { from: number; to: number }, lane: number, of: number, tight?: boolean) => { const room = (width - 5 - (tight ? STRIP : 0)) / of; return { top: (x.from - from * 60) * px + 1, height: Math.max(15, (x.to - x.from) * px - 2), left: 2 + room * lane, width: room - 2 } satisfies CSSProperties; };
+  /** In a room, the time it is set up before and cleared after. Nobody is booked then. */
+  const quiet = (x: Session | Schemas["Hold"] | Elsewhere, name: string, lane: number, of: number, tight?: boolean) => (c.space ? edges(x, name) : []).filter((e) => e.to > from * 60 && e.from < 1440).map((e) => {
+    const { left, width } = box(e, lane, of, tight), top = Math.max(0, (e.from - from * 60) * px);
+    return <i key={`${x.id} ${e.key}`} className="cal-around" style={{ left, width, top, height: (Math.min(1440, e.to) - from * 60) * px - top }} title={e.says} />;
+  });
   return (
     <section aria-label={c.name} className={c.now ? "cal-column now-day" : "cal-column"} style={{ width, transform: `translateX(${left}px)` }}>
+      {c.holds.map((h) => quiet(h, h.title, 0, 1))}
+      {c.others?.map((x) => quiet(x, x.name, beside.get(x)!.lane, beside.get(x)!.of))}
+      {put.map(({ item, lane, of, tight }) => item.state !== "cancelled" && quiet(item, item.name, lane, of, tight))}
       {c.holds.map((h) => {
         // Its words stand above the first class that covers it, in whole lines.
         const own = spanOf(h), style = box(own, 0, 1), next = Math.min(own.to, ...c.sessions.map((s) => startOf(s) % 1440).filter((x) => x >= own.from));
