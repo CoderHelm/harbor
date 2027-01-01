@@ -95,6 +95,7 @@ fn rental_routes() -> OpenApiRouter<App> {
         .routes(routes!(rentals::read))
         .routes(routes!(rentals::confirm))
         .routes(routes!(rentals::hold))
+        .routes(routes!(rentals::contact))
         .routes(routes!(rentals::cancel))
         .routes(routes!(rentals::move_date))
         .routes(routes!(rentals::cancel_date))

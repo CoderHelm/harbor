@@ -6,15 +6,16 @@ import { useOnly, useToday } from "../../club";
 import { count, date, many } from "../../format";
 import { among } from "../../lists";
 import { useMay } from "../../session";
-import { Aside, Button, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PickerField, Problem, Section, Tick } from "../../ui";
+import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PickerField, Problem, Section, TextButton, Tick } from "../../ui";
 import { ask, dayName, loose, match, useChange, useLists, wrong } from "./data";
 import { dayOf, minutesOf, plainClock, sayTime, shift, span, timeOf } from "./plan";
+import { useContacts } from "../memberships/contacts";
 import { Hours, lengthOf } from "./rental-form";
 import "../schedule.css";
 
 type Rental = Schemas["RentalAgreement"];
 type Its = Schemas["RentalDate"];
-type Doing = { what: "hold" | "cancel" } | { what: "move" | "drop"; d: Its };
+type Doing = { what: "hold" | "cancel" | "contact" } | { what: "move" | "drop"; d: Its };
 
 export const rentalWords: Record<string, string> = { held: "Held", confirmed: "Confirmed", cancelled: "Cancelled", ended: "Hold ended" };
 /** The last day of a hold. One that ends at midnight held the day before. */
@@ -44,6 +45,7 @@ export function RentalPage() {
       {r.reason && !lives && <p>{r.reason}</p>}
       <Columns aside={<>
         <Aside title="Rented by"><p>{r.person_id ? <Link className="link" to={`/members/${r.person_id}`}>{r.renter}</Link> : <Link className="link" to={`/companies/${r.company_id}`}>{r.renter}</Link>}</p></Aside>
+        <Aside title="Contact"><Who r={r} />{r.company_id && lives && books && <TextButton onClick={() => setDoing({ what: "contact" })}>{r.contact ? "Change" : "Choose a contact"}</TextButton>}</Aside>
         <Aside title="Payment"><p>Paid outside Harbor<small>Harbor sends no bill for this.</small></p></Aside>
         {r.people && <Aside title="People"><p>{count(r.people)}</p></Aside>}
       </>}>
@@ -56,11 +58,43 @@ export function RentalPage() {
         </Section>
       </Columns>
       {doing?.what === "hold" && <HoldLonger r={r} onClose={close} />}
+      {doing?.what === "contact" && <ChooseContact r={r} onClose={close} />}
       {doing?.what === "cancel" && <Cancel r={r} onClose={close} />}
       {doing?.what === "drop" && <Cancel r={r} d={doing.d} onClose={close} />}
       {doing?.what === "move" && <Move r={r} d={doing.d} onClose={close} />}
     </Page>
   );
+}
+
+/** Whoever gets a message about it right now. */
+const reader = (r: Rental) => (r.contact?.books && r.contact.has_email ? r.contact.name : undefined);
+
+function Who({ r }: { r: Rental }) {
+  if (!r.contact) return <p className="quiet">Nobody. No one gets a message about this rental.</p>;
+  return <p>{r.contact.name}<small>{!r.contact.books ? <Problem>No longer books for {r.renter}, and gets no messages.</Problem> : r.contact.has_email ? "Gets the messages about this rental." : <Problem>Has no email address, and gets no messages.</Problem>}</small></p>;
+}
+
+function ChooseContact({ r, onClose }: { r: Rental; onClose: () => void }) {
+  const q = useContacts(r.company_id!), books = (q.data ?? []).filter((c) => c.roles.includes("books"));
+  const [who, setWho] = useState(r.contact?.books ? r.contact.person_id : "");
+  const save = useChange((_: void, key) => ask(api.POST("/v1/rental-agreements/{id}/contact", { params: { path: { id: r.id }, header: match(r.version) }, headers: key, body: { booked_by_id: who } })), (now) => { onClose(); return `${now.contact?.name} gets the messages from now on.`; });
+  return (
+    <Dialog title="Who gets the messages?" onClose={onClose}>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : (
+        <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
+          {loose(save.error, "booked_by_id") && <Failed error={save.error} />}
+          {books.length ? <Choose label="Contact" value={who} onChange={(e) => setWho(e.target.value)} error={wrong(save.error, "booked_by_id")}>{!who && <option value="">Choose a contact</option>}{books.map((c) => <option key={c.id} value={c.person_id}>{c.name}</option>)}</Choose>
+            : <p>Nobody books for {r.renter}. <Link className="link" to={`/companies/${r.company_id}`}>Add a contact</Link></p>}
+          <footer><Button onClick={onClose}>Back</Button>{books.length > 0 && <Button type="submit" kind="main" busy={save.isPending} disabled={!who || who === r.contact?.person_id}>Save</Button>}</footer>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+function Tell({ r, on, set }: { r: Rental; on: boolean; set: (on: boolean) => void }) {
+  const who = reader(r);
+  return who ? <Tick label={`Tell ${who}`} checked={on} onChange={(e) => set(e.target.checked)} /> : <p className="quiet">Nobody gets a message about it.</p>;
 }
 
 function HoldLonger({ r, onClose }: { r: Rental; onClose: () => void }) {
@@ -80,10 +114,10 @@ function HoldLonger({ r, onClose }: { r: Rental; onClose: () => void }) {
 
 /** The whole rental, or one date of it. */
 function Cancel({ r, d, onClose }: { r: Rental; d?: Its; onClose: () => void }) {
-  const [reason, setReason] = useState(""), [club, setClub] = useState(false);
+  const [reason, setReason] = useState(""), [club, setClub] = useState(false), [tell, setTell] = useState(true);
   const left = r.dates.filter((x) => x.state === "kept" && !x.begun), last = left.length === 1;
   const save = useChange((_: void, key) => {
-    const body = { reason: reason.trim(), by_club: club }, header = match(r.version);
+    const body = { reason: reason.trim(), by_club: club, tell }, header = match(r.version);
     return d ? ask(api.POST("/v1/rental-agreements/{id}/dates/{date}/cancel", { params: { path: { id: r.id, date: d.id }, header }, headers: key, body }))
       : ask(api.POST("/v1/rental-agreements/{id}/cancel", { params: { path: { id: r.id }, header }, headers: key, body }));
   }, () => { onClose(); return d ? "The date is cancelled." : `${r.title} is cancelled.`; });
@@ -92,8 +126,9 @@ function Cancel({ r, d, onClose }: { r: Rental; d?: Its; onClose: () => void }) 
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
         {loose(save.error, "reason") && <Failed error={save.error} />}
         <p>{d ? <>{dayName(dayOf(d.starts_local))}, {date(dayOf(d.starts_local))}, {span(d)}. {d.space} is free again.{last ? " It is the last date, so the rental ends with it." : " The other dates stay."}</> : <>{last ? "The date" : `All ${count(left.length)} dates`} from {date(dayOf(left[0]!.starts_local))} on {last ? "is" : "are"} cancelled, and the room is free again.</>}</p>
-        <Field label="Reason" value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
+        <Field label="Reason" hint="Only staff see it." value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
         <Tick label="The club calls it off" checked={club} onChange={(e) => setClub(e.target.checked)} />
+        <Tell r={r} on={tell} set={setTell} />
         <footer><Button onClick={onClose}>{d ? "Keep date" : "Keep rental"}</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!reason.trim()}>{d ? "Cancel date" : "Cancel rental"}</Button></footer>
       </form>
     </Dialog>
@@ -104,10 +139,11 @@ function Move({ r, d, onClose }: { r: Rental; d: Its; onClose: () => void }) {
   const lists = useLists(r.club_id), today = useToday(r.club_id);
   const [space, setSpace] = useState(d.space_id), [day, setDay] = useState<string | null>(dayOf(d.starts_local));
   const [from, setFrom] = useState(timeOf(d.starts_local)), [until, setUntil] = useState(plainClock(((minutesOf(d.starts_local) % 1440) + d.minutes) % 1440));
+  const [tell, setTell] = useState(true);
   const rooms = useMemo(() => among(`rooms ${r.club_id}`, lists.spaces.map((s) => ({ id: s.id, name: s.name }))), [lists.spaces, r.club_id]);
   const to = { space_id: space, starts_local: `${day}T${from}`, minutes: lengthOf(from, until) };
   const same = to.space_id === d.space_id && to.starts_local === d.starts_local && to.minutes === d.minutes;
-  const save = useChange((_: void, key) => ask(api.POST("/v1/rental-agreements/{id}/dates/{date}/move", { params: { path: { id: r.id, date: d.id }, header: match(r.version) }, headers: key, body: to })), () => { onClose(); return "The date is moved."; });
+  const save = useChange((_: void, key) => ask(api.POST("/v1/rental-agreements/{id}/dates/{date}/move", { params: { path: { id: r.id, date: d.id }, header: match(r.version) }, headers: key, body: { ...to, tell } })), () => { onClose(); return "The date is moved."; });
   return (
     <Dialog title="Move this date" onClose={onClose}>
       {!lists.ready ? <Loading rows={4} /> : (
@@ -117,6 +153,7 @@ function Move({ r, d, onClose }: { r: Rental; d: Its; onClose: () => void }) {
           <PickerField label="Room" empty="Choose a room" find={rooms} value={space ? [space] : []} error={wrong(save.error, "space_id")} onChange={([id = ""]) => setSpace(id)} />
           <DateField label="Day" value={day} min={today} onChange={setDay} />
           <Hours from={from} until={until} onFrom={setFrom} onUntil={setUntil} error={wrong(save.error, "starts_local") ?? wrong(save.error, "minutes")} />
+          <Tell r={r} on={tell} set={setTell} />
           <footer><Button onClick={onClose}>Back</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!space || !day || !from || !until || same}>Move date</Button></footer>
         </form>
       )}
