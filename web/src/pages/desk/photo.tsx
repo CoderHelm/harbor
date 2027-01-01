@@ -38,7 +38,7 @@ export function TakePhoto({ person, onClose, onDone }: { person: { id: string; f
   return (
     <Dialog title={`Photo of ${person.first_name}`} onClose={onClose}>
       <div className="camera">
-        {shot ? <img src={shot.url} alt="The photo that was taken" /> : camera === "none" ? <p className="quiet">This computer has no camera that Harbor may use.</p> : <video ref={video} autoPlay muted playsInline aria-label="Camera" />}
+        {shot ? <img src={shot.url} alt="The photo that was taken" /> : camera === "none" ? <p className="quiet">Harbor can't use a camera on this computer.</p> : <video ref={video} autoPlay muted playsInline aria-label="Camera" />}
       </div>
       <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Photo from a file" onChange={pick} />
       {save.error && <Failed error={save.error} />}
