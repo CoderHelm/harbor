@@ -593,7 +593,7 @@ export function answer(method: string, address: string, body: string | null, rol
   const asked = path.match(/^memberships\/m-(\d+)\/changes\/preview$/);
   if (asked) {
     const m = held(Number(asked[1]))[0]!, next = { on: "2027-01-01", amount_minor: m.price_minor, parts: [{ text: m.plan, amount_minor: m.price_minor, company_minor: 0, days: null, of_days: null, from: null, to: null }] }, stands = { ...m.outlook, moments: [{ on: NOW, state: "active", plan: m.plan, pays_minor: m.price_minor, cadence: m.cadence, free: false }] };
-    return ok({ on: NOW, currency: m.currency, before: stands, after: { ...stands, next_payment: next }, fee_minor: 0, paid_ahead_minor: 0, paid_elsewhere_minor: 0, lost: [], set_aside: [], terms: [], needs_waiver: false, second_person: null });
+    return ok({ on: NOW, currency: m.currency, before: stands, after: { ...stands, next_payment: next }, fee_minor: 0, paid_ahead_minor: 0, held_back: [], paid_elsewhere_minor: 0, lost: [], set_aside: [], terms: [], needs_waiver: false, second_person: null });
   }
   if (method !== "GET") return ok({ id: "done" }, 202);
   return { status: 404, body: { error: { code: "not_found", message: "There is no such address." } } };
