@@ -1,7 +1,6 @@
 //! Who is at a billing run, and how often it was tried. A run that did not reach its end is taken up
 //! again by the regular work, and waits for a person after a few tries that came no further.
 
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
@@ -13,7 +12,7 @@ use uuid::Uuid;
 
 use super::fees::{self, KEY, Which};
 use super::harbor;
-use super::owed::{self, month_of, owe};
+use super::owed::{self, month_of};
 use super::payments::NOT_OURS;
 use crate::app::App;
 use crate::change::event;
@@ -184,7 +183,7 @@ impl Mine {
 /// Payers who were not billed for a month and still owe something for it.
 #[derive(Serialize, ToSchema)]
 pub struct LeftOutOfRun {
-    /// The run that left them out. Empty when later bills passed over the month, so that no run bills it any more.
+    /// The run that left them out. Empty when no run waits for an answer about them.
     pub run_id: Option<Uuid>,
     /// The first day of the month that is not billed.
     pub month: NaiveDate,
@@ -228,45 +227,67 @@ pub(super) async fn held(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Op
     Ok(sqlx::query_as(fixed(sql)).bind(clubs).bind(only).fetch_all(db).await?)
 }
 
+/// Which runs are asked about a membership. The newest one answers for its month and the one before, and an older one only for what no
+/// newer one reaches.
+#[derive(Default)]
+pub(super) struct Reach(HashMap<(Uuid, Uuid), Vec<NaiveDate>>);
+
+impl Reach {
+    /// Runs have to come newest month first.
+    pub fn asks(&mut self, club: Uuid, membership: Uuid, month: NaiveDate) -> bool {
+        let asked = self.0.entry((club, membership)).or_default();
+        let new = !asked.iter().any(|run| owed::reaches(*run, month));
+        if new {
+            asked.push(month);
+        }
+        new
+    }
+}
+
 /// Whoever was not billed for a month, by club, until they are billed, owe nothing for these days any more, or somebody decides.
 /// This says who is named, who is counted and which clubs are found, so that all three say the same.
 ///
-/// Each membership is with the newest run that left it out. What it still owes is worked out the way a run does it.
+/// Each month of a membership is with the newest run that left it out. What it still owes is worked out the way a run does it.
 pub(super) async fn still_open(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<HashMap<Uuid, StillOpen>> {
     look(db, clubs, true).await
 }
 
-/// `passed_over` also finds the months that no run bills any more.
+/// `passed_over` also finds the days that are kept until a person decides.
 async fn look(db: &mut PgConnection, clubs: Option<&[Uuid]>, passed_over: bool) -> Result<HashMap<Uuid, StillOpen>> {
     let held = held(db, clubs, None).await?;
     let kept = if passed_over { owed::kept(db, clubs, None).await? } else { Vec::new() };
     if held.is_empty() && kept.is_empty() {
         return Ok(HashMap::new());
     }
-    // The newest run that left something out at a club has it, and older ones do not.
-    let mut with: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
-    let (mut days, mut fees) = (Vec::new(), Vec::new());
+    // What is asked of which run.
+    let (mut days, mut runs, mut reach) = (Vec::new(), Vec::new(), Reach::default());
+    let mut fees: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
     for h in &held {
-        for (all, of_days) in [(&h.memberships, true), (&h.bookings, false)] {
-            for id in all {
-                if let Entry::Vacant(e) = with.entry((h.club_id, *id)) {
-                    e.insert(h.run_id);
-                    if of_days { days.push((h.club_id, h.month, *id)) } else { fees.push(*id) }
-                }
+        for id in &h.memberships {
+            if reach.asks(h.club_id, *id, h.month) {
+                days.push((h.club_id, h.month, *id));
+                runs.push(h.run_id);
             }
         }
+        for id in &h.bookings {
+            fees.entry((h.club_id, *id)).or_insert(h.run_id);
+        }
     }
-    let owe = owe(db, &days).await?;
-    let mut open: HashSet<(Uuid, Uuid)> = days.iter().zip(owe).filter(|(_, owes)| *owes).map(|(d, _)| (d.0, d.2)).collect();
+    let waits: HashSet<_> = kept.iter().flat_map(|k| &k.1).map(|o| (o.membership_id, o.what, o.from)).collect();
+    let owes = |o: &owed::Owed| o.amount() != 0 && !waits.contains(&(o.membership_id, o.what, o.from));
+    let found = owed::each(db, &days).await?;
+    let mut open: HashSet<(Uuid, Uuid)> =
+        days.iter().zip(runs).zip(found).filter(|(_, found)| found.iter().any(owes)).map(|((d, run), _)| (run, d.2)).collect();
     if !fees.is_empty() {
-        open.extend(fees::open(db, None::<Uuid>, Which { bookings: Some(&fees), ..Which::default() }).await?.iter().map(|f| (f.club_id, f.booking_id)));
+        let asked: Vec<Uuid> = fees.keys().map(|k| k.1).collect();
+        let found = fees::open(db, None::<Uuid>, Which { bookings: Some(&asked), ..Which::default() }).await?;
+        open.extend(found.iter().filter_map(|f| Some((*fees.get(&(f.club_id, f.booking_id))?, f.booking_id))));
     }
 
     // Who waits for which month at which club, with the memberships and bookings it is about.
     let mut found: Vec<(Uuid, Option<Uuid>, NaiveDate, Uuid, Vec<Uuid>)> = Vec::new();
     for h in &held {
-        let is_open = |id: &&Uuid| open.contains(&(h.club_id, **id)) && with.get(&(h.club_id, **id)) == Some(&h.run_id);
-        let mine: Vec<Uuid> = h.memberships.iter().chain(&h.bookings).filter(is_open).copied().collect();
+        let mine: Vec<Uuid> = h.memberships.iter().chain(&h.bookings).filter(|id| open.contains(&(h.run_id, **id))).copied().collect();
         if !mine.is_empty() {
             found.push((h.club_id, Some(h.run_id), h.month, h.account_id, mine));
         }
