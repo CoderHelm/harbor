@@ -315,13 +315,7 @@ impl App {
                 billing::runs::preview(self, id).await?;
                 billing::by_itself::worked_out(self, id).await
             }),
-            Job::Bill(id) => Box::pin(async move {
-                let through = billing::runs::bill(self, id, deadline).await?;
-                if through {
-                    billing::missed::look_after(self, id).await;
-                }
-                self.or_later(job, through).await
-            }),
+            Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
             Job::Heard(id) => Box::pin(async move { self.or_later(job, billing::payments::heard_file(self, id, deadline).await?).await }),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
@@ -343,7 +337,6 @@ impl App {
     async fn daily(&self, deadline: Option<Instant>) -> Result<()> {
         let billing = async {
             billing::daily(self).await;
-            billing::nightly(self).await;
             Ok::<_, Error>(())
         };
         // A server with many teams has no shorter clock for what others are waited for.
