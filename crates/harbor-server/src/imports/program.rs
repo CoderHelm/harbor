@@ -170,8 +170,12 @@ pub(super) async fn gone(db: &mut PgConnection, checked: &Checked, file: &str) -
          WHERE r.source = $1 AND r.file = $2 AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key) AND platform.billed_by_harbor(m.club_id, a.person_id)
            AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id){}",
         of_membership(file),
-        // A load leaves the parts alone where Harbor runs the payments.
-        if file == "membership_payers" { " AND platform.runner(m.club_id, 'payments', a.person_id) IS DISTINCT FROM 'here'" } else { "" }
+        // A load leaves the parts alone where Harbor runs the payments, and a freeze that is over.
+        match file {
+            "membership_payers" => " AND platform.runner(m.club_id, 'payments', a.person_id) IS DISTINCT FROM 'here'",
+            "freezes" => " AND (t.ends_on IS NULL OR t.ends_on >= platform.today(m.club_id))",
+            _ => "",
+        }
     );
     let found: Vec<String> = sqlx::query_scalar(fixed(sql)).bind(&checked.source).bind(file).bind(keys).fetch_all(db).await?;
     Ok(Clubs { charged: found.into_iter().collect(), nobody_said: BTreeSet::new() })

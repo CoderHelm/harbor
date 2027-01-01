@@ -79,6 +79,7 @@ A rule can be for some plans, for some clubs, for both, or for everybody. The on
 | Reasons for which leaving costs nothing | Those of both |
 | Whether a freeze makes the shortest stay longer | Only if both say so |
 | Kinds of freeze, how long, how often, and when | The one of today |
+| The notice | The one on the plan when they signed. Members who were [moved in](../moving/matching.md#the-notice-a-member-agreed-to) keep theirs too, or get the one of today if it is shorter |
 
 A freeze that is there already stays as it was made.
 

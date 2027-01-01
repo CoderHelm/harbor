@@ -34,7 +34,8 @@ pub(crate) fn query(file: &str) -> &'static str {
         "household_members" => "SELECT id::text, household_id::text, person_id::text, role, joined_on::text, left_on::text FROM people.household_member ORDER BY household_member.id",
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
-        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, CASE WHEN m.billed_through IS NOT NULL THEN m.billed_through::text
+        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text,
+              memberships.notice_signed(m.id)::text AS notice_days, CASE WHEN m.billed_through IS NOT NULL THEN m.billed_through::text
               WHEN NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = m.id AND file = 'memberships') THEN 'never' END AS billed_through,
             coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id)),

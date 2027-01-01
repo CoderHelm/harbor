@@ -210,16 +210,24 @@ async fn switch(app: &App, files: &Folder) {
 }
 
 /// A club that Harbor bills already, before any member comes from another system. Somebody has said that Harbor charges for those who come.
-async fn billed_here_before(app: &App) {
+async fn billed_here_before(app: &App, comes: &Folder) {
     let mut only = files("ada", None);
     only.retain(|name, _| name == "clubs.csv" || !name.ends_with(".csv"));
     load(app, &only).await;
     assert_eq!(bills(app).await, []);
+    allowed(app, comes).await;
+}
 
-    let id = sent(app, &files("ada", None)).await;
+/// Somebody looks at what these files would change for the members Harbor charges, and says yes to all of it.
+async fn allowed(app: &App, files: &Folder) {
+    let id = sent(app, files).await;
     imports::check(app, id).await.unwrap();
     let boss = common::someone(app, &["imports.run"]).await;
-    let choices = ["M1", "M2"].map(|number| json!({ "number": number, "other": null, "same": false }));
+    let seen = boss.get(&format!("/v1/imports/{id}")).await.body;
+    let waiting = seen["preview"].as_array().unwrap().iter().flat_map(|c| c["waiting"].as_array().unwrap());
+    let mut choices: Vec<Value> = waiting.map(|d| json!({ "number": d["number"], "other": d["other"], "same": false })).collect();
+    choices.dedup();
+    assert!(!choices.is_empty(), "nothing waits for an answer");
     let said = boss.send("POST", &format!("/v1/imports/{id}/arrivals"), Some(json!({ "choices": choices }))).await;
     assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
 }
@@ -324,8 +332,9 @@ async fn three_payers_come_in_and_go_out_with_the_same_first_bills(pool: PgPool)
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_missing_cent_leaves_the_membership_out_and_the_proof_red(pool: PgPool) {
     let app = app(pool.clone());
-    billed_here_before(&app).await;
-    let done = load(&app, &files("ada", Some("S1,M1,ada,,amount,40.00,USD,\nS2,M1,,quayside,amount,88.99,USD,\n"))).await;
+    let short = files("ada", Some("S1,M1,ada,,amount,40.00,USD,\nS2,M1,,quayside,amount,88.99,USD,\n"));
+    billed_here_before(&app, &short).await;
+    let done = load(&app, &short).await;
     let told = problems(&pool, &done).await;
     assert_eq!((told[0].0.as_str(), told[0].1.as_str()), ("refused", "memberships"), "{told:?}");
     for part in ["129.00", "ada 40.00", "quayside 88.99"] {
@@ -712,7 +721,7 @@ async fn ledger(pool: &PgPool) -> Vec<(String, String, i64)> {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_somebody_owes_or_paid_never_moves_to_somebody_else(pool: PgPool) {
     let app = app(pool.clone());
-    billed_here_before(&app).await;
+    billed_here_before(&app, &files("ada", Some(THREE))).await;
     load(&app, &files("ada", Some(THREE))).await;
     let first = bills(&app).await;
     let (parts, before) = (held(&pool).await, ledger(&pool).await);
@@ -823,7 +832,7 @@ async fn open_for_billing(w: &World) -> bool {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_import_that_stopped_before_the_payers_bills_nobody(pool: PgPool) {
     let app = app(pool.clone());
-    billed_here_before(&app).await;
+    billed_here_before(&app, &files("ada", Some(THREE))).await;
     // Clubs, people, companies, plans and memberships are saved. Who shares them is not.
     let id = stopped(&app, &files("ada", Some(THREE)), 5).await;
     let count = async |sql: &'static str| sqlx::query_scalar::<_, i64>(sql).fetch_one(&pool).await.unwrap();
@@ -861,11 +870,13 @@ async fn an_import_that_stopped_before_the_payers_bills_nobody(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_import_that_begins_after_the_preview_bills_nobody(pool: PgPool) {
     let app = app(pool.clone());
-    billed_here_before(&app).await;
+    billed_here_before(&app, &files("ada", Some(THREE))).await;
     load(&app, &files("ada", Some(THREE))).await;
     let w = desk(&app).await;
     let run = w.looked(false).await;
-    let id = stopped(&app, &files("ada", Some("S1,M1,ada,,rest,,,\nS2,M1,ben,,amount,100.00,USD,\n")), 1).await;
+    let other = files("ada", Some("S1,M1,ada,,rest,,,\nS2,M1,ben,,amount,100.00,USD,\n"));
+    allowed(&app, &other).await;
+    let id = stopped(&app, &other, 1).await;
     nobody_is_billed(&w, run).await;
     assert!(imports::load(&app, id, None).await.unwrap());
     assert_eq!(bills(&app).await, is(&[("Ada", 2_900), ("Ben", 10_000), ("Cleo", 12_900)]));

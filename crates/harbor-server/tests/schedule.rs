@@ -4,6 +4,7 @@
 mod common;
 mod town;
 
+use std::slice;
 use std::time::{Duration as Time, Instant};
 
 use chrono::Datelike;
@@ -16,6 +17,7 @@ use harbor::schedule::{By, demo, patterns, time};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id, today};
+use uuid::Uuid;
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_room_holds_one_thing_at_a_time_and_says_what_is_in_the_way(pool: PgPool) {
@@ -209,6 +211,7 @@ async fn a_change_to_a_pattern_leaves_alone_what_was_changed_by_hand(pool: PgPoo
     let clocks: Vec<&str> = after.as_array().unwrap().iter().map(|s| &s["starts_local"].as_str().unwrap()[11..]).collect();
     assert_eq!(clocks, ["18:00", "19:00", "19:00", "19:00"]);
     assert_eq!(t.events("booking.session_changed").await.len(), 1);
+    assert_eq!(changes(&t, person).await, [(Some("18:00".into()), false)]);
     assert_eq!(t.change("PATCH", &path, &pattern["version"], edit(false)).await.status, 412);
 
     let ended = t.made(&format!("{path}/end"), json!({ "last_day": today() + chrono::Duration::days(3), "reason": "Low season" })).await;
@@ -289,6 +292,137 @@ async fn everyone_booked_is_told_of_a_change_and_of_a_cancellation(pool: PgPool)
     assert_eq!((after["taken"].clone(), after["waiting"].clone(), after["cancel_reason"].clone()), (json!(0), json!(0), json!("Storm")));
     assert_eq!(t.events("booking.cancelled").await.len(), 3);
     assert_eq!(t.events("booking.promoted").await.len(), 0);
+}
+
+/// What somebody's bookings keep of a change by the club, in the order they were made: the start they booked, by the club's
+/// clock, and whether the club cancelled it.
+async fn changes(t: &Town, person: Uuid) -> Vec<(Option<String>, bool)> {
+    sqlx::query_as(
+        "SELECT to_char(moved_from AT TIME ZONE 'America/New_York', 'HH24:MI'), called_off FROM bookings.booking WHERE person_id = $1 ORDER BY created_at, id",
+    )
+    .bind(person)
+    .fetch_all(&t.app.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_keeps_the_start_it_was_made_for_and_who_gave_it_up(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let s = t.add(&at(5, "17:00"), json!({ "space_id": t.room, "capacity": 2, "waitlist_size": 3 })).await;
+    let p = t.members(4).await;
+    let book = async |who: Uuid| t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": who, "or_wait": true })).await;
+    let moves = async |to: String| {
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&s)), &t.read(&s).await["version"], json!({ "starts_local": to })).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    let (none, five) = ((None, false), (Some("17:00".to_string()), false));
+    let first = book(p[0]).await;
+    book(p[1]).await;
+    assert_eq!(book(p[2]).await["state"], "waiting");
+    assert_eq!(changes(&t, p[0]).await, slice::from_ref(&none));
+
+    // However often it moves, the start they booked stays, also for whoever waits. Back at that start, nothing is left.
+    moves(at(5, "18:00")).await;
+    moves(at(6, "19:00")).await;
+    for who in &p[..3] {
+        assert_eq!(changes(&t, *who).await, slice::from_ref(&five));
+    }
+    moves(at(5, "17:00")).await;
+    assert_eq!(changes(&t, p[2]).await, slice::from_ref(&none));
+
+    // Given up and booked again after a move, the new time is the one they booked.
+    moves(at(5, "18:00")).await;
+    t.made(&format!("/v1/bookings/{}/cancel", id(&first)), json!({})).await;
+    book(p[0]).await;
+    assert_eq!(changes(&t, p[0]).await, [five.clone(), none.clone()]);
+
+    // The club cancels it for those who are still in it or wait, and not for whoever left before.
+    book(p[3]).await;
+    let left = t.get(&format!("/v1/schedule/sessions/{}", id(&s))).await;
+    let of = left["waitlist"].as_array().unwrap().iter().find(|w| w["person_id"] == json!(p[3])).unwrap().clone();
+    t.made(&format!("/v1/bookings/{}/cancel", id(&of)), json!({})).await;
+    t.made(&format!("/v1/schedule/sessions/{}/cancel", id(&s)), json!({ "reason": "Storm" })).await;
+    assert_eq!(changes(&t, p[0]).await, [five.clone(), (None, true)]);
+    assert_eq!(changes(&t, p[1]).await, [(five.0, true)]);
+    assert_eq!(changes(&t, p[3]).await, [none]);
+    assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE state <> 'cancelled'").await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_that_moves_again_is_told_with_the_start_each_has_booked(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let s = t.add(&at(5, "17:00"), json!({ "space_id": t.room, "capacity": 2, "waitlist_size": 3 })).await;
+    let p = t.members(4).await;
+    let book = async |who: Uuid| t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": who, "or_wait": true })).await;
+    let change = async |to: Value| {
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&s)), &t.read(&s).await["version"], to).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    // The start each of them read last as the one before, by the clock of the club.
+    let told = async |who: Uuid| -> Option<String> {
+        sqlx::query_scalar(
+            "SELECT to_char((data -> 'was' ->> 'starts_at')::timestamptz AT TIME ZONE 'America/New_York', 'HH24:MI') FROM platform.outbox_event
+             WHERE type = 'booking.session_changed' AND data ->> 'person_id' = $1 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(who.to_string())
+        .fetch_one(&t.app.pool)
+        .await
+        .unwrap()
+    };
+    book(p[0]).await;
+    book(p[1]).await;
+    assert_eq!(book(p[2]).await["state"], "waiting");
+    let five = Some("17:00".to_string());
+
+    change(json!({ "starts_local": at(5, "18:00") })).await;
+    assert_eq!((told(p[0]).await, told(p[2]).await), (five.clone(), five.clone()));
+    // Whoever books now knows only of six.
+    book(p[3]).await;
+    change(json!({ "starts_local": at(5, "19:00") })).await;
+    assert_eq!((told(p[0]).await, told(p[2]).await, told(p[3]).await), (five.clone(), five, Some("18:00".into())));
+    // Another room says nothing of the time, however often it moved.
+    change(json!({ "space_id": t.second_room })).await;
+    assert_eq!((told(p[0]).await, told(p[3]).await), (None, None));
+    // Back at the start they booked, they read from where it came.
+    change(json!({ "starts_local": at(5, "17:00") })).await;
+    assert_eq!((told(p[0]).await, told(p[2]).await, told(p[3]).await), (Some("19:00".into()), Some("19:00".into()), Some("18:00".into())));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_start_and_a_room_that_never_went_together_are_not_told_as_one(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let third = t.space("Studio 3").await;
+    let s = t.add(&at(5, "18:00"), json!({ "space_id": t.room, "capacity": 2, "waitlist_size": 3 })).await;
+    let p = t.members(2).await;
+    let book = async |who: Uuid| t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": who })).await;
+    let change = async |to: &str, room: &str| {
+        let to = json!({ "starts_local": at(5, to), "space_id": room });
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&s)), &t.read(&s).await["version"], to).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    // The start and the room each of them was told as the ones before, and whether the room is among what changed.
+    let told = async |who: Uuid| -> (Option<String>, Option<String>, bool) {
+        sqlx::query_as(
+            "SELECT to_char((data -> 'was' ->> 'starts_at')::timestamptz AT TIME ZONE 'America/New_York', 'HH24:MI'), data -> 'was' ->> 'space_id', data -> 'changed' ? 'room'
+             FROM platform.outbox_event WHERE type = 'booking.session_changed' AND data ->> 'person_id' = $1 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(who.to_string())
+        .fetch_one(&t.app.pool)
+        .await
+        .unwrap()
+    };
+    let was = |at: &str, room: Option<&String>| (Some(at.to_string()), room.cloned(), true);
+    book(p[0]).await;
+    change("19:00", &t.second_room).await;
+    assert_eq!(told(p[0]).await, was("18:00", Some(&t.room)));
+    book(p[1]).await;
+    // At six it was never in the second room. Whoever booked at seven knows it there.
+    change("20:00", &third).await;
+    assert_eq!((told(p[0]).await, told(p[1]).await), (was("18:00", None), was("19:00", Some(&t.second_room))));
+    // Back at six, the first is told where it was last.
+    change("18:00", &t.room).await;
+    assert_eq!((told(p[0]).await, told(p[1]).await), (was("20:00", Some(&third)), was("19:00", None)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

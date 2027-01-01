@@ -143,7 +143,7 @@ export function Import() {
   // What was loaded is there to be proved.
   const at = steps.indexOf(i.state === "done" ? "Prove" : matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
-  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
+  const ofPlan = sum(counts, "plan_notice"), refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
   const writes = fresh + changed + (overwrite ? kept : 0);
   return (
     <Page title={i.name} about={`${i.source ? `From ${i.source}. ` : ""}${i.started_by}, ${ago(i.created_at)}${i.allowed_by ? `. Loaded by ${i.allowed_by}` : ""}`}>
@@ -180,7 +180,12 @@ export function Import() {
           <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
         </Section>
       )}
-      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "Results" : "Files"}><Files counts={counts} /></Section>}
+      {counts.length > 0 && !matching && (
+        <Section title={i.state === "done" ? "Results" : "Files"}>
+          <Files counts={counts} />
+          {i.state === "ready" && ofPlan > 0 && <p>{many(ofPlan, "membership does", "memberships do")} not say what notice the member agreed to. {ofPlan === 1 ? "It takes" : "They take"} the notice of the plan.</p>}
+        </Section>
+      )}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <div id="rows"><Problems import={i} /></div>}
     </Page>
   );
@@ -188,10 +193,14 @@ export function Import() {
 
 const cadences: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
 
-const parts: Record<string, string> = { price: "price", cadence: "how often it is paid", later_prices: "later prices", plan: "plan", payer: "payer", people: "people", club: "club", starts_on: "first day", ends_on: "last day", billed_through: "last billed day" };
+const parts: Record<string, string> = { price: "price", cadence: "how often it is paid", later_prices: "later prices", plan: "plan", payer: "payer", shared: "others who pay", freezes: "freeze", people: "people", club: "club", starts_on: "first day", ends_on: "last day", billed_through: "last billed day" };
 const said = (v: string) => cadences[v] ?? v.replace(/\b(\d+)\.(\d\d) ([A-Z]{3})\b/g, (_, whole, cents, currency) => money(Number(whole + cents), currency)).replace(/\b\d{4}-\d\d-\d\d\b/g, (d) => date(d));
 /** What was different when somebody answered. */
 const since = (c: Schemas["ArrivalChange"]) => `${parts[c.what] ?? c.what} was ${said(c.before)}`;
+
+/** What somebody else pays of a membership. */
+const pays = (p: Schemas["PaidPart"]) =>
+  `${p.name || p.number} pays ${p.amount_minor != null ? money(p.amount_minor, p.currency ?? "") : p.percent ? `${p.percent}%` : "the rest"}${p.starts_on ? ` from ${date(p.starts_on)}` : ""}${p.ends_on ? ` to ${date(p.ends_on)}` : ""}`;
 
 /** What waits, once for each number: one change can be in the list of plans and in the memberships. */
 const waits = (i: Import) => [...new Map((i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []).map((d) => [d.number, d])).values()];
@@ -274,12 +283,12 @@ function Waiting({ import: i }: { import: Import }) {
       )}
       <List
         label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => <>{d.plan}{d.payer !== d.person && <>, paid by {d.payer}</>}{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
-        short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
+        short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.shared?.map((p, n) => <span key={n}><br />{pays(p)}</span>)}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
         columns={[
           { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
           { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
           { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
-          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small>{d.later_prices?.map((p) => <small key={p.starts_on}>{money(p.amount_minor, d.currency)} from {date(p.starts_on)}</small>)}</> },
+          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small>{d.later_prices?.map((p) => <small key={p.starts_on}>{money(p.amount_minor, d.currency)} from {date(p.starts_on)}</small>)}{d.shared?.map((p, n) => <small key={n}>{pays(p)}</small>)}</> },
           { name: "Your answer", phone: true, right: true, cell: (d) => (
             <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
               <option value="">Leave out</option>
@@ -327,7 +336,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person" | "nobody_said">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person" | "plan_notice" | "nobody_said">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll" role="region" aria-label="The files, row by row" tabIndex={0}><table className={used.length < 4 ? "headed few" : "headed"}>
@@ -351,7 +360,7 @@ function Problems({ import: i }: { import: Import }) {
           headed label="Rows to review" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => plainly(p.message)}
           columns={[
             { name: "Where", cell: (p) => <>{p.their_file ?? (p.file.includes(".") ? p.file : `${p.file}.csv`)}{(p.their_line ?? p.line) != null && `, line ${count(p.their_line ?? p.line!)}`}{p.old_id && <small className="code">{p.old_id}</small>}</> },
-            { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : "Loaded") },
+            { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : (p.their_line ?? p.line) != null && "Loaded") },
           ]}
         />
       )}

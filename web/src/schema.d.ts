@@ -10870,6 +10870,8 @@ export interface components {
             /** @description Whom it covers. Empty for a key. */
             person: string;
             plan: string;
+            /** @description Who else pays for it, in the order of the files. Whoever pays the rest is the payer. */
+            shared?: components["schemas"]["PaidPart"][];
             /** Format: date */
             starts_on: string;
             was?: components["schemas"]["ArrivalPrice"] | null;
@@ -10877,7 +10879,7 @@ export interface components {
         ArrivalChange: {
             before: string;
             now: string;
-            /** @description `price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`. */
+            /** @description `price`, `cadence`, `later_prices`, `plan`, `payer`, `shared`, `people`, `club`, `starts_on`, `ends_on`, `freezes` or `billed_through`. */
             what: string;
         };
         ArrivalChoice: {
@@ -13377,6 +13379,11 @@ export interface components {
             needs_person?: string[];
             /** @description Those of them where nobody has said yet who charges, such as a new club. */
             nobody_said?: string[];
+            /**
+             * Format: int64
+             * @description Memberships that have not ended and do not say what notice the member agreed to. They take that of their plan.
+             */
+            plan_notice?: number;
             /** Format: int64 */
             refused: number;
             /**
@@ -16792,6 +16799,8 @@ export interface components {
         /** @description One person's place in a class. */
         MemberBooking: {
             can_cancel: boolean;
+            /** @description The club cancelled the class. It stays among the upcoming ones until its day is over. */
+            cancelled_by_club?: boolean;
             /** Format: uuid */
             class_id: string;
             /** Format: uuid */
@@ -16816,6 +16825,11 @@ export interface components {
              * @example You lose the session.
              */
             late_cost?: string | null;
+            /**
+             * Format: date-time
+             * @description The start they booked, when the club has moved the class since.
+             */
+            moved_from?: string | null;
             /** @example Ride 45 */
             name: string;
             /** Format: uuid */
@@ -19287,6 +19301,28 @@ export interface components {
             name: string;
             /** @description Their number in the current system. Nothing for somebody who joined in Harbor. */
             old_id?: string | null;
+        };
+        /** @description What somebody else pays of a membership. */
+        PaidPart: {
+            /**
+             * Format: int64
+             * @description For each month, or each year of a plan paid by the year.
+             */
+            amount_minor?: number | null;
+            currency?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description A person or a company. Empty for a key. */
+            name: string;
+            /** @description The number of the payer in the files. */
+            number: string;
+            /** @description Such as `33.3333`. Missing together with the amount when they pay the rest. */
+            percent?: string | null;
+            /**
+             * Format: date
+             * @description Empty when it is the first day of the membership.
+             */
+            starts_on?: string | null;
         };
         /**
          * @description A payment the old system took although Harbor charges its payer. Until somebody says what it
