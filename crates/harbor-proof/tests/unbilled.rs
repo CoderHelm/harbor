@@ -196,6 +196,17 @@ async fn a_key_decides_about_no_month() -> Result<()> {
 /// months, so its run of June passes over April. That one alone is Harbor's to show.
 #[tokio::test]
 async fn days_that_another_system_billed_are_never_on_the_list() -> Result<()> {
+    another_system_was_here(false).await
+}
+
+/// The list has forgotten April, which is before the first bill Harbor made. The night brings it back, and nothing of what the
+/// old system billed.
+#[tokio::test]
+async fn the_night_lists_what_harbor_missed_and_nothing_of_another_system() -> Result<()> {
+    another_system_was_here(true).await
+}
+
+async fn another_system_was_here(the_list_forgets: bool) -> Result<()> {
     let mut w = World::open_beside(vec![Member::card(); 2]).await?;
     ensure!(w.not_billed().await?.is_empty(), "the old system bills everybody, and the list has {:?}", w.not_billed().await?);
     w.hand_over(Some(&[0]), Stop::Really).await?;
@@ -210,8 +221,16 @@ async fn days_that_another_system_billed_are_never_on_the_list() -> Result<()> {
     }
     w.harbor_run().await?;
     let april = w.only_waits(0, APRIL).await?;
+    if the_list_forgets {
+        ensure!(w.the_list_loses_everything().await? == 1, "one month waited");
+        w.until_three_at_night().await?;
+        ensure!(w.only_waits(0, APRIL).await? == april, "the month came back as another one");
+    }
     w.decides(FINANCE, Decides::ToBill, &april).await?.done()?;
     w.is_charged_at_the_desk(0).await?;
+    if the_list_forgets {
+        w.until_three_at_night().await?;
+    }
     ensure!(w.not_billed().await?.is_empty(), "everybody is billed, and the list has {:?}", w.not_billed().await?);
     w.rest().await?;
     w.proven().await

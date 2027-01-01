@@ -3,6 +3,7 @@
 
 use anyhow::{Result, bail, ensure};
 use chrono::Datelike;
+use harbor_proof::settled::EXTRA;
 use harbor_proof::stopped::Saving;
 use harbor_proof::unbilled::{Decides, Unbilled};
 use harbor_proof::world::{FINANCE, MANAGER, Member, PRICE, World};
@@ -237,15 +238,74 @@ async fn a_month_that_fell_off_the_list_is_back_after_the_night() -> Result<()> 
 
 #[tokio::test]
 async fn a_month_that_was_let_go_does_not_come_back_at_night() -> Result<()> {
-    let (mut w, april) = april_was_passed_over().await?;
-    w.decides(FINANCE, Decides::ToLetItGo, &april).await?.done()?;
-    w.is_let_go(&april);
+    let (w, april) = april_was_passed_over().await?;
+    stays_let_go(w, &april, [4, 3, 4]).await
+}
+
+#[tokio::test]
+async fn a_first_month_that_was_let_go_does_not_come_back_at_night() -> Result<()> {
+    let (w, march) = march_was_passed_over().await?;
+    stays_let_go(w, &march, [3, 2, 3]).await
+}
+
+async fn stays_let_go(mut w: World, about: &Unbilled, paid: [i64; 3]) -> Result<()> {
+    w.decides(FINANCE, Decides::ToLetItGo, about).await?.done()?;
+    w.is_let_go(about);
     for _ in 0..2 {
         w.until_three_at_night().await?;
         ensure!(w.not_billed().await?.is_empty(), "somebody decided, and the night listed it again: {:?}", w.not_billed().await?);
     }
-    w.paid_months([4, 3, 4]).await?;
+    w.paid_months(paid).await?;
     w.proven().await
+}
+
+/// The old system has billed the plan of one member until the end of August. The desk sells them an extra on the first of April, and no
+/// run comes before June. That one bills May and June of the extra, so April of it is open, and nothing of the plan ever is.
+async fn april_of_an_extra_was_passed_over() -> Result<(World, Unbilled)> {
+    let mut w = World::open(vec![Member::card(), Member::billed_ahead(), Member::card()]).await?;
+    // From March to June they owe three months of the extra and none of the plan.
+    w.owes_more(1, 3 * EXTRA - 4 * PRICE);
+    w.bill().await?;
+    until_month(&mut w, 4).await?;
+    w.changes(1, json!({ "kind": "add_addon", "name": "Locker", "price_minor": EXTRA, "cadence": "monthly", "until": null, "while_frozen": false })).await?;
+    until_month(&mut w, 6).await?;
+    w.bill().await?;
+    let april = w.only_this_waits(1, APRIL, EXTRA).await?;
+    Ok((w, april))
+}
+
+/// The list has forgotten that month of the extra. The night brings it back once, at the price of the extra, and bills nobody.
+async fn the_extra_is_found_at_night(what: Decides) -> Result<()> {
+    let (mut w, april) = april_of_an_extra_was_passed_over().await?;
+    ensure!(w.the_list_loses_everything().await? == 1, "one month of an extra waited");
+    ensure!(w.not_billed().await?.is_empty(), "the list has forgotten the extra, and still says {:?}", w.not_billed().await?);
+    for _ in 0..2 {
+        w.until_three_at_night().await?;
+        ensure!(w.only_this_waits(1, APRIL, EXTRA).await? == april, "the month of the extra came back as another one");
+    }
+    let (bills, took) = (w.bills_of(1).await?, w.took(1).await?);
+    ensure!((bills, took) == (1, 2 * EXTRA), "the night bills nobody, and Ada1 has {bills} bills and paid {took}");
+    if matches!(what, Decides::ToBill) {
+        w.is_billed_and_paid(&april).await?;
+    } else {
+        w.decides(FINANCE, what, &april).await?.done()?;
+        w.is_let_go(&april);
+    }
+    for _ in 0..2 {
+        w.until_three_at_night().await?;
+        ensure!(w.not_billed().await?.is_empty(), "somebody decided about the extra, and the night listed it again: {:?}", w.not_billed().await?);
+    }
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_lost_extra_is_found_at_night_and_billed_once() -> Result<()> {
+    the_extra_is_found_at_night(Decides::ToBill).await
+}
+
+#[tokio::test]
+async fn a_lost_extra_is_found_at_night_and_stays_let_go() -> Result<()> {
+    the_extra_is_found_at_night(Decides::ToLetItGo).await
 }
 
 /// Nobody bills April and May. One member is gone since the twentieth of April, so no bill of theirs comes that could find it.
