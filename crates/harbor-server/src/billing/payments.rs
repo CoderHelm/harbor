@@ -14,6 +14,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use futures_util::future::BoxFuture;
 use harbor_core::paying::{Cause, Next, cause};
 use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
@@ -370,7 +371,12 @@ pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<bool> {
     Ok(all)
 }
 
-async fn record_these(app: &App, answers: Vec<Uuid>) -> bool {
+/// Boxed, since recording one leads back here, and the compiler gives up on futures that are nested too deep.
+fn record_these(app: &App, answers: Vec<Uuid>) -> BoxFuture<'_, bool> {
+    Box::pin(each_recorded(app, answers))
+}
+
+async fn each_recorded(app: &App, answers: Vec<Uuid>) -> bool {
     let mut all = true;
     for answer in answers {
         if let Err(e) = Box::pin(heard_file_until(app, answer, Until::request(), None)).await {
@@ -1206,7 +1212,11 @@ pub(super) async fn not_saved(tx: &mut PgConnection, payer: Uuid) -> Result<&'st
 }
 
 /// Saves a charge that is about to be asked for. The payer must be held.
-pub async fn begin_charge(app: &App, tx: &mut PgConnection, payer: &Payer, want: Want<'_>) -> Result<Began> {
+pub fn begin_charge<'a>(app: &'a App, tx: &'a mut PgConnection, payer: &'a Payer, want: Want<'a>) -> BoxFuture<'a, Result<Began>> {
+    Box::pin(begin(app, tx, payer, want))
+}
+
+async fn begin(app: &App, tx: &mut PgConnection, payer: &Payer, want: Want<'_>) -> Result<Began> {
     #[derive(FromRow)]
     struct Method {
         id: Uuid,
@@ -2781,7 +2791,11 @@ async fn warned(tx: &mut PgConnection, payer: &Payer, pay: &Pay, kind: &str, cod
     event(tx, &actor, "payment.questioned", ("payment", pay.id), pay.version + 1, json!({ "account_id": payer.id, "kind": kind })).await
 }
 
-pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay, back: TakenBack<'_>) -> Result<()> {
+pub(crate) fn dispute_said<'a>(tx: &'a mut PgConnection, payer: &'a Payer, pay: &'a Pay, back: TakenBack<'a>) -> BoxFuture<'a, Result<()>> {
+    Box::pin(take_back(tx, payer, pay, back))
+}
+
+async fn take_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, back: TakenBack<'_>) -> Result<()> {
     let TakenBack { provider_ref, amount, state: said, reason: why, code, .. } = back;
     if amount <= 0 || !["open", "won", "lost", "back", "ended", "lost_again", ANSWERED].contains(&said) {
         return Ok(());
