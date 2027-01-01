@@ -1,0 +1,101 @@
+name: Browser
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+
+jobs:
+  browser:
+    name: Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: mkdir -p web/dist && test -e web/dist/index.html || echo '<!doctype html>' > web/dist/index.html
+      - run: cargo build --locked && ./target/debug/harbor openapi > web/openapi.json
+      - run: npm ci && npm run api && npm run build
+        working-directory: web
+      - run: touch crates/harbor-server/src/web.rs && cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Pictures of the docs
+        if: ${{ !cancelled() && false }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -yqq libfaketime
+          B=$(ls -d /usr/lib/postgresql/*/bin | tail -1); PG="$RUNNER_TEMP/pics-pg"
+          ahead=$(( $(TZ=America/New_York date -d "17:50" +%s) - $(date +%s) ))
+          later() { LD_PRELOAD=$(ls /usr/lib/*/faketime/libfaketime.so.1) FAKETIME=$(printf '%+ds' $ahead) FAKETIME_DONT_FAKE_MONOTONIC=1 FAKETIME_DONT_RESET=1 "$@"; }
+          "$B/initdb" -D "$PG" -U harbor --auth=trust > /dev/null
+          later "$B/postgres" -D "$PG" -p 5544 -k "$RUNNER_TEMP" -c max_connections=200 > "$RUNNER_TEMP/pics-pg.log" 2>&1 & d=$!
+          until "$B/pg_isready" -h 127.0.0.1 -p 5544 -q; do sleep 1; done
+          psql "postgres://harbor@127.0.0.1:5544/postgres" -qc "CREATE DATABASE harbor_pics"; psql "postgres://harbor@127.0.0.1:5544/postgres" -c "SELECT now(), clock_timestamp()"
+          export HARBOR_FILES="$RUNNER_TEMP/pics-files"
+          DATABASE_URL="postgres://harbor@127.0.0.1:5544/harbor_pics" later ./target/debug/harbor serve --demo --listen 127.0.0.1:4637 > "$RUNNER_TEMP/pics.log" 2>&1 & s=$!
+          unset HARBOR_FILES
+          curl --retry 400 --retry-delay 1 --retry-connrefused -fsSi http://127.0.0.1:4637/v1/health
+          cd site && npm ci && npx playwright install chromium
+          export HARBOR_DEMO=http://127.0.0.1:4637 HARBOR_STATE="$RUNNER_TEMP/copy.json"
+          node shots/docs.mjs none || true
+          node shots/home.mjs none || true
+          cd .. && mkdir taken && { git diff --name-only -- docs/images site/photos; git ls-files -o --exclude-standard docs/images site/photos; } | xargs -I{} cp --parents {} taken/
+          kill $s; kill -INT $d
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: taken
+          path: taken
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Every story
+        if: ${{ !cancelled() }}
+        run: |
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_demo"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
+          curl --retry 400 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_teams"
+          export HARBOR_TEAMS_FILES="$RUNNER_TEMP/teams-files"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_teams" HARBOR_FILES="$HARBOR_TEAMS_FILES" ./target/debug/harbor serve --teams teams.localhost:4627 --sign-up https://example.com/terms --listen 127.0.0.1:4627 > "$RUNNER_TEMP/teams.log" 2>&1 &
+          curl --retry 400 --retry-delay 1 --retry-connrefused -fsS -H "Host: teams.localhost:4627" http://127.0.0.1:4627/v1/health
+          npm --prefix web test -- e2e/demo-member.spec.ts e2e/memberships.spec.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: screens
+          path: web/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: rest
+          path: |
+            web/openapi.json
+            web/results-*
+            web/test-results
+            ${{ runner.temp }}/*.log
+          retention-days: 3
+          if-no-files-found: ignore
