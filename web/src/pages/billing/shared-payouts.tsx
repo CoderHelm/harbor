@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, dayOf, many, money } from "../../format";
+import { useClock, useClub } from "../../club";
+import { date, many, money } from "../../format";
 import { useSession } from "../../session";
 import { Area, Button, Choose, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Section, Sum, Tick, toast } from "../../ui";
 import { useDo, wrong, Wrong } from "./shared";
@@ -27,7 +27,7 @@ export function SharedLink() {
 /** Payouts of an account at the provider that several clubs use, with what each club got. */
 export function SharedPayouts() {
   const [open, setOpen] = useState<string>(), [line, setLine] = useState<{ line: Line; of: Payout }>(), [fee, setFee] = useState<Fee>();
-  const q = useShared(), title = "Payouts that clubs share";
+  const q = useShared(), at = useClock(), title = "Payouts that clubs share";
   if (q.error) return <Page title={title}><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title={title}><Loading rows={8} /></Page>;
   const { payouts, fees } = q.data, shown = payouts.find((p) => p.id === open);
@@ -47,7 +47,7 @@ export function SharedPayouts() {
         <Section title="Fees that always go to one club">
           <List headed label="Fees that always go to one club" first="Fee" rows={fees} id={(f) => f.id} name={(f) => f.what} sub={(f) => f.note} open={setFee} current={fee?.id} columns={[
             { name: "Club", phone: true, cell: (f) => f.club },
-            { name: "Chosen by", cell: (f) => <>{f.made_by ?? "Unknown"}<small>{date(dayOf(f.made_at))}</small></> },
+            { name: "Chosen by", cell: (f) => <>{f.made_by ?? "Unknown"}<small>{date(at.day(f.made_at, f.club_id))}</small></> },
           ]} />
         </Section>
       )}

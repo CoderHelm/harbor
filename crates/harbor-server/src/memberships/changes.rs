@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::effect::{self, Effect, Says};
 use super::exceptions::{self, Given};
-use super::freezing;
+use super::freezing::{self, FreezeWay};
 use super::rules::{LeavingTerms, Rules};
 use super::store::{self, Record};
 use super::terms::{self, PlanPrice};
@@ -25,6 +25,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
+use crate::billing::owed::{may_open, opened};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
@@ -814,6 +815,58 @@ pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewCh
     save(tx, actor, &p, None).await
 }
 
+/// A change a member makes without staff, as far as the terms allow it. What would need a term set aside is refused in its words.
+/// Nothing is saved without `keep`.
+pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, keep: bool) -> Result<(Effect, What)> {
+    let record = store::open(tx, id).await?;
+    may_touch(&record)?;
+    let before = record.built()?;
+    let worked = work_out(tx, &record, &before.life, ask).await?;
+    if let Some(no) = worked.says.iter().find(|s| !s.ok).map(|s| &s.text).or(worked.too_much.as_ref()) {
+        return Err(Error::conflict(no.clone()));
+    }
+    let p = place(tx, record, before, worked, &ask.reason, actor).await?;
+    let ahead = (ahead::of(tx, &p.record.known_as(&p.before.life)).await?, ahead::of(tx, &p.record.known_as(&p.after.life)).await?);
+    let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says.clone(), ahead);
+    if keep {
+        save(tx, actor, &p, None).await?;
+    }
+    Ok((effect, p.worked.what))
+}
+
+/// What decides which changes a member is offered.
+pub(crate) struct Offers {
+    /// At the club.
+    pub today: NaiveDate,
+    pub started: bool,
+    pub ends_on: Option<NaiveDate>,
+    /// The first day of a freeze that is on now or planned.
+    pub frozen: Option<NaiveDate>,
+    /// The first last day for somebody who leaves today.
+    pub first_last_day: NaiveDate,
+    pub notice_days: u32,
+    pub currency: String,
+    /// The freeze the rules offer. Nothing when none is offered without staff.
+    pub freeze: Option<FreezeWay>,
+}
+
+pub(crate) async fn offers(db: &mut PgConnection, id: Uuid) -> Result<Offers> {
+    let record = store::open(db, id).await?;
+    let (life, today) = (record.built()?.life, record.today);
+    let term = life.term_on(today);
+    let leaving = Rules::of(db, &record, term.plan_id, term.club_id, &term.currency, today).await?.leaving();
+    Ok(Offers {
+        today,
+        started: life.starts_on <= today,
+        ends_on: life.ends_on,
+        frozen: life.freezes.iter().find(|f| f.to.is_none_or(|to| to >= today)).map(|f| f.from),
+        first_last_day: earliest_end(&life, today, &leaving),
+        notice_days: term.notice_days,
+        currency: term.currency.clone(),
+        freeze: freezing::by_themselves(db, &record, &life).await?,
+    })
+}
+
 /// Whether somebody else's card is charged after this than by the life it is held against. Moving club keeps the payer.
 pub(super) fn other_payer(r: &Record, life: &Life, on: NaiveDate, what: &What) -> bool {
     match what {
@@ -929,6 +982,9 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     .execute(&mut *tx)
     .await?;
     let version = rewrite(tx, r, &p.after, &[p.id]).await?;
+    if may_open(&p.before.life, &p.after.life, r.today) {
+        opened(tx, &r.known_as(&p.after.life)).await?;
+    }
     let (title, text) = describe(&p.worked.what, r, &p.names);
     let person = holder(r, &p.after.life);
     let mut after = facts(r, &p.after.life, on);
@@ -1089,6 +1145,9 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .execute(&mut **tx)
         .await?;
     let version = rewrite(tx, &r, &after, &[]).await?;
+    if may_open(&before.life, &after.life, r.today) {
+        opened(tx, &r.known_as(&after.life)).await?;
+    }
     let (title, text) = describe(&undone.details.0, &r, &names);
     let kind = undone.details.0.kind();
     let mut now = facts(&r, &after.life, undone.effective_on);

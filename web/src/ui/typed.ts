@@ -1,4 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { type NavigateOptions, useSearchParams } from "react-router";
+
+/**
+ * What the address asks for, and how to change it. A change begins with what the address says at that moment, which can be ahead of
+ * the page: with a search and a press on a row right after each other, the second would otherwise take back the first.
+ */
+export function useAsked() {
+  const [params, setParams] = useSearchParams();
+  const change = (next: (now: URLSearchParams) => URLSearchParams, how?: NavigateOptions) => setParams(() => next(new URLSearchParams(window.location.search)), how);
+  return [params, change] as const;
+}
 
 /**
  * What stands in a search field, handed to `keep` once it has been still for a moment. By then a row may have been opened, so it is

@@ -25878,7 +25878,7 @@
         "tags": [
           "Instructors"
         ],
-        "summary": "Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte.",
+        "summary": "Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps\nonly what it shows, not where or when it was taken.",
         "operationId": "setInstructorPhoto",
         "parameters": [
           {
@@ -42271,7 +42271,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Set a person's photo: a JPEG, PNG or WebP of up to 2 MB.",
+        "summary": "Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it\nshows, not where or when it was taken.",
         "operationId": "setPhoto",
         "parameters": [
           {
@@ -58563,6 +58563,7 @@
           "methods",
           "way_to_pay",
           "splits",
+          "ended_splits",
           "booking_fees",
           "entries",
           "version"
@@ -58616,6 +58617,13 @@
                 "type": "null"
               }
             ]
+          },
+          "ended_splits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitRow"
+            },
+            "description": "Parts of other people's memberships that this account was billed for and that have ended, the latest first."
           },
           "entries": {
             "type": "array",
@@ -59767,6 +59775,24 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you cancel several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out."
           }
         }
       },
@@ -61848,7 +61874,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+            "description": "`cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`."
           },
           "said_at": {
             "type": "string",
@@ -65964,6 +65990,14 @@
               "null"
             ]
           },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Empty when it is for every club."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -68295,18 +68329,23 @@
         "required": [
           "first_day",
           "least_days",
-          "most_days"
+          "most_days",
+          "fee_once"
         ],
         "properties": {
           "fee": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Money"
+                "$ref": "#/components/schemas/Money",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "fee_once": {
+            "type": "boolean"
           },
           "first_day": {
             "type": "string",
@@ -71916,7 +71955,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The run that left them out. Empty when later bills passed over the month, so that no run bills it any more."
+            "description": "The run that left them out. Empty when no run waits for an answer about them."
           }
         }
       },
@@ -71989,7 +72028,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
+            "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a\nfixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
           }
         }
       },
@@ -79236,7 +79275,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the\nothers leave. A company that pays a share does so by an agreement."
+            "description": "A share in millionths, for a person, or a fixed amount a month, or a year for a\nplan paid by the year. It counts once, however many bills that time comes in. 1000000 is whatever the\nothers leave. A company that pays a share does so by an agreement."
           },
           "starts_on": {
             "type": "string",
@@ -80134,6 +80173,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out."
           },
           "timing": {
             "type": [
@@ -82049,6 +82095,13 @@
               "$ref": "#/components/schemas/Assign"
             }
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
+          },
           "weekdays": {
             "type": [
               "array",
@@ -82086,6 +82139,13 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked after it."
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out."
           }
         }
       },
@@ -82826,7 +82886,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "`run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took."
+            "description": "`run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took."
           },
           "club_id": {
             "type": "string",
@@ -91196,6 +91256,17 @@
               "null"
             ]
           },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you change several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "space_id": {
             "type": [
               "string",
@@ -91223,7 +91294,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out."
           },
           "tell_members": {
             "type": [
@@ -96247,7 +96318,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The run that left it out. Empty when later months were billed since, so that no run bills this one any more."
+            "description": "The run that left it out. Empty when no run waits for an answer about it, because later months were billed since or the days opened\nafterwards. The next run still bills it when it is at most one month back."
           },
           "to": {
             "type": "string",

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::invoices::{Fixed, Line, hold};
 use super::owed::{self, Owed};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Before, Ways, books, dues, payers};
 use super::settings::{Club, Rates};
 use super::stops;
 use crate::app::App;
@@ -216,7 +216,7 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     let lives: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
     let now: Vec<Owed> = days.iter().filter_map(|d| Some(owed::again(lives.get(&d.membership_id)?, d, &names))).collect();
     let mut costs: HashMap<Uuid, BTreeMap<Key, (i64, Uuid)>> = HashMap::new();
-    for ((account, _), due) in dues(&now, &payers(db, club, &now).await?, &books(db, club.id).await?, &Ways::default(), club) {
+    for ((account, _), due) in dues(&now, &payers(db, club, &now, Before::Bills(&[])).await?, &books(db, club.id).await?, &Ways::default(), club) {
         for (_, l) in due.lines {
             let (Some(d), Some(plan)) = (l.days, l.plan_id) else { continue };
             // Booked and taxed the way it was, unless the plan was not on the bill.
@@ -299,6 +299,37 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
         if let Some(more) = more.get(&d.id).copied().filter(|m| *m > 0) {
             o.lines.retain(|l| dearer(l, &d.made_of));
             out.dearer.push((o, more));
+        }
+    }
+    Ok(out)
+}
+
+/// Billed days that were given back and cost something again, which a run would put on the next bill.
+pub(super) async fn owed_again(db: &mut PgConnection, all: &[Known]) -> Result<Vec<(Again, Vec<(NaiveDate, NaiveDate)>)>> {
+    let days: Vec<Again> = sqlx::query_as(
+        "SELECT d.id, d.membership_id, d.addon_id, d.first_day, d.last_day, d.tax_rates, d.prices_include_tax, d.created_at, c.made_of
+         FROM billing.days_to_settle d CROSS JOIN LATERAL (SELECT made_of FROM billing.correction WHERE billed_days_id = d.id ORDER BY id DESC LIMIT 1) c
+         WHERE d.membership_id = ANY($1) ORDER BY d.membership_id, d.first_day, d.id",
+    )
+    .bind(all.iter().map(|k| k.membership_id).collect::<Vec<_>>())
+    .fetch_all(db)
+    .await?;
+    let lives: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
+    let mut out = Vec::new();
+    for d in days {
+        let Some(k) = lives.get(&d.membership_id) else { continue };
+        let paid = |day: NaiveDate| d.made_of.iter().any(|m| m.what != Is::Free && m.whole_minor > 0 && m.from <= day && day <= m.to);
+        let mut open: Vec<(NaiveDate, NaiveDate)> = Vec::new();
+        for l in owed::again(k, &d, &HashMap::new()).lines.iter().filter(|l| l.item != Item::Free && l.whole_minor > 0) {
+            for day in l.from.iter_days().take_while(|day| *day <= l.to).filter(|day| !paid(*day)) {
+                match open.last_mut().filter(|o| o.1.succ_opt() == Some(day)) {
+                    Some(last) => last.1 = day,
+                    None => open.push((day, day)),
+                }
+            }
+        }
+        if !open.is_empty() {
+            out.push((d, open));
         }
     }
     Ok(out)

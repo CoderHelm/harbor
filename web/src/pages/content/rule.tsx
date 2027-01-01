@@ -5,9 +5,10 @@ import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { local } from "../../format";
 import { find } from "../../lists";
-import { Bone, Failed, Field, Form, Group, IconButton, Line, Menu, MoneyField, PickerField, Segments, Tick } from "../../ui";
+import { Bone, Failed, Field, Form, Group, IconButton, Line, Menu, PickerField, Segments, Tick } from "../../ui";
 import { useSettled } from "../memberships/data";
-import { type Item, type Money, records, type Values } from "./data";
+import { currencyOf, type Item, type Money, records, type Values } from "./data";
+import { Sum } from "./fields";
 import { sent, type useDraft } from "./saving";
 
 /** The rules that are written as a sentence with its limits, and saved by a button. What they name is saved the same way. */
@@ -64,13 +65,12 @@ function Says({ item, d }: { item: Item; d: Draft }) {
   return <p className="rule-says" aria-live="polite">{q.data?.says ? local(q.data.says) : <><Bone width="100%" /><Bone width="60%" /></>}</p>;
 }
 
-type Parts = Its & { currency: string; at: (field: string, inner: ReactNode) => ReactNode; bad: (of: string[]) => ReactNode };
+type Parts = Its & { currency?: string; at: (field: string, inner: ReactNode) => ReactNode; bad: (of: string[]) => ReactNode };
 type Shape = { /** What the pickers of plans are called. Without one the rule is not for a plan. */ plans?: [field: string, label: string][]; clubs?: boolean; limits?: Limit[]; kind?: boolean; basics?: (parts: Parts) => ReactNode };
 
 /** What is asked for in every rule of a kind, and what can be added to it. */
 const forms: Record<string, Shape> = {
   freeze_policy: { kind: true, plans: [["products", "Plans"]], clubs: true, limits: freezing, basics: ({ v, put, currency, at, bad }) => {
-    const fee = v.monthly_fee as Money | undefined;
     return (
       <>
         {at("max_days", (
@@ -85,7 +85,7 @@ const forms: Record<string, Shape> = {
         {at("monthly_fee", (
           <Line label="Fee">
             <div className="in-a-line">
-              <MoneyField label="Fee" quiet placeholder="None" currency={fee?.currency ?? currency} value={fee?.amount_minor ?? null} onChange={(minor) => put("monthly_fee", minor === null ? undefined : { amount_minor: minor, currency: fee?.currency ?? currency })} />
+              <Sum label="Fee" quiet placeholder="None" currency={currency} value={v.monthly_fee as Money | undefined} set={(fee) => put("monthly_fee", fee)} />
               <Segments label="The fee is charged" quiet value={v.fee_once === true ? "once" : "month"} options={[{ value: "month", name: "A month" }, { value: "once", name: "Once" }]} onChange={(how) => put("fee_once", how === "once")} />
             </div>
             {bad(["monthly_fee"])}
@@ -96,7 +96,7 @@ const forms: Record<string, Shape> = {
     );
   } },
   cancel_policy: { plans: [["products", "Plans"]], clubs: true, limits: leaving, basics: ({ v, put, currency, at, bad }) => {
-    const how = String(v.early_is ?? "part"), amount = v.early_amount as Money | undefined;
+    const how = String(v.early_is ?? "part");
     return (
       <>
         {at("ends", <Segments label="Last day" value={v.ends === "month" ? "month" : "notice"} options={[{ value: "notice", name: "When the notice is over" }, { value: "month", name: "The end of that month" }]} onChange={(when) => put("ends", when)} />)}
@@ -107,7 +107,7 @@ const forms: Record<string, Shape> = {
               <Segments label="Leaving early costs" quiet value={how} options={[{ value: "part", name: "A part" }, { value: "months", name: "Months" }, { value: "amount", name: "An amount" }]} onChange={(is) => put("early_is", is)} />
               {how === "part" && <Unit words="% of what is left"><Whole label="Part of what is left" value={v.early_percent} set={(n) => put("early_percent", n)} /></Unit>}
               {how === "months" && <Unit words={v.early_months === 1 ? "month" : "months"}><Whole label="Months to pay" value={v.early_months} set={(n) => put("early_months", n)} /></Unit>}
-              {how === "amount" && <MoneyField label="Amount" quiet currency={amount?.currency ?? currency} value={amount?.amount_minor ?? null} onChange={(minor) => put("early_amount", minor === null ? undefined : { amount_minor: minor, currency: amount?.currency ?? currency })} />}
+              {how === "amount" && <Sum label="Amount" quiet currency={currency} value={v.early_amount as Money | undefined} set={(sum) => put("early_amount", sum)} />}
             </div>
             {bad(["early_percent", "early_months", "early_amount"])}
           </Line>
@@ -118,10 +118,9 @@ const forms: Record<string, Shape> = {
   } },
   plan_change: { plans: [["products", "From"], ["into", "To"]], clubs: true, limits: changing, basics: ({ v, put, at }) => at("begins", <Segments label="Begins on" value={v.begins === "month" ? "month" : "any"} options={[{ value: "any", name: "Any day" }, { value: "month", name: "The first day of a month" }]} onChange={(when) => put("begins", when)} />) },
   exception_rule: { clubs: true, basics: ({ v, put, currency, at, bad }) => {
-    const most = v.second_amount as Money | undefined;
     return (
       <>
-        {at("second_amount", <Line label="Gives up more than"><div className="in-a-line"><MoneyField label="Gives up more than" quiet placeholder="Any" currency={most?.currency ?? currency} value={most?.amount_minor ?? null} onChange={(minor) => put("second_amount", minor === null ? undefined : { amount_minor: minor, currency: most?.currency ?? currency })} /></div>{bad(["second_amount"])}</Line>)}
+        {at("second_amount", <Line label="Gives up more than"><div className="in-a-line"><Sum label="Gives up more than" quiet placeholder="Any" currency={currency} value={v.second_amount as Money | undefined} set={(sum) => put("second_amount", sum)} /></div>{bad(["second_amount"])}</Line>)}
         {at("second_days", <Line label="Over a limit by more than"><div className="in-a-line"><Unit words="days"><Whole label="Over a limit by more than" any="Any" value={v.second_days} set={(n) => put("second_days", n)} /></Unit></div>{bad(["second_days"])}</Line>)}
       </>
     );
@@ -146,7 +145,7 @@ export function RuleForm({ item, d, wrong }: { item: Item; d: Draft; wrong: Wron
   const rest = limits.filter((l) => (!l.fits || l.fits(v)) && !shown.includes(l));
   const add = (l: Limit) => { if ("is" in l) put(l.field, l.is); else setAdded((a) => [...a.filter((f) => f !== l.field), l.field]); };
   const remove = (l: Limit) => { put(l.field, l.off); setAdded((a) => a.filter((f) => f !== l.field)); };
-  const chosen = ids(v.clubs), currency = clubs.find((c) => chosen.includes(c.id))?.currency ?? clubs[0]?.currency ?? "USD";
+  const chosen = ids(v.clubs), currency = currencyOf(clubs, chosen);
   const at = (field: string, inner: ReactNode) => <div data-field={field} key={field}>{inner}</div>;
   const bad = (of: string[]) => of.map((f) => wrong(f) && <p key={f} className="wrong">{wrong(f)}</p>);
   return (

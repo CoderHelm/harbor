@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { useZone } from "../../club";
-import { date, dayIn, local, moment, money } from "../../format";
+import { useClock, useZone } from "../../club";
+import { date, dayIn, local, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -245,13 +245,14 @@ function Store({ account: a, onClose }: { account: Account; onClose: () => void 
 
 /** The proof a bank asks for when somebody says that they never agreed. */
 function Agreed({ account: a, onClose }: { account: Account; onClose: () => void }) {
+  const at = useClock();
   const q = useQuery({ queryKey: ["billing", "agreements", a.id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}/agreements", { params: { path: { id: a.id } } })) });
   const from: Record<string, string> = { link: "On the page of a link", desk: "At the desk", brought: "In the system from before" };
   return (
     <Dialog title="What the payer agreed to" onClose={onClose} wide>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.agreements.length ? <p>Nothing is on record. Ask the payer to add their way to pay again, and it is kept.</p> : q.data.agreements.map((g, n) => (
         <Section key={n} title={g.label ?? how[g.kind] ?? g.kind}>
-          <Facts rows={[["When", g.agreed_at ? moment(g.agreed_at) : date(g.agreed_on)], ["Where", from[g.how] ?? g.how], ["Recorded by", g.how === "desk" ? g.recorded_by : null], ["Address", g.came_from], ["Browser", g.browser]]} />
+          <Facts rows={[["When", g.agreed_at ? at.moment(g.agreed_at, a.club_id) : date(g.agreed_on)], ["Where", from[g.how] ?? g.how], ["Recorded by", g.how === "desk" ? g.recorded_by : null], ["Address", g.came_from], ["Browser", g.browser]]} />
           <p>{g.words ?? "The words are with the system from before."}</p>
         </Section>
       ))}
@@ -260,10 +261,17 @@ function Agreed({ account: a, onClose }: { account: Account; onClose: () => void
   );
 }
 
-function Credit({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const [minor, setMinor] = useState<number | null>(null), [reason, setReason] = useState(""), [about, setAbout] = useState("");
+/** `for` is the membership it is about, where that is known already. */
+export function Credit({ account: a, for: known, onClose }: { account: Account; for?: string; onClose: () => void }) {
+  const [minor, setMinor] = useState<number | null>(null), [reason, setReason] = useState(""), [about, setAbout] = useState(known ?? "");
   const held = useQuery({ queryKey: ["memberships", a.person_id], enabled: Boolean(a.person_id), queryFn: () => ask(api.GET("/v1/people/{id}/memberships", { params: { path: { id: a.person_id! } } })) });
-  const theirs = held.data?.filter((m) => m.club_id === a.club_id) ?? [];
+  const part = (s: Schemas["SplitRow"]) => ({ id: s.membership_id, name: s.member ? `${s.plan} for ${s.member}` : s.plan, ended: "" });
+  const all = [
+    ...(held.data?.filter((m) => m.club_id === a.club_id).map((m) => ({ id: m.id, name: m.plan, ended: "" })) ?? []),
+    ...a.splits.filter((s) => s.account_id === a.id).map(part),
+    ...a.ended_splits.map((s) => ({ ...part(s), ended: `, ended ${date(s.ends_on!)}` })),
+  ];
+  const theirs = all.filter((m, n) => all.findIndex((x) => x.id === m.id) === n);
   const give = useDo((_: void, key) => sure(() => api.POST("/v1/billing/accounts/{id}/credit", { params: { path: { id: a.id } }, headers: key, body: { amount_minor: minor ?? 0, reason, membership_id: theirs.some((m) => m.id === about) ? about : null, something_else: about === "else" } })), () => { toast("Credit given."); onClose(); });
   return (
     <Dialog title="Give credit" onClose={onClose}>
@@ -271,9 +279,9 @@ function Credit({ account: a, onClose }: { account: Account; onClose: () => void
         <MoneyField label="Amount" currency={a.currency} value={minor} onChange={setMinor} error={wrong(give.error, "amount_minor")} hint={a.owes_minor > 0 ? `Goes first to the ${money(a.owes_minor, a.currency)} that is owed.` : "Taken off the next bill."} />
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(give.error, "reason")} />
         <Choose label="What it is for" value={about} onChange={(e) => setAbout(e.target.value)} error={wrong(give.error, "membership_id")}>
-          <option value="">Choose</option>{theirs.map((m) => <option key={m.id} value={m.id}>Days of {m.plan} that were billed</option>)}<option value="else">Something else</option>
+          <option value="">Choose</option>{theirs.map((m) => <option key={m.id} value={m.id}>{m.name}{m.ended}</option>)}<option value="else">Something else</option>
         </Choose>
-        {about && about !== "else" && <p className="quiet">When Harbor corrects those days, this is taken into account, so nobody gets the money twice.</p>}
+        {about && about !== "else" && <p className="quiet">When Harbor corrects days of it that were billed, this is taken into account, so nobody gets the money twice.</p>}
         <Wrong error={give.error} fields={["amount_minor", "reason", "membership_id"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={give.isPending} disabled={!minor || !about}>Give {minor ? money(minor, a.currency) : "credit"}</Button></footer>
       </form>
