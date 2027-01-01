@@ -10649,8 +10649,15 @@ export interface components {
             billed_through?: string | null;
             /** @description `monthly`, `yearly` or `once`. */
             cadence: string;
+            /** @description Why nobody can say yes to it, and what to do first. */
+            cannot?: string | null;
             /** @description What is no longer as it was when somebody answered. An answer holds only for what it was given for. */
             changed?: components["schemas"]["ArrivalChange"][];
+            /**
+             * Format: date
+             * @description The last day that Harbor billed, when a freeze loses some of those days. The next bill has them.
+             */
+            corrects_to?: string | null;
             currency: string;
             /** @description What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one. */
             differs?: components["schemas"]["ArrivalChange"][];
@@ -10658,6 +10665,11 @@ export interface components {
             ends_on?: string | null;
             /** @description Prices for a time, or from a day on, that come with it. */
             later_prices?: components["schemas"]["LaterPrice"][];
+            /**
+             * Format: uuid
+             * @description One of those it covers, to open their page. Missing for a key, and for a new one.
+             */
+            member_id?: string | null;
             /**
              * Format: uuid
              * @description The other one, when it is in Harbor already.
@@ -10675,13 +10687,22 @@ export interface components {
             other_starts_on?: string | null;
             /** @description Who pays. Empty for a key, which has the number in `numbers`. */
             payer?: string;
+            /** @description What each payer pays of the usual price before tax, for the first day that is not billed. Empty when nobody shares it. */
+            pays?: components["schemas"]["ArrivalPayer"][];
             /** @description Whom it covers. Empty for a key. */
             person: string;
             plan: string;
-            /** @description Who else pays for it, in the order of the files. Whoever pays the rest is the payer. */
+            /**
+             * Format: date
+             * @description The first day of the new price, when Harbor billed days before it. Those keep the price they were billed at.
+             */
+            price_from?: string | null;
+            /** @description Who else pays for it after a yes, in the order in which they pay. Whoever pays the rest is the payer. */
             shared?: components["schemas"]["PaidPart"][];
             /** Format: date */
             starts_on: string;
+            /** @description What the files have otherwise and a yes does not change: who pays a part, once Harbor billed it or somebody changed that in Harbor. */
+            stays?: components["schemas"]["ArrivalChange"][];
             was?: components["schemas"]["ArrivalPrice"] | null;
         };
         ArrivalChange: {
@@ -10709,6 +10730,20 @@ export interface components {
             /** @description Everybody it covers. */
             people: string[];
             plan: string;
+        };
+        /** @description What one payer pays, now and after the change. */
+        ArrivalPayer: {
+            /**
+             * Format: int64
+             * @description In the currency of `was`.
+             */
+            before_minor: number;
+            /** @description A person or a company. Empty for a key. */
+            name: string;
+            /** Format: int64 */
+            now_minor: number;
+            /** @description The number in the files. Empty for somebody who is only in Harbor. */
+            number: string;
         };
         ArrivalPrice: {
             /** Format: int64 */
@@ -11127,10 +11162,17 @@ export interface components {
         BilledUntilUnknown: {
             /** Format: uuid */
             club_id: string;
+            currency: string;
             /** Format: date */
             ends_on?: string | null;
             /** Format: uuid */
             membership_id: string;
+            /**
+             * Format: int64
+             * @description What the month of the newest run that is done costs by what is known now, whoever pays it and without tax that is added. The
+             *     month of today when the club has no such run. Empty for somebody who had left before it.
+             */
+            month_minor?: number | null;
             payer?: string | null;
             /** @description Whoever holds it. */
             person?: string | null;
@@ -11305,6 +11347,12 @@ export interface components {
             corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
+            /**
+             * Format: int64
+             * @description Memberships it bills nothing for, because nobody has said until when another system billed them. `listUnbilledMonths` names them
+             *     under `not_known`. As of now, also in a run that is done.
+             */
+            no_last_day: number;
             odd: components["schemas"]["Tally"][];
             /**
              * Format: int64
@@ -15834,7 +15882,8 @@ export interface components {
             person_id?: string | null;
             plan: string;
             /**
-             * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
+             * @description `not_billed`, `no_last_day` when nobody knows until when another system billed the membership, so no run bills it yet,
+             *     `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
              *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a
              *     fixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something
              *     else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
@@ -18920,6 +18969,11 @@ export interface components {
             /** @description From today on, one entry for each day something changes. */
             moments: components["schemas"]["Moment"][];
             next_payment?: components["schemas"]["ExpectedPayment"] | null;
+            /**
+             * @description It came from another system and nobody has said until when that system billed it. Harbor bills nothing for its days until
+             *     somebody does, so `next_payment` has at most what Harbor sold on top.
+             */
+            no_last_day: boolean;
         };
         Overview: {
             /** @description Only what needs someone. Empty when all is well. */
@@ -19007,6 +19061,8 @@ export interface components {
         };
         /** @description What somebody else pays of a membership. */
         PaidPart: {
+            /** @description By an agreement with the company, so its part is rounded down. */
+            agreed?: boolean;
             /**
              * Format: int64
              * @description For each month, or each year of a plan paid by the year.
@@ -19017,7 +19073,7 @@ export interface components {
             ends_on?: string | null;
             /** @description A person or a company. Empty for a key. */
             name: string;
-            /** @description The number of the payer in the files. */
+            /** @description The number of the payer in the files. Empty for somebody who is only in Harbor. */
             number: string;
             /** @description Such as `33.3333`. Missing together with the amount when they pay the rest. */
             percent?: string | null;
@@ -24318,8 +24374,9 @@ export interface components {
             in_months: components["schemas"]["UnbilledIn"][];
             months: components["schemas"]["UnbilledMonth"][];
             /**
-             * @description Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether
-             *     closed months are owed here. Each is here once and without an amount. Load the memberships again with the last billed day. The first 500.
+             * @description Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which
+             *     days are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the
+             *     last billed day. The first 500.
              */
             not_known: components["schemas"]["BilledUntilUnknown"][];
         };

@@ -61,7 +61,7 @@ struct Stands {
 const CADENCE: &str = "This changes how often memberships would be charged. Say on the import that it should. Until then the plan stays as it is.";
 const OVER: &str = "This freeze is over and no longer in the files. It stays in Harbor, so those days are not charged.";
 const FOLLOWS: &str = "This changes a membership. Harbor does not charge it yet, so it follows the files.";
-pub(super) const CHANGE: &str = "This changes what Harbor charges for a membership. Say on the import that it should. Until then it stays as it is.";
+const CHANGE: &str = "This changes what Harbor charges for a membership. Say on the import that it should. Until then it stays as it is.";
 
 const OVER_BY_THEN: &str = "This price ends before the first day that Harbor has not billed. What was billed stays as it is. For the difference, give a credit or add a charge in Harbor.";
 const IN_HARBOR: &str = "No file can change this any more. Make the change in Harbor.";
@@ -633,7 +633,7 @@ pub(super) fn why(d: &Arrival) -> String {
         message += &format!(" The new price holds from {from}. What Harbor billed before stays as it is.");
     }
     if let Some(day) = d.corrects_to {
-        message += &format!(" Harbor billed up to {day}. The days that are no longer frozen are on the next bill.");
+        message += &format!(" Harbor billed up to {day}. The days that are no longer frozen are worked out on the next bill.");
     }
     for c in &d.stays {
         message += &format!(" Who pays a part stays as it is in Harbor, {}. The files have {}. Make that change in Harbor.", c.before, c.now);

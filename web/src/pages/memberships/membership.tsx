@@ -7,7 +7,7 @@ import { type Action, Button, Facts, Failed, List, Loading, Menu, Problem, Secti
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
 import { covered, type Entry, type Held, holds, price, nameOf, rightToUndo, useHeld } from "./data";
 import { useTakeBack } from "./take-back";
-import { NextPayment } from "./effect";
+import { NextPayment, notKnown } from "./effect";
 import { useCan } from "../billing/shared";
 import "./memberships.css";
 
@@ -90,7 +90,7 @@ function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {
       : `Active since ${date(m.starts_on)}`],
     ["People", people.length ? people.flatMap((p, n) => (n === 0 ? [link(p.person_id, p.name)] : [n === people.length - 1 ? " and " : ", ", link(p.person_id, p.name)])) : <Problem>Nobody</Problem>],
     ["Extras", extras(m).length > 0 && extras(m).map((a) => <div key={a.id}>{a.name}, {price(a.price_minor, m.currency, a.cadence)}{(a.from > m.today || a.to) && <small>{a.from > m.today ? `From ${date(a.from)}` : `Until ${date(a.to!)}`}</small>}</div>)],
-    ["Next payment", m.outlook.next_payment ? <NextPayment of={m.outlook.next_payment} currency={m.currency} plan={m.plan} company={share?.company} /> : "None"],
+    ["Next payment", m.outlook.next_payment ? <NextPayment of={m.outlook.next_payment} currency={m.currency} plan={m.plan} company={share?.company} /> : m.outlook.no_last_day ? notKnown : "None"],
     ["Paid by", (bills || m.payer_id !== person) && <>{link(m.payer_id, m.payer)}{bills && <small><Link className="link" to={`/billing/share/${m.id}`}>Who pays how much</Link></small>}</>],
     ["Company", share && `${share.company} pays ${share.basis_points / 100}%${share.to ? ` until ${date(share.to)}` : ""}`],
     ["Commitment", <>{commitment && commitment >= m.today ? `Until ${date(commitment)}` : "No commitment"}<small>{m.notice_days ? `Notice: ${many(m.notice_days, "day")}` : "No notice"}</small></>],
