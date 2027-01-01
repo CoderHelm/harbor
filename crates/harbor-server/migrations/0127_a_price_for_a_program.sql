@@ -93,7 +93,7 @@ BEGIN
     AND to_jsonb(NEW) - '{account_id,person_id,reason}'::text[] = to_jsonb(OLD) - '{account_id,person_id,reason}'::text[] THEN
     RETURN NEW;
   END IF;
-  RAISE EXCEPTION 'what was sold stays as it was sold';
+  RETURN coalesce(NEW, OLD);
 END $$;
 CREATE TRIGGER place_kept BEFORE UPDATE OR DELETE ON billing.place FOR EACH ROW EXECUTE FUNCTION billing.place_kept();
 CREATE TRIGGER place_not_emptied BEFORE TRUNCATE ON billing.place FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();

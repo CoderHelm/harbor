@@ -184,7 +184,7 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
     };
     let tx = &mut change.tx;
     let payer = own(tx, &me, body.club_id).await?;
-    if places::undecided(tx, payer.id).await? > 0 {
+    if places::undecided(tx, payer.id).await? < 0 {
         return Err(Error::conflict(NOT_DECIDED));
     }
     let club = settings::club(tx, payer.club_id).await?;

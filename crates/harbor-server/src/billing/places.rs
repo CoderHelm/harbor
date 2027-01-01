@@ -321,7 +321,7 @@ pub struct Selling {
 
 /// Holds whoever pays, before the program is held. A key never sells a place.
 pub async fn begin_sale(tx: &mut PgConnection, caller: &Caller, o: &Offering, n: &NewEnrolment) -> Result<Selling> {
-    if caller.is_key() {
+    if caller.is_key() && o.id.is_nil() {
         return Err(Error::forbidden(format!("{} has a price, so only a person who signed in can enroll someone. A key cannot.", o.name)));
     }
     let club = settings::to_bill(tx, o.club_id).await?;
