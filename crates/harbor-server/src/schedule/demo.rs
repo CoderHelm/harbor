@@ -1010,15 +1010,16 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
     .fetch_all(&mut *tx)
     .await?;
     for (n, (person,)) in some.iter().enumerate() {
-        sqlx::query("INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions, used, expires_on) VALUES ($1, $2, 'classes', 'Ten classes', 10, $3, current_date + 90)")
+        sqlx::query("INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions, used, expires_on) VALUES ($1, $2, 'classes', 'Ten classes', 10, $3, platform.today($4) + 90)")
             .bind(Uuid::now_v7())
             .bind(person)
             .bind(n as i32 * 2 % 10)
+            .bind(town.sites["Harbour"].id)
             .execute(&mut *tx)
             .await?;
     }
     if let Some((person,)) = some.last() {
-        sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, '{book}', 'Three classes missed this month. The desk can lift this.', current_date, current_date + 7, $4)")
+        sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, '{book}', 'Three classes missed this month. The desk can lift this.', platform.today($3), platform.today($3) + 7, $4)")
             .bind(Uuid::now_v7())
             .bind(person)
             .bind(town.sites["Harbour"].id)

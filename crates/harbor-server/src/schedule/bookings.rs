@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::together;
 use crate::people;
 
 /// Someone's place in a session, or on its waitlist.
@@ -170,13 +171,19 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let (cover, closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
-    if let (None, Some(why)) = (&cover, closed) {
+    let (cover, mut closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
+    let mut stranger = false;
+    // Whoever has a membership or pack that covers the class was asked already.
+    if terms.who == "members" && cover == Some(Cover::Open) {
+        let (plan, why) = rules::plan_for(db, person, None, s).await?;
+        (stranger, closed) = (plan.is_none(), why);
+    }
+    if let (true, Some(why)) = (stranger || cover.is_none(), closed) {
         no(PLAN_CLOSED, true, why);
     } else if cover.is_none() {
         no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
-    } else if terms.who == "members" && matches!(cover, Some(Cover::Open)) && !rules::is_member(db, person, date).await? {
-        no("members_only", true, format!("This is for members, and {name} has no membership on {}.", day(date)));
+    } else if stranger {
+        no("members_only", true, format!("This is for members, and {name} has no active membership on {}.", day(date)));
     }
     if window && terms.who == "staff" {
         no("staff_only", true, "Only staff can book this.".into());
@@ -595,6 +602,25 @@ pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, 
         data["session_id"] = json!(session);
         data["person_id"] = json!(person);
         event(tx, actor, kind, ("booking", id), version, data).await?;
+    }
+    Ok(())
+}
+
+/// Ends what was done to several classes at once: one event for each person, with all that happened to their bookings.
+/// `weekly` says that the classes are weeks of the same weekly classes.
+pub async fn tell_together(tx: &mut PgConnection, actor: &By, weekly: bool) -> Result<()> {
+    let Some(set) = actor.together.filter(|_| actor.tells && !actor.quiet) else { return Ok(()) };
+    let all: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT (data ->> 'person_id')::uuid, array_agg(id ORDER BY id) FROM platform.outbox_event WHERE id > $1 AND data ->> 'together' = $2 AND type = ANY($3)
+           AND data -> 'tell' IS DISTINCT FROM 'false' GROUP BY 1 ORDER BY 1",
+    )
+    .bind(set)
+    .bind(set.to_string())
+    .bind(&together::HELD[..])
+    .fetch_all(&mut *tx)
+    .await?;
+    for (person, events) in all {
+        event(tx, actor, together::ENDED, ("person", person), 1, json!({ "events": events, "weekly": weekly })).await?;
     }
     Ok(())
 }

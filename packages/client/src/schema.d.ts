@@ -1451,8 +1451,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more
-         *     than the club's limit needs `billing.refund`.
+         * Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can. What
+         *     one person lets go at a club in a day is counted together, and more than the club's limit needs `billing.refund`.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["letUnbilledMonthGo"];
@@ -11173,6 +11173,23 @@ export interface components {
             /** @description One for each payer. */
             invoices: components["schemas"]["Invoice"][];
         };
+        /** @description A membership from another system for which nobody knows until when it was billed there. */
+        BilledUntilUnknown: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            payer?: string | null;
+            /** @description Whoever holds it. */
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /** Format: date */
+            starts_on: string;
+        };
         BillingAccount: {
             /** Format: date */
             blocked_since?: string | null;
@@ -11292,6 +11309,11 @@ export interface components {
              * @description The first day of the month to bill next.
              */
             next_month: string;
+            /**
+             * Format: int64
+             * @description Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before.
+             */
+            no_last_day: number;
             nobody_charges?: components["schemas"]["NobodyCharges"] | null;
             returns?: components["schemas"]["ReturnRate"] | null;
             runs: components["schemas"]["RunRow"][];
@@ -12076,6 +12098,11 @@ export interface components {
             left_out: components["schemas"]["LeftOutOfRun"][];
             /** @description What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself. */
             missing: string[];
+            /**
+             * Format: int64
+             * @description Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before.
+             */
+            no_last_day: number;
             run?: components["schemas"]["RunRow"] | null;
             /**
              * Format: int64
@@ -12143,6 +12170,11 @@ export interface components {
              * @description Debts whose steps have come to one that needs a person.
              */
             needs_person: number;
+            /**
+             * Format: int64
+             * @description Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before.
+             */
+            no_last_day: number;
             run?: components["schemas"]["RunRow"] | null;
             /**
              * Format: int64
@@ -12168,7 +12200,7 @@ export interface components {
             unmatched: number;
             /**
              * Format: int64
-             * @description Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
+             * @description Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days, and the members without a last billed day.
              */
             waits: number;
             /**
@@ -18742,6 +18774,8 @@ export interface components {
         };
         /** @description A program with everyone and everything in it. */
         OfferingDetail: components["schemas"]["Offering"] & {
+            /** @description Everyone who teaches a session or game still to come. */
+            coaches: components["schemas"]["ProgramCoach"][];
             enrolments: components["schemas"]["Enrolment"][];
             games: components["schemas"]["ClassSession"][];
             next_sessions: components["schemas"]["ClassSession"][];
@@ -20372,6 +20406,12 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description Someone who teaches in a program. */
+        ProgramCoach: {
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+        };
         ProgramPart: {
             /** Format: int32 */
             capacity?: number | null;
@@ -21920,7 +21960,7 @@ export interface components {
             version: number;
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
-            /** @description `members`, `everyone` or `staff`. */
+            /** @description `members`, `everyone` or `staff`. A member has a plan that opens the club as the class begins. */
             who: string;
         };
         RuleCount: {
@@ -24390,6 +24430,28 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description All of one month that nobody was billed for. */
+        UnbilledIn: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description How many memberships.
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description How many of these memberships are over.
+             */
+            ended: number;
+            /** Format: int64 */
+            ended_minor: number;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+        };
         /** @description A month of a membership that nobody was billed for. */
         UnbilledMonth: {
             /** Format: uuid */
@@ -24404,6 +24466,11 @@ export interface components {
             /** Format: uuid */
             club_id: string;
             currency: string;
+            /**
+             * Format: date
+             * @description The last day of the membership, when it is over.
+             */
+            ended_on?: string | null;
             /**
              * Format: date
              * @description The days nobody was billed for. A year is owed whole from its first day.
@@ -24444,10 +24511,17 @@ export interface components {
         UnbilledMonths: {
             /**
              * Format: int64
-             * @description How many there are. The oldest 500 are shown.
+             * @description How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for.
              */
             count: number;
+            /** @description What each month comes to, also what is not shown. */
+            in_months: components["schemas"]["UnbilledIn"][];
             months: components["schemas"]["UnbilledMonth"][];
+            /**
+             * @description Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether
+             *     closed months are owed here. Each is here once and without an amount. Load the memberships again with the last billed day. The first 500.
+             */
+            not_known: components["schemas"]["BilledUntilUnknown"][];
         };
         /** @description A class that needs somebody else. */
         Uncovered: {
@@ -29826,6 +29900,8 @@ export interface operations {
         parameters: {
             query: {
                 club_id: string;
+                /** @description Only this month, by any of its days. */
+                month?: string | null;
             };
             header?: never;
             path?: never;

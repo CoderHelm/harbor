@@ -30,6 +30,8 @@ A rule says when people can book and what it costs to change one's mind. Several
 
 A fee goes on the member's next bill.
 
+**Members** means people with an active membership whose plan opens the club on the day and at the time of the class. A membership of another club counts if its plan is good at every club. A membership that is frozen or has ended by the day of the class does not count. If the class is covered by packs, a pack is enough.
+
 ![Three booking rules, with who may book, when booking opens and what it costs to cancel late](../images/booking-rules-wide-light.webp)
 
 ## Qualifications for coaches

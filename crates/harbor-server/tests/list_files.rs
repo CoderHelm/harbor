@@ -305,7 +305,9 @@ async fn a_club_manager_exports_the_club_they_run_and_only_what_they_see_there(p
 
     for role in ["Front desk", "Member services", "Finance", "Schedule manager", "Read only"] {
         let who = Browser::staff(&t.app, &format!("{}@example.com", role.to_lowercase().replace(' ', "-")), &[(role, None)]).await;
-        assert_eq!(who.get("/v1/bulk").await.body, json!([]), "{role}");
+        // Finance decides about missed months, and takes no list out either.
+        let many = if role == "Finance" { json!(["unbilled.bill", "unbilled.let-go"]) } else { json!([]) };
+        assert_eq!(who.get("/v1/bulk").await.body, many, "{role}");
         assert_eq!(who.post("/v1/list-exports", json!({ "list": "people", "dry_run": true })).await.status, 403, "{role}");
     }
 }
