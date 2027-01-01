@@ -828,18 +828,33 @@ async fn a_changed_class_is_told_to_each_member_as_it_is_for_them(pool: PgPool) 
     assert!(!all[0].2.contains("Room before"), "{}", all[0].2);
 }
 
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn several_classes_changed_at_once_are_one_message_to_each_member(pool: PgPool) {
-    let t = Town::new(pool).await;
-    let db = &t.app.pool;
+/// A club that writes at any hour, and two members it reaches.
+async fn two_who_hear(t: &Town) -> (Client, Vec<Uuid>) {
     let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
     let people = t.members(2).await;
     for (n, person) in people.iter().enumerate() {
-        email(db, *person, &format!("member{n}@example.com")).await;
+        email(&t.app.pool, *person, &format!("member{n}@example.com")).await;
     }
     let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "version": 0 });
     assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
     t.sql("UPDATE bookings.booking_rule SET opens_days = 60").await.unwrap();
+    (staff, people)
+}
+/// Kind, reader, subject and text of all that was written since the last look.
+async fn newly_told(t: &Town) -> Vec<(String, String, String, String)> {
+    t.app.run(Job::Route, None).await.unwrap();
+    let new = sqlx::query_as("SELECT kind, address, subject, body FROM messages.message WHERE NOT test AND state = 'sent' ORDER BY address, id")
+        .fetch_all(&t.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages.message SET test = true").execute(&t.app.pool).await.unwrap();
+    new
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn several_classes_changed_at_once_are_one_message_to_each_member(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let (staff, people) = two_who_hear(&t).await;
     let day = |n: i64| town::today() + chrono::Duration::days(n);
     let body = json!({ "activity_id": t.class, "club_id": t.club, "space_id": t.room, "weekdays": [day(2).weekday().number_from_monday()], "at_time": "18:00", "starts_on": day(2), "weeks_ahead": 5,
         "publishes": true, "staff": [{ "instructor_id": t.coaches[0] }] });
@@ -853,16 +868,7 @@ async fn several_classes_changed_at_once_are_one_message_to_each_member(pool: Pg
             t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": people[who] })).await;
         }
     }
-    // Kind, reader, subject and text of all that was written since the last look.
-    let told = async || -> Vec<(String, String, String, String)> {
-        t.app.run(Job::Route, None).await.unwrap();
-        let new = sqlx::query_as("SELECT kind, address, subject, body FROM messages.message WHERE NOT test AND state = 'sent' ORDER BY address, id")
-            .fetch_all(db)
-            .await
-            .unwrap();
-        sqlx::query("UPDATE messages.message SET test = true").execute(db).await.unwrap();
-        new
-    };
+    let told = async || newly_told(&t).await;
     let who = |all: &[(String, String, String, String)]| all.iter().map(|m| (m.0.clone(), m.1.clone())).collect::<Vec<_>>();
     let both = |a: &str, b: &str| vec![(a.to_string(), "member0@example.com".to_string()), (b.to_string(), "member1@example.com".to_string())];
     told().await;
@@ -906,6 +912,49 @@ async fn several_classes_changed_at_once_are_one_message_to_each_member(pool: Pg
     let all = told().await;
     assert_eq!(who(&all), [("classes_changed".to_string(), "member0@example.com".to_string())], "{all:?}");
     assert!(all[0].2.ends_with(" is cancelled") && all[0].3.contains("2 classes, cancelled") && all[0].3.contains("Low season"), "{all:?}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_a_club_switched_off_decides_how_several_changes_are_told(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let (staff, people) = two_who_hear(&t).await;
+    let day = |n: i64| town::today() + chrono::Duration::days(n);
+    let weekday = |n: i64| day(n).weekday().number_from_monday();
+    let body = json!({ "activity_id": t.class, "club_id": t.club, "space_id": t.room, "weekdays": [weekday(2), weekday(3)], "at_time": "18:00", "starts_on": day(2), "weeks_ahead": 3,
+        "publishes": true, "staff": [{ "instructor_id": t.coaches[0] }] });
+    let pattern = t.made("/v1/schedule/patterns", body).await["pattern"].clone();
+    let path = format!("/v1/schedule/patterns/{}", id(&pattern));
+    let classes = t.get(&format!("/v1/schedule?club_id={}&from={}&to={}", t.club, day(0), day(20))).await["sessions"].clone();
+    let on = |n: i64| classes.as_array().unwrap().iter().find(|s| s["starts_local"].as_str().unwrap().starts_with(&day(n).to_string())).unwrap()["id"].clone();
+    // The first has three classes on the one day and all three on the other, the second only the last two.
+    for (who, days) in [(0, &[2, 9, 16, 3, 10, 17][..]), (1, &[10, 17][..])] {
+        for n in days {
+            t.made("/v1/bookings", json!({ "session_id": on(*n), "person_id": people[who] })).await;
+        }
+    }
+    newly_told(&t).await;
+    let off = json!({ "switched_on": false, "email": true, "sms": false, "any_hour": true, "version": 0 });
+
+    // One day is given up and the other moves. The club does not write about what moves.
+    assert_eq!(staff.send("PUT", "/v1/message-kinds/booking_changed", Some(off.clone())).await.status, 200);
+    let r = t.change("PATCH", &path, &pattern["version"], json!({ "from": day(0), "weekdays": [weekday(3)], "at_time": "19:00" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!((&r.body["cancelled"], &r.body["changed"]), (&json!(3), &json!(3)), "{}", r.body);
+    let all = newly_told(&t).await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!((all[0].0.as_str(), all[0].1.as_str()), ("classes_changed", "member0@example.com"));
+    assert!(all[0].2.ends_with(" is cancelled") && all[0].3.contains("3 classes, cancelled") && !all[0].3.contains("7:00 PM"), "{all:?}");
+
+    // Without the one message about several classes, each is told by its own.
+    assert_eq!(staff.send("PUT", "/v1/message-kinds/classes_changed", Some(off)).await.status, 200);
+    let done = t.made(&format!("{path}/end"), json!({ "last_day": day(3), "reason": "Low season" })).await;
+    assert_eq!(done["cancelled"], 2, "{done}");
+    let all = newly_told(&t).await;
+    let who = all.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>();
+    let (first, second) = (("class_cancelled", "member0@example.com"), ("class_cancelled", "member1@example.com"));
+    assert_eq!(who, [first, first, second, second], "{all:?}");
+    assert!(all[0].2 != all[1].2 && all[2].2 != all[3].2, "one for each class: {all:?}");
+    assert!(newly_told(&t).await.is_empty(), "once is enough");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
