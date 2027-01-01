@@ -13745,6 +13745,8 @@ export interface components {
             lost: string[];
             /** @description Whether the terms have to be set aside to do this. */
             needs_waiver: boolean;
+            /** @description Who pays for it and has no way to pay at the club it moves to, and that their bill waits. */
+            no_way_to_pay?: string | null;
             /**
              * Format: date
              * @description The day it takes effect.
