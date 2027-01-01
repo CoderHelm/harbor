@@ -212,13 +212,13 @@ function Changes({ import: i }: { import: Import }) {
   if (!rows.length) return null;
   // Only a price in the same currency can be answered with one press. Everything else is looked at one by one.
   const alike = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
-  const plain = alike.filter((d) => d.differs?.every((c) => c.what === "price"));
+  const plain = alike.filter((d) => !d.billed_first_to && d.differs?.every((c) => c.what === "price"));
   const month = (minor: number, cadence: string) => (cadence === "yearly" ? Math.round(minor / 12) : minor);
   const more = (d: (typeof rows)[number]) => month(d.amount_minor, d.cadence) - month(d.was?.amount_minor ?? 0, d.was?.cadence ?? d.cadence);
   const signed = (minor: number, currency: string) => (minor === 0 ? "the same" : `${money(Math.abs(minor), currency)} ${minor > 0 ? "more" : "less"}`);
   const sums = new Map<string, number>();
   for (const d of plain) sums.set(d.currency, (sums.get(d.currency) ?? 0) + more(d));
-  const choices = rows.filter((d) => yes[d.number]).map((d) => ({ number: d.number, other: d.other, same: false }));
+  const choices = rows.filter((d) => yes[d.number] && !d.billed_first_to).map((d) => ({ number: d.number, other: d.other, same: false }));
   const both = (d: (typeof rows)[number]) => [...(d.differs ?? []), ...(d.also_paid ? [d.also_paid] : [])];
   const side = (d: (typeof rows)[number], now: boolean) => both(d).map((c) => <small key={c.what}>{Part(c)}: {said(now ? c.now : c.before)}</small>);
   const open = (d: (typeof rows)[number]) => (d.also_paid ? asked.find((a) => a.membership_id === d.membership_id) : undefined);
@@ -240,6 +240,7 @@ function Changes({ import: i }: { import: Import }) {
           { name: "A month", right: true, cell: (d) => (alike.includes(d) ? signed(more(d), d.currency) : "") },
           { name: "Your answer", phone: true, right: true, cell: (d) => {
             const paid = open(d);
+            if (d.billed_first_to) return <>After {date(d.billed_first_to)}<small>Harbor bills the days up to then at the price it has now. Send the files again once they are billed.</small></>;
             return <>
               <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
                 <option value="">Leave it</option>
