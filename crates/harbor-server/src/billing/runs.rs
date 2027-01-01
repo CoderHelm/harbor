@@ -27,6 +27,7 @@ use super::accounts::{account_for, company_account};
 use super::corrections::{self, Fix};
 use super::failures::UNREAD;
 use super::fees::{self, Which};
+use super::in_part;
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
@@ -99,7 +100,7 @@ impl Bill {
 type LeftOut = HashMap<Uuid, (&'static str, &'static str)>;
 
 impl Due {
-    fn net(&self) -> i64 {
+    pub(super) fn net(&self) -> i64 {
         self.lines.iter().map(|l| l.1.amount_minor).sum()
     }
     fn of(&self, membership: Uuid, part: Part) -> i64 {
@@ -273,7 +274,7 @@ impl Taken {
         )
         .bind(&fixed)
         .bind(from)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
         let mut began: HashMap<Uuid, NaiveDate> = HashMap::new();
         for (id, membership, first_day, account, minor) in rows {
@@ -283,6 +284,12 @@ impl Taken {
             let days = out.days.entry(id).or_default();
             if let Some(account) = account {
                 days.insert(account, minor);
+                *out.periods.entry((membership, account, period)).or_default() += minor;
+            }
+        }
+        // What another system billed of the amount before, as a person said it.
+        for (membership, account, period, minor) in in_part::said(db, &fixed).await? {
+            if of[&membership].iter().any(|p| p.0 == period) {
                 *out.periods.entry((membership, account, period)).or_default() += minor;
             }
         }
@@ -1410,6 +1417,10 @@ impl Run<'_> {
         }
         let club = self.club;
         let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
+        let days: Vec<&Owed> = owed.iter().collect();
+        for at in in_part::open(&mut tx, &days).await?.into_keys() {
+            left_out.entry(days[at].membership_id).or_insert(("held", in_part::WAITS));
+        }
         let ways = Ways::read(&mut tx, club.id, &memberships).await?;
         let fixes = Box::pin(corrections::work_out(&mut tx, club, Some(&memberships))).await?.fixes;
         let paying = payers(&mut tx, club, &owed, Before::Bills(&fixes)).await?;
@@ -1551,7 +1562,9 @@ impl Run<'_> {
             }
         }
         // Their payer got a bill for something else, so nobody waits in this run with these days. They are on the list by themselves.
-        for o in owed.iter().filter(|o| left_out.get(&o.membership_id) == Some(&("held", CHANGED)) && !waiting.contains(&o.membership_id)) {
+        for o in
+            owed.iter().filter(|o| matches!(left_out.get(&o.membership_id), Some(("held", CHANGED | in_part::WAITS))) && !waiting.contains(&o.membership_id))
+        {
             owed::keep(&mut tx, o, club.id).await?;
         }
         payments::stop_or_refuse(self.app, &mut tx, None).await?;
@@ -2133,6 +2146,9 @@ pub struct RunItem {
     pub waits_for: Vec<WaitsFor>,
     /// The day up to which files of another system say that this payer has paid, while they wait for that. `answerDaysSaidPaid` answers it.
     pub said_paid_to: Option<NaiveDate>,
+    /// Whether a membership of theirs waits because another system billed the first days of the month, while somebody pays a fixed
+    /// amount. `billRestOfMonth` answers it.
+    pub billed_in_part: bool,
     /// Prices that are far above what they were or what the plan costs.
     #[sqlx(json)]
     pub raised: Vec<RaisedPrice>,
@@ -2198,9 +2214,10 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd,
            CASE WHEN {WAITS} THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'payer', w.payer) ORDER BY w.id), '[]') FROM (SELECT f.id, {PAYER} AS payer FROM billing.run_item f JOIN billing.account a ON a.id = f.account_id
              WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND (f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL OR f.account_id IN (SELECT h.account_id FROM billing.held_by_question h))) w) ELSE '[]' END AS waits_for,
-           CASE WHEN {WAITS} THEN billing.said_paid_to(i.account_id) END AS said_paid_to, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
+           CASE WHEN {WAITS} THEN billing.said_paid_to(i.account_id) END AS said_paid_to, coalesce(i.note = '{in_part}', false) AS billed_in_part, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
-         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11"
+         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11",
+        in_part = in_part::WAITS
     );
     let items = sqlx::query_as(fixed(page))
         .bind(id)
