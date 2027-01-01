@@ -75267,6 +75267,7 @@
           "expired",
           "is_default",
           "new_details",
+          "passed_over",
           "also_elsewhere"
         ],
         "properties": {
@@ -75311,6 +75312,10 @@
           "new_details": {
             "type": "boolean",
             "description": "The bank says that the account has new details, so the payer has to store it again."
+          },
+          "passed_over": {
+            "type": "boolean",
+            "description": "It was stored, but nobody can say whether it is newer than the usual one, so that one stayed until a person chooses."
           },
           "provider": {
             "type": [
@@ -96158,7 +96163,7 @@
           },
           "why": {
             "type": "string",
-            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, or `waiting` for a payment that was never heard of.\nMoney that left is listed at once, anything else after a day."
+            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, `waiting` for a payment that was never heard of, or `dropped`\nfor news that Harbor could not read or save for 30 days.\nMoney that left is listed at once, anything else after a day."
           }
         }
       },
