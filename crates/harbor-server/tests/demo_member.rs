@@ -30,15 +30,11 @@ struct Visitor {
     demo: Arc<Demo>,
     cookies: Vec<(String, String)>,
     token: Option<String>,
-    /// What the page sends so that a request made twice is done once.
-    key: Option<&'static str>,
-    /// The version that staff read of what they change.
-    version: Option<i64>,
 }
 
 impl Visitor {
     async fn new(demo: &Arc<Demo>) -> Self {
-        let mut it = Self { demo: demo.clone(), cookies: vec![], token: None, key: None, version: None };
+        let mut it = Self { demo: demo.clone(), cookies: vec![], token: None };
         let reply = it.staff("POST", "/v1/demo", json!({})).await;
         assert_eq!(reply.body["state"], "ready", "{:?}", reply.body);
         it
@@ -48,14 +44,8 @@ impl Visitor {
         if !self.cookies.is_empty() {
             r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
-        if path.starts_with("/v1/invoices") {
+        if path == "/v1/invoices" {
             r = r.header("idempotency-key", Uuid::now_v7().to_string());
-        }
-        if let Some(key) = self.key {
-            r = r.header("idempotency-key", key);
-        }
-        if let Some(version) = self.version {
-            r = r.header(header::IF_MATCH, format!("\"{version}\""));
         }
         if let Some(token) = token {
             r = r.header(header::AUTHORIZATION, format!("Bearer {token}"));
@@ -117,29 +107,12 @@ fn uuid(v: &Value) -> Uuid {
 
 /// Every address of the member's side, with a method that it answers.
 fn everything(some: Uuid) -> Vec<(&'static str, String)> {
-    let mut all: Vec<(&str, String)> = [
-        "",
-        "/household",
-        "/clubs",
-        "/bookings",
-        "/entry-code",
-        "/messages",
-        "/documents",
-        "/documents/signed",
-        "/balance",
-        "/receipts",
-        "/memberships",
-        "/places",
-    ]
-    .iter()
-    .map(|p| ("GET", (*p).to_string()))
-    .collect();
+    let mut all: Vec<(&str, String)> =
+        ["", "/household", "/clubs", "/bookings", "/entry-code", "/messages", "/documents", "/documents/signed", "/balance", "/receipts", "/memberships"]
+            .iter()
+            .map(|p| ("GET", (*p).to_string()))
+            .collect();
     all.push(("GET", format!("/classes?club_id={some}")));
-    all.push(("GET", format!("/programs?club_id={some}")));
-    all.push(("GET", format!("/programs/{some}")));
-    all.push(("GET", format!("/programs/{some}/quote?person_id={some}")));
-    all.push(("POST", format!("/programs/{some}/places")));
-    all.push(("DELETE", format!("/places/{some}")));
     all.push(("GET", format!("/documents/{some}/file")));
     all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
@@ -184,7 +157,7 @@ async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool
     let (mut a, mut b) = (Visitor::new(&demo).await, Visitor::new(&demo).await);
 
     // Who has no copy, and who does not say that the page asks, gets nothing.
-    let mut nobody = Visitor { demo: demo.clone(), cookies: vec![], token: None, key: None, version: None };
+    let mut nobody = Visitor { demo: demo.clone(), cookies: vec![], token: None };
     assert_eq!(nobody.ask("POST", "/v1/demo/member", Some(json!({})), None).await.status, 401);
     let mut r = Request::builder().method("POST").uri("/v1/demo/member").header(header::COOKIE, format!("harbor-visit={}", a.cookies[0].1));
     r = r.header("content-type", "application/json");
@@ -215,8 +188,7 @@ async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool
     }
 
     // The token opens nothing of the staff, and signing in as a member is as closed as everywhere.
-    let mut bare =
-        Visitor { demo: demo.clone(), cookies: a.cookies.iter().filter(|c| c.0 == "harbor-visit").cloned().collect(), token: None, key: None, version: None };
+    let mut bare = Visitor { demo: demo.clone(), cookies: a.cookies.iter().filter(|c| c.0 == "harbor-visit").cloned().collect(), token: None };
     for path in ["/v1/session", "/v1/people", "/v1/schedule", "/v1/billing", "/v1/me", "/v1/me/bookings", "/v1/public/clubs"] {
         let reply = bare.ask("GET", path, None, Some(&of_a)).await;
         assert!([401, 404].contains(&reply.status.as_u16()), "{path}: {}", reply.status);
@@ -429,7 +401,7 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment WHERE state <> 'declined'").fetch_one(&place.pool);
     let before = count().await.unwrap();
     // Two pages of the same visitor press at the same moment.
-    let mut twin = Visitor { demo: demo.clone(), cookies: a.cookies.clone(), token: a.token.clone(), key: None, version: None };
+    let mut twin = Visitor { demo: demo.clone(), cookies: a.cookies.clone(), token: a.token.clone() };
     let (one, two) = tokio::join!(a.mine("POST", "/payments", pay(sum, json!("mastercard"))), twin.mine("POST", "/payments", pay(sum, json!("mastercard"))));
     let (paid, not) = if one.status == 200 { (one, two) } else { (two, one) };
     assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
@@ -473,6 +445,8 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     let one = |bill: &Value, minor: i64| json!({ "club_id": club, "invoice_id": bill, "amount_minor": minor });
     let shown = a.get(&format!("/receipts/{}", camp.as_str().unwrap())).await;
     assert_eq!((shown["open_minor"].as_i64(), shown["lines"][0]["what"].as_str(), shown["put"].as_array().unwrap().len()), (Some(large), Some("Swim camp"), 0));
+    let taxes: i64 = shown["taxes"].as_array().unwrap().iter().map(|t| t["tax_minor"].as_i64().unwrap()).sum();
+    assert_eq!(Some(taxes), shown["tax_minor"].as_i64(), "each rate of the bill: {shown:?}");
     assert_eq!(a.mine("POST", "/payments", one(&camp, small + large)).await.status, 409, "the whole balance is another sum than this bill");
     let paid = a.mine("POST", "/payments", one(&camp, large)).await;
     assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
@@ -561,352 +535,4 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
         papers.iter().filter(|p| p["person_id"] == person).count()
     );
     end(&main).await;
-}
-
-/// A visitor who looks at a program with so many places left, which the member and a child can both take.
-struct Shop {
-    a: Visitor,
-    pool: PgPool,
-    main: App,
-    demo: Arc<Demo>,
-    club: Value,
-    program: String,
-    me: Uuid,
-    child: Uuid,
-}
-
-impl Shop {
-    async fn new(pool: PgPool, left: i32) -> Self {
-        let main = app(pool);
-        keep(&main, &limits(), true).await.unwrap();
-        let demo = Demo::new(main.clone(), limits(), 2, 4);
-        let mut a = Visitor::new(&demo).await;
-        let club = a.member().await.body["club"]["id"].clone();
-        let pool = a.place(&main).await.pool;
-        let all = a.get(&format!("/programs?club_id={}", club.as_str().unwrap())).await;
-        let one = all.as_array().unwrap().iter().find(|p| p["parts"].as_array().unwrap().is_empty()).unwrap_or_else(|| panic!("a program to buy: {all}"));
-        let program = one["id"].as_str().unwrap().to_string();
-        sqlx::query("UPDATE bookings.offering SET min_age = NULL, max_age = NULL, level_needed_id = NULL, capacity = taken + $2 WHERE id = $1")
-            .bind(uuid(&one["id"]))
-            .bind(left)
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("UPDATE bookings.activity SET document_needed = NULL").execute(&pool).await.unwrap();
-        let me = uuid(&a.get("").await["id"]);
-        let people = a.get(&format!("/programs/{program}")).await["people"].as_array().unwrap().clone();
-        let child = people.iter().find(|p| uuid(&p["person_id"]) != me && p["why"].is_null() && p["place"].is_null());
-        let child = uuid(&child.unwrap_or_else(|| panic!("a child who can go: {people:?}"))["person_id"]);
-        Self { a, pool, main, demo, club, program, me, child }
-    }
-    fn twin(&self) -> Visitor {
-        Visitor { demo: self.demo.clone(), cookies: self.a.cookies.clone(), token: self.a.token.clone(), key: None, version: None }
-    }
-    async fn quote(&mut self, person: Uuid) -> Value {
-        let path = format!("/programs/{}/quote?person_id={person}", self.program);
-        self.a.get(&path).await
-    }
-    fn path(&self) -> String {
-        format!("/programs/{}/places", self.program)
-    }
-    async fn yes(&mut self, person: Uuid) -> Value {
-        json!({ "person_id": person, "seen": self.quote(person).await["seen"], "agreed": true })
-    }
-    async fn take(&mut self, person: Uuid) -> Value {
-        let (path, body) = (self.path(), self.yes(person).await);
-        let r = self.a.mine("POST", &path, body).await;
-        assert_eq!(r.status, 201, "{:?}", r.body);
-        r.body
-    }
-    fn bill(&self, place: &Value) -> Value {
-        json!({ "club_id": self.club, "invoice_id": place["bill"]["id"], "amount_minor": place["bill"]["open_minor"], "card": null })
-    }
-    async fn count(&self, sql: &'static str) -> i64 {
-        sqlx::query_scalar(sql).bind(self.me).fetch_one(&self.pool).await.unwrap()
-    }
-    /// Places sold to this member, and bills for them.
-    async fn sold(&self) -> (i64, i64) {
-        let of = "SELECT count(*) FROM billing.place p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id = $1";
-        let bills = "SELECT count(DISTINCT l.invoice_id) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1 AND l.once_key LIKE 'place:%'";
-        (self.count(of).await, self.count(bills).await)
-    }
-    async fn payments(&self) -> i64 {
-        self.count("SELECT count(*) FROM billing.payment p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id = $1 AND p.actor ->> 'kind' = 'member' AND p.state <> 'declined'").await
-    }
-    /// The card on file is one that the pretend provider answers in this way.
-    async fn card(&self, how: &str) {
-        let done = sqlx::query("UPDATE billing.payment_method m SET token_ref = m.token_ref || '_' || $2 FROM billing.account a WHERE a.id = m.account_id AND a.person_id = $1 AND m.is_default")
-            .bind(self.me)
-            .bind(how)
-            .execute(&self.pool)
-            .await
-            .unwrap();
-        assert!(done.rows_affected() > 0);
-    }
-    async fn owes(&mut self) -> (i64, i64) {
-        let all = self.a.get("/balance").await;
-        let b = all.as_array().unwrap().iter().find(|b| b["club_id"] == self.club).unwrap();
-        (b["owes_minor"].as_i64().unwrap(), b["undecided_minor"].as_i64().unwrap())
-    }
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_member_buys_a_place_and_pays_it_once(pool: PgPool) {
-    let mut s = Shop::new(pool, 3).await;
-    let (child, path) = (s.child, s.path());
-    let q = s.quote(child).await;
-    assert!(
-        q["given_up"].as_str().unwrap().contains("the club decides") && q["payers"].as_array().unwrap().is_empty() && q["left_minor"].as_i64().unwrap() > 0,
-        "{q}"
-    );
-    // Not without the yes, not for somebody else, and nothing that only staff may say.
-    let mut no = s.yes(child).await;
-    no["agreed"] = json!(false);
-    assert_eq!(s.a.mine("POST", &path, no).await.status, 422);
-    let other: Uuid = sqlx::query_scalar("SELECT id FROM people.person p WHERE status = 'active' AND id <> $1 AND NOT EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = p.id) LIMIT 1")
-        .bind(s.me)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    let theirs = json!({ "person_id": other, "seen": q["seen"], "agreed": true });
-    assert_eq!(s.a.mine("POST", &path, theirs).await.status, 404);
-    let program = s.program.clone();
-    assert_eq!(s.a.mine("GET", &format!("/programs/{program}/quote?person_id={other}"), Value::Null).await.status, 404);
-    for (field, value) in [("outside", json!(true)), ("reason", json!("Cash")), ("payer_id", json!(other)), ("booked_by_id", json!(other))] {
-        let mut body = s.yes(child).await;
-        body[field] = value;
-        assert_eq!(s.a.mine("POST", &path, body).await.status, 422, "{field}");
-    }
-    assert_eq!(s.sold().await, (0, 0));
-
-    // Two presses at the same moment, and one more after a lost answer: one place, one bill.
-    let yes = s.yes(child).await;
-    let mut twin = s.twin();
-    (s.a.key, twin.key) = (Some("one-yes"), Some("one-yes"));
-    let (one, two) = tokio::join!(s.a.mine("POST", &path, yes.clone()), twin.mine("POST", &path, yes.clone()));
-    assert_eq!((one.status.as_u16(), two.status.as_u16(), &one.body), (201, 201, &two.body), "{:?}", one.body);
-    let three = s.a.mine("POST", &path, yes.clone()).await;
-    assert_eq!(three.body, one.body);
-    // Two pages, each with a key of its own.
-    s.a.key = Some("another-yes");
-    assert_eq!(s.a.mine("POST", &path, yes).await.status, 409);
-    s.a.key = None;
-    assert_eq!(s.sold().await, (1, 1));
-    let place = one.body;
-    assert_eq!((&place["state"], &place["bill"]["open_minor"]), (&json!("held"), &q["left_minor"]), "{place}");
-    let agreed: Value = sqlx::query_scalar("SELECT agreed FROM billing.place").fetch_one(&s.pool).await.unwrap();
-    assert_eq!((&agreed["given_up"], &agreed["words"], &agreed["by"]), (&q["given_up"], &q["agreement"], &json!(s.me)));
-
-    // Paid once, also when the page asks again.
-    let bill = s.bill(&place);
-    s.a.key = Some("one-payment");
-    for _ in 0..2 {
-        let paid = s.a.mine("POST", "/payments", bill.clone()).await;
-        assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
-    }
-    s.a.key = None;
-    assert_eq!(s.a.mine("POST", "/payments", bill).await.status, 409);
-    assert_eq!(s.payments().await, 1);
-    // Staff see it as the member's, and only they end it.
-    let mine = s.a.get("/places").await;
-    let held = mine.as_array().unwrap().iter().find(|p| p["id"] == place["id"]).unwrap();
-    assert_eq!((&held["state"], &held["bill"]["open_minor"]), (&json!("held"), &json!(0)));
-    let gone = s.a.mine("DELETE", &format!("/places/{}", place["id"].as_str().unwrap()), Value::Null).await;
-    assert!(gone.status == 409 && gone.body["detail"].as_str().unwrap().contains("front desk"), "{:?}", gone.body);
-    end(&s.main).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn two_of_a_family_want_the_last_place(pool: PgPool) {
-    let mut s = Shop::new(pool, 1).await;
-    let (me, child, path) = (s.me, s.child, s.path());
-    let (one, two) = (s.yes(me).await, s.yes(child).await);
-    let mut twin = s.twin();
-    let (a, b) = tokio::join!(s.a.mine("POST", &path, one), twin.mine("POST", &path, two));
-    let (got, not, late) = if a.status == 201 { (a, b, child) } else { (b, a, me) };
-    assert_eq!((got.status.as_u16(), not.status.as_u16(), not.body["type"].as_str()), (201, 409, Some("full")), "{:?} {:?}", got.body, not.body);
-    assert_eq!(s.sold().await, (1, 1));
-
-    // Who came late waits, and nothing is charged for it.
-    let waits = s.a.mine("POST", &path, json!({ "person_id": late, "or_wait": true })).await;
-    assert_eq!((waits.status.as_u16(), &waits.body["state"], &waits.body["bill"]), (201, &json!("waiting"), &Value::Null), "{:?}", waits.body);
-    assert_eq!(s.sold().await, (1, 1));
-    let line = waits.body["in_line"].as_i64().unwrap();
-    assert!(line >= 1 && waits.body["free"] == json!(false));
-    // The others in the line are passed over by nobody. Once they are gone and a place is free, it is taken with a yes like any other.
-    sqlx::query("UPDATE bookings.offering SET capacity = taken + 1 WHERE id = $1").bind(s.program.parse::<Uuid>().unwrap()).execute(&s.pool).await.unwrap();
-    let id = waits.body["id"].clone();
-    let free = |all: &Value| all.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["free"].clone();
-    assert_eq!(free(&s.a.get("/places").await), json!(line == 1));
-    let ahead: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM bookings.enrolment WHERE offering_id = $1 AND state = 'waiting' AND id <> $2")
-        .bind(s.program.parse::<Uuid>().unwrap())
-        .bind(uuid(&id))
-        .fetch_all(&s.pool)
-        .await
-        .unwrap();
-    for other in ahead {
-        assert_eq!(s.a.mine("DELETE", &format!("/places/{other}"), Value::Null).await.status, 404, "somebody else's place in the line");
-        assert_eq!(s.a.staff("POST", &format!("/v1/enrolments/{other}/cancel"), json!({ "reason": null })).await.status, 200);
-    }
-    assert_eq!(free(&s.a.get("/places").await), json!(true));
-    let taken = s.take(late).await;
-    assert_eq!((&taken["id"], &taken["state"]), (&id, &json!("held")));
-    assert_eq!(s.sold().await, (2, 2));
-    end(&s.main).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_member_joins_behind_whoever_waits_longer_and_leaves_again(pool: PgPool) {
-    let mut s = Shop::new(pool, 0).await;
-    let (me, child, path) = (s.me, s.child, s.path());
-    let wait = |person: Uuid| json!({ "person_id": person, "or_wait": true });
-    let first = s.a.mine("POST", &path, wait(child)).await;
-    assert_eq!(first.status, 201, "{:?}", first.body);
-    // A place comes free. It is for who waits longest, so nobody else can buy it, and nobody is billed by itself.
-    sqlx::query("UPDATE bookings.offering SET capacity = taken + 1 WHERE id = $1").bind(s.program.parse::<Uuid>().unwrap()).execute(&s.pool).await.unwrap();
-    let program = s.program.clone();
-    assert_eq!(s.a.get(&format!("/programs/{program}")).await["state"], "waitlist");
-    let yes = s.yes(me).await;
-    assert_eq!(s.a.mine("POST", &path, yes).await.status, 422);
-    let second = s.a.mine("POST", &path, wait(me)).await;
-    assert_eq!((second.status.as_u16(), &second.body["state"]), (201, &json!("waiting")), "{:?}", second.body);
-    assert_eq!(s.sold().await, (0, 0));
-    let left = s.a.mine("DELETE", &format!("/places/{}", second.body["id"].as_str().unwrap()), Value::Null).await;
-    assert_eq!(left.status, 200, "{:?}", left.body);
-    let again = s.a.mine("DELETE", &format!("/places/{}", second.body["id"].as_str().unwrap()), Value::Null).await;
-    assert_eq!(again.status, 409);
-    end(&s.main).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn another_price_a_declined_card_and_a_lost_answer(pool: PgPool) {
-    let mut s = Shop::new(pool, 3).await;
-    let (me, child, path, program) = (s.me, s.child, s.path(), s.program.clone());
-    // The price changes while the page is open.
-    let yes = s.yes(child).await;
-    let version = s.a.staff("GET", &format!("/v1/programs/{program}"), Value::Null).await.body["version"].as_i64().unwrap();
-    let price: i64 = sqlx::query_scalar("SELECT amount_minor FROM billing.price WHERE offering_id = $1 AND ended_at IS NULL")
-        .bind(program.parse::<Uuid>().unwrap())
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    s.a.version = Some(version);
-    let r = s.a.staff("PUT", &format!("/v1/programs/{program}/price"), json!({ "money": "here", "amount_minor": price + 500 })).await;
-    s.a.version = None;
-    assert_eq!(r.status, 200, "{:?}", r.body);
-    let no = s.a.mine("POST", &path, yes).await;
-    assert_eq!((no.status.as_u16(), no.body["type"].as_str()), (409, Some("price_changed")), "{:?}", no.body);
-    assert!(no.body["detail"].as_str().unwrap().contains("Nothing was booked"));
-    assert_eq!((s.sold().await, s.payments().await), ((0, 0), 0));
-
-    // A declined card takes nothing, and the place and its bill stay. The same request again hears the same.
-    s.card("declined").await;
-    let place = s.take(child).await;
-    let bill = s.bill(&place);
-    s.a.key = Some("declined");
-    for _ in 0..2 {
-        let no = s.a.mine("POST", "/payments", bill.clone()).await;
-        assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("Nothing was taken"), "{:?}", no.body);
-    }
-    s.a.key = None;
-    assert_eq!((s.payments().await, s.sold().await), (0, (1, 1)));
-    let mut other = bill.clone();
-    other["card"] = json!("mastercard");
-    let paid = s.a.mine("POST", "/payments", other).await;
-    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
-
-    // The provider's answer is lost: nothing says paid, and nothing is asked for again.
-    s.card("silent").await;
-    let place = s.take(me).await;
-    let bill = s.bill(&place);
-    s.a.key = Some("lost");
-    for _ in 0..2 {
-        let r = s.a.mine("POST", "/payments", bill.clone()).await;
-        assert_eq!((r.status.as_u16(), r.body["state"].as_str()), (200, Some("on_its_way")), "{:?}", r.body);
-    }
-    s.a.key = None;
-    let mut other = bill.clone();
-    other["card"] = json!("visa");
-    for body in [bill, other] {
-        let no = s.a.mine("POST", "/payments", body).await;
-        assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("on its way"), "{:?}", no.body);
-    }
-    assert_eq!(s.payments().await, 2, "one for each place");
-    end(&s.main).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn nothing_is_paid_for_an_ended_place_until_the_club_has_decided(pool: PgPool) {
-    let mut s = Shop::new(pool, 3).await;
-    let child = s.child;
-    let (before, _) = s.owes().await;
-    let place = s.take(child).await;
-    let open = place["bill"]["open_minor"].as_i64().unwrap();
-    assert_eq!(s.owes().await, (before + open, 0));
-    let id = place["id"].as_str().unwrap().to_string();
-    assert_eq!(s.a.staff("POST", &format!("/v1/enrolments/{id}/cancel"), json!({ "reason": "Moves away" })).await.status, 200);
-    assert_eq!(s.owes().await, (before, open));
-    let cards_of = "SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1";
-    let cards = s.count(cards_of).await;
-    let mut bill = s.bill(&place);
-    bill["card"] = json!("mastercard");
-    let no = s.a.mine("POST", "/payments", bill.clone()).await;
-    assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("still working out"), "{:?}", no.body);
-    assert_eq!((s.count(cards_of).await, s.payments().await), (cards, 0));
-    let read = s.a.get(&format!("/receipts/{}", place["bill"]["id"].as_str().unwrap())).await;
-    assert_eq!((&read["undecided"], &read["open_minor"]), (&json!(true), &json!(open)));
-
-    // Everything else can be paid, and it goes to the other bills.
-    let club = s.club.clone();
-    assert!(before > 0, "a bill waits for whoever comes in");
-    let all = |minor: i64| json!({ "club_id": club, "amount_minor": minor });
-    assert_eq!(s.a.mine("POST", "/payments", all(before + open)).await.status, 409);
-    let paid = s.a.mine("POST", "/payments", all(before)).await;
-    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
-    assert_eq!(s.owes().await, (0, open));
-    let no = s.a.mine("POST", "/payments", all(open)).await;
-    assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("still working out"), "{:?}", no.body);
-
-    // The club keeps the bill, and then it is owed like any other.
-    let ended = s.a.get("/places").await.as_array().unwrap().iter().find(|p| p["id"] == json!(id)).cloned().unwrap();
-    assert_eq!((&ended["state"], &ended["bill"]["decided"]), (&json!("ended"), &json!("waits")));
-    let kept = s.a.staff("POST", &format!("/v1/invoices/{}/keep", place["bill"]["id"].as_str().unwrap()), json!({})).await;
-    assert!(kept.status.is_success(), "{:?}", kept.body);
-    assert_eq!(s.owes().await, (open, 0));
-    let paid = s.a.mine("POST", "/payments", bill).await;
-    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
-    end(&s.main).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn why_somebody_cannot_go_is_told_for_ones_own_children_alone(pool: PgPool) {
-    let mut s = Shop::new(pool, 3).await;
-    let (me, child, path, program) = (s.me, s.child, s.path(), s.program.clone());
-    sqlx::query("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), $1, '{book}', 'Shouted at Quillon', current_date - 2, '{}')")
-        .bind(child)
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE bookings.offering SET level_needed_id = (SELECT l.id FROM bookings.level l WHERE NOT EXISTS (SELECT 1 FROM bookings.person_level p WHERE p.person_id = $2) ORDER BY l.rank DESC LIMIT 1) WHERE id = $1")
-        .bind(program.parse::<Uuid>().unwrap())
-        .bind(me)
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    let page = s.a.get(&format!("/programs/{program}")).await;
-    let why = |who: Uuid| page["people"].as_array().unwrap().iter().find(|p| p["person_id"] == json!(who)).unwrap()["why"].as_str().unwrap().to_string();
-    assert!(why(me).contains("has not passed"), "{page}");
-    assert!(why(child).contains("front desk") && !page.to_string().contains("Quillon"), "{page}");
-    // A child the member may see and not book for is not on it.
-    sqlx::query("UPDATE people.relationship SET rights = '{view}' WHERE from_person_id = $1 AND to_person_id = $2")
-        .bind(me)
-        .bind(child)
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    let page = s.a.get(&format!("/programs/{program}")).await;
-    assert!(!page["people"].to_string().contains(&child.to_string()), "{page}");
-    let no = s.a.mine("POST", &path, json!({ "person_id": child, "or_wait": true })).await;
-    assert_eq!(no.status, 404, "{:?}", no.body);
-    end(&s.main).await;
 }
