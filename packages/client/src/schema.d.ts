@@ -13715,6 +13715,11 @@ export interface components {
         };
         DocumentRow: {
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             /** @description Checks that the file is the one that was signed. Empty when there is no file. */
