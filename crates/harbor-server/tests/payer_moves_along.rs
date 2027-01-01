@@ -531,5 +531,14 @@ async fn a_file_does_not_move_a_part_that_harbor_billed(pool: PgPool) {
     brought(&app, before).await;
     billed_by(app.clone(), named(&pool, "clubs", "CA").await).await;
     let listed = stays(&app, before).await;
-    assert!(!listed.iter().any(|l| l.starts_with("memberships ")), "what Harbor billed is passed over, and not refused: {listed:?}");
+    assert!(listed.iter().any(|l| l.starts_with("memberships M1 amount:") && l.contains("Say on this import that it should")), "{listed:?}");
+
+    // Also when a person says that the files are right, the part that Harbor billed is not read in another currency.
+    let asked: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY created_at DESC LIMIT 1").fetch_one(&pool).await.unwrap();
+    let who = with_person(&app, &["imports.run"]).await;
+    let yes = json!({ "choices": [{ "number": "M1", "other": null, "same": false }] });
+    let said = who.send("POST", &format!("/v1/imports/{asked}/arrivals"), Some(yes)).await;
+    assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
+    let listed = stays(&app, before).await;
+    assert!(listed.iter().any(|l| l.starts_with("memberships M1 currency:") && l.contains("End their part in Harbor first")), "{listed:?}");
 }
