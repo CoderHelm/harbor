@@ -48,11 +48,10 @@ jobs:
       - name: Build Harbor, and stop here if it does not build
         run: cargo build --locked -p harbor-server ${{ matrix.path == 'aws' && '--features aws' || '' }} --bin harbor
       - run: |
-          PROOF_PARTS=places crates/harbor-proof/run.sh harbor_collects_the_part_of_the_other || red=1
-          PROOF_PARTS=places crates/harbor-proof/run.sh staff_charge_the_part_of_the_other || red=1
-          PROOF_PARTS=places crates/harbor-proof/run.sh the_second_club_lists_the_part || red=1
-          PROOF_PARTS=places crates/harbor-proof/run.sh whoever_pays_a_part_pays_it || red=1
-          PROOF_PARTS=places crates/harbor-proof/run.sh whoever_has_no_card_at_the_new || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh a_move_within_a_month || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh an_open_bill_of_the_old || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh a_member_whom_a_file_moved || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh a_company_that_pays_a_part_is || red=1
           exit "${red:-0}"
         env:
           PROOF_PATH: ${{ matrix.path }}

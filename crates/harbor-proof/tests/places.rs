@@ -509,7 +509,7 @@ async fn a_shared_member_moved(the_other_has_a_card_there: bool) -> Result<(Plac
     let swims = |person, amount| Month::new(person, 1, "USD", amount);
     let mut more = vec![swims(1, 5_900)];
     if the_other_has_a_card_there {
-        more.push(swims(0, 4_900));
+        more.push(swims(0, THEIRS));
     }
     let swimming: i64 = more.iter().map(|m| m.amount).sum();
     let mut p = Places::open(3, &[Club::new("Tidewater South", "USD").with_another_account()], more).await?;
@@ -532,7 +532,7 @@ async fn a_shared_member_moves(the_other_has_a_card_there: bool) -> Result<()> {
     p.w.bills_stay_at_their_club().await?;
     let there = p.number_of(1);
     let (one, other) = (p.w.is_billed_at(there, 1).await?, p.w.is_billed_at(there, 0).await?);
-    let wanted = (2 * 5_900 + PRICE - PART, if the_other_has_a_card_there { 2 * 4_900 } else { 0 } + PART);
+    let wanted = (2 * 5_900 + PRICE - PART, if the_other_has_a_card_there { 2 * THEIRS } else { 0 } + PART);
     ensure!((one, other) == wanted, "the second club has billed the two of them {wanted:?} by now, and Harbor says {:?}", (one, other));
     Ok(())
 }
@@ -542,33 +542,49 @@ async fn whoever_pays_a_part_pays_it_to_the_club_the_member_moved_to() -> Result
     a_shared_member_moves(true).await
 }
 
-/// Whatever Harbor does with that bill by itself in the days after the run, the money is for the second club.
-#[tokio::test]
-async fn harbor_collects_the_part_of_the_other_only_for_the_club_that_billed_it() -> Result<()> {
-    let (mut p, _) = a_shared_member_moved(true).await?;
+/// What the first member pays at the second club for their own, and which month of the story that is.
+const THEIRS: i64 = 4_900;
+const AT_THE_SECOND: usize = 4;
+
+/// The card at the second club is refused in the run, so the bill is open afterwards.
+async fn the_run_was_refused() -> Result<(Places, (String, String, i64))> {
+    let (p, _) = a_shared_member_moved(true).await?;
+    p.is_refused(AT_THE_SECOND, 1).await?;
     p.bills(1).await?;
-    let bill = p.bill_of_the_second(0, PART).await?;
-    p.w.days(12).await?;
+    let bill = p.bill_of_the_second(0, PART, THEIRS).await?;
+    ensure!(p.taken_for_the_second(&bill.0).await? == 0, "the bank refused the card in the run, and something was taken");
+    Ok((p, bill))
+}
+
+/// The bill is paid once to the second club. The first one has asked the card of this payer for its own two months, and never again.
+async fn the_second_club_has_it(p: &Places, bill: &(String, String, i64), by: &str) -> Result<()> {
     let taken = p.taken_for_the_second(&bill.0).await?;
     let listed = p.is_listed_as_owing(0).await?;
-    ensure!(taken == PART, "{PART} is owed to the second club, {taken} was taken for it in twelve days, and the clubs list {listed:?} as owed");
+    ensure!(taken == bill.2, "{} is owed to the second club, {taken} was taken for it {by}, and the clubs list {listed:?} as owed", bill.2);
     ensure!(listed == [0, 0], "all is paid, and the clubs list {listed:?} as owed");
+    let asked = p.asked_at_the_first(0).await?;
+    ensure!(asked == 2, "THE OLD CARD WAS ASKED: the first club has billed two months, and its account was asked {asked} times");
+    eprintln!("{taken} was taken once {by}, through the account of the second club, and the first was not asked for it");
     Ok(())
 }
 
-/// Staff press the button to charge the stored card for that bill, when it was not paid in the run.
+/// Harbor tries again by itself in the days after the run, and the money is for the second club.
+#[tokio::test]
+async fn harbor_collects_the_part_of_the_other_only_for_the_club_that_billed_it() -> Result<()> {
+    let (mut p, bill) = the_run_was_refused().await?;
+    p.w.days(12).await?;
+    the_second_club_has_it(&p, &bill, "by Harbor itself").await
+}
+
+/// Staff press the button to charge the stored card for that bill a day after the run, and Harbor asks nobody again.
 #[tokio::test]
 async fn staff_charge_the_part_of_the_other_only_for_the_club_that_billed_it() -> Result<()> {
-    let (mut p, _) = a_shared_member_moved(true).await?;
-    p.bills(1).await?;
-    let bill = p.bill_of_the_second(0, PART).await?;
-    if p.taken_for_the_second(&bill.0).await? < PART {
-        p.w.days(1).await?;
-        let said = p.staff_charge_a_bill(&bill, PART).await?;
-        let taken = p.taken_for_the_second(&bill.0).await?;
-        ensure!(taken == PART, "{PART} is owed to the second club, {taken} was taken for it, and staff were told {}: {}", said.status, said.body);
-    }
-    Ok(())
+    let (mut p, bill) = the_run_was_refused().await?;
+    p.w.days(1).await?;
+    let said = p.staff_charge_a_bill(&bill).await?;
+    the_second_club_has_it(&p, &bill, "by staff").await.with_context(|| format!("staff were told {}: {}", said.status, said.body))?;
+    p.w.days(12).await?;
+    the_second_club_has_it(&p, &bill, "by staff, and in the twelve days after").await
 }
 
 /// Without a card at the second club nothing is taken. That club lists what is owed to it, and the first one does not.
@@ -576,12 +592,137 @@ async fn staff_charge_the_part_of_the_other_only_for_the_club_that_billed_it() -
 async fn the_second_club_lists_the_part_that_nobody_paid() -> Result<()> {
     let (mut p, _) = a_shared_member_moved(false).await?;
     p.bills(1).await?;
-    let bill = p.bill_of_the_second(0, PART).await?;
+    let bill = p.bill_of_the_second(0, PART, 0).await?;
     p.w.days(12).await?;
     let taken = p.taken_for_the_second(&bill.0).await?;
     ensure!(taken == 0, "they have no card at the second club, and {taken} was taken");
     let listed = p.is_listed_as_owing(0).await?;
     ensure!(listed == [0, PART], "{PART} is owed to the second club, and the clubs list {listed:?} as owed");
+    Ok(())
+}
+
+/// The second club, which collects through an account of its own at the provider. The first two pay there for something of their own.
+fn south() -> Club {
+    Club::new("Tidewater South", "USD").with_another_account()
+}
+
+async fn both_swim_there() -> Result<Places> {
+    Places::open(3, &[south()], vec![Month::new(1, 1, "USD", 5_900), Month::new(0, 1, "USD", THEIRS)]).await
+}
+
+/// Over this many months, the membership of the second member was billed in full, and the first paid the fixed amount once for each.
+async fn is_billed_once_a_month(p: &Places, months: i64) -> Result<()> {
+    let billed = p.billed_for(1).await?;
+    let of = |who: &str| -> i64 { billed.iter().filter(|((_, payer), _)| payer == who).map(|(_, minor)| minor).sum() };
+    ensure!(
+        (of("Ada0"), of("Ada1")) == (months * PART, months * (PRICE - PART)),
+        "in {months} months the first pays {PART} each time and the second the rest of {PRICE}, and by club and payer they were billed {billed:?}"
+    );
+    eprintln!("{months} months of this membership were billed: {billed:?}");
+    Ok(())
+}
+
+/// The second member moves on the fifteenth of April. Both clubs bill a part of that month, and the fixed amount is paid once for it.
+#[tokio::test]
+async fn a_move_within_a_month_takes_the_part_of_the_other_once() -> Result<()> {
+    let mut p = both_swim_there().await?;
+    p.w.split(1, 0, PART).await?;
+    p.bills(0).await?;
+    p.bills(1).await?;
+    p.sells_the_plan(1, "USD").await?;
+    p.moves_to(1, 1, "2031-04-15").await?;
+    for first in ["2031-04-01", "2031-05-01"] {
+        p.w.until(first, true).await?;
+        p.bills(0).await?;
+        p.bills(1).await?;
+    }
+    p.w.days(12).await?;
+    is_billed_once_a_month(&p, 3).await?;
+    p.each_club_has_its_own_money().await?;
+    for person in 0..2 {
+        let listed = p.is_listed_as_owing(person).await?;
+        ensure!(listed == [0, 0], "every card was good, and the clubs list {listed:?} of Ada{person} as owed");
+    }
+    Ok(())
+}
+
+/// The card of the first member was refused at the old club just before the second moved. That bill, with the fixed amount on it, stays
+/// at the old club and is paid there once, while the new club bills its own months.
+#[tokio::test]
+async fn an_open_bill_of_the_old_club_is_paid_there_after_the_move() -> Result<()> {
+    const OPEN: i64 = PRICE + PART;
+    let mut p = both_swim_there().await?;
+    p.w.split(1, 0, PART).await?;
+    p.bills(0).await?;
+    p.bills(1).await?;
+    p.sells_the_plan(1, "USD").await?;
+    p.moves_to(1, 1, "2031-05-01").await?;
+    p.w.until("2031-04-29", true).await?;
+    p.is_refused(FIRST, 1).await?;
+    p.bills(0).await?;
+    p.bills(1).await?;
+    ensure!(p.is_open_at(0, "Ada0").await? == OPEN, "the bank refused the card, and {} is open", p.is_open_at(0, "Ada0").await?);
+    p.w.until("2031-05-01", true).await?;
+    p.bills(1).await?;
+    let open = [p.is_open_at(0, "Ada0").await?, p.is_open_at(1, "Ada0").await?];
+    ensure!(open == [OPEN, 0], "the old bill stays where it is and the new club's is paid, and open at the two are {open:?}");
+    p.bills(0).await?;
+    p.w.days(12).await?;
+    is_billed_once_a_month(&p, 3).await?;
+    p.each_club_has_its_own_money().await?;
+    let open = [p.is_open_at(0, "Ada0").await?, p.is_open_at(1, "Ada0").await?];
+    ensure!(open == [0, 0], "the old bill was to be paid at the old club, and open at the two are {open:?}");
+    let listed = p.is_listed_as_owing(0).await?;
+    ensure!(listed == [0, 0], "all is paid, and the clubs list {listed:?} as owed");
+    Ok(())
+}
+
+/// Another system still charges both clubs when its files move the second member. At the switch the new club bills both of them, once,
+/// and the old one bills nothing of that membership.
+#[tokio::test]
+async fn a_member_whom_a_file_moved_is_billed_by_the_new_club_with_the_part_of_the_other() -> Result<()> {
+    let mut p = both_swim_there().await?;
+    p.files_of_the_other_system(&south(), PART, false).await?;
+    p.files_of_the_other_system(&south(), PART, true).await?;
+    p.harbor_charges_both().await?;
+    for (months, first) in [(1, "2031-03-03"), (2, "2031-04-01")] {
+        p.w.until(first, true).await?;
+        p.bills(0).await?;
+        p.bills(1).await?;
+        is_billed_once_a_month(&p, months).await?;
+        let billed = p.billed_for(1).await?;
+        ensure!(billed.keys().all(|(club, _)| *club == 1), "the old club has billed a membership that it no longer has: {billed:?}");
+    }
+    p.w.days(12).await?;
+    is_billed_once_a_month(&p, 2).await?;
+    p.each_club_has_its_own_money().await?;
+    let listed = p.is_listed_as_owing(0).await?;
+    ensure!(listed == [0, 0], "every card was good, and the clubs list {listed:?} as owed");
+    Ok(())
+}
+
+/// A company pays the fixed amount, by a card that the old club has. The new club bills the company itself and asks nobody's card for it.
+#[tokio::test]
+async fn a_company_that_pays_a_part_is_billed_by_the_club_the_member_moved_to() -> Result<()> {
+    let mut p = Places::open(3, &[south()], vec![Month::new(1, 1, "USD", 5_900)]).await?;
+    let company = p.w.company_pays(1, PART, "visa").await?;
+    let name = format!("Company{company}");
+    p.bills(0).await?;
+    p.bills(1).await?;
+    p.sells_the_plan(1, "USD").await?;
+    p.moves_to(1, 1, "2031-04-01").await?;
+    p.w.until("2031-04-01", true).await?;
+    p.bills(0).await?;
+    p.bills(1).await?;
+    p.w.days(12).await?;
+    let billed = p.billed_for(1).await?;
+    let wanted = [((0, "Ada1".into()), PRICE - PART), ((0, name.clone()), PART), ((1, "Ada1".into()), PRICE - PART), ((1, name.clone()), PART)];
+    ensure!(billed == wanted.into(), "each club bills its month of this membership, the company's part too, and they billed {billed:?}");
+    p.each_club_has_its_own_money().await?;
+    let asked = p.asked_at_the_first(company).await?;
+    ensure!(asked == 1, "THE OLD CARD WAS ASKED: the old club has billed the company one month, and its card was asked {asked} times");
+    let open = [p.is_open_at(0, &name).await?, p.is_open_at(1, &name).await?];
+    ensure!(open == [0, PART], "the company has not paid the new club yet, and open at the two are {open:?}");
     Ok(())
 }
 
