@@ -1850,6 +1850,9 @@ async fn a_new_member_far_above_the_plan_waits_whether_they_pay_by_the_month_or_
             .await
             .unwrap();
         // They all joined this month, and one was typed with a zero too many.
+        for n in 0..4 {
+            w.made_here(membership(&w, n).await).await;
+        }
         w.let_days_go_back().await;
         sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE club_id = $1")
             .bind(w.club)
@@ -2394,6 +2397,7 @@ async fn in_a_small_plan_what_the_few_paid_counts_when_the_list_is_wrong(pool: P
     let plan: Uuid = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(new).fetch_one(&w.pool).await.unwrap();
     list_price(&w, plan, PRICE * 10).await;
     w.let_days_go_back().await;
+    w.made_here(new).await;
     sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
         .bind(new)
         .bind(month().0)

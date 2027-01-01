@@ -82,16 +82,17 @@ for (const width of [1440, 390]) test(`the months can be read at ${width}`, asyn
   expect(await problems(page)).toEqual([]);
 });
 
-for (const width of [1440, 390]) test(`members whose last billed day nobody knows are named without an amount at ${width}`, async ({ page }) => {
+for (const width of [1440, 390]) test(`members whose last billed day nobody knows are named with what the month would cost at ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await months(page, [
-    { membership_id: "u-1", club_id: "club-0-3", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", starts_on: "2025-03-01", ends_on: "2026-09-30" },
-    { membership_id: "u-2", club_id: "club-0-3", person_id: "p2", person: "Theo Lind", payer: "Marta Lind", plan: "All Clubs", starts_on: "2024-11-15", ends_on: null },
+    { membership_id: "u-1", club_id: "club-0-3", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", starts_on: "2025-03-01", ends_on: "2026-09-30", month_minor: null, currency: "USD" },
+    { membership_id: "u-2", club_id: "club-0-3", person_id: "p2", person: "Theo Lind", payer: "Marta Lind", plan: "All Clubs", starts_on: "2024-11-15", ends_on: null, month_minor: 12900, currency: "USD" },
   ]);
   const part = page.locator(".unbilled-unknown");
   await expect(part.getByRole("heading", { name: "Not known until when the other system billed" })).toBeVisible();
   await expect(part.getByRole("listitem")).toHaveCount(2);
   await expect(part.getByRole("listitem").nth(1)).toContainText("paid by Marta Lind");
-  await expect(part).not.toContainText("$");
+  await expect(part.getByRole("listitem").nth(0)).not.toContainText("$");
+  await expect(part.getByRole("listitem").nth(1)).toContainText("$129.00 for the month before tax");
   expect(await problems(page)).toEqual([]);
 });

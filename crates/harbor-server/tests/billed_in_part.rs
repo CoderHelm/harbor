@@ -203,7 +203,7 @@ async fn nobody_of_the_membership_is_billed_until_a_person_says_it(pool: PgPool)
     assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - 3_387, PRICE + 3_387), "another run bills nobody twice");
     let about = "SELECT concat_ws(' ', actor ->> 'kind', after ->> 'amount_minor', after ->> 'of_minor', after ->> 'currency', after ->> 'month', after ->> 'reason', after ->> 'account_id')
                  FROM platform.audit_log WHERE action = 'membership.billed_in_part' AND after ->> 'club_id' = $1::text";
-    assert_eq!(w.text(about).await, [format!("person 1613 5000 USD {} It is on their last bill {}", month().0, w.accounts[1])]);
+    assert_eq!(w.text(about).await, [format!("staff 1613 5000 USD {} It is on their last bill {}", month().0, w.accounts[1])]);
     w.sound().await;
 }
 

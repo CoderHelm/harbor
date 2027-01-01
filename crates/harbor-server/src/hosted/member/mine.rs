@@ -58,6 +58,7 @@ fn told(ask: &ChangeAsk, effect: &Effect, what: &What) -> ChangeEffect {
     }
     match &effect.after.next_payment {
         Some(p) => says.push(format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on)),
+        None if effect.after.no_last_day => says.push("We don't know yet when your next payment is. The front desk can tell you more.".into()),
         None => says.push("There is nothing more to pay.".into()),
     }
     if effect.paid_ahead_minor > 0 {

@@ -113,11 +113,31 @@ pub async fn taken_back(tx: &mut PgConnection, file: &str, source: &str) -> Resu
         "freezes" => "memberships.membership_freeze",
         _ => return Ok(()),
     };
-    let sql = format!(
-        "WITH gone AS (DELETE FROM {table} t USING platform.import_record r, memberships.membership m, billing.account a
-           WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND t.id = r.target_id AND m.id = t.membership_id AND a.id = m.account_id
+    // A freeze that is over costs nobody anything by staying. Without it Harbor would charge for days that are past.
+    let on = if file == "freezes" {
+        " AND (t.ends_on IS NULL OR t.ends_on >= platform.today(m.club_id) OR NOT platform.billed_by_harbor(m.club_id, a.person_id))"
+    } else {
+        ""
+    };
+    let which = format!(
+        "r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND t.id = r.target_id AND m.id = t.membership_id AND a.id = m.account_id
              AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here'
-             AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id) RETURNING t.membership_id)
+             AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id){on}"
+    );
+    if file == "price_changes" {
+        let sql = format!(
+            "SELECT t.id, t.membership_id FROM memberships.brought_price t, platform.import_record r, memberships.membership m, billing.account a WHERE {which}"
+        );
+        let gone: Vec<(Uuid, Uuid)> = sqlx::query_as(fixed(sql)).bind(source).bind(file).fetch_all(&mut *tx).await?;
+        let (prices, memberships): (Vec<Uuid>, Vec<Uuid>) = gone.into_iter().unzip();
+        crate::imports::prices::give_way(tx, &prices, &memberships).await?;
+        sqlx::query("UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)) WHERE id = ANY($1)")
+            .bind(memberships)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let sql = format!(
+        "WITH gone AS (DELETE FROM {table} t USING platform.import_record r, memberships.membership m, billing.account a WHERE {which} RETURNING t.membership_id)
          UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)) WHERE id IN (SELECT membership_id FROM gone)"
     );
     sqlx::query(fixed(sql)).bind(source).bind(file).execute(tx).await?;
