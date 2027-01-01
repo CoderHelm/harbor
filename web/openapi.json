@@ -64557,11 +64557,6 @@
             "format": "int64",
             "description": "Loaded before and not in this file. Nothing is done about them."
           },
-          "plan_notice": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Memberships that have not ended and do not say what notice the member agreed to. They take that of their plan."
-          },
           "needs_person": {
             "type": "array",
             "items": {
@@ -64577,6 +64572,11 @@
             },
             "description": "Those of them where nobody has said yet who charges, such as a new club.",
             "uniqueItems": true
+          },
+          "plan_notice": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that have not ended and do not say what notice the member agreed to. They take that of their plan."
           },
           "refused": {
             "type": "integer",

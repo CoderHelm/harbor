@@ -13233,15 +13233,15 @@ export interface components {
              * @description Loaded before and not in this file. Nothing is done about them.
              */
             missing: number;
+            /** @description Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them. */
+            needs_person?: string[];
+            /** @description Those of them where nobody has said yet who charges, such as a new club. */
+            nobody_said?: string[];
             /**
              * Format: int64
              * @description Memberships that have not ended and do not say what notice the member agreed to. They take that of their plan.
              */
             plan_notice?: number;
-            /** @description Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them. */
-            needs_person?: string[];
-            /** @description Those of them where nobody has said yet who charges, such as a new club. */
-            nobody_said?: string[];
             /** Format: int64 */
             refused: number;
             /**
