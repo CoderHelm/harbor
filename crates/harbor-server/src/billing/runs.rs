@@ -34,7 +34,7 @@ use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, 
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club, Rates};
 use super::slips::{self, RaisedPrice};
-use super::{by_itself, check, debts, harbor, on_record, stops, tries};
+use super::{by_itself, check, debts, harbor, missed, on_record, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -1892,6 +1892,9 @@ pub struct BillingRun {
     pub cannot_charge: Option<String>,
     /// Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together.
     pub refused: bool,
+    /// Memberships it bills nothing for, because nobody has said until when another system billed them. `listUnbilledMonths` names them
+    /// under `not_known`. As of now, also in a run that is done.
+    pub no_last_day: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1968,6 +1971,11 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     let mut take = || next.next().unwrap_or_default();
     let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     let cannot_charge = if row.kind == "bill" && ["ready", "paused"].contains(&row.state.as_str()) { refusals::no_way(app, &mut *db, id).await? } else { None };
+    let no_last_day = if row.kind == "bill" && ["ready", "running", "paused", "done"].contains(&row.state.as_str()) {
+        Box::pin(missed::wait_for_a_day(db, row.club_id, row.period_start)).await?
+    } else {
+        0
+    };
     Ok(BillingRun {
         row,
         net_minor,
@@ -1983,6 +1991,7 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
         asked_one_by_one,
         cannot_charge,
         refused,
+        no_last_day,
     })
 }
 

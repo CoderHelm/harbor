@@ -154,7 +154,7 @@ async fn a_year_that_began_long_ago_with_nothing_recorded_is_named(pool: PgPool)
     assert_eq!(w.provider_took().await, PRICE, "nobody is charged for a guess");
     let found = check::check(&mut w.pool.acquire().await.unwrap(), run).await.unwrap();
     let listed: Vec<(Uuid, &str, i64)> = found.listed.iter().map(|l| (l.account_id, l.reason.as_str(), l.days)).collect();
-    assert_eq!(listed, [(w.accounts[0], "not_billed", days_in_month())]);
+    assert_eq!(listed, [(w.accounts[0], "no_last_day", days_in_month())]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

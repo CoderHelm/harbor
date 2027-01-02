@@ -1090,7 +1090,7 @@ export const SAMPLES = {
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
   "Invoice.credit_notes": [], "Invoice.disputed_minor": 0, "Invoice.going_back_minor": 0, "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
-  "BillingRun.credit_used_minor": 5000, "BillingRun.charged_minor": 4211404, "BillingRun.not_billed_minor": 0, "BillingRun.not_billed_payers": 0, "BillingRun.nothing_to_pay": 0, "BillingRun.by_how": [{ key: "card", count: 185, amount_minor: 4211404 }, { key: "credit", count: 1, amount_minor: 5000 }],
+  "BillingRun.no_last_day": 0, "Outlook.no_last_day": false, "BilledUntilUnknown.month_minor": 12900, "BillingRun.credit_used_minor": 5000, "BillingRun.charged_minor": 4211404, "BillingRun.not_billed_minor": 0, "BillingRun.not_billed_payers": 0, "BillingRun.nothing_to_pay": 0, "BillingRun.by_how": [{ key: "card", count: 185, amount_minor: 4211404 }, { key: "credit", count: 1, amount_minor: 5000 }],
   "RunRow.total_minor": 4216404, "RunRow.credit_used_minor": 5000, "RunRow.charged_minor": 4211404, "RunRow.not_billed_minor": 0, "RunRow.not_billed_payers": 0, "RunRow.nothing_to_pay": 0, "ItemPage.total_minor": 12900, "ItemPage.charged_minor": 7900,
   "RunItem.total_minor": 12900, "RunItem.credit_minor": 0, "RunItem.credit_used_minor": 5000, "RunItem.charged_minor": 7900, "RunItem.waits_minor": 0, "RunItem.waits_for": [],
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,

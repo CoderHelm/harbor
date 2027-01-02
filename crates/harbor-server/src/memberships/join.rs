@@ -263,7 +263,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
     let rules = super::rules::Rules::load(db, ask.plan_id, ask.club_id, &terms.currency, today, today).await?;
-    let next = ahead::of(db, &Known { membership_id: id, version: 1, billed_through: None, life: life.clone() }).await?.next;
+    let next = ahead::of(db, &Known { membership_id: id, version: 1, billed_through: None, life: life.clone() }).await?;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),

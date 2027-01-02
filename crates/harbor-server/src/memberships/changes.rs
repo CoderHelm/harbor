@@ -1205,7 +1205,7 @@ pub async fn undoing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     caller.need_any(&["memberships.read"])?;
     let mut tx = app.pool.begin().await?;
     let Undo { record: r, after, .. } = without(&mut tx, &caller, id, None).await?;
-    let next = ahead::of(&mut tx, &r.known_as(&after.life)).await?.next;
+    let next = ahead::of(&mut tx, &r.known_as(&after.life)).await?;
     Ok(Json(Undoing { currency: r.row.currency.clone(), outlook: effect::outlook(&r.current(after.life), r.today, next) }))
 }
 
