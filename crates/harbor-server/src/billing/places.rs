@@ -351,15 +351,16 @@ pub async fn sell(
     let (club, actor) = (&s.club, caller.actor());
     let (quote, price) = worked_out(tx, club, o, n.person_id, n.payer_id).await?;
     let id = Uuid::now_v7();
-    let reason = n.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let written = |text: &Option<String>| text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let (reason, paid_how) = (written(&n.reason), written(&n.paid_how));
     let category = price.tax_category.clone().unwrap_or_else(|| club.settings.default_tax.clone());
     let code = price.ledger_code.clone().unwrap_or_else(|| INCOME.into());
     let (how, invoice) = if n.outside {
         caller
             .need_at("billing.write", club.id)
             .map_err(|_| Error::forbidden("Only someone who may bill members can say that a place is paid outside Harbor."))?;
-        if reason.is_none() {
-            return Err(Error::invalid("reason", "Say how it is paid."));
+        if paid_how.is_none() {
+            return Err(Error::invalid("paid_how", "Say how it is paid."));
         }
         ("outside", None)
     } else {
@@ -405,8 +406,8 @@ pub async fn sell(
     let agreed =
         quote.agreement.filter(|_| billed).map(|words| json!({ "words": words, "amount_minor": quote.left_minor, "due_on": quote.due_on, "by": actor["id"] }));
     sqlx::query(
-        "INSERT INTO billing.place (id, club_id, enrolment_id, person_id, account_id, how, invoice_id, amount_minor, tax_minor, total_minor, currency, tax_included, tax_category, ledger_code, why, reason, first_on, last_on, agreed, actor)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
+        "INSERT INTO billing.place (id, club_id, enrolment_id, person_id, account_id, how, invoice_id, amount_minor, tax_minor, total_minor, currency, tax_included, tax_category, ledger_code, why, reason, first_on, last_on, agreed, actor, paid_how)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
     )
     .bind(id)
     .bind(club.id)
@@ -428,9 +429,10 @@ pub async fn sell(
     .bind(days.1)
     .bind(agreed)
     .bind(&actor)
+    .bind(&paid_how)
     .execute(&mut *tx)
     .await?;
-    let about = json!({ "name": o.name, "how": how, "total_minor": if billed { quote.total_minor } else { 0 }, "currency": club.currency, "invoice_id": invoice.map(|i| i.0) });
+    let about = json!({ "name": o.name, "how": how, "total_minor": if billed { quote.total_minor } else { 0 }, "currency": club.currency, "invoice_id": invoice.map(|i| i.0), "paid_how": paid_how });
     audit(tx, &actor, "place.sold", ("enrolment", enrolment), Some(n.person_id), None, Some(about)).await?;
     Ok(())
 }
@@ -440,6 +442,8 @@ pub async fn sell(
 pub struct SoldPlace {
     /// `billed`, `free` or `outside`, when it is paid outside Harbor.
     pub how: String,
+    /// How it is paid outside Harbor, as staff wrote it.
+    pub paid_how: Option<String>,
     pub invoice_id: Option<Uuid>,
     /// The number of the bill as it is printed.
     pub invoice: Option<String>,
@@ -453,7 +457,7 @@ pub struct SoldPlace {
 }
 
 /// A place as JSON, for the list of whoever is enrolled.
-pub const PLACE: &str = "(SELECT jsonb_build_object('how', x.how, 'invoice_id', x.invoice_id, 'invoice', i.prefix || lpad(i.number::text, 5, '0'), 'account_id', x.account_id, 'payer_id', a.person_id,
+pub const PLACE: &str = "(SELECT jsonb_build_object('how', x.how, 'paid_how', x.paid_how, 'invoice_id', x.invoice_id, 'invoice', i.prefix || lpad(i.number::text, 5, '0'), 'account_id', x.account_id, 'payer_id', a.person_id,
      'payer', (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id), 'total_minor', coalesce(i.total_minor - i.credited_minor, 0), 'open_minor', coalesce(i.open_minor, 0), 'currency', x.currency)
    FROM billing.place x LEFT JOIN billing.invoice_standing i ON i.id = x.invoice_id LEFT JOIN billing.account a ON a.id = x.account_id WHERE x.enrolment_id = e.id)";
 
