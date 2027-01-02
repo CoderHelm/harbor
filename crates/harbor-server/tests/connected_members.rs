@@ -348,24 +348,22 @@ async fn the_code_of_a_child_is_offered_only_where_the_door_knows_the_child(pool
     let of =
         async |name: &str| sqlx::query_scalar::<_, Uuid>("SELECT id FROM people.person WHERE first_name = $1").bind(name).fetch_one(&p.f.pool).await.unwrap();
     let (ada, ben) = (of("Ada").await, of("Ben").await);
-    follows(&p.f, &format!("INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) SELECT gen_random_uuid(), id, '{ben}', '2020-01-01' FROM memberships.membership")).await;
-    // Without a club of his own it is the one his membership is at.
-    let at_home = async |home: Option<Uuid>| {
-        sqlx::query("UPDATE people.person SET home_club_id = $1 WHERE id = $2").bind(home).bind(ben).execute(&p.f.pool).await.unwrap();
-    };
-    sqlx::query(
-        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1, $2, 'guardian', '{book_for}')",
+    // The other system keeps the people, so a family and where it belongs come from there, as an import brings them.
+    follows(
+        &p.f,
+        &format!(
+            "INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) SELECT gen_random_uuid(), id, '{ben}', '2020-01-01' FROM memberships.membership;
+             INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), '{{ada}}', '{ben}', 'guardian', '{{book_for}}');"
+        ),
     )
-    .bind(ada)
-    .bind(ben)
-    .execute(&p.f.pool)
-    .await
-    .unwrap();
+    .await;
+    // Without a club of his own it is the one his membership is at.
+    let at_home = async |home: &str| follows(&p.f, &format!("UPDATE people.person SET home_club_id = {home} WHERE id = '{ben}'")).await;
     let bens = format!("/v1/me/entry-code?person_id={ben}");
-    for home in [None, Some(p.f.club)] {
+    for home in ["NULL", "'{club}'"] {
         at_home(home).await;
         let own = p.ada("GET", "/v1/me/entry-code", None).await;
-        assert_eq!(own.body["people"], json!([ada, ben]), "{home:?}: {}", own.text);
+        assert_eq!(own.body["people"], json!([ada, ben]), "{home}: {}", own.text);
     }
     let shown = p.ada("GET", &bens, None).await;
     assert_eq!((shown.status, &shown.body["person_id"]), (200, &json!(ben)), "{}", shown.text);
@@ -373,10 +371,10 @@ async fn the_code_of_a_child_is_offered_only_where_the_door_knows_the_child(pool
     // The other system never had him, so its door would take no code for him.
     let gone = sqlx::query("DELETE FROM platform.import_record WHERE file = 'people' AND target_id = $1").bind(ben).execute(&p.f.pool).await.unwrap();
     assert_eq!(gone.rows_affected(), 1);
-    for home in [Some(p.f.club), None] {
+    for home in ["'{club}'", "NULL"] {
         at_home(home).await;
         let own = p.ada("GET", "/v1/me/entry-code", None).await;
-        assert_eq!((own.status, &own.body["person_id"], &own.body["people"]), (200, &json!(ada), &json!([ada])), "{home:?}: {}", own.text);
+        assert_eq!((own.status, &own.body["person_id"], &own.body["people"]), (200, &json!(ada), &json!([ada])), "{home}: {}", own.text);
     }
     let (no, none) = (p.ada("GET", &bens, None).await, p.ada("GET", &format!("/v1/me/entry-code?person_id={}", Uuid::now_v7()), None).await);
     assert_eq!((no.status, &no.body), (404, &none.body), "{}", no.text);
