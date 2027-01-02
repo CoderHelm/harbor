@@ -174,11 +174,15 @@ async fn whoever_works_at_one_club_finds_nothing_of_another(pool: PgPool) {
         let nowhere = front.get(&format!("/v1/{list}/page?scope=club:{}", Uuid::now_v7())).await;
         assert_eq!((other.status.as_u16(), &other.body["detail"]), (422, &nowhere.body["detail"]), "{list}");
     }
-    let without: Vec<&str> = ALLOWED.iter().copied().filter(|r| *r != "desk.use").collect();
-    let who = with_person(&p.app, &without).await;
-    for list in ["desk/entries", "desk/sales", "stock"] {
-        for what in ["page", "marks"] {
-            assert_eq!(who.get(&format!("/v1/{list}/{what}")).await.status, 403, "{list} {what}");
+    // Whoever sets up what is sold sees the stock, and nothing else of the desk.
+    let without = |rights: &[&str]| ALLOWED.iter().copied().filter(|r| !rights.contains(r)).collect::<Vec<_>>();
+    let sets = with_person(&p.app, &without(&["desk.use"])).await;
+    let neither = with_person(&p.app, &without(&["desk.use", "access.manage"])).await;
+    for what in ["page", "marks"] {
+        for list in ["desk/entries", "desk/sales", "stock"] {
+            assert_eq!(neither.get(&format!("/v1/{list}/{what}")).await.status, 403, "{list} {what}");
+            let status = if list == "stock" { 200 } else { 403 };
+            assert_eq!(sets.get(&format!("/v1/{list}/{what}")).await.status, status, "{list} {what}");
         }
     }
 }
