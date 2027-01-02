@@ -120,7 +120,7 @@ async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE billing.club_settings SET legal_name = $2, address = $3, tax_number = '00-0000000', invoice_note = 'Questions about this invoice? Ask at the front desk or write to billing@example.com.',
+        "UPDATE billing.club_settings SET legal_name = $2, address = $3, tax_number = '00-0000000', invoice_note = 'Questions about this bill? Ask at the front desk or write to billing@example.com.',
            default_tax = 'sales', terms_days = 14 WHERE club_id = $1",
     )
     .bind(club.id)

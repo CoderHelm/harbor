@@ -6,7 +6,7 @@ const roles = ["Club manager", "Front desk", "Member services", "Finance", "Sche
 /** Pages somebody does not find in the menu although all they read is open to them, and why. */
 const open: Record<string, string> = {
   "/": "It is about how the clubs stand, and who looks after members starts with them instead. Without billing.read the server leaves out what the memberships of a club are worth, which clubs nobody charges, and how many people owe or have no way to pay.",
-  "/programs": "Whoever plans classes looks after them, and everybody else books from the calendar. Nothing is left out: it has no money in it.",
+  "/programs": "Whoever plans classes looks after them, and everybody else books from the calendar. Nothing is left out: the only amounts are the prices of a place, which members are told too.",
   "/coaches": "Whoever plans classes looks after them. For everybody else the server leaves out what a coach is paid.",
   "/rooms": "Whoever plans classes looks after them, and everybody else sees the room of a class in the calendar. Nothing is left out: it has no money in it.",
   "/images": "Whoever writes plans adds pictures there. Everybody else who reads plans sees the pictures with them. Nothing is left out: it has no money in it.",
@@ -20,10 +20,16 @@ const desk = ["/desk", "/entries", "/sales", "/stock", "/schedule", "/members", 
 /** Roles that see no money of a whole club. */
 const without = ["Front desk", "Member services", "Schedule manager", "Coach"];
 
-/** Every amount in an answer but the fee of a booking, by where it stands. */
+/** What a place in a program costs, and not what was paid for it. */
+const placePrice = /(^|\.)offerings\.\d+\.price\.amount_minor$/;
+
+/** Every amount in an answer but the fee of a booking and the price of a place, by where it stands. */
 function amounts(value: unknown, at = ""): string[] {
   if (!value || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([key, its]) => (key.endsWith("_minor") && key !== "fee_minor" && its !== null ? [`${at}${key}: ${JSON.stringify(its)}`] : amounts(its, `${at}${key}.`)));
+  return Object.entries(value).flatMap(([key, its]) => {
+    if (!key.endsWith("_minor") || its === null) return amounts(its, `${at}${key}.`);
+    return key === "fee_minor" || placePrice.test(at + key) ? [] : [`${at}${key}: ${JSON.stringify(its)}`];
+  });
 }
 
 /** Every address in the menu, with the settings. */

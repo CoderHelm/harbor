@@ -129,6 +129,7 @@ pub fn routes() -> Vec<Route> {
         ("changeStaff", person(May("staff.manage", Its)), none()),
         ("endStaffSessions", person(May("staff.manage", Its)), none()),
         ("resetSecondStep", person(May("staff.manage", Its)), none()),
+        ("inviteStaffAgain", person(May("staff.manage", Its)), none()),
         ("listStaffPasskeys", May("staff.manage", Its), none()),
         ("allowStaffPasskey", person(May("staff.manage", Its)), none()),
         ("removeStaffPasskey", person(May("staff.manage", Its)), none()),

@@ -210,11 +210,13 @@ export const REFERENCE = [
       ["readProgram", "Get a program", "Returns a program with its roster, waitlist, classes, teams and games."],
       ["addProgram", "Create a program", "Adds a program to a season."],
       ["changeProgram", "Update a program", "Changes, publishes or cancels a program. Cancelling also cancels its classes and enrollments."],
+      ["setProgramPrice", "Set the price of a program", "Sets what the next person pays, or says that it is paid outside Harbor. A price of `0` is free. Nothing that was already billed changes. Only a person can do this."],
+      ["quoteProgram", "Get the price of a place", "Returns what a place costs a person today: the price, tax, account credit, who can pay, and the words the payer agrees to. Only a person can do this."],
       ["addProgramPart", "Add a part to a program", "Adds a part, such as a camp week, or an alternative to choose from."],
       ["addLevel", "Create a level", "Adds a level to its group, above the ones it has."],
     ] },
     { slug: "enrollments", name: "Enrollments", object: "Enrolment", about: "A person's place in a program.", routes: [
-      ["enroll", "Enroll a person", "Enrolls a person in a program, with a place in every one of its classes."],
+      ["enroll", "Enroll a person", "Enrolls a person in a program, with a place in every one of its classes. In a program with a price it bills the payer you name, and only a person can do that."],
       ["passLevel", "Record a passed level", "Records that a person passed a level."],
       ["cancelEnrollment", "Cancel an enrollment", "Ends an enrollment, or leaves the waitlist. The places in classes still to come go to the next person waiting."],
     ] },
@@ -244,6 +246,7 @@ export const REFERENCE = [
       ["readInvoice", "Get an invoice", "Returns one invoice or credit note, with every line and everything put against it."],
       ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership. A key can bill only an account that Harbor does not charge by itself."],
       ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit, and what was written off is never given back. Only a person can do this."],
+      ["keepInvoice", "Keep an invoice after a place ended", "Says that the bill for an ended place stays as it is. Until somebody says so or takes an amount off, nothing on it is charged automatically. Only a person can do this."],
       ["payInInstallments", "Split an invoice into installments", "Lets what is left on an invoice be paid in parts. Each part is charged on its day."],
     ] },
     { slug: "shared-bills", name: "Shared bills", object: "MembershipShares", about: "Several people who each pay a part of one membership.", routes: [
@@ -857,6 +860,7 @@ export const REFERENCE = [
       ["findStaff", "Find staff to choose", "Returns the few staff members who match what was typed, for a field where one is chosen."],
       ["inviteStaff", "Invite a staff member", "Invites a person to sign in."],
       ["changeStaff", "Update a staff member", "Changes the roles of a staff member, or takes their access away."],
+      ["inviteStaffAgain", "Send an invitation again", "Sends a new first password to someone who has not signed in yet. The one before it stops working. At most three times in an hour for one person."],
       ["resetSecondStep", "Reset the second step", "For a person who lost their phone: the next sign in with their password sets up a new second step."],
       ["endStaffSessions", "Sign a staff member out", "Signs a staff member out everywhere."],
       ["listStaffPasskeys", "List a staff member's passkeys", "Lists the passkeys of a staff member, and from when each one counts."],
@@ -866,8 +870,8 @@ export const REFERENCE = [
     ] },
     { slug: "roles", name: "Roles", object: "Role", about: "Named lists of permissions.", routes: [
       ["listRoles", "List roles", "Lists the roles."],
-      ["addRole", "Create a role", "Creates a role."],
-      ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on."],
+      ["addRole", "Create a role", "Creates a role. A permission to change something brings the permission to see it, and the answer has the full list."],
+      ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on. What its permissions need to see is added, as when a role is created."],
       ["changeRoleDirectory", "Require the directory for a role", "Sets whether a role counts only for people who signed in with the company directory. Only a person can do this."],
       ["removeRole", "Delete a role", "Deletes a role that is not in use."],
     ] },
@@ -1055,7 +1059,7 @@ export const SAMPLES = {
 
   // Staff, keys and sign-in
   "OwnRole.name": "Front desk", "OwnRole.about": "Members, bookings and check-in.", "RoleTerms.name": "Front desk", "RoleChange.role": "Front desk", "GroupRule.role": "Front desk", "GroupRule.label": "Front desk", group_value: "harbor-front-desk", permissions: "people.read",
-  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
+  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.seen_with": [], "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
   "Provider.name": "Tidewater sign-in", "NewProvider.name": "Tidewater sign-in", "NewProvider.kind": "openid", "NewProvider.address": "https://harbor.tidewater.example.com", "Provider.kind": "openid", "Provider.address": "https://harbor.tidewater.example.com", ".address": "https://harbor.tidewater.example.com", "Trip.url": "https://login.tidewater.example.com/authorize?client_id=harbor-tidewater", "Begin.address": "https://harbor.tidewater.example.com", issuer: "https://login.tidewater.example.com", client_id: "harbor-tidewater", domains: "tidewater.example.com", proof_values: "mfa",
   return_address: "https://harbor.tidewater.example.com/sign-in", "Return.state": "Yq7dV2mB0x", "LinkSignIn.token": "c0ZkN3pWb1R4", device: "Firefox on Windows", idle_minutes: 15, session_hours: 12, "HostedHelpFor.hours": 24, "UpdateTo.version": "0.9.0",
 
@@ -1098,6 +1102,8 @@ export const SAMPLES = {
   "ReportStaying.clubs": 1, "ReportStaying.after": [1, 3, 6, 12, 24], "ReportStaying.brought_in": 812, "ReportStayingRow.month": "2027-12-01", "ReportStayingRow.joined": 40, "ReportStayingRow.stayed": [38, 35, 31, 27, 21],
   "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,
   "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
+  "Offering.money": "here", "MayPay.name": "Ada Moss", "SetProgramPrice.money": "here", "SetProgramPrice.amount_minor": 40000, "ProgramPrice.amount_minor": 40000, "PlaceQuote.amount_minor": 40000, "PlaceQuote.total_minor": 40000, "PlaceQuote.credit_minor": 0, "PlaceQuote.left_minor": 40000, "PlaceQuote.why_not": null,
+  "SoldPlace.how": "billed", "SoldPlace.total_minor": 40000, "SoldPlace.open_minor": 40000, "BilledPlace.program": "Junior Sailing",
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
   "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1, "OfferedAgreement.name": "Staff membership", "OfferedAgreement.company": "Larkfield Studios",
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
@@ -1122,7 +1128,7 @@ export const SAMPLES = {
   "MembershipException.reason": "Works on a ship until June.", "MembershipException.state": "waiting", "MembershipException.asked_by": "Lena Marsh", "MembershipExceptions.waiting": 1, "ExceptionAnswer.approved": true, "ExceptionAnswer.note": "Agreed for this season.",
   "ContentChecked.counted": ["It applies to 1,240 memberships at 6 clubs.", "31 freezes are longer than this and stay as they are."],
   "ContentDifference.kind": "booking_policy", "ContentDifference.title": "Classes", "ContentUnlike.places": ["Tidewater Harbour"], "ContentUnlike.published": "12 hours before", "ContentUnlike.applied": "6 hours before",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
+  "SeenWith.permission": "people.write", "SeenWith.reads": ["people.read"], "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.
@@ -1253,6 +1259,7 @@ const TAKEN_ON = { account_id: "01a2a01b-365b-7524-9e54-4ee67f35a849", membershi
 export const ALSO_SENT = {
   foundPaymentAtProvider: { provider_ref: "example-payment-0117" },
   openMethodLink: { agreed: CARD_WORDS.version },
+  setProgramPrice: { amount_minor: 40000 },
 };
 
 /**
@@ -1260,6 +1267,7 @@ export const ALSO_SENT = {
  * `commitPriceIncrease` the increase is no draft any more. Only for answers that are not recorded.
  */
 export const AFTER = {
+  setProgramPrice: { price: { id: "01a2a01b-365b-7524-9e54-4ee67f35a849", amount_minor: 40000, currency: "USD" } },
   makeDeliveryKey: { key: "example-delivery-key" },
   readReaderAddress: { changing: false, address: "203.0.113.24" },
   nextDelivery: { whole: false, since: "2030-01-15T05:00:00Z", seen: "2030-01-15T05:00:00Z" },

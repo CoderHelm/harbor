@@ -342,6 +342,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &["Club manager"],
         &[
+            // It takes changing the timetable and changing bills.
+            "setProgramPrice",
             "listEmailChanges",
             "settleEmailChange",
             "listStaff",
@@ -353,6 +355,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "changeStaff",
             "endStaffSessions",
             "resetSecondStep",
+            "inviteStaffAgain",
             "listStaffPasskeys",
             "allowStaffPasskey",
             "removeStaffPasskey",
@@ -434,6 +437,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "askToWriteOff",
             "createInvoice",
             "creditInvoice",
+            "keepInvoice",
             "payInInstallments",
             "takePayment",
             "askAboutPayment",
@@ -472,6 +476,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "cancelEnrollment",
             "setScore",
             "enroll",
+            "quoteProgram",
             "passLevel",
             "addTeam",
             "askRental",
@@ -824,6 +829,7 @@ pub const ANYONE: &[&str] = &[
     "previewMyChange",
     "changeMyMembership",
     "downloadMyDocument",
+    "downloadMyReceipt",
     "listMyClasses",
     "listMyClubs",
     "listMyMessages",
