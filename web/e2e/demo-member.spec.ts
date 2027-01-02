@@ -8,6 +8,8 @@ const trouble: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } });
+  // What is not there is said in seconds, and not when the whole story has run out of time.
+  context.setDefaultTimeout(30_000);
   page = await context.newPage();
   phone = page.getByRole("complementary", { name: "The member's phone" });
   page.on("pageerror", (e) => trouble.push(e.message));
@@ -614,6 +616,8 @@ test("a member changes how to reach them, and the staff's page beside it has it 
   const contact = page.locator("#main .aside").filter({ has: page.getByRole("heading", { name: "Contact" }) });
   await expect(contact).toBeVisible();
   await page.evaluate(() => { (window as { same?: boolean }).same = true; });
+  // The staff's page was loaded anew, and the phone beside it is where the member was.
+  await expect(phone.getByRole("heading", { level: 1, name: (await member()).last_name })).toBeVisible();
   await phone.getByRole("link", { name: /Your details/ }).click();
   const field = (name: string) => phone.getByLabel(name, { exact: true }), save = phone.getByRole("button", { name: "Save" });
   await expect(phone.getByText("To change these, please see the front desk.")).toBeVisible();
