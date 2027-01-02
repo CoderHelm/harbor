@@ -49,6 +49,13 @@ pub struct MyRequest {
     pub person_id: Option<Uuid>,
     /// The class of a booking or of its cancellation.
     pub class_id: Option<Uuid>,
+    /// The class or the plan, as the member knows it.
+    #[schema(example = "Morning Flow")]
+    pub name: Option<String>,
+    /// When that class starts, and the clock of its club.
+    pub starts_at: Option<DateTime<Utc>>,
+    #[schema(example = "America/New_York")]
+    pub time_zone: Option<String>,
     /// The booking or the membership it is about. A new booking has this id once it is done.
     pub result_id: Uuid,
     pub asked_at: DateTime<Utc>,
@@ -266,18 +273,46 @@ async fn seen(db: &mut PgConnection, parts: &Shared, c: &Command) -> Result<MyRe
         _ if matches!(c.state.as_str(), "held" | "saved") => "Waiting to be processed. You do not need to do anything.",
         _ => CHECKING,
     };
+    let class_id: Option<Uuid> = c.asked.get("session_id").filter(|_| books).and_then(Value::as_str).and_then(|id| id.parse().ok());
+    let its: Option<(String, Option<DateTime<Utc>>, String)> = sqlx::query_as(
+        "SELECT coalesce(s.title, a.name), s.starts_at, c.time_zone FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id WHERE s.id = $1
+         UNION ALL SELECT p.name, NULL, c.time_zone FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.club c ON c.id = m.club_id WHERE $1 IS NULL AND m.id = $2",
+    )
+    .bind(class_id)
+    .bind(c.subject_id)
+    .fetch_optional(db)
+    .await?;
+    let (name, starts_at, time_zone) = its.map_or((None, None, None), |(name, at, zone)| (Some(name), at, Some(zone)));
     Ok(MyRequest {
         id: c.id,
         url: format!("/v1/me/requests/{}", c.id),
         what: c.kind.clone(),
         state: state.into(),
         person_id: c.person_id,
-        class_id: c.asked.get("session_id").filter(|_| books).and_then(Value::as_str).and_then(|id| id.parse().ok()),
+        class_id,
+        name,
+        starts_at,
+        time_zone,
         result_id: c.subject_id,
         asked_at: c.asked_at,
         detail: detail.into(),
         booking,
     })
+}
+
+/// Whether nothing of this member is done through Harbor yet: every club of theirs still runs classes, memberships and payments
+/// in its current system, and Harbor passes nothing on to it.
+pub async fn not_yet(db: &mut PgConnection, member: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(bool_and(NOT EXISTS (SELECT 1 FROM platform.connected c WHERE c.club_id = k.club_id AND cardinality(c.areas) > 0)
+             AND NOT EXISTS (SELECT 1 FROM platform.run_by r WHERE r.club_id = k.club_id AND r.activity_id IS NOT NULL AND r.runner = 'here')
+             AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['classes', 'memberships', 'payments']) a WHERE platform.runner(k.club_id, a, $1) IS DISTINCT FROM 'there')), false)
+         FROM (SELECT home_club_id AS club_id FROM people.person WHERE id = $1 AND home_club_id IS NOT NULL
+               UNION SELECT m.club_id FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id WHERE p.person_id = $1 AND m.state <> 'ended') k",
+    )
+    .bind(member)
+    .fetch_one(db)
+    .await?)
 }
 
 /// Which of these a member can follow, and the scope an app needs for it.

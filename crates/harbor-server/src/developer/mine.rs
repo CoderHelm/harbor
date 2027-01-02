@@ -8,19 +8,22 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::What;
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::door::Member;
-use super::me::size;
+use super::me::{acts_for, size};
 use super::parts::*;
 use super::{bills, classes, papers, shelf};
 use crate::access::{self, EntryCode};
 use crate::app::App;
+use crate::change::looked;
+use crate::connected::door;
 use crate::error::{Error, Problem, Result};
-use crate::memberships::changes::{self, NewChange, Wanted};
-use crate::memberships::effect::Effect;
+use crate::memberships::changes::{self, Alone, NewChange, Wanted};
+use crate::memberships::effect::Outlook;
 use crate::memberships::freezing::{BY_THEMSELVES, FreezeWay};
 
 pub struct Mine;
@@ -38,7 +41,8 @@ fn wanted(ask: &ChangeAsk) -> NewChange {
 }
 
 /// The effect in the words a member needs: the days, what it costs, and the next payment.
-fn told(ask: &ChangeAsk, effect: &Effect, what: &What) -> ChangeEffect {
+fn told(ask: &ChangeAsk, done: &Alone) -> ChangeEffect {
+    let Alone { effect, what, last_payment } = done;
     let sum = |minor: i64| format!("{} {}", money::format(minor, &effect.currency), effect.currency);
     let mut says = Vec::new();
     let (mut from, mut fee) = (effect.on, None);
@@ -59,15 +63,28 @@ fn told(ask: &ChangeAsk, effect: &Effect, what: &What) -> ChangeEffect {
             }
         }
     }
-    match &effect.after.next_payment {
-        Some(p) => says.push(format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on)),
-        None if effect.after.no_last_day => says.push("We don't know yet when your next payment is. The front desk can tell you more.".into()),
-        None => says.push("There is nothing more to pay.".into()),
-    }
+    says.extend(payments(&effect.after, last_payment.as_ref(), &sum));
     if effect.paid_ahead_minor > 0 {
         says.push(format!("{} that you have paid ahead comes off it.", sum(effect.paid_ahead_minor)));
     }
     ChangeEffect { says, from, fee }
+}
+
+/// The next payment and the last one, as far as they are known.
+fn payments(after: &Outlook, last: Option<&(NaiveDate, i64)>, sum: impl Fn(i64) -> String) -> Vec<String> {
+    let ends = |(on, amount): &(NaiveDate, i64)| format!("Your last payment is {} on {on}.", sum(*amount));
+    match (&after.next_payment, last) {
+        (Some(p), Some(l)) if p.on == l.0 => vec![ends(l)],
+        (Some(p), last) => {
+            let next = format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on);
+            let rest = after
+                .no_last_day
+                .then(|| "It's without the membership itself. We don't know yet when your next payment for that is. The front desk can tell you more.".into());
+            [next].into_iter().chain(rest).chain(last.map(ends)).collect()
+        }
+        (None, _) if after.no_last_day => vec!["We don't know yet when your next payment is. The front desk can tell you more.".into()],
+        (None, _) => vec!["There is nothing more to pay.".into()],
+    }
 }
 
 async fn changed(tx: &mut PgConnection, actor: &serde_json::Value, id: Uuid, ask: &ChangeAsk, keep: bool) -> Result<ChangeEffect> {
@@ -77,8 +94,7 @@ async fn changed(tx: &mut PgConnection, actor: &serde_json::Value, id: Uuid, ask
             return Err(Error::invalid("from", "Choose a day after today."));
         }
     }
-    let (effect, what) = changes::alone(tx, actor, id, &wanted(ask), keep).await?;
-    Ok(told(ask, &effect, &what))
+    Ok(told(ask, &changes::alone(tx, actor, id, &wanted(ask), keep).await?))
 }
 
 async fn options(db: &mut PgConnection, id: Uuid) -> Result<ChangeOptions> {
@@ -161,11 +177,47 @@ impl Parts for Mine {
     }
 }
 
-/// The member's own code for a door of Harbor. It is good for a short while, so the page asks again before it ends.
-#[utoipa::path(get, path = "/v1/me/entry-code", operation_id = "readMyEntryCode", tag = "Me", responses((status = 200, body = EntryCode), (status = 401, body = Problem)))]
-pub async fn entry_code(State(app): State<App>, me: Member) -> Result<([(HeaderName, &'static str); 1], Json<EntryCode>)> {
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Whose {
+    /// A child under 18 the member may book for. Leave out for the member's own.
+    person_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MyEntryCode {
+    /// Who it lets in.
+    person_id: Uuid,
+    #[serde(flatten)]
+    code: EntryCode,
+    /// Everybody whose code this member can show: the member first, then the children.
+    people: Vec<Uuid>,
+}
+
+/// The code for a door of Harbor: the member's own, or that of a child of theirs. It is good for a short while, so the page asks again
+/// before it ends. A child is let in by the same rules as with a code of their own.
+#[utoipa::path(get, path = "/v1/me/entry-code", operation_id = "readMyEntryCode", tag = "Me", params(Whose),
+    responses((status = 200, body = MyEntryCode), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub async fn entry_code(State(app): State<App>, me: Member, Query(q): Query<Whose>) -> Result<([(HeaderName, &'static str); 1], Json<MyEntryCode>)> {
     me.asks("entry")?;
-    Ok(([(CACHE_CONTROL, "no-store")], Json(access::code_of(&mut *app.pool.acquire().await?, me.id).await?)))
+    let mut tx = app.pool.begin().await?;
+    let mut people = Vec::new();
+    for person in acts_for(&mut tx, &me, "book_for").await? {
+        if person == me.id || door::takes_codes_for(&mut tx, person).await? {
+            people.push(person);
+        }
+    }
+    let person = q.person_id.unwrap_or(me.id);
+    // Somebody who is not there and somebody whose code is not theirs to show read the same.
+    if !people.contains(&person) {
+        return Err(Error::not_found("person"));
+    }
+    if person != me.id {
+        looked(&mut tx, &me.actor(), "entry_code.shown", ("person", person), person, json!({})).await?;
+    }
+    let code = access::code_of(&mut tx, person).await?;
+    tx.commit().await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(MyEntryCode { person_id: person, code, people })))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -214,4 +266,31 @@ pub async fn messages(State(app): State<App>, me: Member, Query(q): Query<Find>)
     let next = (messages.len() > size).then(|| messages[size - 1].id);
     messages.truncate(size);
     Ok(Json(MemberMessages { messages, next }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memberships::effect::ExpectedPayment;
+
+    #[test]
+    fn a_payment_that_nobody_knows_yet_is_not_called_none() {
+        let day = |month| NaiveDate::from_ymd_opt(2027, month, 1).unwrap_or_default();
+        let says = |next: Option<i64>, no_last_day, last: Option<(NaiveDate, i64)>| {
+            let next_payment = next.map(|amount_minor| ExpectedPayment { on: day(2), amount_minor, parts: vec![], tax_included_minor: None });
+            let after = Outlook { moments: vec![], ends_on: None, commitment_ends_on: None, next_payment, no_last_day };
+            payments(&after, last.as_ref(), |minor| money::format(minor, "USD"))
+        };
+        assert_eq!(says(None, true, None), ["We don't know yet when your next payment is. The front desk can tell you more."]);
+        assert_eq!(says(None, false, None), ["There is nothing more to pay."]);
+        assert_eq!(
+            says(Some(1_500), true, None),
+            [
+                "Your next payment is 15.00 on 2027-02-01.",
+                "It's without the membership itself. We don't know yet when your next payment for that is. The front desk can tell you more."
+            ]
+        );
+        assert_eq!(says(Some(1_500), false, Some((day(2), 1_500))), ["Your last payment is 15.00 on 2027-02-01."]);
+        assert_eq!(says(Some(1_500), false, Some((day(3), 700))), ["Your next payment is 15.00 on 2027-02-01.", "Your last payment is 7.00 on 2027-03-01."]);
+    }
 }
