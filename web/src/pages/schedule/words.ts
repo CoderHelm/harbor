@@ -48,3 +48,9 @@ export function scheduleWords(action: string, after: Record<string, unknown>, be
   const verb = verbs[done];
   return noun && verb ? `${verb} ${it ?? noun}` : null;
 }
+
+/** What staff wrote with it: why somebody was let in, and how a place is paid outside Harbor. */
+export function scheduleNote(action: string, after: Record<string, unknown>): string | undefined {
+  if (action === "enrolment.made" && after.reason) return `Let in: ${after.reason}`;
+  return action === "place.sold" && after.paid_how ? `How it is paid: ${after.paid_how}` : undefined;
+}

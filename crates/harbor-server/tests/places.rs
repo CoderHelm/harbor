@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use billing_help::{EVERYTHING, World, club, membership, month, send, world};
-use chrono::{Days, NaiveDate, NaiveTime};
+use chrono::{Days, NaiveDate, NaiveTime, Utc};
 use common::{Client, Reply, actor, age_bills, app, charged_elsewhere, program as as_program, with_key, with_person};
 use harbor::billing::debts;
 use harbor::billing::places::Seller;
@@ -295,7 +295,7 @@ async fn a_key_never_sells_a_place_and_rights_are_asked_at_the_club(pool: PgPool
         assert_eq!(send(&key, "GET", &format!("/v1/programs/{}/quote?person_id={}", c.program, kids[1]), Value::Null, None).await.status, 403);
         let mut waits = c.sale(kids[1], &q);
         waits["or_wait"] = json!(true);
-        for body in [json!({ "person_id": kids[1] }), c.sale(kids[1], &q), waits, json!({ "person_id": kids[1], "outside": true, "reason": "Paid there" })] {
+        for body in [json!({ "person_id": kids[1] }), c.sale(kids[1], &q), waits, json!({ "person_id": kids[1], "outside": true, "paid_how": "Paid there" })] {
             assert_eq!(send(&key, "POST", &c.path(), body, None).await.status, 403);
         }
     }
@@ -303,7 +303,7 @@ async fn a_key_never_sells_a_place_and_rights_are_asked_at_the_club(pool: PgPool
     // The front desk sells at the price there is, sees the bill, and neither changes the price nor calls it paid elsewhere.
     let desk = with_person(&c.w.app, AT_THE_DESK).await;
     assert_eq!(c.price_as(&desk, json!({ "money": "here", "amount_minor": 1 })).await.status, 403);
-    assert_eq!(send(&desk, "POST", &c.path(), json!({ "person_id": kids[1], "outside": true, "reason": "Paid there" }), None).await.status, 403);
+    assert_eq!(send(&desk, "POST", &c.path(), json!({ "person_id": kids[1], "outside": true, "paid_how": "Paid there" }), None).await.status, 403);
     let q = c.quote(kids[1]).await;
     assert_eq!(q["agreement"], Value::Null, "whoever gets invoices is never charged automatically");
     let made = send(&desk, "POST", &c.path(), c.sale(kids[1], &q), None).await;
@@ -327,8 +327,8 @@ async fn nobody_is_billed_while_another_system_still_charges_them(pool: PgPool) 
     assert!(q["why_not"].as_str().unwrap().contains("Paid outside Harbor"), "{q}");
     let r = c.ask("POST", &c.path(), c.sale(kid, &q)).await;
     assert_eq!((r.status.as_u16(), c.w.owes(0).await), (409, 0), "{}", r.body);
-    // It is written down as paid there, with a reason.
-    let outside = |why: Value| json!({ "person_id": kid, "outside": true, "reason": why });
+    // It is written down as paid there, and how.
+    let outside = |how: Value| json!({ "person_id": kid, "outside": true, "paid_how": how });
     assert_eq!(c.ask("POST", &c.path(), outside(Value::Null)).await.status, 422);
     let made = c.ok("POST", &c.path(), outside(json!("Paid in the old system"))).await;
     assert_eq!((&made["place"]["how"], c.w.owes(0).await), (&json!("outside"), 0));
@@ -595,7 +595,7 @@ async fn nobody_moves_up_into_a_part_that_is_over(pool: PgPool) {
     c.end(&first).await;
     sqlx::query("UPDATE bookings.offering_part SET starts_on = starts_on - 20, ends_on = ends_on - 20").execute(&c.w.pool).await.unwrap();
     let billed = sale(kids[1], &c.quote(kids[1]).await);
-    let outside = json!({ "person_id": kids[1], "part_ids": [week], "reason": "Paid in cash", "outside": true });
+    let outside = json!({ "person_id": kids[1], "part_ids": [week], "paid_how": "Paid in cash", "reason": "Asked for it", "outside": true });
     for body in [billed, outside] {
         let r = c.ask("POST", &c.path(), body).await;
         assert_eq!((r.status.as_u16(), r.body["field"].as_str(), r.body["detail"].as_str()), (422, Some("person_id"), Some("Week 3 has ended.")), "{}", r.body);
@@ -603,6 +603,107 @@ async fn nobody_moves_up_into_a_part_that_is_over(pool: PgPool) {
     let detail = c.detail().await;
     assert_eq!((&detail["taken"], detail["waitlist"].as_array().unwrap().len()), (&json!(0), 1), "{detail}");
     assert_eq!(c.w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 1, "only the bill of the first");
+}
+
+/// Somebody for whom it is paid outside Harbor, with the note how, and why staff let them in if they do.
+fn paid_there(kid: Uuid, reason: Option<&str>) -> Value {
+    let mut body = json!({ "person_id": kid, "outside": true, "or_wait": false, "reason": reason });
+    body[HOW] = json!("In cash");
+    body
+}
+const HOW: &str = "paid_how";
+
+impl Club {
+    /// With the payment note alone the rule stands, and nobody gets a place. With a reason they get it, and both texts are kept apart.
+    async fn only_with_a_reason(&self, kid: Uuid, rule: &str, before: i64) {
+        let places = "SELECT count(*) FROM billing.place WHERE club_id = $1";
+        let no = self.ask("POST", &self.path(), paid_there(kid, None)).await;
+        assert_eq!((no.status.as_u16(), no.body["field"].as_str()), (422, Some("person_id")), "the payment note let them in against: {rule}");
+        assert!(no.body["detail"].as_str().unwrap().contains(rule), "{}", no.body["detail"]);
+        assert_eq!(self.w.number(places).await, before);
+        let made = self.ok("POST", &self.path(), paid_there(kid, Some("Asked in person"))).await;
+        assert_eq!((&made["state"], &made["reason"]), (&json!("enrolled"), &json!("Asked in person")));
+        assert_eq!((&made["place"]["how"], &made["place"]["paid_how"]), (&json!("outside"), &json!("In cash")));
+        let kept: (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT reason, paid_how FROM billing.place WHERE person_id = $1").bind(kid).fetch_one(&self.w.pool).await.unwrap();
+        assert_eq!(kept, (Some("Asked in person".into()), Some("In cash".into())));
+        let wrote: Vec<(String, Value)> = sqlx::query_as(
+            "SELECT action, jsonb_build_array(after -> 'reason', after -> 'paid_how') FROM platform.audit_log WHERE person_id = $1 AND (action = 'place.sold' OR action = 'enrolment.made' AND after ->> 'state' = 'enrolled') ORDER BY action",
+        )
+        .bind(kid)
+        .fetch_all(&self.w.pool)
+        .await
+        .unwrap();
+        let wrote: Vec<(&str, &Value)> = wrote.iter().map(|(action, texts)| (action.as_str(), texts)).collect();
+        assert_eq!(wrote, [("enrolment.made", &json!(["Asked in person", null])), ("place.sold", &json!([null, "In cash"]))]);
+    }
+    /// The program is for twelve and older, and has this many places. Of the children only the first is younger.
+    async fn for_older(&self, places: i32, kids: &[Uuid]) {
+        sqlx::query("UPDATE bookings.offering SET min_age = 12, capacity = $1").bind(places).execute(&self.w.pool).await.unwrap();
+        sqlx::query("UPDATE people.person SET birth_date = current_date - 5500 WHERE id = ANY($1)").bind(&kids[1..]).execute(&self.w.pool).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn how_it_is_paid_lets_nobody_in_who_is_too_young(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    let kids = c.kids(1).await;
+    c.price(40_000).await;
+    c.for_older(2, &kids).await;
+    c.only_with_a_reason(kids[0], "outside the ages", 0).await;
+    // Each text belongs to one thing.
+    let kid = c.kids(1).await[0];
+    for (body, field) in [
+        (json!({ "person_id": kid, "outside": true, "reason": "Asked in person" }), "paid_how"),
+        (json!({ "person_id": kid, "outside": true, "paid_how": "  ", "reason": "Asked in person" }), "paid_how"),
+        (json!({ "person_id": kid, "paid_how": "In cash", "reason": "Asked in person" }), "paid_how"),
+    ] {
+        let no = c.ask("POST", &c.path(), body).await;
+        assert_eq!((no.status.as_u16(), no.body["field"].as_str()), (422, Some(field)));
+    }
+    // What staff wrote can be taken away, and not changed.
+    let other = sqlx::query("UPDATE billing.place SET paid_how = 'By check'").execute(&c.w.pool).await.unwrap_err();
+    assert!(other.to_string().contains("what was sold stays as it was sold"), "{other}");
+    sqlx::query("UPDATE billing.place SET paid_how = NULL, reason = NULL").execute(&c.w.pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn how_it_is_paid_passes_nobody_over_who_waits_longer(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    let kids = c.kids(4).await;
+    c.price(40_000).await;
+    sqlx::query("UPDATE bookings.offering SET capacity = 1").execute(&c.w.pool).await.unwrap();
+    let first = c.sold(kids[0]).await;
+    for kid in &kids[1..3] {
+        let waits = c.ok("POST", &c.path(), json!({ "person_id": kid, "or_wait": true })).await;
+        assert_eq!(waits["state"], "waiting");
+    }
+    c.end(&first).await;
+    // Neither somebody new nor the second in the line.
+    let new = c.ask("POST", &c.path(), paid_there(kids[3], None)).await;
+    assert_eq!((new.status.as_u16(), new.body["detail"].as_str()), (422, Some("Somebody else has been waiting longer for this place.")));
+    c.only_with_a_reason(kids[2], "waiting longer", 1).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn how_it_is_paid_is_no_reason_for_somebody_who_waited(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    let kids = c.kids(2).await;
+    c.price(40_000).await;
+    sqlx::query("UPDATE bookings.offering SET capacity = 1").execute(&c.w.pool).await.unwrap();
+    let first = c.sold(kids[1]).await;
+    let mut body = paid_there(kids[0], None);
+    body["or_wait"] = json!(true);
+    let waits = c.ok("POST", &c.path(), body).await;
+    assert_eq!((&waits["state"], &waits["reason"], &waits["place"]), (&json!("waiting"), &Value::Null, &Value::Null), "nothing is paid while they wait");
+    // The program is for older ones by now. Nobody moves up against that by themselves, also where no money is asked for.
+    c.for_older(1, &kids).await;
+    assert_eq!(c.price_as(&c.staff, json!({ "money": "outside" })).await.status, 200);
+    c.end(&first).await;
+    let detail = c.detail().await;
+    assert_eq!((&detail["taken"], detail["waitlist"].as_array().unwrap().len()), (&json!(0), 1));
+    c.price(40_000).await;
+    c.only_with_a_reason(kids[0], "outside the ages", 1).await;
 }
 
 /// The usual case: a parent pays for two children in the same program. Each child has a bill, and ending one leaves the other alone.
@@ -855,8 +956,11 @@ async fn a_member_of_a_real_club_cannot_buy_a_place_yet(pool: PgPool) {
         scopes: vec!["bookings".into(), "billing".into()],
         clubs: None,
         may_join: true,
+        run_by: None,
+        needs_key: false,
+        has_secret: false,
     };
-    let ada = Member { id: c.ada, name: "Ada".into(), session: Uuid::now_v7(), scopes: site.scopes.clone(), site };
+    let ada = Member { id: c.ada, name: "Ada".into(), session: Uuid::now_v7(), scopes: site.scopes.clone(), site, proved_at: Utc::now() };
     let program: Uuid = c.program.parse().unwrap();
     for price in [40_000, 0] {
         c.price(price).await;

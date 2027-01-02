@@ -898,7 +898,7 @@ pub struct NewEnrolment {
     /// Join the waitlist when it is full.
     #[serde(default)]
     pub or_wait: bool,
-    /// Why staff let them in when the rules would not, or how it is paid outside Harbor. Staff only.
+    /// Why staff let them in when the rules would not. Staff only.
     pub reason: Option<String>,
     /// Who pays, for a program with a price.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -909,9 +909,12 @@ pub struct NewEnrolment {
     /// The payer agreed to what the quote says in `agreement`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agreed: bool,
-    /// It is paid outside Harbor, so no bill is made. Needs the right to bill members, and a reason.
+    /// It is paid outside Harbor, so no bill is made. Needs the right to bill members, and `paid_how`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside: bool,
+    /// How it is paid outside Harbor. It is kept with the place once they have one, and lets nobody in whom the rules would not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_how: Option<String>,
 }
 
 /// Enrolls someone in a program for which Harbor asks for no money, or puts them on the waitlist. The caller holds the offering.
@@ -944,6 +947,9 @@ fn has_room_but_kept(o: &Offering, parts: &[Uuid]) -> bool {
 /// The same, with the sale of the place for a program with a price. Whoever waits there already gets the place they wait for.
 async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolment, sale: Option<(Seller<'_>, &Selling)>) -> Result<Uuid> {
     let reason = optional(&n.reason);
+    if optional(&n.paid_how).is_some() && !(n.outside && sale.is_some()) {
+        return Err(Error::invalid("paid_how", "Write this only for a place that has a price and is paid outside Harbor."));
+    }
     if let Some(holder) = n.booked_by_id {
         if reason.is_some() {
             return Err(Error::forbidden("Only staff can let someone in with a reason."));
