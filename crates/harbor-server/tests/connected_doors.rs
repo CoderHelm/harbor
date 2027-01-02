@@ -870,6 +870,8 @@ async fn the_other_system_answers_for_each_of_a_family(pool: PgPool) {
     assert_eq!(together(&f, &[f.ada]).await, [("without_answer".to_string(), true)]);
     assert_eq!(unanswered(&f).await, 1);
     // Another club wants the desk to look.
+    let taken_back = "INSERT INTO access.entry_undone (entry_id, actor) SELECT id, '{}' FROM access.entry WHERE reason = 'without_answer'";
+    sqlx::raw_sql(taken_back).execute(&f.pool).await.unwrap();
     sqlx::query("UPDATE platform.connected SET without_answer = 'desk'").execute(&f.pool).await.unwrap();
     assert_eq!(together(&f, &[f.ada, ben]).await, said(("ask_desk", false), ("ask_desk", false)));
 }
