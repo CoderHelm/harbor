@@ -970,7 +970,7 @@ test("whatever a club waits for has its words, also where only that waits", asyn
   await world(page, { role: "administrator" });
   await page.route((url) => url.pathname === "/v1/billing/clubs/page", (route) => {
     const run = { id: "run-1", kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state: "done", currency: "USD", total_minor: 90_000, payers: 12, left_over: 0 };
-    const rows = kinds.map((kind, n) => ({ id: `club-${n}`, name: `Only ${kind}`, currency: "USD", ...none, [kind]: 2, waits: 2, missing: [], left_out: [], run: { ...run, club_id: `club-${n}`, left_over: kind === "left_over" ? 2 : 0 } }));
+    const rows = kinds.map((kind, n) => ({ id: `club-${n}`, name: `Only ${kind}`, currency: "USD", ...none, [kind]: 2, waits: 2, missing: [], left_out: [], no_last_day: 0, run: { ...run, club_id: `club-${n}`, left_over: kind === "left_over" ? 2 : 0 } }));
     return route.fulfill({ json: { rows, total: { count: rows.length, exact: true }, next: null } });
   });
   await page.goto("/billing");
@@ -1050,8 +1050,8 @@ test("an amount is asked for in the currency its filter names", async ({ page })
 
 test("a joining fee that was not billed is decided apart from the days of its month", async ({ page }) => {
   await world(page, { role: "administrator", at: "club-0-3" });
-  const both = { membership_id: "m-1", month: "2026-11-01", club_id: "club-0-3", account_id: "a-1", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", from: "2026-11-09", currency: "USD", run_id: null, cannot_bill: null, raised: [], large: false };
-  await page.route((url) => url.pathname === "/v1/billing/unbilled", (route) => route.fulfill({ json: { count: 2, months: [{ ...both, joining_fee: false, to: "2026-11-30", amount_minor: 9460 }, { ...both, joining_fee: true, to: "2026-11-09", amount_minor: 5000 }] } }));
+  const both = { membership_id: "m-1", month: "2026-11-01", club_id: "club-0-3", account_id: "a-1", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", from: "2026-11-09", ended_on: null, currency: "USD", run_id: null, cannot_bill: null, raised: [], large: false };
+  await page.route((url) => url.pathname === "/v1/billing/unbilled", (route) => route.fulfill({ json: { count: 2, months: [{ ...both, joining_fee: false, to: "2026-11-30", amount_minor: 9460 }, { ...both, joining_fee: true, to: "2026-11-09", amount_minor: 5000 }], in_months: [{ month: "2026-11-01", count: 1, amount_minor: 14460, ended: 0, ended_minor: 0 }], not_known: [] } }));
   await page.goto("/unbilled");
   await expect(row(page, 1)).toContainText("$94.60");
   await expect(row(page, 2)).toContainText("One Club, joining fee");
@@ -1060,11 +1060,11 @@ test("a joining fee that was not billed is decided apart from the days of its mo
   const box = page.getByRole("dialog", { name: "The joining fee is not billed" });
   await expect(box.getByRole("button", { name: "Bill $50.00" })).toBeVisible();
   await page.screenshot({ path: "shots/big-not-billed-fee-1440.png" });
-  await box.getByRole("button", { name: "Do not bill the joining fee" }).click();
+  await box.getByRole("button", { name: "Don't bill the joining fee" }).click();
   await page.getByLabel("Reason").fill("On us");
   const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/v1/billing/unbilled/m-1/2026-11-01/let-go"));
   await page.route("**/v1/billing/unbilled/**", (route) => route.fulfill({ json: { membership_id: "m-1", month: "2026-11-01", amount_minor: 5000 } }));
-  await page.getByRole("button", { name: "Do not bill the joining fee" }).click();
+  await page.getByRole("button", { name: "Don't bill the joining fee" }).click();
   expect((await sent).postDataJSON()).toEqual({ amount_minor: 5000, joining_fee: true, reason: "On us" });
   await expect(page.getByText("The joining fee will not be billed.")).toBeVisible();
   expect(await problems(page)).toEqual([]);

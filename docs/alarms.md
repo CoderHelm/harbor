@@ -24,7 +24,7 @@ Each email has one or two sentences on what to do and a link to a part of this p
 
 ### Failing requests
 
-At least five requests in a minute ended in an error, two minutes in a row. Requests that were turned away because too many came at once do not count here. They have [an alarm of their own](#refused-requests).
+At least five requests in a minute ended in an error, two minutes in a row. Requests that were turned away because too many came at once do not count here. They have [an alarm of their own](#refused-requests). Neither do requests that failed because the current system of a connected club gave no answer.
 
 1. Open Harbor yourself and look at **Settings**, **Updates**. If it was updated in the last ten minutes, AWS is already taking the update back.
 2. If not, open the log group `/aws/lambda/harbor-<name>-api` in CloudWatch and search for `ERROR`.

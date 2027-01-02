@@ -355,6 +355,7 @@ export const REFERENCE = [
       ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this."],
       ["scanAtScreen", "Scan at a screen", "Reads a code or a card for a screen that stands apart from the desk, and returns one word with only what everyone near that screen may know. The visit is written down as at the desk, and whoever is not checked in is on the list there. Only a person can do this."],
       ["readScreen", "Get what a screen needs", "Returns what a screen that stands apart from the desk has to know before the first scan."],
+      ["readScreenLogo", "Get the logo of a screen", "Returns the logo a club shows while its screens wait for a scan."],
       ["readScreenPhoto", "Get the photo of an answer", "Returns the photo of an adult who has just checked in, for two minutes. It is found by the check-in and never by the person."],
       ["readScreenEntry", "Get what happened after a scan", "Returns whether someone who was not checked in at the screen has been checked in at the desk since, and their first name."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away. Only a person can do this."],
@@ -411,6 +412,11 @@ export const REFERENCE = [
     ] },
   ] },
   { name: "Access", resources: [
+    { slug: "check-in-screens", name: "Check-in screens", object: "CheckInScreensOf", about: "The words, colors, photos and sounds of the front desk and the scan screens, for all clubs or for one.", routes: [
+      ["readCheckInScreens", "Get check-in screens", "Returns the settings of a club, or those for all clubs. A club without its own follows those for all."],
+      ["saveCheckInScreens", "Update check-in screens", "Changes the settings of a club, or those for all clubs. Send the version you read, or 0 if there was none. Only a person can do this."],
+      ["followCheckInScreens", "Follow the settings for all clubs", "Removes the settings a club has of its own. Only a person can do this."],
+    ] },
     { slug: "entry-rules", name: "Entry rules", object: "EntryRule", about: "What a club decided about coming in, and what each plan opens.", routes: [
       ["readEntryRules", "Get entry rules", "Returns what a club decided about coming in."],
       ["changeEntryRules", "Update entry rules", "Changes the entry rules of a club. Send the version you read, or 0 if it never set any. Only a person can do this."],
@@ -710,6 +716,29 @@ export const REFERENCE = [
       ["readReaderAddress", "Get the fixed address", "Returns the address to let through a firewall, when there is one that never changes."],
       ["fixReaderAddress", "Get or release a fixed address", "Gives the reader an address that never changes, or takes it away. It costs money for as long as it is there."],
     ] },
+    { slug: "connected-apps", name: "Connected apps", object: "AppConnection", about: "The app a club uses today, which Harbor reads over the web.", routes: [
+      ["listConnectors", "List connectors", "Lists the apps Harbor knows how to read, what each one gives, and what to type in."],
+      ["listAppConnections", "List connected apps", "Lists the apps Harbor reads by itself. A key is never returned."],
+      ["readAppConnection", "Get a connected app", "Returns one app and what its last trial found."],
+      ["saveAppConnection", "Connect or update an app", "Saves which app a club uses and its key, and tries it at once. Nothing of what it reads is kept."],
+      ["useAppConnection", "Try, start or stop an app", "Tries an app, starts reading it, or stops."],
+      ["forgetAppConnection", "Delete a connected app", "Deletes an app and its key. What was loaded stays."],
+      ["listClubMatches", "List club matches", "Lists the clubs of the current system, and which one each is in Harbor."],
+      ["saveClubMatches", "Update club matches", "Records which club is which. Nothing is imported by this."],
+      ["connectClubs", "Connect the matched clubs", "Connects every club that has a match. Harbor begins to read, and nothing is sent to the current system."],
+    ] },
+    { slug: "current-system", name: "Current system", object: "ClubFront", about: "A club that works in Harbor while its current system still decides.", routes: [
+      ["readClubFront", "Get the connection of a club", "Returns what Harbor sends to the current system of a club, how its doors ask there, and what a switch would be refused for."],
+      ["saveClubFront", "Update the connection of a club", "Chooses what Harbor sends to the current system. Everything else is only imported from it."],
+      ["listCompared", "List differences in results", "Returns how often Harbor's own rules gave the same result as the current system, and each difference nobody has looked at."],
+      ["lookAtDifference", "Settle a difference", "Records the reason for a difference. It no longer blocks a switch."],
+    ] },
+    { slug: "requests", name: "Requests", object: "SentRequest", about: "What Harbor asked the current system of a club to do.", routes: [
+      ["listRequests", "List requests", "Lists what Harbor asked for, newest first. At most 200."],
+      ["readRequest", "Get a request", "Returns the state of one request."],
+      ["settleRequest", "Record the result of a request", "Records what the other system shows, after somebody looked there. For one about money it takes a person who signed in within the last ten minutes."],
+      ["toldAboutRequest", "Mark as informed", "Records that the person who asked was informed of the result."],
+    ] },
     { slug: "moves", name: "Moves", object: "Move", about: "One club's move from its current system to Harbor.", routes: [
       ["listMoves", "List moves", "Lists every club's move and where it stands. Clubs move on their own dates."],
       ["readMove", "Get a move", "Returns one move."],
@@ -758,6 +787,7 @@ export const REFERENCE = [
       ["switchBack", "Switch back", "Gives the club back to the current system. Harbor stops changing it at once, and lists all that changed since the switch."],
       ["listPayersToTakeOff", "List payers to stop billing", "Lists everyone the previous system must stop billing."],
       ["payersToTakeOffFile", "Download payers to stop billing as CSV", "Returns the same list as a spreadsheet, for whoever does it there. Only for a person with a fresh sign in."],
+      ["sayLastCharge", "Record the last payments", "Records how the last payment of these payers in the previous system ended. While it is open, Harbor bills them nothing."],
       ["listUnbilled", "List bills not made", "Lists bills that fell due around the switch and that neither system is known to have made."],
       ["sayWhoBilled", "Record who billed", "Records who billed days that have fallen due. What the previous system billed, Harbor never bills again."],
       ["listOpenParts", "List open parts of bills", "Lists parts of bills that the previous system left out. Each stays open until it is billed or waived."],
@@ -1117,7 +1147,7 @@ export const SAMPLES = {
 
   // The front desk: a sale of one can of tennis balls for 5.00 with 8 percent tax on top
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
-  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8],
+  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8], "CheckInScreensOf.own": true, "CheckInScreens.photo": true, "CheckInScreens.first_name": true, "CheckInScreens.amount": true, "CheckInScreens.answers": "soft", "CheckInScreens.background": "dark", "CheckInScreens.accent": "blue", "CheckInScreens.no_photo": "ask", "CheckInScreens.photo_years_child": 1, "CheckInScreens.photo_years_adult": 5, "ScreenWords.checked_in": "Checked in", "ScreenWords.not_yet": "Not checked in yet", "ScreenWords.cannot": "Can’t check in", "ScreenWords.again": "Scan again", "ScreenWords.waiting": "Scan your card or phone", "ScreenWords.welcome": "Good to see you, {first name}", "ScreenWords.see_desk": "Please see the front desk", "ScreenWords.see_desk_more": "It is on your right", "ScreenWords.scan_again": "Scan again", "ScreenSounds.yes": "soft", "ScreenSounds.no": "soft", "ScreenSounds.again": "none",
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
   "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.photo_declined": false, "DeskCard.child": false, "DeskCard.born": null, "PhotoChoice.photo": null, "PhotoChoice.declined": true, "PhotoChoice.by_parent": false, "PhotoChoice.said_at": "2030-01-08T17:05:00Z", "PhotoChoice.said_to": "Ola Fenn", "NewPhotoChoice.declined": true, "NewDeskEntry.photo": "skipped", "DeskCard.guests_left": 2,
@@ -1137,8 +1167,21 @@ export const SAMPLES = {
   "CardAtDesk.code": "K3MP W7RT AB2C 7QKX", "PayMethod.code": "cash", "PayMethod.name": "Cash", "PayMethodChoice.methods": ["cash", "check", "on_account"],
   "SaleLine.quantity": 1, "CartLine.quantity": 1, "ReturnLine.quantity": 1,
 
+  // A club that works in Harbor while its current system still decides
+  "ClubFront.system": "Harbour Cloud", "ClubFront.unknown": ["Harbour Cloud does not say what a late cancel costs."],
+  "FrontArea.area": "classes", "FrontArea.name": "Classes", "FrontArea.can": "Books, cancels and marks who came", "FrontArea.state": "connected", "FrontArea.lacks": [], "FrontArea.why_not": null, "ClubFrontChoice.areas": ["access", "classes"],
+  "BeforeSwitch.key": "requests", "BeforeSwitch.what": "Open request for June Harrow", "BeforeSwitch.detail": "A payment or membership request has no confirmed result.", "BeforeSwitch.count": 1,
+  "PlaceThere.name": "Front desk", "PlaceThere.kind": "desk", "PlaceThere.id_there": "4r2", "ChosenPlace.id_there": "4r2",
+  "DecidedDifferently.what": "book", "DecidedDifferently.there": "booked", "DecidedDifferently.harbor": "waiting", "DecidedDifferently.harbor_words": "The class is full.", "DecidedDifferently.there_words": null, "DecidedDifferently.there_minor": null, "DecidedDifferently.harbor_minor": null, "LookedAt.note": "One more place was opened there by hand",
+  "AppConnection.connector": "harbour-cloud", "AppConnection.name": "Harbour Cloud", "AppConnection.doing": "reading", "AppConnection.doors_without_id": [], "AppConnection.problem": null, "ConnectApp.connector": "harbour-cloud",
+  "AreaCan.area": "classes", "AreaCan.can": "Books, cancels and marks who came", "AreaCan.lacks": [], "AreaCan.why_not": null,
+  "Connector.code": "harbour-cloud", "Connector.name": "Harbour Cloud", "Connector.key": "API key", "Connector.by": "api", "Connector.gives": ["people", "plans", "memberships"], "Connector.guide": ["Open Settings, then API keys.", "Make a key called Harbor that can only read."], "Connector.passes_on": ["access", "classes"], "Connector.tried": null,
+  "ConnectorAsks.name": "account", "ConnectorAsks.label": "Account name", "ConnectorAsks.hint": "The first part of the address you sign in at.", "ConnectorLacks.what": "Payment methods", "ConnectorLacks.why": "The app does not hand out the references of stored cards.",
+  "ConnectorReport.name": "Members", "ConnectorReport.headings": ["Member number", "Name", "Email"], "ConnectorRights.area": "classes", "ConnectorRights.names": ["Bookings"],
+  "ClubMatch.name": "Tidewater North", "ClubMatch.because": "The same name and time zone.",
+
   // Coming in
-  "EntryRule.code_seconds": 30, "EntryRule.allow_list_hours": 72, "EntryRule.guest_passes_month": 2, "EntryRule.card_lengths": [8], "Floor.card_lengths": [8], "Floor.machines": 4, "NotWorking.name": "Pool door controller", "NotWorking.why": "quiet", "NotWorking.last_seen_at": "2030-01-15T13:14:00Z", "Reading.point": "Main door", "Reading.scans": 2140, "Reading.not_read": 12, "Reading.nobodys": 3, "Reading.last_not_read": "2030-01-15T13:42:10Z", "Stretch.opens": 360, "Stretch.closes": 1320, "Stretch.days": [1, 2, 3, 4, 5], "Stretch.every_club": false,
+  "EntryRule.code_seconds": 30, "EntryRule.allow_list_hours": 72, "EntryRule.decided_there": false, "EntryRule.guest_passes_month": 2, "EntryRule.card_lengths": [8], "Floor.card_lengths": [8], "Floor.machines": 4, "NotWorking.name": "Pool door controller", "NotWorking.why": "quiet", "NotWorking.last_seen_at": "2030-01-15T13:14:00Z", "Reading.point": "Main door", "Reading.scans": 2140, "Reading.not_read": 12, "Reading.nobodys": 3, "Reading.last_not_read": "2030-01-15T13:42:10Z", "Stretch.opens": 360, "Stretch.closes": 1320, "Stretch.days": [1, 2, 3, 4, 5], "Stretch.every_club": false,
   "Card.kind": "card", "Card.value": "10048213", "NewCard.value": "10048213", "EndCard.value": "10048213", "EndCard.reason": "Lost", "EntryCode.code": "HB-example-entry-code", "EntryCode.picture": "<svg viewBox=\"0 0 29 29\">...</svg>", "EntryCode.good_until": "2030-01-15T14:00:30Z",
   "Point.name": "Front desk", "NewPoint.name": "Front desk", "Machine.name": "North entrance", "Machine.kind_name": "Door", "Machine.kind": "door", "Machine.point": "Main door", "Machine.state": "connected", "NewMachine.name": "North entrance", "NewMachine.kind": "door", "SwitchOff.reason": "Replaced by a new one",
   "Device.name": "Card scanner", "MachineReport.platform": "linux-arm64", "MachineReport.program_version": "1.0.0", "Paired.key": "example-machine-key", "Paired.name": "North entrance", "Paired.public_key": "example-public-key", "SignedList.list": "example-allow-list", "SignedList.signature": "example-signature",

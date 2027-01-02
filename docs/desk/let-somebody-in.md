@@ -74,7 +74,7 @@ Press **Lend** beside **From the desk** and write what they take along. It stand
 
 ## Take a photo
 
-When everything else is fine and Harbor has no photo, the desk says **Photo needed**. They are checked in once you do one of these.
+When everything else is fine and Harbor has no photo, the desk says **Photo needed**. They are checked in once you do one of these. While your current system decides who can come in, Harbor asks it first, and you see **Photo needed** only after it has said yes.
 
 | Press | What happens |
 | --- | --- |

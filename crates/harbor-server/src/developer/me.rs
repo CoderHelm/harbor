@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -18,6 +18,7 @@ use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurp
 use super::public::club_today;
 use crate::app::App;
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::connected::mine::{self, MyRequest};
 use crate::error::{Error, Problem, Result};
 
 /// Begins a change made by a member, or gives back the answer a repeat already got.
@@ -291,8 +292,7 @@ pub async fn end_session(State(app): State<App>, me: Member, Path(id): Path<Uuid
     if !mine {
         return Err(Error::not_found("sign-in"));
     }
-    oauth::end(&mut tx, id, "by_member").await?;
-    audit(&mut tx, &me.actor(), "member.signed_out", ("member_session", id), Some(me.id), None, None).await?;
+    oauth::sign_out(&mut tx, id, "by_member", Some(me.site.id)).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -320,7 +320,7 @@ pub struct BookingPage {
     pub next: Option<Uuid>,
 }
 
-fn size(limit: Option<i64>) -> usize {
+pub(super) fn size(limit: Option<i64>) -> usize {
     limit.unwrap_or(25).clamp(1, 100) as usize
 }
 
@@ -345,7 +345,8 @@ pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared
 
 /// Book a class, for the member or for a child they may book for.
 #[utoipa::path(post, path = "/v1/me/bookings", operation_id = "bookClass", tag = "Me", request_body = NewBookingAsk,
-    responses((status = 201, body = MemberBooking), (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = MemberBooking), (status = 202, description = "The club was asked, and its answer is not here yet", body = MyRequest),
+        (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
 pub async fn book(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -357,13 +358,20 @@ pub async fn book(
     let person = body.person_id.unwrap_or(me.id);
     // Asked before the change begins too, since a repeat is answered with what was kept.
     may(&mut *app.pool.acquire().await?, &me, person, "book_for").await?;
-    let mut change = begun!(app, me, headers, &body, "POST /v1/me/bookings");
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, "POST /v1/me/bookings").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return mine::again(&app, &parts, answer).await,
+    };
     let tx = &mut change.tx;
     may(tx, &me, person, "book_for").await?;
     let club = parts.class_club(tx, body.class_id).await?.ok_or_else(|| Error::not_found("class"))?;
     me.site.shows(club)?;
     let actor = me.actor();
-    let made = parts.book(tx, Asker { person: me.id, actor: &actor }, person, body.class_id, body.or_wait).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    if let Some(asked) = mine::book(tx, &by, person, body.class_id, body.or_wait).await? {
+        return mine::finish(&app, &parts, change, asked).await;
+    }
+    let made = parts.book(tx, by, person, body.class_id, body.or_wait).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
@@ -376,7 +384,7 @@ async fn may_change(db: &mut PgConnection, parts: &Shared, me: &Member, booking:
 
 /// Cancel a booking, or leave the waitlist. The booking says beforehand what a late one costs.
 #[utoipa::path(delete, path = "/v1/me/bookings/{id}", operation_id = "cancelMyBooking", tag = "Me", params(("id" = Uuid, Path)),
-    responses((status = 200, body = MemberBooking), (status = 404, body = Problem), (status = 409, body = Problem)))]
+    responses((status = 200, body = MemberBooking), (status = 202, description = "The club was asked, and its answer is not here yet", body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn cancel_booking(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -386,11 +394,18 @@ pub async fn cancel_booking(
 ) -> Result<Answer> {
     me.asks("bookings")?;
     may_change(&mut *app.pool.acquire().await?, &parts, &me, id).await?;
-    let mut change = begun!(app, me, headers, &id, "DELETE /v1/me/bookings");
+    let mut change = match change::begin_for(&app, me.key(), &headers, &id, "DELETE /v1/me/bookings").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return mine::again(&app, &parts, answer).await,
+    };
     let tx = &mut change.tx;
     may_change(tx, &parts, &me, id).await?;
     let actor = me.actor();
-    let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor }, id).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    if let Some(asked) = mine::cancel(tx, &by, id).await? {
+        return mine::finish(&app, &parts, change, asked).await;
+    }
+    let after = parts.cancel_booking(tx, by, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &after)?).await
 }
 
@@ -426,6 +441,100 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
     Ok((StatusCode::CREATED, Json(page)))
 }
 
+// ------------------------------------------------------------------- visits
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct VisitFind {
+    /// The member, or a child they may see. Leave out for all of them.
+    pub person_id: Option<Uuid>,
+    /// 1 to 100. Leave out for 25.
+    pub limit: Option<i64>,
+    /// The `next` of the page before.
+    pub after: Option<Uuid>,
+}
+
+/// Somebody was let in.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct MyVisit {
+    pub id: Uuid,
+    pub person_id: Uuid,
+    pub club_id: Uuid,
+    pub club: String,
+    pub time_zone: String,
+    pub at: DateTime<Utc>,
+}
+
+/// A club where another system recorded visits before Harbor did, or still does.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct KeptElsewhere {
+    pub club_id: Uuid,
+    pub club: String,
+    /// The day the list begins at this club, as in "Visits since January 4". Null while the other system still records visits.
+    pub since: Option<NaiveDate>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct VisitPage {
+    pub visits: Vec<MyVisit>,
+    /// The clubs where another system has visits that are not in this list. Say so, and do not show the list as all of them.
+    pub kept_elsewhere: Vec<KeptElsewhere>,
+    /// Send it as `after` for more. Null at the end.
+    pub next: Option<Uuid>,
+}
+
+/// When the member and their children came in through a door or a desk of Harbor, newest first.
+#[utoipa::path(get, path = "/v1/me/visits", operation_id = "listMyVisits", tag = "Me", params(VisitFind),
+    responses((status = 200, body = VisitPage), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub async fn visits(State(app): State<App>, me: Member, Query(q): Query<VisitFind>) -> Result<Json<VisitPage>> {
+    me.asks("entry")?;
+    let mut db = app.pool.acquire().await?;
+    let people = match q.person_id {
+        Some(person) => {
+            may(&mut db, &me, person, "view").await?;
+            vec![person]
+        }
+        None => acts_for(&mut db, &me, "view").await?,
+    };
+    let size = size(q.limit);
+    let mut visits: Vec<MyVisit> = sqlx::query_as(
+        "SELECT e.id, e.person_id, e.club_id, c.name AS club, c.time_zone, e.happened_at AS at
+         FROM access.entry e JOIN platform.club c ON c.id = e.club_id
+         WHERE e.person_id = ANY ($1) AND e.let_in AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)
+           AND ($2::uuid[] IS NULL OR e.club_id = ANY ($2))
+           AND ($3::uuid IS NULL OR (e.happened_at, e.id) < (SELECT a.happened_at, a.id FROM access.entry a WHERE a.id = $3 AND a.person_id = ANY ($1)))
+         ORDER BY e.happened_at DESC, e.id DESC LIMIT $4",
+    )
+    .bind(&people)
+    .bind(&me.site.clubs)
+    .bind(q.after)
+    .bind(size as i64 + 1)
+    .fetch_all(&mut *db)
+    .await?;
+    let next = (visits.len() > size).then(|| visits[size - 1].id);
+    visits.truncate(size);
+    // Every club these people belong to, also one where Harbor has seen no visit yet.
+    let kept_elsewhere = sqlx::query_as(
+        "SELECT c.id AS club_id, c.name AS club,
+           CASE WHEN bool_and(platform.runner(c.id, 'access', p.id) = 'here') THEN platform.local(max(coalesce(h.since, r.since)), c.zone_moments, c.zone_offsets)::date END AS since
+         FROM platform.club c
+         -- A club that never had another system has no such row.
+         JOIN platform.run_by r ON r.club_id = c.id AND r.area = 'access'
+         JOIN people.person p ON p.id = ANY ($1)
+         LEFT JOIN platform.person_here h ON h.person_id = p.id AND h.club_id = c.id AND h.ended_at IS NULL
+         WHERE ($2::uuid[] IS NULL OR c.id = ANY ($2))
+           AND (p.home_club_id = c.id OR EXISTS (SELECT 1 FROM access.entry e WHERE e.person_id = p.id AND e.club_id = c.id)
+             OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+               WHERE mp.person_id = p.id AND m.club_id = c.id))
+         GROUP BY c.id ORDER BY c.name, c.id",
+    )
+    .bind(&people)
+    .bind(&me.site.clubs)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(Json(VisitPage { visits, kept_elsewhere, next }))
+}
+
 // -------------------------------------------------------------------- money
 
 /// What the member owes at one club.
@@ -433,8 +542,10 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
 pub struct Balance {
     pub club_id: Uuid,
     pub club: String,
+    /// The club's current system keeps the balance, so there is no number and no card here. Ask the club.
+    pub kept_elsewhere: bool,
     /// Below zero when the club owes the member.
-    pub owes_minor: i64,
+    pub owes_minor: Option<i64>,
     pub currency: String,
     /// The card or bank account on file, as the provider names it.
     #[schema(example = "Visa ending 4242")]
@@ -448,11 +559,12 @@ pub async fn balance(State(app): State<App>, me: Member) -> Result<Json<Vec<Bala
     me.asks("billing")?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT a.club_id, c.name AS club, a.currency::text AS currency,
-               coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
+            "SELECT a.club_id, c.name AS club, a.currency::text AS currency, NOT h.bills AS kept_elsewhere,
+               CASE WHEN h.bills THEN coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint END AS owes_minor,
                pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
              FROM billing.account a JOIN platform.club c ON c.id = a.club_id
-             LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default LIMIT 1) pm ON true
+             CROSS JOIN LATERAL (SELECT platform.billed_by_harbor(a.club_id, a.person_id) AS bills) h
+             LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default AND h.bills LIMIT 1) pm ON true
              WHERE a.person_id = $1 ORDER BY c.name, a.id",
         )
         .bind(me.id)
@@ -509,8 +621,10 @@ pub async fn payment_page(
 ) -> Result<Answer> {
     me.asks("billing")?;
     back_to(&me, &body.return_url)?;
+    me.sure(&app).await?;
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/payment-pages");
     let tx = &mut change.tx;
+    mine::sold_here(tx, body.club_id, me.id).await?;
     club_today(tx, &me.site, body.club_id).await?;
     let actor = me.actor();
     let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor }, body.club_id, body.purpose, &body.return_url).await?;

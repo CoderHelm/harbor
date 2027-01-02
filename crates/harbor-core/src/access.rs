@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::phone_code::{self, PhoneCode, Seen, is_phone_code};
 use crate::zone::Zone;
 
 /// Days and hours a plan opens the door, by the club's own clock.
@@ -72,7 +73,8 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntryDecision {
     pub allowed: bool,
-    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo.
+    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo.
+    /// Where another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`.
     pub reason: String,
     /// The same in a sentence for the person at the desk.
     pub words: String,
@@ -178,7 +180,7 @@ const CODE_BYTES: usize = 84;
 const CLOCKS_DIFFER: i64 = 20;
 
 /// Capital letters and digits only: every scanner types them the same way on every keyboard.
-fn write32(bytes: &[u8]) -> String {
+pub(crate) fn write32(bytes: &[u8]) -> String {
     let (mut out, mut hold, mut bits) = (String::new(), 0u32, 0);
     for b in bytes {
         hold = (hold << 8) | u32::from(*b);
@@ -194,7 +196,7 @@ fn write32(bytes: &[u8]) -> String {
     out
 }
 
-fn read32(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn read32(text: &str) -> Option<Vec<u8>> {
     let (mut out, mut hold, mut bits) = (Vec::new(), 0u32, 0);
     for c in text.bytes() {
         let value = LETTERS.iter().position(|l| *l == c.to_ascii_uppercase())? as u32;
@@ -266,10 +268,23 @@ pub struct Listed {
     pub id: Uuid,
     /// Fingerprints of their cards, never the numbers.
     pub cards: Vec<String>,
+    /// The phones that may show a code for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phones: Vec<Phone>,
     pub holds: Vec<Hold>,
     /// The classes they have a place in while the list is good.
     #[serde(default)]
     pub places: Vec<Place>,
+}
+
+/// The public half of a phone's key. It checks codes and makes none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Phone {
+    pub pass: Uuid,
+    /// 65 bytes, written with the digits 0 to 9 and a to f. Empty for an app that signs nothing, and then only Harbor's codes work.
+    pub key: String,
+    /// The list may be good for longer than the sign-in of this phone, or than a child is a child.
+    pub until: DateTime<Utc>,
 }
 
 /// What a machine keeps so that doors work while the link is down.
@@ -280,6 +295,9 @@ pub struct AllowList {
     pub issued_at: DateTime<Utc>,
     pub good_until: DateTime<Utc>,
     pub code_seconds: i64,
+    /// How long Harbor may take to answer a scan, when it asks another system first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u32>,
     pub salt: String,
     pub people: Vec<Listed>,
 }
@@ -318,8 +336,8 @@ pub fn card_print(salt: &str, card: &str) -> String {
     print
 }
 
-/// Decides from the list alone.
-pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: DateTime<Utc>) -> (Option<Uuid>, EntryDecision) {
+/// Decides from the list alone. `seen` is what this door read before, so that a code opens it once.
+pub fn decide_offline(list: &AllowList, public_key: &[u8], seen: &mut Seen, text: &str, now: DateTime<Utc>) -> (Option<Uuid>, EntryDecision) {
     // A clock set back would make an old list good again, so a list from the future is refused too.
     if now > list.good_until || now + chrono::Duration::minutes(10) < list.issued_at {
         return (None, EntryDecision::no("not_on_list", "This door has been offline too long. Please go to the front desk."));
@@ -329,6 +347,27 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: Date
             Ok(person) => list.people.iter().find(|p| p.id == person).ok_or(Some(person)),
             Err(no) => return (None, no),
         }
+    } else if is_phone_code(text) {
+        let Some(code) = PhoneCode::read(text) else { return (None, phone_code::unknown()) };
+        let owner = list.people.iter().find_map(|p| p.phones.iter().find(|f| f.pass == code.pass).map(|f| (p, f)));
+        let Some((person, phone)) = owner else {
+            return (None, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk."));
+        };
+        let checked = match code.harbors {
+            true => code.check_harbors(&[public_key.to_vec()], true, now),
+            false => code.check(&hex::decode(&phone.key).unwrap_or_default(), now),
+        };
+        if let Err(no) = checked {
+            // Without the right signature anybody may have made it.
+            return ((no.reason != "unknown").then_some(person.id), no);
+        }
+        if now >= phone.until {
+            return (Some(person.id), phone_code::ended());
+        }
+        if !seen.may(&code, now) {
+            return (Some(person.id), phone_code::used());
+        }
+        Ok(person)
     } else {
         let print = card_print(&list.salt, text);
         list.people.iter().find(|p| p.cards.contains(&print)).ok_or(None)
@@ -539,8 +578,9 @@ mod tests {
             issued_at: now,
             good_until: now + chrono::Duration::hours(24),
             code_seconds: 30,
+            wait_ms: None,
             salt,
-            people: vec![Listed { id: who, cards: vec![card], holds: vec![hold("2020-01-01", None)], places: vec![] }],
+            people: vec![Listed { id: who, cards: vec![card], phones: vec![], holds: vec![hold("2020-01-01", None)], places: vec![] }],
         };
         let signed = sign_list(&key, &list).unwrap();
         assert!(!signed.list.contains("TW0007"));
@@ -549,7 +589,7 @@ mod tests {
         let changed = SignedList { list: signed.list.replace("2020", "2019"), ..signed };
         assert!(open_list(&public, club, &changed).is_err());
 
-        let ask = |text: &str, when| decide_offline(&list, &public, text, when);
+        let ask = |text: &str, when| decide_offline(&list, &public, &mut Seen::default(), text, when);
         assert_eq!((ask("tw0007 ", now).0, ask("tw0007", now).1.allowed), (Some(who), true));
         assert!(ask(&write_code(&key, who, now), now).1.allowed);
         assert_eq!(ask(&write_code(&key, club, now), now).1.reason, "not_on_list");

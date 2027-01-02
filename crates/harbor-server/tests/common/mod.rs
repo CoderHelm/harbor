@@ -2,6 +2,10 @@
 
 pub mod club;
 pub mod desk;
+pub mod far;
+pub mod front;
+pub mod members;
+pub mod payer;
 pub mod phone;
 pub mod provider;
 #[cfg(feature = "aws")]
@@ -15,7 +19,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use harbor::address::{Address, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Work, behind, router};
-use harbor::asking::Asking;
 use harbor::developer::{open, parts};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
@@ -33,19 +36,10 @@ pub fn app(pool: PgPool) -> App {
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
     let reader = Outside::new(Keep::Folder(dir.join("secrets/connections")), dir.join("reading/work"), true);
     App {
-        pool,
-        files: Files::Folder(dir),
-        work: Work::Caller,
-        secure_cookie: false,
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
         reader: Some(Arc::new(reader)),
-        reads_from: None,
-        may_call: Arc::default(),
-        address: None,
-        asking: Asking::default(),
-        place: None,
-        team: None,
+        ..App::new(pool, Files::Folder(dir), Work::Caller)
     }
 }
 
@@ -224,19 +218,47 @@ pub fn described() -> Vec<Described> {
     all
 }
 
+/// What belongs to members and to other websites. Written here once more, so that nothing opens because the program's own
+/// list lost a line.
+const NOT_FOR_ANYONE: &[&str] = &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/v1/member-sign-in", "/v1/email-changes"];
+/// The pages a member goes through to sign in. The description leaves them out.
+const SIGN_IN_PAGES: &[(&str, &str)] = &[
+    ("POST", "email"),
+    ("POST", "code"),
+    ("POST", "person"),
+    ("POST", "password"),
+    ("POST", "passkey"),
+    ("POST", "passkey/ask"),
+    ("POST", "go-on"),
+    ("GET", "provider"),
+    ("GET", "back"),
+    ("GET", "my-sign-in"),
+    ("POST", "my-sign-in"),
+    ("POST", "my-sign-in/ask"),
+    ("GET", "not-me"),
+    ("POST", "not-me"),
+];
+
 /// Every address of members and of other websites, with every method and the question a browser asks first.
 pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
-    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|(path, _)| open::is_closed(path)) {
+    let mut all: Vec<(String, String)> = SIGN_IN_PAGES.iter().map(|(method, page)| (method.to_string(), format!("/v1/oauth/{page}"))).collect();
+    let mut found: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        let area = NOT_FOR_ANYONE.iter().find(|area| path.strip_prefix(**area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+        // Also one that a member's token or a website's key opens, wherever it stands.
+        let ways = methods.as_object().unwrap().values().filter_map(|o| o["security"].as_array()).flatten();
+        let theirs = ways.filter_map(Value::as_object).any(|way| way.contains_key("member") || way.contains_key("publishable_key"));
+        if area.is_none() && !theirs && !open::is_closed(path) {
+            continue;
+        }
+        found.extend(area.copied());
         let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
+        assert!(!path.contains('{'), "{path}");
         // Also with a method it does not have.
-        assert!(!methods.as_object().unwrap().is_empty(), "{path}");
         all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));
     }
-    for area in ["/v1/me", "/v1/oauth/", "/v1/public/", "/v1/apps"] {
-        assert!(all.iter().any(|(_, path)| path.starts_with(area)), "{area}");
-    }
+    assert_eq!(found.len(), NOT_FOR_ANYONE.len(), "{found:?}");
     all.extend(["/elements/harbor.js", "/.well-known/oauth-authorization-server", "/v1/me/", "/v1/public"].map(|p| ("GET".into(), p.into())));
     all.into_iter().map(|(method, path)| (method, format!("{path}?club_id={club}"))).collect()
 }
@@ -293,6 +315,15 @@ impl Client {
     }
 }
 
+/// For how many hours the list a door gets now is good.
+pub async fn list_hours(door: &Client) -> i64 {
+    let list = door.get("/v1/machine/allow-list").await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let list: Value = serde_json::from_str(list.body["list"].as_str().unwrap()).unwrap();
+    let at = |field: &str| list[field].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    (at("good_until") - at("issued_at")).num_hours()
+}
+
 /// A key with these permissions, also those that no new key is given. One from before that rule still has them.
 pub async fn a_key(pool: &sqlx::PgPool, permissions: &[&str]) -> String {
     let all: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
@@ -311,20 +342,6 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     Client::new(app).with("x-api-key", &a_key(&app.pool, permissions).await)
 }
 
-/// Somebody who signed in a moment ago and may do these things.
-pub async fn someone(app: &App, permissions: &[&str]) -> Client {
-    // Whoever comes in first becomes the administrator, who may do everything.
-    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
-    let name = format!("p{}", uuid::Uuid::now_v7().simple());
-    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
-    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
-    Client::new(app)
-        .with("cookie", &format!("harbor={}", browser.token()))
-        .with("x-harbor-request", "1")
-        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
-        .with("idempotency-key", A_NEW_KEY)
-}
-
 /// A person who just signed in and may do these things at every club. Each call is somebody else.
 pub async fn with_person(app: &App, permissions: &[&str]) -> Client {
     // Whoever comes in first becomes the administrator, who may do everything.
@@ -334,6 +351,11 @@ pub async fn with_person(app: &App, permissions: &[&str]) -> Client {
     sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(list).execute(&app.pool).await.unwrap();
     let it = Browser::staff(app, &format!("{name}@example.com"), &[(&name, None)]).await;
     Client::new(app).with("cookie", &format!("harbor={}", it.token())).with("x-harbor-request", "1")
+}
+
+/// The same, and every request is a new one.
+pub async fn someone(app: &App, permissions: &[&str]) -> Client {
+    with_person(app, permissions).await.with("idempotency-key", A_NEW_KEY)
 }
 
 /// Someone in a browser: keeps cookies, and sends the header Harbor's own page sends.
