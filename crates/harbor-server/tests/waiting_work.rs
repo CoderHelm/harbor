@@ -771,14 +771,15 @@ async fn each_key_for_notices_is_judged_by_its_own_news(pool: PgPool) {
     sqlx::query("UPDATE billing.provider_account SET provider = 'adyen'").execute(&w.pool).await.unwrap();
     let account = account(&w).await;
     let its = Keys { api_key: "k".into(), notice_secret: NOTICE_KEY.into(), token_secret: NOTICE_KEY.into(), ..Keys::default() };
+    let without = HashMap::from([("tidewater".to_owned(), Keys { token_secret: String::new(), ..its.clone() })]);
     let keys = HashMap::from([("tidewater".to_owned(), its)]);
-    let comes = async |body: Value| {
+    let comes = async |body: Value, keys: &HashMap<String, Keys>| {
         let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(body.to_string()) };
         let settings = json!({ "merchant_account": ACCOUNT, "environment": "test" });
         let ask = Ask { id: id(TimeDelta::hours(1)), provider_account: account, provider: "adyen".into(), key_name: "tidewater".into(), settings, what };
         let key = format!("payments/asks/notice-{account}-{}.json", ask.id);
         w.app.files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
-        tell_announced(&w.app.files, &keys, &key, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
+        tell_announced(&w.app.files, keys, &key, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
         for answer in w.app.files.list("payments/answers").await.unwrap().into_iter().chain(w.app.files.list("jobs").await.unwrap()) {
             w.app.files.remove(&answer).await.unwrap();
         }
@@ -797,7 +798,7 @@ async fn each_key_for_notices_is_judged_by_its_own_news(pool: PgPool) {
         lines(&w).await.iter().map(|l| (l["cause"].as_str().unwrap().to_owned(), l["pieces"].as_i64().unwrap())).collect::<Vec<_>>()
     };
     let one = |cause: &str| vec![(cause.to_owned(), 1)];
-    comes(json!({ "type": "recurring.token.updated", "data": { "merchantAccount": ACCOUNT, "storedPaymentMethodId": "TOK1" } })).await;
+    comes(json!({ "type": "recurring.token.updated", "data": { "merchantAccount": ACCOUNT, "storedPaymentMethodId": "TOK1" } }), &keys).await;
     fits("AUTHORISATION", 0).await;
     assert_eq!(causes().await, one("token_signature"), "the key for payments fits and says nothing about the other one");
     fits("recurring.token.created", 0).await;
@@ -808,8 +809,19 @@ async fn each_key_for_notices_is_judged_by_its_own_news(pool: PgPool) {
         .unwrap();
     let mut forged = item("AUTHORISATION", "P1", "", "", 100, true, json!({}));
     forged["additionalData"]["hmacSignature"] = json!("AAAA");
-    comes(json!({ "notificationItems": [{ "NotificationRequestItem": forged }] })).await;
+    comes(json!({ "notificationItems": [{ "NotificationRequestItem": forged }] }), &keys).await;
     assert_eq!(causes().await, one("signature"), "and the other way round");
+
+    // A club that never entered the key for stored cards is told so, and its notices wait like the others.
+    for file in w.app.files.list("notices/unread").await.unwrap() {
+        w.app.files.remove(&file).await.unwrap();
+    }
+    sqlx::query("DELETE FROM billing.provider_notice WHERE kind LIKE 'recurring%'").execute(&w.pool).await.unwrap();
+    fits("AUTHORISATION2", 0).await;
+    comes(json!({ "type": "recurring.token.created", "data": { "merchantAccount": ACCOUNT, "storedPaymentMethodId": "TOK2" } }), &without).await;
+    assert_eq!(causes().await, one("token_key"));
+    assert!(lines(&w).await[0]["text"].as_str().unwrap().contains("enter it as token_secret"));
+    assert_eq!(w.app.files.list("notices/unread").await.unwrap().len(), 1);
 }
 
 #[sqlx::test]
