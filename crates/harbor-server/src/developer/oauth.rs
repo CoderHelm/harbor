@@ -1387,8 +1387,6 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
             Some(_) => {}
         }
     }
-    // What the lost answer held. It stops with this, and has the same way back: of two tabs that asked at once, either may keep it.
-    let mut beside = None;
     if it.used {
         // The answer to the first use can have been lost on the way. That is so when nobody has used what was in it.
         let lost = match &it.replaced_by {
@@ -1403,15 +1401,13 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
             reused(pool, "SELECT session_id FROM members.token WHERE hash = $1 AND used_at IS NOT NULL", &token).await?;
             return Ok(None);
         }
-        beside = it.replaced_by.filter(|_| it.key_print.is_some());
     }
     // The access token before this one stops too, so there is only ever one.
     sqlx::query("DELETE FROM members.token WHERE session_id = $1 AND kind IN ('access', 'over_access')").bind(it.session).execute(&mut *tx).await?;
     let (made, next) = issue(&mut tx, it.session, &it.scopes, it.key_print.is_some()).await?;
-    sqlx::query("UPDATE members.token SET used_at = coalesce(used_at, now()), replaced_by = $2 WHERE hash IN ($1, $3)")
+    sqlx::query("UPDATE members.token SET used_at = coalesce(used_at, now()), replaced_by = $2 WHERE hash = $1")
         .bind(&token)
         .bind(next)
-        .bind(beside)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

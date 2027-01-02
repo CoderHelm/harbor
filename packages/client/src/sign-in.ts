@@ -350,7 +350,32 @@ export class SignIn {
       }
     };
     const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-    return locks ? await locks.request(this.#name, once) : await once();
+    return locks ? await locks.request(this.#name, once) : await this.#alone(once);
+  }
+
+  /** One tab at a time in a browser without locks. Only the last answer to one refresh token is good, so the others wait for it. */
+  async #alone<T>(once: () => Promise<T>): Promise<T> {
+    // A store that answers later belongs to a phone, where there are no tabs.
+    if (this.#slow) return once();
+    const [name, mine, end] = [`${this.#name}.lock`, this.#random(), Date.now() + 15_000];
+    const holder = () => {
+      const [who, until] = String(this.#store.getItem(name)).split(" ");
+      // Whoever closed the tab in between gives it up by the time.
+      return Number(until) > Date.now() ? who : undefined;
+    };
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    while (holder() !== mine && Date.now() < end) {
+      if (!holder()) {
+        void this.#store.setItem(name, `${mine} ${Date.now() + 10_000}`);
+        // Of several that write at once, the last one has it.
+        await wait(50);
+      } else await wait(25 + Math.random() * 25);
+    }
+    try {
+      return await once();
+    } finally {
+      if (holder() === mine) void this.#store.removeItem(name);
+    }
   }
 
   async #ask(fields: Record<string, string>, visit: string, tie: boolean): Promise<Tokens> {
