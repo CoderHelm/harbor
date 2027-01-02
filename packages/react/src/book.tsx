@@ -32,7 +32,7 @@ export function useBooking(item: Class, timeZone: string) {
   const left = people.filter((who) => !mine.some((b) => b.person_id === who.id));
   const name = (id: string) => people.find((who) => who.id === id)?.name ?? "";
   const names = (state: string) => write.list(mine.filter((b) => b.state === state).map((b) => name(b.person_id)).filter(Boolean));
-  const when = write.dayAndTime(item.starts_at, timeZone);
+  const when = write.dayAndTime(item.starts_at, timeZone, item.starts_local);
   const bookable = item.state === "open" || item.state === "waitlist";
 
   const result = (b: Schemas["MemberBooking"]) => (b.state === "cancelled" ? words.isCancelled : b.state === "waiting" ? words.isWaiting : words.isBooked)(item.name, when);
@@ -69,7 +69,7 @@ type Booking = ReturnType<typeof useBooking>;
 export function BookAction({ item, timeZone, booking }: { item: Class; timeZone: string; booking: Booking }) {
   const { p, words, write, parts } = useInside();
   const { mine, left, bookable, signedIn, ready, open, setOpen, press, book } = booking;
-  const time = write.time(item.starts_at, timeZone);
+  const time = write.time(item.starts_at, timeZone, item.starts_local);
   if (booking.checking) return <span {...p("quiet")}>{words.checking}</span>;
   if (mine.length > 0 && (left.length === 0 || !bookable)) {
     if (!mine.some((b) => b.can_cancel)) return null;
@@ -80,7 +80,7 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
     );
   }
   if (!bookable) {
-    const why = item.state === "cancelled" ? words.cancelled : item.state === "full" ? words.full : item.state === "not_yet" && item.opens_at ? words.opens(write.shortDay(item.opens_at, timeZone), write.time(item.opens_at, timeZone)) : words.started;
+    const why = item.state === "cancelled" ? words.cancelled : item.state === "full" ? words.full : item.state === "not_yet" && item.opens_at ? words.opens(write.shortDay(item.opens_at, timeZone, item.opens_local), write.time(item.opens_at, timeZone, item.opens_local)) : words.started;
     return <span {...p("quiet")}>{why}</span>;
   }
   const waits = item.state === "waitlist";

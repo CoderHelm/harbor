@@ -36,7 +36,7 @@ use crate::{
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
     list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, passkeys, people, people_find, plan_find, plans, providers, ready, regions,
-    reports, schedule, setup, staff, staff_find, staff_passkeys, updates, views, watch, web,
+    reports, schedule, setup, staff, staff_find, staff_passkeys, updates, views, watch, web, zones,
 };
 
 #[derive(Clone)]
@@ -640,6 +640,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_staying))
         .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
+        .routes(routes!(plans::clocks))
         .routes(routes!(regions::list, regions::add))
         .routes(routes!(regions::update, regions::remove))
         .routes(routes!(regions::look))
@@ -808,6 +809,7 @@ fn export_routes() -> OpenApiRouter<App> {
         .routes(routes!(export::link))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(zones::mended))
         .routes(routes!(setup::read))
         .routes(routes!(setup::ask))
         .routes(routes!(setup::leave))

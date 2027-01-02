@@ -51,6 +51,24 @@ test("late in the evening it says that every class of the day has begun", async 
   clock.mockRestore();
 });
 
+test("the hours are those Harbor says, also when the browser knows other rules for the zone", async () => {
+  const w = world();
+  const [ride, , barre] = w.state.classes;
+  Object.assign(ride!, { starts_local: "2030-01-07T05:00" });
+  Object.assign(barre!, { opens_local: "2030-01-04T23:00" });
+  render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  expect(await screen.findByRole("button", { name: "Book Ride 45, 05:00" })).toBeTruthy();
+  expect(screen.getByText(/Opens Jan 4/)).toBeTruthy();
+});
+
+test("a Harbor that does not say the hour of the club yet leaves it to the zone", async () => {
+  const w = world();
+  for (const c of w.state.classes) Object.assign(c, { starts_local: undefined, opens_local: undefined });
+  render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  expect(await screen.findByRole("button", { name: "Book Ride 45, 06:00" })).toBeTruthy();
+  expect(screen.getByText(/Opens Jan 5/)).toBeTruthy();
+});
+
 test("a member books, sees it, and cancels after being told the cost", async () => {
   const w = world({ signedIn: true });
   render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
