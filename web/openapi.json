@@ -61526,12 +61526,27 @@
             "type": "string",
             "description": "`monthly`, `yearly` or `once`."
           },
+          "cannot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nobody can say yes to it, and what to do first."
+          },
           "changed": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ArrivalChange"
             },
             "description": "What is no longer as it was when somebody answered. An answer holds only for what it was given for."
+          },
+          "corrects_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day that Harbor billed, when a freeze loses some of those days. The next bill has them."
           },
           "currency": {
             "type": "string"
@@ -61556,6 +61571,14 @@
               "$ref": "#/components/schemas/LaterPrice"
             },
             "description": "Prices for a time, or from a day on, that come with it."
+          },
+          "member_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of those it covers, to open their page. Missing for a key, and for a new one."
           },
           "membership_id": {
             "type": [
@@ -61590,6 +61613,13 @@
             "type": "string",
             "description": "Who pays. Empty for a key, which has the number in `numbers`."
           },
+          "pays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalPayer"
+            },
+            "description": "What each payer pays of the usual price before tax, for the first day that is not billed. Empty when nobody shares it."
+          },
           "person": {
             "type": "string",
             "description": "Whom it covers. Empty for a key."
@@ -61597,16 +61627,31 @@
           "plan": {
             "type": "string"
           },
+          "price_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day of the new price, when Harbor billed days before it. Those keep the price they were billed at."
+          },
           "shared": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PaidPart"
             },
-            "description": "Who else pays for it, in the order of the files. Whoever pays the rest is the payer."
+            "description": "Who else pays for it after a yes, in the order in which they pay. Whoever pays the rest is the payer."
           },
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "stays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChange"
+            },
+            "description": "What the files have otherwise and a yes does not change: who pays a part, once Harbor billed it or somebody changed that in Harbor."
           },
           "was": {
             "oneOf": [
@@ -61710,6 +61755,35 @@
           },
           "plan": {
             "type": "string"
+          }
+        }
+      },
+      "ArrivalPayer": {
+        "type": "object",
+        "description": "What one payer pays, now and after the change.",
+        "required": [
+          "name",
+          "number",
+          "before_minor",
+          "now_minor"
+        ],
+        "properties": {
+          "before_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In the currency of `was`."
+          },
+          "name": {
+            "type": "string",
+            "description": "A person or a company. Empty for a key."
+          },
+          "now_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "number": {
+            "type": "string",
+            "description": "The number in the files. Empty for somebody who is only in Harbor."
           }
         }
       },
@@ -62880,12 +62954,16 @@
           "membership_id",
           "club_id",
           "plan",
-          "starts_on"
+          "starts_on",
+          "currency"
         ],
         "properties": {
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
           },
           "ends_on": {
             "type": [
@@ -62897,6 +62975,14 @@
           "membership_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "month_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the month of the newest run that is done costs by what is known now, whoever pays it and without tax that is added. The\nmonth of today when the club has no such run. Empty for somebody who had left before it."
           },
           "payer": {
             "type": [
@@ -63389,7 +63475,8 @@
               "corrections",
               "prices",
               "asked_one_by_one",
-              "refused"
+              "refused",
+              "no_last_day"
             ],
             "properties": {
               "asked_one_by_one": {
@@ -63436,6 +63523,11 @@
               "net_minor": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "no_last_day": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Memberships it bills nothing for, because nobody has said until when another system billed them. `listUnbilledMonths` names them\nunder `not_known`. As of now, also in a run that is done."
               },
               "odd": {
                 "type": "array",
@@ -77596,7 +77688,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a\nfixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
+            "description": "`not_billed`, `no_last_day` when nobody knows until when another system billed the membership, so no run bills it yet,\n`other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a\nfixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
           }
         }
       },
@@ -87227,7 +87319,8 @@
         "type": "object",
         "description": "Where a membership stands, before or after a change.",
         "required": [
-          "moments"
+          "moments",
+          "no_last_day"
         ],
         "properties": {
           "commitment_ends_on": {
@@ -87261,6 +87354,10 @@
                 "type": "null"
               }
             ]
+          },
+          "no_last_day": {
+            "type": "boolean",
+            "description": "It came from another system and nobody has said until when that system billed it. Harbor bills nothing for its days until\nsomebody does, so `next_payment` has at most what Harbor sold on top."
           }
         }
       },
@@ -87587,6 +87684,10 @@
           "number"
         ],
         "properties": {
+          "agreed": {
+            "type": "boolean",
+            "description": "By an agreement with the company, so its part is rounded down."
+          },
           "amount_minor": {
             "type": [
               "integer",
@@ -87614,7 +87715,7 @@
           },
           "number": {
             "type": "string",
-            "description": "The number of the payer in the files."
+            "description": "The number of the payer in the files. Empty for somebody who is only in Harbor."
           },
           "percent": {
             "type": [
@@ -103369,7 +103470,7 @@
             "items": {
               "$ref": "#/components/schemas/BilledUntilUnknown"
             },
-            "description": "Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether\nclosed months are owed here. Each is here once and without an amount. Load the memberships again with the last billed day. The first 500."
+            "description": "Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which\ndays are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the\nlast billed day. The first 500."
           }
         }
       },
