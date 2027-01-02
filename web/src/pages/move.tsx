@@ -228,7 +228,7 @@ function Changes({ import: i }: { import: Import }) {
   const side = (d: (typeof rows)[number], now: boolean) => d.differs?.map((c) => <small key={c.what}>{upper(parts[c.what] ?? c.what)}: {said(now ? c.now : c.before)}</small>);
   // Once Harbor billed it, a file no longer changes who pays a part. That is said beside what a yes changes.
   const stays = (d: (typeof rows)[number], now: boolean) => d.stays?.map((c) => <small key={`stays ${c.what}`}>{upper(parts[c.what] ?? c.what)}: {said(now ? c.now : c.before)}{now && ". A yes doesn't change this. Change it in Harbor."}</small>);
-  const again = (d: (typeof rows)[number]) => <>{d.price_from && <small>From {date(d.price_from)}. What Harbor billed before stays as it is.</small>}{d.corrects_to && <small>Harbor billed up to {date(d.corrects_to)}. The days that are no longer frozen are on the next bill.</small>}</>;
+  const again = (d: (typeof rows)[number]) => <>{d.price_from && <small>From {date(d.price_from)}. What Harbor billed before stays as it is.</small>}{d.corrects_to && <small>Harbor billed up to {date(d.corrects_to)}. The days that are no longer frozen are worked out on the next bill.</small>}</>;
   const each = (d: (typeof rows)[number]) => d.pays?.map((p) => <small key={p.number + p.name}>{p.name || p.number} pays {money(p.now_minor, d.currency)}{d.was && (p.before_minor !== p.now_minor || d.was.currency !== d.currency) ? `, was ${money(p.before_minor, d.was.currency)}` : ", as now"}</small>);
   return (
     <>
@@ -236,18 +236,18 @@ function Changes({ import: i }: { import: Import }) {
       <p>Harbor charges these members already. They stay as they are in Harbor until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
       {plain.length > 1 && (
         <p>
-          {plain.length === rows.length ? `All ${count(plain.length)}` : `${count(plain.length)} of them`} change only the price. Together that is {[...sums].map(([currency, minor]) => signed(minor, currency)).join(" and ")} a month. <TextButton onClick={() => setYes((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, true])) }))}>Change these {count(plain.length)}</TextButton>
+          {plain.length === rows.length ? `All ${count(plain.length)}` : `${count(plain.length)} of them`} change only the price. Together that is {[...sums].map(([currency, minor]) => signed(minor, currency)).join(" and ")} a month.{plain.some((d) => d.price_from) && " Each row says from which day."} <TextButton onClick={() => setYes((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, true])) }))}>Change these {count(plain.length)}</TextButton>
         </p>
       )}
       <List
         label="Changes to what Harbor charges" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span>{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
-        short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{parts[c.what] ?? c.what}: {said(c.before)}, now {said(c.now)}<br /></span>)}{each(d)}{stays(d, true)}{again(d)}</>}
+        short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{upper(parts[c.what] ?? c.what)}: {said(c.before)}, now {said(c.now)}<br /></span>)}{each(d)}{stays(d, true)}{again(d)}</>}
         columns={[
           { name: "In Harbor", cell: (d) => <>{side(d, false)}{stays(d, false)}</> },
           { name: "In the files", cell: (d) => <>{side(d, true)}{stays(d, true)}{again(d)}</> },
-          { name: "A month", right: true, cell: (d) => <>{alike.includes(d) ? signed(more(d), d.currency) : ""}{each(d)}</> },
+          { name: "A month", right: true, cell: (d) => <>{alike.includes(d) ? signed(more(d), d.currency) : d.corrects_to ? <small>Worked out on the next bill</small> : ""}{each(d)}</> },
           { name: "Your answer", phone: true, right: true, cell: (d) => (
-            <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
+            <select className="change-it" aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
               <option value="">Leave it</option>
               <option value="yes">Change it</option>
             </select>
@@ -281,8 +281,8 @@ function InHarbor({ rows }: { rows: Schemas["Arrival"][] }) {
         <details key={what} open={kinds.size === 1 && these.length <= 20}>
           <summary>{upper(what)}, {many(these.length, "membership")}</summary>
           <List
-            label={upper(what)} first="Member" rows={these.slice(0, most[what] ?? 100)} id={(d) => d.number} name={(d) => d.member_id ? <Link className="who" to={`/members/${d.member_id}`}>{d.person || d.payer || d.number}</Link> : d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span></>}
-            short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{parts[c.what] ?? c.what}: {said(c.before)}, in the files {said(c.now)}<br /></span>)}{d.cannot}</>}
+            label={upper(what)} first="Member" rows={these.slice(0, most[what] ?? 100)} id={(d) => d.number} name={(d) => d.member_id ? <Link className="link to-change" to={`/members/${d.member_id}`}>{d.person || d.payer || d.number}</Link> : d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span></>}
+            short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{upper(parts[c.what] ?? c.what)}: {said(c.before)}, in the files {said(c.now)}<br /></span>)}{said(d.cannot ?? "")}</>}
             columns={[
               { name: "In Harbor", cell: (d) => side(d, false) },
               { name: "In the files", cell: (d) => side(d, true) },

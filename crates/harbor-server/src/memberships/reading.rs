@@ -359,7 +359,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
         };
         let leaving = rules.leaving();
         let cool_off = bought + chrono::Duration::days(leaving.cooling_days);
-        let next = ahead::of(db, &r.known_as(&built.life)).await?.next;
+        let next = ahead::of(db, &r.known_as(&built.life)).await?;
         let price = |p: &Price, for_a_while: bool| HeldPrice {
             from: p.from,
             to: p.to,

@@ -9,9 +9,9 @@ import { type Entry, nameOf, useUndo } from "./data";
 const asks = ["cancel", "buy_out", "price"];
 
 /** How it goes on without the change, in one sentence. */
-function then(kind: string, { currency, outlook: { ends_on, next_payment: next } }: Schemas["Undoing"]) {
+function then(kind: string, { currency, outlook: { ends_on, next_payment: next, no_last_day } }: Schemas["Undoing"]) {
   const first = kind === "price" ? "The price stays as it is" : ends_on ? `They stay until ${date(ends_on)}` : "They stay";
-  return `${first}, and ${next ? `the next bill is on ${date(next.on)}: ${money(next.amount_minor, currency)}` : "no bill is planned"}.`;
+  return `${first}, and ${next ? `the next bill is on ${date(next.on)}: ${money(next.amount_minor, currency)}` : no_last_day ? "Harbor bills nothing until someone adds the last day the other system billed" : "no bill is planned"}.`;
 }
 
 /** Takes back a planned change and says so. One that ends a membership or sets its price asks first, in the dialog that comes with it. */
