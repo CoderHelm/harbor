@@ -1063,7 +1063,7 @@ export const SAMPLES = {
   "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
   "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
   "TableKind.label": "People", "TableKind.about": "One row for each person.", "TableRecipe.name": "members.csv", "NewImportFile.name": "members.csv", "NewImportFile.size": 482000, "Sketch.name": "Move from the old system", "Example.name": "members.csv",
-  "MembersShade.button": "#0b57a4", "MembersShade.on_button": "#ffffff", "MembersShade.over": "#084683", "MembersShade.edge": "#0b57a4", "MembersShade.link": "#0b57a4",
+  "MembersShade.button": "#0b57a4", "MembersShade.on_button": "#ffffff", "MembersShade.over": "#004486", "MembersShade.edge": "#0b57a4", "MembersShade.link": "#0b57a4",
   "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "Refused.values": "11/31/1986", "Refused.everywhere": 0, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
   held_why: "There are 1210 people. The delivery before had 1840, and you asked to be told when more than 20% are gone.", every_minutes: 1440, full_every_days: 1, shrink_percent: 20,
   file_name: "bills-january.csv", "NewComparison.csv": "member,amount\nM-10482,129.00", "NewProof.csv": "member,amount\nM-10482,129.00", payer_column: "member", amount_column: "amount", differ: 2, different: 2, not_found: 1, only_here: 1, only_there: 1,

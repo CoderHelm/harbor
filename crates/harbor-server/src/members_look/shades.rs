@@ -39,6 +39,8 @@ const WORDS: f64 = 4.5;
 const PARTS: f64 = 3.0;
 /// So much darker a link may be made. Beyond it, it is another color, such as brown from yellow, and the ink of the page is better.
 const AS_MUCH: f64 = 0.17;
+/// A color this weak is black, gray or white. Gray words look like something that cannot be pressed, so its links are as strong as the words of the page.
+const GRAY: f64 = 0.03;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Rgb([u8; 3]);
@@ -166,16 +168,17 @@ pub fn of(color: &str) -> Option<MembersShades> {
     };
     let edge = until(from, -0.004, |c| c.stands_out(&LIGHT)).rgb();
     let read = until(from, -0.004, |c| c.reads_on(&LIGHT));
-    let light = shade(button, edge, if from.l - read.l > AS_MUCH { INK } else { read.rgb() });
+    let gray = from.c < GRAY;
+    let light = shade(button, edge, if from.l - read.l > AS_MUCH || (gray && from.l > INK.lch().l) { INK } else { read.rgb() });
 
     // The color of the club, and only as much lighter as it takes to see the button on a dark page.
     let bright = match button.stands_out(&DARK) {
         true => button,
-        // Black made lighter is gray, which looks like a button nobody can press.
-        false if from.c < 0.03 => from.at(0.93, from.c).rgb(),
+        // Black made lighter is gray as well.
+        false if gray => from.at(0.93, from.c).rgb(),
         false => until(from, 0.002, |c| c.stands_out(&DARK)).rgb(),
     };
-    let read = until(from.at(from.l.max(0.79), 0.12), 0.004, |c| c.reads_on(&DARK)).rgb();
+    let read = until(from.at(from.l.max(if gray { 0.93 } else { 0.79 }), 0.12), 0.004, |c| c.reads_on(&DARK)).rgb();
     Some(MembersShades { light, dark: shade(bright, bright, read) })
 }
 
@@ -215,13 +218,14 @@ mod tests {
             let shades = of(color).unwrap();
             assert_eq!((shades.light.edge.as_str(), shades.light.link.as_str(), shades.light.on_button.as_str()), (color, color, "#ffffff"));
             if color == "#000000" {
-                assert_eq!(shades.dark.button, "#e8e8e8");
+                assert_eq!((shades.dark.button.as_str(), shades.dark.link.as_str()), ("#e8e8e8", "#e8e8e8"));
                 continue;
             }
             // Also in the dark it is the color of the club under white words, and not a pale one.
             assert_eq!(shades.dark.on_button, "#ffffff", "{color}");
             assert!(rgb(&shades.dark.button).lch().l < 0.62, "{color} turns into {}", shades.dark.button);
         }
+        assert_eq!(of("#808080").unwrap().light.link, "#111416");
         for text in ["", "red", "#fff", "#gggggg", "#0b57a4;", "0b57a4"] {
             assert_eq!(of(text), None, "{text}");
         }

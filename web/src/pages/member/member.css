@@ -2,7 +2,7 @@
 .my {
   --page: light-dark(#fff, #14110f); --raised: light-dark(#fff, #1d1916); --soft: light-dark(#f3f5f6, #231f1b); --ink: light-dark(#111416, #f3efe9); --text: var(--ink); --mute: light-dark(#5d646a, #aaa199);
   --line: light-dark(#e3e6e8, #332e2a); --edge: light-dark(#82898e, #81776e); --red: light-dark(#b3261e, #ff9c94); --amber: light-dark(#8a5200, #e9b562);
-  --club: light-dark(#0b57a4, #9cc8f2); --on-club: light-dark(#fff, #14110f); --club-over: light-dark(#084683, #bddaf6); --link: var(--club);
+  --club: light-dark(#0b57a4, #9cc8f2); --on-club: light-dark(#fff, #14110f); --club-over: light-dark(#084683, #bddaf6); --link: var(--club); --club-edge: var(--club);
   --main: var(--club); --on-main: var(--on-club); --main-over: var(--club-over); --blue: var(--link); --blue-over: var(--link);
   --control: 44px; --small: 40px; --radius: 6px; --side: 20px; --big: 1.5rem; --part: 1.0625rem; --low: .84375rem;
   min-height: 100dvh; background: var(--page); color: var(--ink); font: 400 .9375rem/1.38 "Instrument Sans", "Before Instrument", Inter, sans-serif; font-variant-numeric: normal;
@@ -14,7 +14,7 @@
 .my small { font-size: var(--low); line-height: 1.38; }
 .my :focus-visible { outline-color: var(--link); }
 .my .button { font-size: .9375rem; font-weight: 600; } .my .button.small { font-size: .9375rem; }
-.my .link { color: var(--link); }
+.my .button.main { border-color: var(--club-edge); } .my .link { color: var(--link); }
 .m-red { color: var(--red) !important; } .m-amber { color: var(--amber) !important; }
 
 /* The frame. A page is at least as high as the window, so a button at the foot of one stands at the foot of the screen */
@@ -45,6 +45,9 @@
 
 /* Home */
 .m-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 12px; border-bottom: 2px solid var(--ink); } .m-top span { color: var(--mute); font-size: var(--low); text-align: right; }
+.m-top .m-club { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: inherit; text-align: left; } .m-top:has(.m-mark) { align-items: center; } .m-mark { flex: none; width: 24px; height: 24px; border-radius: 4px; object-fit: contain; }
+/* The club's own rooms, for a club that chose a picture. Nothing is written on it */
+.m-rooms { height: 168px; margin: -20px calc(-1 * var(--side)) 14px; background: var(--soft); overflow: hidden; } .m-rooms img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .m-next { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-items: end; padding-top: 12px; }
 .m-next > p:first-of-type { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; } .m-next > p:first-of-type span { color: var(--mute); }
 .m-next strong { font-size: 2rem; line-height: 1.15; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
@@ -75,9 +78,12 @@
 /* A class */
 .m-class > h1 { font-size: 1.875rem; line-height: 1.2; } .m-lead { margin: 4px 0 18px; font-size: var(--part); line-height: 1.4; } .m-class > .m-dl { border-top: 1px solid var(--line); } .m-class > h2 { margin: 24px 0 4px; } .m-class > .m-note { margin-top: 16px; }
 .m-person { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); } label.m-person { cursor: pointer; } .m-person small { display: block; color: var(--mute); } .m-person > span:first-child { min-width: 0; }
-.m-person input { position: absolute; opacity: 0; width: 1px; height: 1px; } .m-box { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 1.5px solid var(--edge); border-radius: 5px; color: transparent; } input:checked + .m-box { border-color: var(--club); background: var(--club); color: var(--on-club); } input:focus-visible + .m-box { outline: 2px solid var(--link); outline-offset: 2px; }
+.m-person input { position: absolute; opacity: 0; width: 1px; height: 1px; } .m-box { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 1.5px solid var(--edge); border-radius: 5px; color: transparent; } input:checked + .m-box, .m-box.m-ticked { border-color: var(--club-edge); background: var(--club); color: var(--on-club); } input:focus-visible + .m-box { outline: 2px solid var(--link); outline-offset: 2px; }
 .m-foot { position: sticky; bottom: 0; z-index: 3; margin: 24px calc(-1 * var(--side)) 0; padding: 14px var(--side) calc(18px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--page); } .m-foot:empty { visibility: hidden; } .m-foot .button { width: 100%; min-height: 48px; } .m-foot p { margin-top: 9px; color: var(--mute); font-size: var(--low); text-align: center; } .m-foot .m-word { justify-content: center; width: 100%; margin: 6px 0 -8px; } .m-foot p.m-red { color: var(--red); }
 .m-main:has(> .m-class) { display: flex; flex-direction: column; align-items: flex-start; padding-bottom: 0; } .m-main > .m-class { flex: 1; display: flex; flex-direction: column; width: 100%; } .m-main > .m-class > .m-foot { margin-top: auto; } .m-class > :nth-last-child(2):has(+ .m-foot) { margin-bottom: 24px; }
+
+/* The coach: a photo and a few words, each only when the coach agreed */
+.m-coach { display: flex; align-items: flex-start; gap: 14px; padding: 6px 0 16px; } .m-coach img { flex: none; width: 64px; height: 64px; border-radius: var(--radius); object-fit: cover; } .m-coach p { min-width: 0; overflow-wrap: anywhere; }
 
 /* The door code. It stays dark on white in the dark as well, because a reader needs it so. */
 .m-pass { max-width: 420px; margin-top: 10px; padding: 16px 18px; border: 1px solid #cfd4d7; border-radius: 10px; background: #fff; color: #111416; } .m-pass dl { display: flex; justify-content: space-between; gap: 16px; } .m-pass dl > div { min-width: 0; } .m-pass dt { font-size: var(--low); color: #5d646a; } .m-pass dd { font-weight: 600; overflow-wrap: anywhere; }
@@ -95,13 +101,13 @@
 
 /* A computer */
 @media (min-width: 900px) {
-  .my:not(.m-phone .my) { --side: 40px;
+  .my:not(:is(.m-phone, .m-still) .my) { --side: 40px;
     .m-tabs { display: none; }
     .m-bar { display: flex; align-items: center; gap: 36px; width: 100%; max-width: 1600px; height: 64px; margin: 0 auto; padding: 0 var(--side); } .m-page > .m-bar { max-width: none; margin: 0; padding-inline: max(var(--side), calc(50% - 840px)); border-bottom: 1px solid var(--line); }
     .m-club { display: flex; align-items: center; gap: 10px; } .m-bar nav { flex: 1; display: flex; gap: 28px; } .m-bar nav a, .m-me { display: flex; align-items: center; height: 64px; font-weight: 500; color: var(--mute); } .m-bar nav a:hover { color: var(--ink); } .m-bar nav [aria-current] { color: var(--ink); box-shadow: inset 0 -2px var(--link); } .m-me { color: var(--ink); }
     /* Every page begins at the same edge as the bar, also the one that is wider */
     .m-main { max-width: 1600px; margin: 0 0 0 max(0px, calc(50% - 880px)); padding: 28px var(--side) 72px; } .m-main:has(> .m-split) { max-width: 1760px; } .m-main > .m-class { max-width: 640px; }
-    .m-only-wide { display: block; } .m-alone > .m-top { display: none; } .m-two { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 440px); gap: clamp(40px, 7vw, 120px); align-items: start; } .m-two > .m-part { margin-top: 20px; } .m-two aside > .m-part:first-child, .m-two > div > .m-part:first-child { margin-top: 0; } .m-two > .m-part ~ aside > .m-part:first-child { margin-top: 20px; } .m-two:has(.m-sums) aside > .m-part:first-child { margin-top: 12px; } .m-form { max-width: 560px; } .m-two .m-next { border-top: 2px solid var(--ink); }
+    .m-only-wide { display: block; } .m-rooms { height: clamp(200px, 17vw, 300px); margin: 0 0 24px; border-radius: var(--radius); } .m-mark { width: 28px; height: 28px; } .m-alone > .m-top { display: none; } .m-two { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 440px); gap: clamp(40px, 7vw, 120px); align-items: start; } .m-two > .m-part { margin-top: 20px; } .m-two aside > .m-part:first-child, .m-two > div > .m-part:first-child { margin-top: 0; } .m-two > .m-part ~ aside > .m-part:first-child { margin-top: 20px; } .m-two:has(.m-sums) aside > .m-part:first-child { margin-top: 12px; } .m-form { max-width: 560px; } .m-two .m-next { border-top: 2px solid var(--ink); }
     .m-row { min-height: 56px; padding: 8px 0; } .m-names { margin: 0; padding: 0; }
     .m-split.m-open { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 40px; align-items: start; } .m-mine-week { display: none; } @media (min-width: 1600px) { .m-split { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 40px; align-items: start; } .m-mine-week { display: block; } }
     .m-panel { position: sticky; top: calc(var(--above, 0px) + 16px); max-height: calc(100dvh - var(--above, 0px) - 222px); overflow-y: auto; padding-left: 32px; border-left: 1px solid var(--line); scrollbar-width: thin; } .m-panel .m-x { top: -4px; right: 0; } .m-panel .m-class > h1 { padding-right: 48px; font-size: var(--big); } .m-main:has(.m-panel) { display: block; padding-bottom: 72px; } .m-panel .m-foot { margin: 20px 0 0; padding: 14px 0 4px; }
@@ -113,7 +119,7 @@
 .m-week { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--low); line-height: 1.35; } .m-week :is(th, td) { padding: 5px 4px; border: 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; } .m-week th { color: var(--mute); font-size: var(--low); font-weight: 500; } .m-week tr > th:first-child { width: 58px; padding: 7px 4px 7px 0; white-space: nowrap; }
 .m-week thead th { padding: 8px 9px; font-size: .9375rem; } .m-week thead th b { color: var(--ink); } .m-week thead .m-now, .m-week thead .m-now b { color: var(--link); }
 .m-item { display: flex; gap: 7px; padding: 2px 5px; border-radius: 4px; } .m-item:hover { background: var(--soft); } .m-item > span:first-child { flex: none; width: 36px; color: var(--mute); font-variant-numeric: tabular-nums; } .m-item > span:last-child { min-width: 0; overflow-wrap: break-word; } .m-item b { font-weight: 500 !important; } .m-item i { display: inline-block; font-style: normal; color: var(--mute); }
-.m-item.m-off b { color: var(--mute); } .m-item.m-mine { background: var(--club); } .m-item.m-mine :is(span, b, i) { color: var(--on-club); } .m-item.m-line { box-shadow: inset 0 0 0 1px var(--link); } .m-item[aria-current] { outline: 2px solid var(--ink); outline-offset: 1px; }
+.m-item.m-off b { color: var(--mute); } .m-item.m-mine { background: var(--club); box-shadow: inset 0 0 0 1px var(--club-edge); } .m-item.m-mine :is(span, b, i) { color: var(--on-club); } .m-item.m-line { box-shadow: inset 0 0 0 1px var(--link); } .m-item[aria-current] { outline: 2px solid var(--ink); outline-offset: 1px; }
 /* With very large letters a row takes more lines instead of cutting its words */
 .m-page { container: page / inline-size; }
 @container page (max-width: 18rem) {
