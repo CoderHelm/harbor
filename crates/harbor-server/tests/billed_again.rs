@@ -1430,7 +1430,7 @@ fn shown(d: &Value) -> Vec<String> {
 /// What everybody has on bills so far, by first name.
 async fn bills(w: &World) -> Vec<(String, i64)> {
     sqlx::query_as(
-        "SELECT p.first_name, sum(l.net_minor)::bigint FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id JOIN billing.account a ON a.id = i.account_id
+        "SELECT p.first_name, sum(CASE i.kind WHEN 'credit_note' THEN -l.net_minor ELSE l.net_minor END)::bigint FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id JOIN billing.account a ON a.id = i.account_id
          JOIN people.person p ON p.id = a.person_id WHERE a.club_id = $1 GROUP BY 1 ORDER BY 1",
     )
     .bind(w.club)
@@ -1528,8 +1528,23 @@ async fn agreed(w: &World, who: &Client, files: &Folder) -> Value {
     d
 }
 
+/// Does the nightly work of every day until then, and nothing is left over on any of them.
+async fn nights_to(w: &World, last: NaiveDate) {
+    let program = crate::common::program(&w.app).await;
+    let mut day = month().1.min(last);
+    while day <= last {
+        let noon = day.and_hms_opt(17, 0, 0).unwrap().and_utc();
+        assert!(harbor::memberships::settle::run(&program, noon, None).await.unwrap());
+        let late = "SELECT count(*) FROM memberships.membership WHERE state <> 'ended' AND (next_on IS NULL OR next_on <= $1)";
+        let late: i64 = sqlx::query_scalar(late).bind(day).fetch_one(&w.pool).await.unwrap();
+        assert_eq!(late, 0, "could not be brought up to date on {day}");
+        day = day + Days::new(1);
+    }
+}
+
 /// Bills this month, and says how much more there is on bills than before. It may be one nobody can choose yet, so the run is made here.
 async fn next_bills(w: &World, of: NaiveDate) -> i64 {
+    nights_to(w, of.max(month().1)).await;
     let sum = async || bills(w).await.iter().map(|b| b.1).sum::<i64>();
     let was = sum().await;
     let run: Uuid = sqlx::query_scalar(
@@ -1650,6 +1665,7 @@ async fn a_year_billed_ahead_keeps_its_price(pool: PgPool) {
     let ahead = desk.get(&format!("/v1/memberships/{id}")).await;
     assert_eq!(ahead.status, StatusCode::OK, "{}", ahead.body);
     assert!(ahead.body.to_string().contains("139.00 USD, as the last import brought it."), "{}", ahead.body);
+    assert_eq!(next_bills(&w, renews).await, 13_900);
 }
 
 fn priced(rows: &str) -> (&'static str, String) {
@@ -1710,6 +1726,131 @@ async fn a_price_for_billed_days_alone_is_refused(pool: PgPool) {
     let p = problems.as_array().unwrap().iter().find(|p| p["old_id"] == "R1").unwrap_or_else(|| panic!("{problems}"));
     assert!(p["severity"] == "refused" && p["message"].as_str().unwrap().contains("give a credit or add a charge in Harbor"), "{p}");
     assert_eq!(next_bills(&w, after_bills()).await, MONTH);
+}
+
+/// What a month costs with this price on each of its days, as a bill has it: each price takes what is owed by its last day, less what was owed before it.
+fn month_at(first: NaiveDate, price: impl Fn(NaiveDate) -> i64) -> i64 {
+    let days: Vec<i64> = first.iter_days().take_while(|d| *d < first + Months::new(1)).map(price).collect();
+    let all = days.len() as i64;
+    let owed = |price: i64, days: i64| price * days / all;
+    (1..=all).zip(&days).map(|(n, price)| owed(*price, n) - owed(*price, n - 1)).sum()
+}
+
+/// Harbor billed this month. Then the files have these prices for a time, in days from the first one that is not billed.
+/// The month stays as it was billed, and the next two cost what the files say, with every night in between.
+async fn prices_for_a_time(pool: PgPool, usual: &str, minor: i64, times: &[(i64, i64, i64)]) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    w.billed().await;
+    let (first, second) = (after_bills(), after_bills() + Months::new(1));
+    let on = |n: i64| first + chrono::Duration::days(n);
+    let rows: String = times.iter().enumerate().map(|(n, (from, to, price))| format!("R{n},Ma0,{},{},{}.00,USD\n", on(*from), on(*to), price / 100)).collect();
+    let next = with(files(&[row("Ma0", month().1)], &[priced(&rows)]), &[(MS, "129.00", usual)]);
+    agreed(&w, &who, &next).await;
+    let price = |day: NaiveDate| {
+        let time = times.iter().find(|(from, to, _)| (on(*from)..=on(*to)).contains(&day));
+        if day < first { MONTH } else { time.map_or(minor, |t| t.2) }
+    };
+    for of in [first, second] {
+        assert_eq!(next_bills(&w, of).await, month_at(of, price), "{of}");
+        for day in [month().0, month().1, first, on(4), on(5), on(14), on(15), second] {
+            assert_eq!(costs(&w, day).await, price(day), "{day}");
+        }
+    }
+    // The files as they were bring nothing new.
+    let before = bills(&w).await;
+    let again = with(files(&[row("Ma0", second + Months::new(1) - Days::new(1))], &[priced(&rows)]), &[(MS, "129.00", usual)]);
+    loaded_over(&w, &who, &again).await;
+    assert_eq!((next_bills(&w, second + Months::new(1)).await, before), (minor, bills(&w).await.iter().map(|b| (b.0.clone(), b.1 - minor)).collect()));
+    w.sound().await;
+}
+
+macro_rules! for_a_time { ($($name:ident $usual:expr, $minor:expr, $times:expr;)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { prices_for_a_time(pool, $usual, $minor, &$times).await }
+)* } }
+for_a_time! {
+    a_time_begins_in_billed_days "129.00", 12_900, [(-10, 14, 11_900)];
+    a_time_begins_in_billed_days_under_a_new_price "139.00", 13_900, [(-10, 14, 11_900)];
+    a_time_follows_another "129.00", 12_900, [(-10, 4, 2_000), (5, 14, 11_900)];
+    a_time_follows_another_under_a_new_price "139.00", 13_900, [(-10, 4, 2_000), (5, 14, 11_900)];
+    a_time_begins_after_billed_days_under_a_new_price "139.00", 13_900, [(5, 14, 11_900)];
+}
+
+/// A time that is over within the billed days is refused, and the new price beside it waits for its yes like any other.
+async fn a_time_within_billed_days(pool: PgPool, from: i64, to: i64) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    w.billed().await;
+    let on = |n: i64| after_bills() + chrono::Duration::days(n);
+    let times = priced(&format!("R1,Ma0,{},{},20.00,USD\n", on(from), on(to)));
+    let (path, done) = loaded_over(&w, &who, &with(files(&[row("Ma0", month().1)], &[times]), &[(MS, "129.00", "139.00")])).await;
+    let problems = who.get(&format!("{path}/problems")).await.body;
+    assert!(problems.as_array().unwrap().iter().any(|p| p["old_id"] == "R1" && p["severity"] == "refused"), "{problems}");
+    assert_eq!(asked(&done).len(), 1, "{done}");
+    assert_eq!(says_yes(&who, &path).await.status, StatusCode::ACCEPTED);
+    loaded_over(&w, &who, &with(files(&[row("Ma0", month().1)], &[]), &[(MS, "129.00", "139.00")])).await;
+    assert_eq!([next_bills(&w, after_bills()).await, next_bills(&w, after_bills() + Months::new(1)).await], [13_900, 13_900]);
+    assert_eq!([costs(&w, month().0).await, costs(&w, month().1).await], [MONTH, MONTH]);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_time_lies_within_billed_days(pool: PgPool) {
+    a_time_within_billed_days(pool, -12, -1).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_time_ends_in_billed_days(pool: PgPool) {
+    a_time_within_billed_days(pool, -45, -10).await;
+}
+
+/// The files brought another price after a bill, and then a person gives it a price for a time in Harbor. What they change
+/// of billed days comes back on the next bill, and every other billed day keeps its price.
+async fn a_person_changes_it(pool: PgPool, before_the_night: bool, times: &[(NaiveDate, NaiveDate)]) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    w.billed().await;
+    let (first, second) = (after_bills(), after_bills() + Months::new(1));
+    agreed(&w, &who, &with(files(&[row("Ma0", month().1)], &[]), &[(MS, "129.00", "139.00")])).await;
+    if !before_the_night {
+        nights_to(&w, month().1).await;
+    }
+    let desk = with_person(&w.app, &["memberships.read", "memberships.write", "memberships.except", "people.read", "billing.read"]).await;
+    let path = format!("/v1/memberships/{}/changes", billing_help::membership(&w, 0).await);
+    for (from, to) in times {
+        let ask = json!({ "kind": "price", "price_minor": 2_000, "price_reason": "promotion", "on": from, "until": to, "reason": "Asked at the desk", "waive": true });
+        let seen = send(&desk, "POST", &format!("{path}/preview"), ask.clone(), None).await;
+        let made = send(&desk, "POST", &path, ask, seen.body["version"].as_i64()).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    }
+    let usual = |day: NaiveDate| if day < first { MONTH } else { 13_900 };
+    // It is taken off the usual price of its first day, and stays that much below it.
+    let price = |day: NaiveDate| usual(day) - times.iter().find(|(from, to)| (*from..=*to).contains(&day)).map_or(0, |(from, _)| usual(*from) - 2_000);
+    let back = month_at(month().0, price) - MONTH;
+    assert_eq!(next_bills(&w, first).await, month_at(first, price) + back);
+    assert_eq!(next_bills(&w, second).await, month_at(second, price));
+    w.sound().await;
+}
+
+macro_rules! by_a_person { ($($name:ident $times:expr;)*) => { $(
+    mod $name {
+        use super::*;
+        #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+        async fn before_the_night(pool: PgPool) { a_person_changes_it(pool, true, &$times).await }
+        #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+        async fn after_the_night(pool: PgPool) { a_person_changes_it(pool, false, &$times).await }
+    }
+)* } }
+by_a_person! {
+    a_persons_time_begins_in_billed_days [(today(), after_bills() + Days::new(14))];
+    a_persons_time_lies_within_billed_days [(today(), month().1)];
+    a_persons_time_ends_in_billed_days [(month().0, today())];
+    a_persons_time_follows_another [(today(), after_bills() + Days::new(4)), (after_bills() + Days::new(5), after_bills() + Days::new(14))];
+}
+
+fn today() -> NaiveDate {
+    harbor::billing::settings::today("America/New_York")
 }
 
 /// What a file says once for all days can't be another thing for days that were billed, so a person makes that change in Harbor.
