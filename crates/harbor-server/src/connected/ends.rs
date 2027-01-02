@@ -55,6 +55,18 @@ pub async fn may_end(db: &mut PgConnection, club: Uuid, about: &acting::About) -
     })
 }
 
+/// Holds what is on the list about the same membership. The daily look holds that first and then the membership, so whoever
+/// settles a cancellation does too. The other way round the two would stop each other.
+pub async fn hold(tx: &mut PgConnection, command: &Command) -> Result<()> {
+    sqlx::query("SELECT id FROM platform.command WHERE club_id = $1 AND subject_id = $2 AND to_end_there AND id <> $3 ORDER BY id FOR UPDATE")
+        .bind(command.club_id)
+        .bind(command.subject_id)
+        .bind(command.id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Puts a cancellation that was refused onto the list. The latest one about a membership is the only one there.
 pub async fn after(tx: &mut PgConnection, command: &Command, refused: bool, reason: Option<&str>) -> Result<()> {
     // Nothing that was never tried says that the other system refuses it.

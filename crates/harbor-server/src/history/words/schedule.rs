@@ -50,6 +50,7 @@ pub const ROWS: &[super::Row] = &[
     ("activity_group.changed", "class setting", "Changed the activity group {subject}", "[{*|changes}]"),
     ("space.added", "room setting add", "Added {name}", ""),
     ("space.changed", "room setting", "Changed {subject}", "[{*|changes}]"),
+    ("space.divided", "room setting", "Changed the parts of {subject}", "[Added: {parts|more}][ | Removed: {parts|fewer}]"),
     ("hold.added", "room class", "Closed a room for {title}", "[{starts_local}][, for {minutes|n minute}]"),
     ("hold.removed", "room class", "Opened a room that was closed for {title}", ""),
     ("booking_rule.added", "booking setting add", "Added the booking rule {name}", ""),

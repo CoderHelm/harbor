@@ -455,6 +455,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The same lines as a file for a spreadsheet, up to 100,000 of them, from the clubs whose lists the caller may export.
+         *     Only for a person who signed in within the last ten minutes.
+         */
+        get: operations["downloadAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ask who did something, as you would ask a person. */
+        get: operations["askAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the activity list can be filtered by. */
+        get: operations["listAuditFilters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changes of the last 30 days that Harbor did not write down. The list is empty when all is well. */
+        get: operations["listAuditGaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit/seals": {
         parameters: {
             query?: never;
@@ -5548,6 +5619,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/classes/fits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The classes of some days that are for one person: of their age, and covered by what they have. A class that is full, or cannot be
+         *     booked yet, is among them.
+         */
+        get: operations["listMyFittingClasses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/classes/{id}/cover": {
         parameters: {
             query?: never;
@@ -5674,7 +5765,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The member's own code for a door of Harbor. It is good for a short while, so the page asks again before it ends. */
+        /**
+         * The code for a door of Harbor: the member's own, or that of a child of theirs. It is good for a short while, so the page asks again
+         *     before it ends. A child is let in by the same rules as with a code of their own.
+         */
         get: operations["readMyEntryCode"];
         put?: never;
         post?: never;
@@ -10346,6 +10440,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/spaces/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Divide a space into parts, or change how it is divided. Needs `If-Match`. With `dry_run` nothing is saved. */
+        put: operations["divideSpace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff": {
         parameters: {
             query?: never;
@@ -11685,23 +11796,150 @@ export interface components {
             /** @description The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`. */
             list: string;
         };
+        AuditAnswer: {
+            /** @description The answer in words, when one line answers it. Days are written `2030-01-31`. */
+            answer?: string | null;
+            /** @description What was understood. Send the same to `/v1/audit-log` for more. */
+            find: components["schemas"]["AuditFind"];
+            /** @description Words that were not understood, and not used. */
+            missed: string[];
+            page: components["schemas"]["AuditPage"];
+            shown: components["schemas"]["AuditFilter"][];
+            /** @description Names that fit more than one. Choose, and ask again with its field. */
+            unsure: components["schemas"]["AuditUnsure"][];
+        };
+        AuditChoice: {
+            label: string;
+            /** @description What to send: words for `what`, an id for `by` and `club_id`. */
+            value: string;
+        };
+        AuditChoiceOf: {
+            /** @description The filter to send it in: `person_id`, `subject_id` or `by`. */
+            field: string;
+            label: string;
+            /** Format: uuid */
+            value: string;
+        };
+        AuditChoices: {
+            /** @description Staff and API keys. */
+            by: components["schemas"]["AuditChoice"][];
+            clubs: components["schemas"]["AuditChoice"][];
+            what: components["schemas"]["AuditChoice"][];
+        };
         AuditEntry: {
             action: string;
             actor: Record<string, never>;
             after?: Record<string, never> | null;
             before?: Record<string, never> | null;
+            /** @description Who did it, in words. */
+            by: string;
+            club?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many lines this one stands for. Ask for them with `part_of`.
+             */
+            count?: number | null;
+            details: string[];
             /** Format: uuid */
             id: string;
+            links: components["schemas"]["AuditLink"][];
             /** Format: date-time */
             occurred_at: string;
             /** Format: uuid */
+            part_of?: string | null;
+            /** Format: uuid */
             person_id?: string | null;
+            /** @description Empty once their record is gone. */
             person_name?: string | null;
+            reason?: string | null;
             /** Format: uuid */
             subject_id: string;
-            /** @description The name of the member of staff, role, key or provider it is about. */
+            /** @description The name of what it is about, when it has one. */
             subject_name?: string | null;
             subject_type: string;
+            /** @description The time zone of the club, for showing the time. */
+            time_zone?: string | null;
+            /**
+             * Format: int32
+             * @description How often it happened within the hour, for something that was refused.
+             */
+            times?: number | null;
+            /** @description What was done, as a sentence. Days are written `2030-01-31` and amounts `135.45 USD`. */
+            title: string;
+        };
+        AuditFilter: {
+            /** @description `about`, `by`, `what`, `club` or `when`. */
+            field: string;
+            label: string;
+        };
+        AuditFind: {
+            /**
+             * Format: uuid
+             * @description The id of the last entry you have.
+             */
+            after?: string | null;
+            /** Format: int64 */
+            at_least_minor?: number | null;
+            /** Format: int64 */
+            at_most_minor?: number | null;
+            /**
+             * Format: uuid
+             * @description Who did it: the id of someone on staff, a key or a member.
+             */
+            by?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /**
+             * Format: date
+             * @description The first day.
+             */
+            from?: string | null;
+            /** Format: int64 */
+            limit?: number | null;
+            /**
+             * Format: uuid
+             * @description The lines one line stands for.
+             */
+            part_of?: string | null;
+            /**
+             * Format: uuid
+             * @description Everything about this person.
+             */
+            person_id?: string | null;
+            /** @description `false` leaves out who signed in and out. */
+            sign_ins?: boolean | null;
+            /**
+             * Format: uuid
+             * @description Everything about one record: a membership, a class, a role, an API key and so on.
+             */
+            subject_id?: string | null;
+            /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+            time_zone?: string | null;
+            /**
+             * Format: date
+             * @description The last day.
+             */
+            to?: string | null;
+            /** @description What was done, such as `membership cancel` or `access give`. All of the words have to fit. */
+            what?: string | null;
+        };
+        AuditGap: {
+            /** Format: date-time */
+            last_at: string;
+            /** @description The route that changed something and wrote nothing down. */
+            route: string;
+            /** Format: int64 */
+            times: number;
+        };
+        AuditLink: {
+            /** Format: uuid */
+            id: string;
+            /** @description `person`, or a subject type such as `membership` or `staff_user`. */
+            kind: string;
+            /** @description Its name, as it stands in the title. */
+            text: string;
         };
         AuditPage: {
             entries: components["schemas"]["AuditEntry"][];
@@ -11734,6 +11972,10 @@ export interface components {
             sealed_until?: string | null;
             /** Format: int64 */
             seals: number;
+        };
+        AuditUnsure: {
+            choices: components["schemas"]["AuditChoiceOf"][];
+            word: string;
         };
         Away: {
             /** Format: date-time */
@@ -12207,6 +12449,21 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description A class or a closure that stands in the way of something. */
+        BlockedBy: {
+            /** Format: uuid */
+            id: string;
+            /** @description `session` or `hold`. */
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            /** @description The space it is in. That can be the whole of a part, or a part that overlaps it. */
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+        };
         Blocker: {
             /**
              * Format: int64
@@ -12550,8 +12807,8 @@ export interface components {
             /**
              * @description The effect in plain sentences.
              * @example [
-             *       "Frozen from January 3 to January 31.",
-             *       "Your next payment is $145.00 on February 1."
+             *       "Frozen from 2030-01-03 to 2030-01-31.",
+             *       "Your next payment is $145.00 USD on 2030-02-01."
              *     ]
              */
             says: string[];
@@ -12780,6 +13037,13 @@ export interface components {
              */
             by?: string | null;
             covered: boolean;
+            /**
+             * @description What it costs this person to cancel late, by what the place goes on. Nothing when it costs them nothing.
+             * @example Cancelling late uses up a visit.
+             */
+            late_cost?: string | null;
+            /** @description The same for not coming, where that is not said with it. */
+            missed_cost?: string | null;
             /** Format: uuid */
             person_id: string;
             /** @description What stands in the way, and what to do about it. */
@@ -14864,6 +15128,14 @@ export interface components {
             /** @description `open`, `won` or `lost`. */
             state: string;
         };
+        DivisionResult: {
+            /** @description Bookings from now on that would be in each other's way, the first 50. While there are any, nothing can be saved. */
+            in_the_way: components["schemas"]["Meeting"][];
+            /** Format: int64 */
+            in_the_way_count: number;
+            /** @description The whole and then its parts, as they are now or would be. */
+            spaces: components["schemas"]["Space"][];
+        };
         DoConnection: {
             do: components["schemas"]["ConnectionAct"];
         };
@@ -15708,6 +15980,9 @@ export interface components {
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
+        };
+        FittingClasses: {
+            class_ids: string[];
         };
         Fix: {
             /** Format: uuid */
@@ -17877,6 +18152,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             last_name: string;
+            /**
+             * @description No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what
+             *     they use today.
+             */
+            not_yet: boolean;
             phone?: string | null;
             preferred_name?: string | null;
             /** @description What this sign-in was given. */
@@ -17893,6 +18173,11 @@ export interface components {
             /** @example +1 212 555 0142 */
             phone?: string | null;
             preferred_name?: string | null;
+        };
+        /** @description Two bookings that could not both stay. */
+        Meeting: {
+            one: components["schemas"]["BlockedBy"];
+            other: components["schemas"]["BlockedBy"];
         };
         /** @description When an offering meets each week. */
         Meets: {
@@ -18910,6 +19195,15 @@ export interface components {
             news: components["schemas"]["CoachNews"][];
             sessions: components["schemas"]["ClassSession"][];
         };
+        MyEntryCode: components["schemas"]["EntryCode"] & {
+            /** @description Everybody whose code this member can show: the member first, then the children. */
+            people: string[];
+            /**
+             * Format: uuid
+             * @description Who it lets in.
+             */
+            person_id: string;
+        };
         MyFreeze: {
             /**
              * Format: date
@@ -18966,6 +19260,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
+             * @description The class or the plan, as the member knows it.
+             * @example Morning Flow
+             */
+            name?: string | null;
+            /**
              * Format: uuid
              * @description Who it is for.
              */
@@ -18975,8 +19274,15 @@ export interface components {
              * @description The booking or the membership it is about. A new booking has this id once it is done.
              */
             result_id: string;
+            /**
+             * Format: date-time
+             * @description When that class starts, and the clock of its club.
+             */
+            starts_at?: string | null;
             /** @description `checking`, then `done` or `refused`. */
             state: string;
+            /** @example America/New_York */
+            time_zone?: string | null;
             /**
              * @description Where to ask for the result.
              * @example /v1/me/requests/0190a000-0000-7000-8000-000000000000
@@ -20826,6 +21132,9 @@ export interface components {
         };
         /** @description A document that still has to be signed. */
         Paper: {
+            /** @description Whether the door stays closed for them until it is signed. */
+            at_door: boolean;
+            before?: components["schemas"]["PaperFor"] | null;
             /** Format: uuid */
             id: string;
             /**
@@ -20868,6 +21177,13 @@ export interface components {
             detail: string;
             /** @description Its place in the list you sent, from 0. */
             row: number;
+        };
+        PaperFor: {
+            /** @example Junior Sailing */
+            name: string;
+            /** Format: date-time */
+            starts_at: string;
+            time_zone: string;
         };
         /** @description Nothing about the person is deleted while it is open. */
         PaperHold: {
@@ -22007,6 +22323,7 @@ export interface components {
             version: number;
         };
         Problem: {
+            blocked_by?: components["schemas"]["BlockedBy"] | null;
             /** @description What happened and what to do, in a plain sentence. */
             detail: string;
             /** @description The field at fault, when there is one. */
@@ -22582,9 +22899,16 @@ export interface components {
             club_id: string;
             /** Format: date */
             date: string;
+            /** Format: date */
+            due_on: string;
             /** Format: uuid */
             id: string;
             number: string;
+            /**
+             * Format: date
+             * @description The day it was paid in full. Null while something is open.
+             */
+            paid_on?: string | null;
             /** @description `paid`, `open`, `refunded` or `part_refunded`. */
             state: string;
             total: components["schemas"]["Money"];
@@ -25312,8 +25636,17 @@ export interface components {
         /** @enum {string} */
         SourceEngine: "postgres" | "mysql";
         Space: {
+            /** Format: int32 */
+            across?: number | null;
+            /** @description Only for a part: the squares it covers, counted from 1, row by row. */
+            cells: number[];
             /** Format: uuid */
             club_id: string;
+            /**
+             * Format: uuid
+             * @description The space this one is a part of.
+             */
+            floor_id?: string | null;
             /**
              * Format: int32
              * @description How many people it holds.
@@ -25323,11 +25656,35 @@ export interface components {
             id: string;
             kind: string;
             name: string;
+            /**
+             * Format: int32
+             * @description Only for a space that has parts: how many squares its picture has from top to bottom, and across.
+             */
+            rows?: number | null;
             spots: components["schemas"]["SpotPlace"][];
             /** @description `open` or `closed`. */
             state: string;
+            /** @description Every other space that cannot be used while this one is. */
+            touches: string[];
             /** Format: int32 */
             version: number;
+        };
+        SpaceDivision: {
+            /** Format: int32 */
+            across: number;
+            /** @description Parts that are no longer there. Nothing new can be put in them. They need to be free from now on. */
+            close?: string[];
+            /** @description Only say what would happen. */
+            dry_run?: boolean;
+            /** @description Parts that become spaces of their own, with all their bookings. They and the whole can then be used at the same time. */
+            let_go?: string[];
+            /** @description Every part there is from now on. An empty list makes it one space again. */
+            parts: components["schemas"]["SpacePart"][];
+            /**
+             * Format: int32
+             * @description How many squares the picture has from top to bottom, 12 at most, and across, 24 at most.
+             */
+            rows: number;
         };
         SpaceForm: {
             closed?: boolean;
@@ -25339,6 +25696,22 @@ export interface components {
             name: string;
             /** @description Every seat, bike or mat. Left as they are when this is left out. */
             spots?: components["schemas"]["SpotPlace"][] | null;
+        };
+        SpacePart: {
+            /** @description The squares it covers, counted from 1, row by row. */
+            cells: number[];
+            /**
+             * Format: int32
+             * @description How many people fit into a new part.
+             */
+            holds?: number | null;
+            /**
+             * Format: uuid
+             * @description A space the club has already. It keeps its name and its bookings.
+             */
+            id?: string | null;
+            /** @description The name of a new part. */
+            name?: string | null;
         };
         /** @description What somebody pays from a day on. Every field is replaced. */
         SplitChange: {
@@ -28748,7 +29121,25 @@ export interface operations {
     readAuditLog: {
         parameters: {
             query?: {
+                /** @description Everything about this person. */
                 person_id?: string;
+                /** @description Everything about one record: a membership, a class, a role, an API key and so on. */
+                subject_id?: string;
+                /** @description Who did it: the id of someone on staff, a key or a member. */
+                by?: string;
+                /** @description What was done, such as `membership cancel` or `access give`. All of the words have to fit. */
+                what?: string;
+                club_id?: string;
+                /** @description The first day. */
+                from?: string;
+                /** @description The last day. */
+                to?: string;
+                /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+                time_zone?: string;
+                at_least_minor?: number;
+                at_most_minor?: number;
+                /** @description The lines one line stands for. */
+                part_of?: string;
                 /** @description The id of the last entry you have. */
                 after?: string;
                 /** @description `false` leaves out who signed in and out. */
@@ -28768,6 +29159,215 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadAuditLog: {
+        parameters: {
+            query?: {
+                /** @description Everything about this person. */
+                person_id?: string;
+                /** @description Everything about one record: a membership, a class, a role, an API key and so on. */
+                subject_id?: string;
+                /** @description Who did it: the id of someone on staff, a key or a member. */
+                by?: string;
+                /** @description What was done, such as `membership cancel` or `access give`. All of the words have to fit. */
+                what?: string;
+                club_id?: string;
+                /** @description The first day. */
+                from?: string;
+                /** @description The last day. */
+                to?: string;
+                /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+                time_zone?: string;
+                at_least_minor?: number;
+                at_most_minor?: number;
+                /** @description The lines one line stands for. */
+                part_of?: string;
+                /** @description The id of the last entry you have. */
+                after?: string;
+                /** @description `false` leaves out who signed in and out. */
+                sign_ins?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askAuditLog: {
+        parameters: {
+            query: {
+                /** @description Such as "who cancelled Wren Holt's membership". */
+                q: string;
+                /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+                time_zone?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditAnswer"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAuditFilters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditChoices"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAuditGaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditGap"][];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -47009,6 +47609,79 @@ export interface operations {
             };
         };
     };
+    listMyFittingClasses: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The member, or a child they may book for. Leave out for the member. */
+                person_id?: string;
+                /** @description Leave out for today. */
+                from?: string;
+                /** @description At most 13 days later. Leave out for a week. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FittingClasses"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readMyClassCover: {
         parameters: {
             query?: never;
@@ -47395,7 +48068,10 @@ export interface operations {
     };
     readMyEntryCode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description A child under 18 the member may book for. Leave out for the member's own. */
+                person_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -47408,7 +48084,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EntryCode"];
+                    "application/json": components["schemas"]["MyEntryCode"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -47422,6 +48098,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -64075,6 +64760,79 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    divideSpace: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceDivision"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DivisionResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

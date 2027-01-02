@@ -80,11 +80,17 @@ export const coaches = Array.from({ length: 180 }, (_, n) => {
   };
 });
 const groupOf = (n: number) => (n < 2 ? "g0" : n < 6 || n === 10 || n === 18 ? "g1" : n > 10 && n < 16 ? "g3" : "g2");
+/** The Big Pool is divided into its eight lanes, and is not free while one of them is in use. */
+const partOf = (club: string, n: number) => {
+  const pool = `${club}-room-5`, lane = n - 18;
+  if (n === 5) return { rows: 1, across: 8, cells: [], touches: Array.from({ length: 8 }, (_, k) => `${club}-room-${k + 18}`) };
+  return lane >= 0 && lane < 8 ? { floor_id: pool, cells: [lane + 1], touches: [pool] } : { cells: [], touches: [] };
+};
 const setup = {
   busiest_club_id: "club-0-3", activity_kinds: [{ code: "class", name: "Class", books: "places" }], entitlements: [], hold_kinds: [], levels: [], qualifications: [], season_kinds: [], space_kinds: [], rules: [],
   groups: ["Cycling", "Mind and body", "Strength", "Pool and courts"].map((name, n) => ({ id: `g${n}`, name, version: 1 })),
   activities: classes.map((name, n) => ({ id: `act-${n}`, name, group_id: groupOf(n), kind: "class", capacity: 24, minutes: name.endsWith("60") ? 60 : 45, state: "offered", clubs: [], club_id: null, qualification_id: null, qualification_level: 1, rule_id: "r", turnover_minutes: 10, waitlist_size: 10, picks_spot: false, version: 1 })),
-  spaces: clubs.filter((c) => c.region === 0).flatMap((c) => Array.from({ length: 40 }, (_, n) => ({ id: `${c.id}-room-${n}`, club_id: c.id, name: n < 6 ? ["Ride Room", "Studio 1", "Studio 2", "Boxing Room", "Rowing Loft", "Big Pool"][n] : n < 18 ? `Court ${n - 5}` : n < 26 ? `Lane ${n - 17}` : `Studio ${n - 23}`, kind: "studio", state: "open", holds: 24, spots: [], version: 1 }))),
+  spaces: clubs.filter((c) => c.region === 0).flatMap((c) => Array.from({ length: 40 }, (_, n) => ({ id: `${c.id}-room-${n}`, club_id: c.id, name: n < 6 ? ["Ride Room", "Studio 1", "Studio 2", "Boxing Room", "Rowing Loft", "Big Pool"][n] : n < 18 ? `Court ${n - 5}` : n < 26 ? `Lane ${n - 17}` : `Studio ${n - 23}`, kind: "studio", state: "open", holds: 24, spots: [], version: 1, ...partOf(c.id, n) }))),
 };
 
 const documents = ["Pool and gym waiver", "Membership agreement", "House rules", "Photo permission", "Health questions", "Junior code of conduct", "Climbing wall waiver", "Personal training terms", "Direct debit mandate", "Locker agreement", "Guest waiver", "Camp medical form", "Tennis league rules", "Data notice", "Sauna and spa rules"];

@@ -16,6 +16,7 @@ pub const ROWS: &[super::Row] = &[
     ("member.app_allowed", "signin give", "{person} gave another company's app access", "[{app}]"),
     ("member.app_refused", "signin refuse", "{person} did not give another company's app access", "[{app}]"),
     ("member.app_ended", "signin take", "{person} ended another company's app access", "[{app}]"),
+    ("entry_code.shown", "look entry", "Showed the door code of {person}", ""),
     ("member_sign_in.changed", "setting signin", "Changed how members sign in", "[{*|changes}]"),
     ("member_provider.added", "setting signin add", "Added a way for members to sign in", "[{name}]"),
     ("member_provider.removed", "setting signin take", "Removed a way for members to sign in", ""),

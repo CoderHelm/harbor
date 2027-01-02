@@ -83,7 +83,6 @@ pub fn router(demo: Arc<Demo>) -> Router {
         .route("/v1/demo/staff", post(switch))
         .route("/v1/demo/old-system.zip", get(old_system))
         .route("/v1/demo/member", post(as_member))
-        .route("/v1/demo/pictures/{word}", get(member::picture))
         // Without a look at the database, so that asking does not wake it.
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
         // This one does look, once in a few seconds. A check from outside each minute keeps a sleeping database awake.
