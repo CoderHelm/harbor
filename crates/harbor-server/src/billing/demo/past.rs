@@ -96,7 +96,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.refund", "created_at settled_at"),
     ("billing.run", "asked_at created_at finished_at previewed_at reminded_at started_at told_at updated_at"),
     ("billing.run_item", "confirmed_at updated_at"),
-    ("billing.run_work", "updated_at"),
+    ("billing.run_work", "next_at still_since updated_at"),
     ("billing.settlement", "created_at"),
     ("billing.shared_fee", "ended_at made_at"),
     ("billing.shared_line", "placed_at"),
