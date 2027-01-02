@@ -112,7 +112,7 @@ const session = {
   id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], passkeys_waiting: [], passkeys_waiting_count: 0, proves_by: ["sign_in"], waiting_roles: [], has: [], lists: [],
   permissions: Object.fromEntries(["people.read", "schedule.read", "schedule.write", "schedule.own", "bookings.write", "memberships.read", "billing.read", "settings.manage", "staff.manage"].map((p) => [p, null])),
 } satisfies S["Session"];
-const setup: S["ScheduleSetup"] = {
+export const setup: S["ScheduleSetup"] = {
   activities, groups, spaces, activity_kinds: [{ code: "class", name: "Class", books: "place" }], busiest_club_id: club, entitlements: [], hold_kinds: [{ code: "upkeep", name: "Upkeep" }], levels: [], qualifications: kinds.map(([name], n) => ({ id: uid(12, n), name })), rules: [], season_kinds: [], space_kinds: [{ code: "studio", name: "Studios" }, { code: "pool", name: "Pools" }, { code: "court", name: "Courts" }, { code: "hall", name: "Halls and youth" }, { code: "quiet", name: "Recovery rooms" }],
 };
 
