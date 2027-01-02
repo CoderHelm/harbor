@@ -292,9 +292,9 @@ test("the way out of the desk is the first thing in its bar, with somebody there
 
 test("the photo stands beside the answer, and its place asks for one that is missing or old", async ({ page }) => {
   const at = async (number: string, card: object) => { cards[number] = { card }; await scan(page, number); await expect(said(page)).toHaveText("Checked in"); await still(page); };
-  await page.route("**/v1/people/*/photo*", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#789"/></svg>' }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
+  await page.route("**/v1/people/*/photo*", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#789"/></svg>' }));
   const tile = band(page).getByRole("group", { name: "No photo yet" }), old = band(page).getByText(/^Photo added/);
   await at("30000001", {});
   for (const [width, height, least] of [[1440, 900, 160], [820, 1180, 160], [390, 844, 120], [2560, 1300, 160]] as const) {

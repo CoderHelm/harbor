@@ -144,7 +144,10 @@ async fn a_photo_in_a_hall_is_of_a_grown_up_who_just_came_in(pool: PgPool) {
 
     let yes = at_screen(&p, "TW0001").await;
     assert_eq!((&yes["photo"], &yes["photo_missing"]), (&yes["entry_id"], &json!(false)));
-    assert_eq!(p.staff.get(&of(&yes["photo"])).await.bytes, PICTURE);
+    let (here, at_desk) = (p.staff.get(&of(&yes["photo"])).await, p.staff.get(&format!("/v1/people/{}/photo", p.ada)).await);
+    assert_eq!((&here.bytes[..], &at_desk.bytes[..]), (&PICTURE[..], &PICTURE[..]));
+    // The desk may keep it for the day. A screen in a hall keeps nothing.
+    assert_eq!((&here.headers["cache-control"], &at_desk.headers["cache-control"]), (&"no-store", &"private, max-age=86400"));
 
     // A child comes in without one, and the entry opens none either.
     let child = at_screen(&p, "TW0002").await;

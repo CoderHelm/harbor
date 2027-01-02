@@ -35,8 +35,9 @@ export const desksOf = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p
 
 /** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
 export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
-  const look = large ? "face large" : "face";
-  return photo ? <img className={look} src={`/v1/people/${id}/photo?v=${photo}`} alt="" /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
+  const look = large ? "face large" : "face", src = photo ? `/v1/people/${id}/photo?v=${photo}` : undefined, [lost, setLost] = useState<string>();
+  // One that can't be loaded leaves the letters at its place, in the same size.
+  return src && src !== lost ? <img className={look} src={src} alt="" onError={() => setLost(src)} /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
 }
 
 const inZone = (zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) => new Intl.DateTimeFormat(language, { ...how, timeZone: zone });

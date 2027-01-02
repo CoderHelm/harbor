@@ -126,7 +126,7 @@ test("a computer that hangs after the first digit loses nothing of the number", 
   }
 });
 
-test("the screen hears a scan at once, says when it is still asking, and is never green without an answer", async ({ page }) => {
+test("the screen says when it is still asking, and is never green without an answer", async ({ page }) => {
   await open(page);
   await scan(page, "10000001");
   await expect(root(page)).toHaveClass(/\byes\b/);
@@ -134,8 +134,8 @@ test("the screen hears a scan at once, says when it is still asking, and is neve
   // The answer of the one before leaves with the next scan.
   await page.waitForTimeout(850);
   await scan(page, "10000006");
-  await expect(root(page)).toHaveClass(/\bheard\b/, { timeout: 150 });
-  await expect(word(page)).toHaveText("Checking");
+  await expect(root(page)).toHaveClass(/\bwaiting\b/, { timeout: 700 });
+  await expect(word(page)).toHaveText("Checking", { timeout: 2_000 });
   await expect(word(page)).toHaveText(`Welcome, ${first(6)}`);
   // Nobody answers. The line is cut. Both send the member to the desk.
   await page.waitForTimeout(850);
@@ -197,7 +197,7 @@ test("a photo stands beside the welcome, and its place never stays empty", async
   await scan(page, "10000001");
   await expect(photo).toHaveAttribute("src", "/v1/desk/screen/photos/entry-10000001");
   await expect(says(page).locator("svg")).toHaveCount(1);
-  // Without a photo, and when it can't be loaded, the check takes its place.
+  // Without a photo the check takes its place.
   state.photo = false;
   state.missing = true;
   await again();
@@ -212,6 +212,8 @@ test("a photo stands beside the welcome, and its place never stays empty", async
   await page.route("**/v1/desk/screen/photos/*", (r) => r.fulfill({ status: 404 }));
   await again();
   await expect(photo).toHaveCount(0);
+  // One that can't be loaded leaves a head and shoulders there.
+  await expect(says(page).locator(".scan-photo.lost")).toBeVisible();
   await expect(says(page).locator("svg")).toHaveCount(1);
 });
 

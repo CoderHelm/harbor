@@ -35,7 +35,7 @@ When several people scan one after another, each answer stays for a moment, in t
 
 Everyone nearby can read this screen. It never shows a full name, a reason or an amount, whoever is signed in. **Please see the front desk** looks and sounds the same for an unpaid bill, a paper to sign, a restriction, a guest, an unknown card, and when Harbor doesn’t answer.
 
-The photo is shown after a check-in, and only of adults. For a child, or without a birth date in Harbor, there is a check mark in its place. A member without a photo reads **Please stop by the front desk for a photo**.
+The photo is shown after a check-in, and only of adults. For a child, or without a birth date in Harbor, there is a check mark in its place. A photo that doesn’t load is replaced by a drawing of a head and shoulders. A member without a photo reads **Please stop by the front desk for a photo**.
 
 ## When someone has to see the desk
 

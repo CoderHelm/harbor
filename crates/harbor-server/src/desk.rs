@@ -1431,14 +1431,19 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     if headers.get(header::IF_NONE_MATCH) == Some(&tag) {
         return Ok((StatusCode::NOT_MODIFIED, keep).into_response());
     }
-    if let Some(face) = demo_faces::drawn(&key) {
+    Ok((keep, [(header::ETAG, tag)], picture(&app, &key).await?).into_response())
+}
+
+/// A person's photo by its key, for every route that shows one. How long a browser may keep it is for that route to say.
+pub(crate) async fn picture(app: &App, key: &str) -> Result<Response> {
+    if let Some(face) = demo_faces::drawn(key) {
         let kind = [
             (header::CONTENT_TYPE, "image/svg+xml"),
             (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ];
-        return Ok((keep, [(header::ETAG, tag)], kind, face).into_response());
+        return Ok((kind, face).into_response());
     }
-    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
-    Ok((keep, [(header::ETAG, tag)], documents::download("photo", documents::PICTURES, bytes)?).into_response())
+    let bytes = app.files.get(key).await?.ok_or_else(|| Error::not_found("photo"))?;
+    documents::download("photo", documents::PICTURES, bytes)
 }

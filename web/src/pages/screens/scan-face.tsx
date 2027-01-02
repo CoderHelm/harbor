@@ -1,9 +1,10 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { Sign } from "../desk/answer";
 import { say, type Screens, welcome } from "./look";
+import { type Fetched, Picture } from "./picture";
 
 /** What a scan screen says. */
-export type Says = { look: "waiting" | "counter" | "again" } | { look: "yes"; name?: string | null; /** The address of their photo. */ photo?: string; missing?: boolean };
+export type Says = { look: "waiting" | "counter" | "again" } | { look: "yes"; name?: string | null; photo?: Fetched; missing?: boolean };
 
 /** The colors a club chose, for the element that fills the screen. */
 export const dress = (s: Screens) => `${s.answers} on-${s.background} accent-${s.accent}`;
@@ -42,13 +43,13 @@ function Word({ children, of, long = of.length > 14 }: { children: ReactNode; of
   return <strong ref={its} className={long ? "long" : undefined}>{children}</strong>;
 }
 
-export function ScanFace({ says, screens, logo }: { says: Says; screens: Screens; /** The address of the logo. */ logo?: string }) {
-  const [lost, setLost] = useState(false), { words } = screens;
+export function ScanFace({ says, screens, logo }: { says: Says; screens: Screens; logo?: Fetched }) {
+  const { words } = screens;
   if (says.look === "yes") {
-    const [before, name, after] = welcome(words, says.name), photo = says.photo && !lost;
+    const [before, name, after] = welcome(words, says.name), { photo } = says;
     return (
       <>
-        {photo ? <img className="scan-photo" src={says.photo} alt="" onError={() => setLost(true)} /> : <Sign of="yes" />}
+        {photo ? <Picture name="scan-photo" of={photo} /> : <Sign of="yes" />}
         <div>
           <Word of={`${before}${name}${after}`} long={(before + after).length > 14}>{before}{name && <b>{name}</b>}{after}</Word>
           {photo && <Sign of="yes" />}
@@ -59,5 +60,5 @@ export function ScanFace({ says, screens, logo }: { says: Says; screens: Screens
   }
   if (says.look === "again") return <><Sign of="again" /><Word of={say(words, "scan_again")}>{say(words, "scan_again")}</Word><p>Hold your card or phone up to the scanner again</p></>;
   if (says.look === "counter") return <><AtDesk /><Word long of={say(words, "see_desk")}>{say(words, "see_desk")}</Word>{say(words, "see_desk_more") && <p>{say(words, "see_desk_more")}</p>}</>;
-  return <>{logo && <img className="scan-logo" src={logo} alt="" />}<Word long={false} of={say(words, "waiting")}>{say(words, "waiting")}</Word></>;
+  return <>{logo && <Picture name="scan-logo" of={logo} />}<Word long={false} of={say(words, "waiting")}>{say(words, "waiting")}</Word></>;
 }
