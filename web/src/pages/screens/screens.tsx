@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
@@ -12,6 +12,7 @@ import { AnswerBand, type Look } from "../desk/answer";
 import { Sure, useChange } from "../desk/common";
 import { play } from "../desk/sound";
 import { NAME, say, type Screens, usual, type Words } from "./look";
+import { fetched } from "./picture";
 import someone from "./someone.svg";
 import { dress, ScanFace, type Says } from "./scan-face";
 import "../desk.css";
@@ -129,7 +130,8 @@ const atDesk: [Look, keyof Words, string?][] = [["yes", "checked_in", "6:04 PM"]
 /** How it looks, while it is written. */
 function Preview({ its }: { its: Screens }) {
   const [where, setWhere] = useState("scan"), [look, setLook] = useState<Says["look"]>("waiting"), [answer, setAnswer] = useState<Look>("yes");
-  const says: Says = look === "yes" ? { look, name: its.first_name ? "June" : null, photo: its.photo ? someone : undefined } : { look }, now = atDesk.find(([l]) => l === answer)!;
+  const photo = useMemo(() => fetched(someone), []), logo = useMemo(() => (its.logo ? fetched(image(its.logo)) : undefined), [its.logo]);
+  const says: Says = look === "yes" ? { look, name: its.first_name ? "June" : null, photo: its.photo ? photo : undefined } : { look }, now = atDesk.find(([l]) => l === answer)!;
   return (
     <section className="screens-look" aria-label="Preview">
       <header>
@@ -140,7 +142,7 @@ function Preview({ its }: { its: Screens }) {
         </div>
       </header>
       {where === "scan"
-        ? <div className={`scan-mode ${says.look} ${dress(its)}`}><i /><div key={look} className="scan-says"><ScanFace says={says} screens={its} logo={its.logo ? image(its.logo) : undefined} /></div></div>
+        ? <div className={`scan-mode ${says.look} ${dress(its)}`}><i /><div key={look} className="scan-says"><ScanFace says={says} screens={its} logo={logo} /></div></div>
         : (
           <div className="screens-desk">
             <AnswerBand key={answer} look={answer} word={say(its.words, now[1])} why={answer === "yet" ? (its.amount ? "Payment overdue, $129.00." : "Payment overdue.") : now[2]}

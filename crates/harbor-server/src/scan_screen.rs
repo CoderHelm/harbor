@@ -16,8 +16,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
 use crate::check_in_screens::{self, CheckInScreens, NoPhoto};
 use crate::content::image;
-use crate::desk::{Scan, ScanAnswer, ask_first, finish, scanned};
-use crate::documents;
+use crate::desk::{Scan, ScanAnswer, ask_first, finish, picture, scanned};
 use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -148,8 +147,8 @@ async fn just_came_in(app: &App, club: Uuid, entry: Uuid) -> Result<Response> {
     .bind(ADULT as i32)
     .fetch_optional(&app.pool)
     .await?;
-    let bytes = app.files.get(&key.ok_or_else(|| Error::not_found("photo"))?).await?.ok_or_else(|| Error::not_found("photo"))?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], documents::download("photo", documents::PICTURES, bytes)?).into_response())
+    let photo = picture(app, &key.ok_or_else(|| Error::not_found("photo"))?).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], photo).into_response())
 }
 
 /// The photo that belongs to an answer. It can be read for two minutes.
