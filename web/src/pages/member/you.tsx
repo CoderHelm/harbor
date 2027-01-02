@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Schemas } from "../../api";
 import { every, many, money, phone } from "../../format";
 import { Failed } from "../../ui";
-import { date, dayAt, due, longDay, type Membership, said, useBalance, useChildren, useMe, useMemberships, usePapers, useVisit } from "./data";
+import { date, dayAt, due, longDay, type Membership, said, type Undecided, useBalance, useChildren, useMe, useMemberships, usePapers, useVisit } from "./data";
 import { both, Fact, Part, Row, Waits } from "./parts";
 import { everything, PayButton } from "./pay";
 import { Due, Receipts, useReceipts } from "./receipts";
@@ -20,6 +20,7 @@ export function ToPay() {
         const first = open.filter((r) => r.club_id === b.club_id && r.total.currency === b.currency).map((r) => r.due_on).filter((d) => d !== undefined).sort()[0];
         return <section key={b.club_id + b.currency} className="m-pay"><div><h2>{money(b.owes_minor, b.currency)} to pay</h2><p className="m-note">{first && <Due on={first} zone={zone} />}{owes.length > 1 && `${first ? ", " : ""}${b.club}`}</p></div><PayButton bill={everything(b)} /></section>;
       })}
+      {balance.data.map((b) => ({ ...b, open: (b as Undecided).undecided_minor ?? 0 })).filter((b) => b.open > 0).map((b) => <p key={`undecided ${b.club_id}${b.currency}`} className="m-note">{money(b.open, b.currency)} is for a place that ended. The club is still working out what you owe, and there is nothing to pay until then.</p>)}
       {!owes.length && here.length > 0 && <h2 className="m-paid">Nothing to pay</h2>}
       {balance.data.filter((b) => b.kept_elsewhere).map((b) => <p key={b.club_id + b.currency} className="m-note">To see what you owe {b.club}, please see the front desk.</p>)}
     </>

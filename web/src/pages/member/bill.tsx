@@ -9,7 +9,7 @@ import { PayButton } from "./pay";
 import { Due } from "./receipts";
 
 type Its = {
-  id: string; number: string; date: string; due_on: string; club_id: string; club: string; time_zone: string; currency: string; total_minor: number; tax_minor: number; open_minor: number;
+  id: string; number: string; date: string; due_on: string; club_id: string; club: string; time_zone: string; currency: string; total_minor: number; tax_minor: number; open_minor: number; /** The place it is for has ended, and the club has not said yet what is owed. */ undecided?: boolean;
   taxes: { name: string; rate_ppm: number; tax_minor: number }[];
   lines: { what: string; detail: string | null; person: string | null; amount_minor: number }[];
   put: { kind: string; how: string | null; label: string | null; at: string; amount_minor: number }[];
@@ -50,7 +50,7 @@ function One({ b }: { b: Its }) {
       <p className="m-note">{date(b.date)}, {b.club}</p>
       <div className="m-two">
         <div>
-          <div className="m-sums">{b.open_minor > 0
+          <div className="m-sums">{b.undecided ? <><h2>Nothing to pay yet</h2><p className="m-note">The club is still working out what you owe for this.</p></> : b.open_minor > 0
             ? <section className="m-pay"><div><h2>{sum(b.open_minor)} to pay</h2><p className="m-note"><Due on={b.due_on} zone={b.time_zone} /></p></div><PayButton bill={{ club_id: b.club_id, invoice_id: b.id, currency: b.currency, amount_minor: b.open_minor }} /></section>
             : <h2 className="m-paid">{closed(b)}</h2>}</div>
           <Part title="What it is for">

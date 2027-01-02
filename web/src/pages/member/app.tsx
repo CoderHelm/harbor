@@ -16,6 +16,7 @@ import { Membership } from "./membership";
 import { Messages } from "./messages";
 import { NotYet } from "./not-yet";
 import { Papers, Signing } from "./papers";
+import { Programs } from "./programs";
 import { type Drawing, Drawn, Nothing, Small, useBeside, useWide, Waits } from "./parts";
 import { Details } from "./details";
 import { You } from "./you";
@@ -25,9 +26,12 @@ import "./member.css";
 const tabs: [to: string, name: string, icon: Drawing][] = [["/my", "Home", "home"], ["/my/classes", "Classes", "classes"], ["/my/code", "Door code", "code"], ["/my/account", "You", "you"]];
 /** Everything else is found under You. */
 const under = ["/my/membership", "/my/family", "/my/bills", "/my/papers", "/my/sign", "/my/messages", "/my/details"];
+/** A list with one thing opened from it, which is a page of its own on a phone and has its own button at the foot. */
+const lists = ["/my/classes", "/my/programs"];
+const one = (pathname: string) => lists.some((l) => pathname.startsWith(`${l}/`));
 /** How far down each page was read, by its place in the history. */
 const seen = new Map<string, number>();
-const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/bookings", "Bookings"], ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/sign", "Sign"], ["/my/details", "Your details"]]);
+const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/bookings", "Bookings"], ["/my/programs", "Programs"], ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/sign", "Sign"], ["/my/details", "Your details"]]);
 
 /** What a member of the club sees. The club's name and color lead, and Harbor's own stay out of it. */
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
@@ -38,7 +42,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
   useLayoutEffect(() => {
     const box = phone ? page.current! : window, at = () => (phone ? page.current!.scrollTop : window.scrollY);
     // The way back leads to where somebody was in the list. Beside the week a class opens without moving it.
-    const stays = beside && [was.current, pathname].every((p) => p.startsWith("/my/classes"));
+    const stays = beside && lists.some((l) => [was.current, pathname].every((p) => p.startsWith(l)));
     if (was.current !== pathname && !stays) box.scrollTo(0, how === "POP" ? (seen.get(key) ?? 0) : 0);
     // Only once somebody has gone to another page.
     if (was.current !== pathname) (page.current?.querySelector<HTMLElement>(".m-panel h1") ?? page.current?.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true });
@@ -48,7 +52,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
     return () => box.removeEventListener("scroll", keep);
   }, [pathname, key, how, beside, phone]);
   useEffect(() => {
-    if (visit.data && !phone) document.title = [titles.get(pathname) ?? (pathname.startsWith("/my/bills/") ? "Bill" : pathname.startsWith("/my/classes/") ? "Class" : undefined), visit.data.club.name].filter(Boolean).join(", ");
+    if (visit.data && !phone) document.title = [titles.get(pathname) ?? (pathname.startsWith("/my/bills/") ? "Bill" : pathname.startsWith("/my/classes/") ? "Class" : pathname.startsWith("/my/programs/") ? "Program" : undefined), visit.data.club.name].filter(Boolean).join(", ");
   }, [pathname, visit.data, phone]);
   // The copy is gone or was never made. The door of the demo says so, and leads back here.
   if (visit.error instanceof Failure && visit.error.status === 401) {
@@ -57,7 +61,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
     sessionStorage.setItem("harbor-after", pathname);
     return <Navigate to="/sign-in" replace />;
   }
-  const here = (to: string) => (pathname === to || (to === "/my/classes" && pathname.startsWith(`${to}/`)) || (to === "/my" && pathname === "/my/bookings") || (to === "/my/account" && under.some((u) => pathname === u || pathname.startsWith(`${u}/`))) ? "page" : undefined);
+  const here = (to: string) => (pathname === to || (to === "/my/classes" && (one(pathname) || lists.includes(pathname))) || (to === "/my" && pathname === "/my/bookings") || (to === "/my/account" && under.some((u) => pathname === u || pathname.startsWith(`${u}/`))) ? "page" : undefined);
   return (
     <Small value={Boolean(phone)}>
       <div className="my">
@@ -74,6 +78,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
               <Routes>
                 <Route path="/my" element={<Home />} />
                 <Route path="/my/classes/:id?" element={<Classes />} />
+                <Route path="/my/programs/:id?" element={<Programs />} />
                 <Route path="/my/bookings" element={<Bookings />} />
                 <Route path="/my/code" element={<Code />} />
                 <Route path="/my/membership" element={<Membership />} />
@@ -90,8 +95,8 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
             )}
           </Main>
         </div>
-        {/* A class has its own button at the foot of the page */}
-        {!soon && (wide || !pathname.startsWith("/my/classes/")) && <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={here(to)}><Drawn name={icon} size={22} /><span>{name}</span></Link>)}</nav>}
+        {/* A class and a program have their own button at the foot of the page */}
+        {!soon && (wide || !one(pathname)) && <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={here(to)}><Drawn name={icon} size={22} /><span>{name}</span></Link>)}</nav>}
         {visit.data && !soon && <Answers />}
         <Toasts by="member" />
       </div>

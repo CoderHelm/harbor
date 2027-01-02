@@ -19,7 +19,7 @@ const useWeek = (club: string | undefined, from: string) => useQuery({
 });
 
 /** What is chosen stands in the address, so the way back from a class leads to the same list. */
-function useChosen() {
+export function useChosen() {
   const [at, setAt] = useSearchParams();
   const put = (all: Record<string, string | undefined>) => setAt((was) => { const to = new URLSearchParams(was); for (const [k, v] of Object.entries(all)) { if (v) to.set(k, v); else to.delete(k); } return to; }, { replace: true });
   return { who: at.get("for") ?? undefined, day: at.get("day") ?? undefined, kinds: at.get("kinds")?.split(",") ?? [], club: at.get("club") ?? undefined, put, search: at.size ? `?${at}` : "" };
@@ -63,6 +63,7 @@ export function Classes() {
       : <Day {...shown} day={day} today={today} now={now} />;
   return (
     <>
+      <Ways on="/my/classes" />
       <header className="m-head">
         <h1 tabIndex={-1}>{people.length < 2 ? "Classes" : <Choose name={`Classes for ${person?.name ?? "everyone"}`} all={[["", "Everyone"], ...people.map((p) => [p.id, p.name] as [string, string])]} value={person?.id ?? ""} onChoose={(v) => at.put({ for: v || undefined, kinds: undefined })} />}</h1>
         {wide ? club && <><span className="m-note">{days7(from)}</span>{clubs!.length > 1 && <span><Clubs club={club} clubs={clubs!} onChoose={(c) => at.put({ club: c, kinds: undefined })} /></span>}<button type="button" className="m-tool" onClick={() => at.put({ day: from === today ? second : undefined })}>{from === today ? "Next week" : "This week"}</button></>
@@ -73,6 +74,18 @@ export function Classes() {
       {wide ? <div className={one ? "m-split m-open" : "m-split"}><div ref={week_}>{list}</div>{one ? <aside className="m-panel" aria-label="Class"><Link className="m-x" aria-label="Close" to={`/my/classes${at.search}`} onClick={() => shown.hold!(id!)}><Drawn name="close" /></Link>{one}</aside> : mine}</div> : list}
     </>
   );
+}
+
+/** What can be booked, in this order, and whether a club has it. */
+const ways: [to: string, name: string, has: (club: NonNullable<ReturnType<typeof useClubs>["data"]>[number]) => boolean][] = [
+  ["/my/classes", "Classes", () => true],
+  ["/my/programs", "Programs", (c) => c.programs],
+];
+/** The words on top that lead from one to the other, where a club has more than classes. Who it is for, the day and the club go along. */
+export function Ways({ on }: { /** The address of the page it stands on. */ on: string }) {
+  const clubs = useClubs().data ?? [], at = useChosen(), go = useNavigate(), some = ways.filter(([, , has]) => clubs.some(has));
+  const to = (page: string) => { const with_ = new URLSearchParams(at.search); with_.delete("kinds"); go(`${page}${with_.size ? `?${with_}` : ""}`); };
+  return some.length > 1 && <div className="m-names" role="group" aria-label="What to book">{some.map(([page, name]) => <button key={page} type="button" aria-pressed={page === on} onClick={() => to(page)}>{name}</button>)}</div>;
 }
 
 /** Words that open a short list to choose from. */
@@ -95,7 +108,7 @@ function Choose({ name, all, value, onChoose }: { name: ReactNode; all: [value: 
 }
 
 /** A few clubs are a short list. Among many, typing a part of the name is enough. */
-function Clubs({ club, clubs, onChoose }: { club: Club; clubs: Club[]; onChoose: (id: string) => void }) {
+export function Clubs({ club, clubs, onChoose }: { club: Club; clubs: Club[]; onChoose: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   if (clubs.length < 9) return <Choose name={<><span className="hidden">Club: </span>{club.name}</>} all={clubs.map((c) => [c.id, c.name])} value={club.id} onChoose={onChoose} />;
   return <><button type="button" className="m-choose" aria-haspopup="dialog" onClick={() => setOpen(true)}><span className="hidden">Club: </span>{club.name}<Drawn name="down" size={18} /></button>{open && <FindClub clubs={clubs} onChoose={(c) => { onChoose(c); setOpen(false); }} onClose={() => setOpen(false)} />}</>;
