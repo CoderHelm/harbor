@@ -79,11 +79,17 @@ export const coaches = Array.from({ length: 180 }, (_, n) => {
   };
 });
 const groupOf = (n: number) => (n < 2 ? "g0" : n < 6 || n === 10 || n === 18 ? "g1" : n > 10 && n < 16 ? "g3" : "g2");
+/** The Big Pool is divided into its eight lanes, and is not free while one of them is in use. */
+const partOf = (club: string, n: number) => {
+  const pool = `${club}-room-5`, lane = n - 18;
+  if (n === 5) return { rows: 1, across: 8, cells: [], touches: Array.from({ length: 8 }, (_, k) => `${club}-room-${k + 18}`) };
+  return lane >= 0 && lane < 8 ? { floor_id: pool, cells: [lane + 1], touches: [pool] } : { cells: [], touches: [] };
+};
 const setup = {
   busiest_club_id: "club-0-3", activity_kinds: [{ code: "class", name: "Class", books: "places" }], entitlements: [], hold_kinds: [], levels: [], qualifications: [], season_kinds: [], space_kinds: [], rules: [],
   groups: ["Cycling", "Mind and body", "Strength", "Pool and courts"].map((name, n) => ({ id: `g${n}`, name, version: 1 })),
   activities: classes.map((name, n) => ({ id: `act-${n}`, name, group_id: groupOf(n), kind: "class", capacity: 24, minutes: name.endsWith("60") ? 60 : 45, state: "offered", clubs: [], club_id: null, qualification_id: null, qualification_level: 1, rule_id: "r", turnover_minutes: 10, waitlist_size: 10, picks_spot: false, version: 1 })),
-  spaces: clubs.filter((c) => c.region === 0).flatMap((c) => Array.from({ length: 40 }, (_, n) => ({ id: `${c.id}-room-${n}`, club_id: c.id, name: n < 6 ? ["Ride Room", "Studio 1", "Studio 2", "Boxing Room", "Rowing Loft", "Big Pool"][n] : n < 18 ? `Court ${n - 5}` : n < 26 ? `Lane ${n - 17}` : `Studio ${n - 23}`, kind: "studio", state: "open", holds: 24, spots: [], version: 1 }))),
+  spaces: clubs.filter((c) => c.region === 0).flatMap((c) => Array.from({ length: 40 }, (_, n) => ({ id: `${c.id}-room-${n}`, club_id: c.id, name: n < 6 ? ["Ride Room", "Studio 1", "Studio 2", "Boxing Room", "Rowing Loft", "Big Pool"][n] : n < 18 ? `Court ${n - 5}` : n < 26 ? `Lane ${n - 17}` : `Studio ${n - 23}`, kind: "studio", state: "open", holds: 24, spots: [], version: 1, ...partOf(c.id, n) }))),
 };
 
 const documents = ["Pool and gym waiver", "Membership agreement", "House rules", "Photo permission", "Health questions", "Junior code of conduct", "Climbing wall waiver", "Personal training terms", "Direct debit mandate", "Locker agreement", "Guest waiver", "Camp medical form", "Tennis league rules", "Data notice", "Sauna and spa rules"];
@@ -233,8 +239,8 @@ const billing = clubs.map((c, n): Row => {
   const needs_person = h(n, 101) % 3 ? 0 : 1 + (h(n, 102) % 60), decide = h(n, 103) % 7 ? 0 : 1 + (h(n, 104) % 9), unmatched = h(n, 105) % 9 ? 0 : 1 + (h(n, 106) % 4), late = h(n, 107) % 11 ? 0 : 1 + (h(n, 108) % 6), held = h(n, 109) % 13 ? 0 : 2 + (h(n, 110) % 30);
   const payers = 700 + (h(n, 111) % 4200), state = n % 41 === 6 ? "running" : n % 53 === 9 ? "failed" : n % 29 === 4 ? "ready" : "done";
   return {
-    id: c.id, club_id: c.id, name: c.name, currency: c.currency, waits: needs_person + decide + unmatched + late + held, needs_person, write_offs: 0, unanswered: 0, look: 0, decide, answer_soon: 0, waits_long: 0, unmatched, late, to_match: unmatched + late, to_deposit: n % 3 ? 0 : 1 + (n % 5),
-    to_deposit_minor: n % 3 ? 0 : 4200 + (h(n, 112) % 90_000), last_payout_on: day(h(n, 113) % 6), last_payout: day(h(n, 113) % 6), missing: n % 83 === 11 ? ["provider", "address"] : n % 47 === 8 ? ["address"] : [], not_billed: held, left_out: held ? [{ run_id: `run-${n}`, month: "2026-12-01", payers: held }] : [],
+    id: c.id, club_id: c.id, name: c.name, currency: c.currency, waits: needs_person + decide + unmatched + late + held + (n % 61 === 3 ? 3 : 0), needs_person, write_offs: 0, unanswered: 0, look: 0, decide, answer_soon: 0, waits_long: 0, unmatched, late, to_match: unmatched + late, to_deposit: n % 3 ? 0 : 1 + (n % 5),
+    to_deposit_minor: n % 3 ? 0 : 4200 + (h(n, 112) % 90_000), last_payout_on: day(h(n, 113) % 6), last_payout: day(h(n, 113) % 6), missing: n % 83 === 11 ? ["provider", "address"] : n % 47 === 8 ? ["address"] : [], not_billed: held + (n % 61 === 3 ? 3 : 0), left_out: held ? [{ run_id: `run-${n}`, month: "2026-12-01", payers: held }] : [], no_last_day: n % 61 === 3 ? 3 : 0,
     run: { id: `run-${n}`, club_id: c.id, club: c.name, kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state, failure: null, currency: c.currency, total_minor: payers * (7400 + (h(n, 114) % 2600)), payers, left_over: held, finished_at: null },
   };
 });

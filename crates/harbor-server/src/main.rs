@@ -237,19 +237,10 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
-        pool,
-        files: Files::Folder(store.files.clone()),
-        work,
-        secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
         reader: Some(Arc::new(reader_of(store, true))),
-        reads_from: None,
-        may_call: Arc::default(),
-        address: None,
-        asking: Asking::default(),
-        place: None,
-        team: None,
+        ..App::new(pool, Files::Folder(store.files.clone()), work)
     })
 }
 
@@ -269,6 +260,9 @@ fn start() -> anyhow::Result<()> {
     let logs = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HARBOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr);
+    if let Some(folder) = std::env::var_os("HARBOR_CONNECTORS") {
+        harbor::connectors::add_from(folder.as_ref())?;
+    }
     #[cfg(feature = "aws")]
     if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
         use tracing_subscriber::layer::SubscriberExt;
@@ -296,6 +290,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
             if let Some(base) = teams {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
+            // Members' tokens are tied to an address. On a developer's machine it is this one, until staff save another.
+            let here = format!("http://localhost:{}", listen.rsplit(':').next().unwrap_or("4600"));
+            sqlx::query("UPDATE members.setting SET address = $1 WHERE address IS NULL").bind(here).execute(&app.pool).await?;
             // A load cut off by a stop carries on where it was.
             harbor::imports::take_up(&app, std::time::Duration::ZERO).await?;
             harbor::moves::again::take_up(&app, true).await?;

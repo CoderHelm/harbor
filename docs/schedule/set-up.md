@@ -50,6 +50,7 @@ A rule says when people can book and what it costs to change one's mind. Several
 | --- | --- |
 | Who may book | Everybody, members, or only staff |
 | Opens, days before | How far ahead a class can be booked |
+| Plus hours before | On top of the days. With 1 day and 1 hour, booking for a class at 6:30 PM opens at 5:30 PM the day before |
 | Closes, minutes before | When booking stops |
 | Free to cancel, hours before | Until when a cancellation costs nothing |
 | Waitlist stops, minutes before | After this nobody is moved up by surprise |
@@ -57,6 +58,8 @@ A rule says when people can book and what it costs to change one's mind. Several
 | Not coming costs | The same choices |
 
 A fee goes on the member's next bill.
+
+**Members** means people with an active membership whose plan opens the club on the day and at the time of the class. A membership of another club counts if its plan is good at every club. A membership that is frozen or has ended by the day of the class does not count. If the class is covered by packs, a pack is enough.
 
 ![Three booking rules, with who may book, when booking opens and what it costs to cancel late](../images/booking-rules-wide-light.webp)
 

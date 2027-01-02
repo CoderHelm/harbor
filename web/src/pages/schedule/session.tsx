@@ -7,7 +7,7 @@ import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useInstructors, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, kept, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
 import { dayOf, edges, span } from "./plan";
 import { heardOf, TellCoaches } from "./tell";
@@ -18,7 +18,7 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 
 /** One class beside the timetable: who teaches it, who comes, and everything that can be done with it. */
 export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The class is looked for to book this person. */ guest?: Pick<Guest, "id" | "person" | "done">; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
-  const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
+  const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: async () => kept(await ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } }))) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover" | "book">();
   const who = guest?.person, writes = useMay("schedule.write") && !guest?.id, looks = useMay("schedule.read");
   const s = q.data, zone = useZone(s?.club_id);
@@ -107,8 +107,8 @@ function People({ s, own, guest, over, zone }: { s: Detail; own?: boolean; guest
       </div>
       {s.waitlist.length > 0 && (
         <Section title={`${count(s.waitlist.length)} waiting`}>
-          <ol className="roster">{s.waitlist.map((p, n) => <li key={p.id}><div>{who(p)}<small>Number {n + 1}{p.booked_by && `, booked by ${p.booked_by}`}</small></div>{books && !over && s.taken < s.capacity && <GiveBack p={p} />}{books && <BookingMenu s={s} p={p} over={over} />}</li>)}</ol>
-          {!over && zone && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
+          <ol className="roster">{s.waitlist.map((p) => <li key={p.id}><div>{who(p)}<small>{[p.waitlist_position && (!p.waitlist_told_at || zone) && `Number ${p.waitlist_position}${p.waitlist_told_at ? ` as of ${clubMoment(p.waitlist_told_at, zone!)}` : ""}`, p.booked_by && `Booked by ${p.booked_by}`].filter(Boolean).join(", ")}</small></div>{books && !over && !s.line_there && s.taken < s.capacity && <GiveBack p={p} />}{books && <BookingMenu s={s} p={p} over={over} />}</li>)}</ol>
+          {!over && zone && !s.line_there && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
         </Section>
       )}
       {adding && <BookForm s={s} onClose={() => setAdding(false)} />}

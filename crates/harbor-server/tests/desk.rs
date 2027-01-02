@@ -636,6 +636,25 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     }
 }
 
+/// A club that runs in Harbor alone weighs by itself how long a door without its link may go by its list.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_in_harbor_alone_chooses_how_long_a_list_is_good(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let made = p.made("/v1/access/machines", json!({ "point_id": p.desk, "club_id": p.club, "name": "Left", "kind": "desk" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    let machine = Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap());
+    let rule = |hours: i32, version: i32| json!({ "club_id": p.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": hours, "guest_passes_month": 2, "version": version });
+    let put = async |hours, version| p.staff.send("PUT", "/v1/access/rules", Some(rule(hours, version))).await;
+    assert_eq!(put(169, 0).await.status, 422);
+    for (version, hours) in [72, 168].into_iter().enumerate() {
+        let saved = put(hours, version as i32).await;
+        assert_eq!((saved.status.as_u16(), &saved.body["allow_list_hours"]), (200, &json!(hours)), "{}", saved.body);
+        let read = p.staff.get(&format!("/v1/access/rules?club_id={}", p.club)).await.body;
+        assert_eq!((&read["allow_list_hours"], &read["decided_there"]), (&json!(hours), &json!(false)));
+        assert_eq!(common::list_hours(&machine).await, i64::from(hours));
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
     let p = place(pool).await.signed_in().await;

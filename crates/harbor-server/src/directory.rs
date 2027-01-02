@@ -299,7 +299,7 @@ pub struct Directory {
 }
 
 /// Refuses to look up names that lead into a private network.
-struct PublicOnly;
+pub(crate) struct PublicOnly;
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
@@ -315,7 +315,7 @@ impl Resolve for PublicOnly {
 pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
             let shared = a == 100 && (64..128).contains(&b);
             !(v4.is_private()
                 || v4.is_loopback()
@@ -325,12 +325,18 @@ pub(crate) fn public(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || a == 0
                 || shared
+                || (a, b, c) == (192, 0, 0)
+                || a == 198 && (18..20).contains(&b)
                 || a >= 240)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => public(IpAddr::V4(v4)),
-            // Only the part of the address space that is handed out to the public.
-            None => v6.segments()[0] & 0xe000 == 0x2000 && v6.segments()[0] != 0x2002,
+            // Only the part of the address space that is handed out to the public, without 2002::/16 and 2001::/23: an address
+            // there can carry an IPv4 address inside.
+            None => {
+                let [a, b, ..] = v6.segments();
+                a & 0xe000 == 0x2000 && a != 0x2002 && !(a == 0x2001 && b < 0x200)
+            }
         },
     }
 }
@@ -862,6 +868,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_range_that_leads_inside_is_refused_from_its_first_to_its_last_address() {
+        for (first, last, before, after) in [
+            ("192.0.0.0", "192.0.0.255", "191.255.255.255", "192.0.1.0"),
+            ("198.18.0.0", "198.19.255.255", "198.17.255.255", "198.20.0.0"),
+            ("2001::", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::"),
+        ] {
+            for ip in [first, last] {
+                assert!(!public(ip.parse().unwrap()), "{ip}");
+            }
+            for ip in [before, after] {
+                assert!(public(ip.parse().unwrap()), "{ip}");
+            }
+        }
+        // The same behind an IPv6 address, and an IPv4 address inside one.
+        for ip in ["::ffff:192.0.0.170", "::ffff:198.18.0.1", "2001:0:a00:1::1"] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
     fn a_provider_may_not_lead_into_a_private_network() {
         for ip in [
             "127.0.0.1",
@@ -875,6 +901,16 @@ mod tests {
             "fe80::1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            "64:ff9b:1::a00:1",
+            "::10.0.0.1",
+            "::ffff:0:10.0.0.1",
+            "2002:a00:1::1",
+            "2001:0:a00:1::1",
+            "fd00:ec2::254",
+            "::",
+            "ff02::1",
+            "192.0.0.170",
+            "198.18.0.1",
         ] {
             assert!(!public(ip.parse().unwrap()), "{ip}");
         }

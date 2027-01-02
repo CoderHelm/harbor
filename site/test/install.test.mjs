@@ -58,14 +58,14 @@ test("an answer that would stop the install is refused before AWS sees it", () =
 
 test("the cost is the one the docs work out", () => {
   const docs = readFileSync(new URL("../../docs/costs.md", import.meta.url), "utf8");
-  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $11.", "so $7.30.", "so $0.80", "so $4.10", "about **$60 a month**", "about **$56** from February 2027"]) assert.ok(docs.includes(said), said);
+  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $11.", "so $7.30.", "so $0.80", "so $4.50", "about **$60 a month**", "about **$56** from February 2027"]) assert.ok(docs.includes(said), said);
   const before = Date.UTC(2026, 11, 28), after = Date.UTC(2027, 1, 1);
-  assert.equal(costs(usual, before).total.toFixed(2), "59.70");
-  assert.equal(costs(usual, after).total.toFixed(2), "56.00");
-  assert.ok(page.includes('<span id="total">$59.70</span>'), "what is shown without a script");
-  assert.equal(costs({ ...usual, size: "1", standby: "on" }, before).total.toFixed(2), "191.10");
-  assert.equal(costs({ ...usual, region: "eu-west-1" }, before).total.toFixed(2), "67.00");
-  assert.equal(costs({ ...usual, region: "sa-east-1" }, before).total.toFixed(2), "108.59");
+  assert.equal(costs(usual, before).total.toFixed(2), "60.10");
+  assert.equal(costs(usual, after).total.toFixed(2), "56.40");
+  assert.ok(page.includes('<span id="total">$60.10</span>'), "what is shown without a script");
+  assert.equal(costs({ ...usual, size: "1", standby: "on" }, before).total.toFixed(2), "191.50");
+  assert.equal(costs({ ...usual, region: "eu-west-1" }, before).total.toFixed(2), "67.40");
+  assert.equal(costs({ ...usual, region: "sa-east-1" }, before).total.toFixed(2), "109.13");
   // Every region on the page has a price, and the docs say the same one.
   const dearer = REGIONS.map(([id]) => id).filter((id) => UNITS[id]), cheap = REGIONS.map(([id]) => id).filter((id) => !UNITS[id]);
   assert.deepEqual([dearer.toSorted(), cheap], [Object.keys(UNITS).toSorted(), ["us-east-1", "us-east-2", "us-west-2"]]);

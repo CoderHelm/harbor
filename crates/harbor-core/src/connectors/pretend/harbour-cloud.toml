@@ -1,0 +1,110 @@
+version = 1
+code = "harbour-cloud"
+name = "Harbour Cloud"
+key = "API key"
+guide = [
+  "This app is invented, to try the way with. Its key is harbour-key, and its account name is tidewater.",
+  "In a real one, open Settings, then API keys.",
+  "Make a key called Harbor that can only read.",
+  "Copy the key and the account name.",
+]
+
+[[lacks]]
+what = "Payment methods"
+why = "The app does not hand out the references of stored cards. Your payment provider can."
+
+[[lacks]]
+what = "Classes and bookings"
+why = "The app has no list of them for other programs."
+
+[[asks]]
+name = "account"
+label = "Account name"
+hint = "The first part of the address you sign in at."
+kind = "name"
+
+[[asks]]
+name = "currency"
+label = "Currency you charge in"
+kind = "currency"
+
+[[asks]]
+name = "country"
+label = "Country of your clubs"
+kind = "country"
+
+[api]
+host = "{account}.harbour-cloud.example"
+per_minute = 120
+sign_in = { way = "bearer" }
+
+[api.pages]
+page = "page"
+size = "size"
+most = 2
+first = 1
+rows = "/rows"
+more = "/next"
+all = "/count"
+
+[[api.lists]]
+path = "/v2/sites"
+
+[api.lists.files.clubs.columns]
+id = "/id"
+name = "/title"
+time_zone = "/clock"
+currency = { asked = "currency" }
+country = { asked = "country" }
+
+[[api.lists]]
+path = "/v2/members"
+one = "/v2/members/{}"
+changed = "changed_since"
+query = { fields = "id,first,last,born,email,site" }
+
+[api.lists.files.people.columns]
+id = "/id"
+first_name = "/first"
+last_name = "/last"
+birth_date = "/born"
+home_club_id = "/site"
+
+[api.lists.files.contacts]
+needs = "/email"
+
+[api.lists.files.contacts.columns]
+id = "{/id}-email"
+person_id = "/id"
+kind = { fixed = "email" }
+value = "/email"
+
+[[api.lists]]
+path = "/v2/products"
+
+[api.lists.files.plans.columns]
+id = "/sku"
+name = "/title"
+billing_cadence = { from = "/every", words = { month = "monthly", year = "yearly", never = "once" } }
+
+[[api.lists]]
+path = "/v2/agreements"
+one = "/v2/agreements/{}"
+changed = "changed_since"
+
+[api.lists.files.memberships.columns]
+id = "/no"
+plan_id = "/sku"
+club_id = "/site"
+payer_person_id = "/bill_to"
+state = { from = "/status", words = { live = "active", paused = "frozen", over = "ended", later = "pending" } }
+starts_on = "/begins"
+ends_on = "/finishes"
+billed_through = { from = "/next_bill", day_before = true }
+amount = { from = "/price", minor = 2 }
+currency = "/currency"
+
+[api.lists.files.membership_people.columns]
+id = "{/no}-holder"
+membership_id = "/no"
+person_id = "/member"

@@ -1,11 +1,11 @@
-import type { Schemas } from "@harborforclubs/client";
+import { HarborError, type Schemas } from "@harborforclubs/client";
 import { type ReactNode, createContext, useContext, useState } from "react";
 import { CancelAsk } from "./book.tsx";
 import { yearsSince } from "./format.ts";
 import { type ElementProps, Field, Frame, Panel } from "./frame.tsx";
 import {
   useBalance, useBookings, useCancelBooking, useChangeMember, useChangeMembership, useDocuments, useHousehold, useMember, useMemberships, useMembershipOptions,
-  usePaymentPage, usePreviewChange, useReceipts, useSignIn, useSignLink,
+  usePaymentPage, usePreviewChange, useReceipts, useRequest, useRequests, useSignIn, useSignLink, isLate, isRequest,
 } from "./hooks.ts";
 import { Facts } from "./plans.tsx";
 import { useInside } from "./provider.tsx";
@@ -122,7 +122,7 @@ function usePay(returnUrl?: string) {
 
 function Due({ returnUrl }: { returnUrl?: string }) {
   const { p, words, write, parts } = useInside();
-  const owed = (useBalance().data ?? []).filter((b) => b.owes_minor !== 0);
+  const owed = (useBalance().data ?? []).flatMap((b) => (b.owes_minor ? [{ ...b, owes_minor: b.owes_minor }] : []));
   const pay = usePay(returnUrl);
   return (
     <>
@@ -190,7 +190,10 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
   const options = useMembershipOptions(m.pays ? m.id : undefined).data;
   const [open, setOpen] = useState<"freeze" | "cancel" | null>(null);
   const [saved, setSaved] = useState(false);
-  const close = (done = false) => (setOpen(null), setSaved(done));
+  const [asked, follow] = useState<Schemas["MyRequest"]>();
+  const earlier = useRequests().data?.find((r) => r.result_id === m.id);
+  if (!asked && earlier) follow(earlier);
+  const close = (done?: Changed) => (setOpen(null), setSaved(Boolean(done)), follow(done && isRequest(done) ? done : undefined));
   const link = (kind: "freeze" | "cancel", text: string) => (
     <parts.Button kind="link" aria-expanded={open === kind} onClick={() => (setSaved(false), setOpen(open === kind ? null : kind))}>{text}</parts.Button>
   );
@@ -200,7 +203,7 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
     <Section title={words.membership} action={(options?.freeze || options?.cancel) && <>{options.freeze && link("freeze", words.freeze)}{options.cancel && link("cancel", words.leave)}</>}>
       {open === "freeze" && options?.freeze && <Freeze id={m.id} rule={options.freeze} onClose={close} />}
       {open === "cancel" && options?.cancel && <Leave id={m.id} rule={options.cancel} onClose={close} />}
-      {saved && <p role="status">{words.changeSaved}</p>}
+      {asked ? <Request asked={asked} /> : saved && <p role="status">{words.changeSaved}</p>}
       <Facts
         rows={[
           [words.plan, m.price ? `${m.plan}, ${words.price(write.money(m.price), words.cadence(m.billing_cadence))}` : m.plan],
@@ -217,8 +220,17 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
 
 const Quiet = ({ children }: { children: ReactNode }) => <span {...useInside().p("quiet")}>{children}</span>;
 
+type Changed = Schemas["ChangeEffect"] | Schemas["MyRequest"];
+
+/** Something the club still has to confirm, and then how it ended. */
+function Request({ asked, name = "" }: { asked: Schemas["MyRequest"]; name?: string }) {
+  const { words, parts } = useInside();
+  const now = useRequest(asked) ?? asked;
+  return now.state === "refused" ? <parts.Problem error={new HarborError({ type: "refused", detail: now.detail })} /> : <p role="status">{now.state !== "checking" ? now.detail : now.class_id ? (isLate(now) ? words.notAnswered : now.what === "book" ? words.isChecking(name) : words.isDropping(name)) : isLate(now) ? words.changeNotAnswered : words.changeChecking}</p>;
+}
+
 /** A form that first says what it will do, and then does it. */
-function Change({ id, body, label, doIt, onClose, children }: { id: string; body: Schemas["ChangeAsk"] | null; label: string; doIt: string; onClose: (done?: boolean) => void; children: ReactNode }) {
+function Change({ id, body, label, doIt, onClose, children }: { id: string; body: Schemas["ChangeAsk"] | null; label: string; doIt: string; onClose: (done?: Changed) => void; children: ReactNode }) {
   const { p, words, parts } = useInside();
   const preview = usePreviewChange(id);
   const change = useChangeMembership(id);
@@ -230,7 +242,10 @@ function Change({ id, body, label, doIt, onClose, children }: { id: string; body
     if (!effect) {
       const made = await preview.run(body);
       if (made) setSeen({ body: now, effect: made });
-    } else if (await change.run(body)) onClose(true);
+    } else {
+      const made = await change.run(body);
+      if (made) onClose(made);
+    }
   }
   const error = change.error ?? preview.error;
   return (
@@ -248,7 +263,7 @@ function Change({ id, body, label, doIt, onClose, children }: { id: string; body
   );
 }
 
-function Freeze({ id, rule, onClose }: { id: string; rule: Schemas["FreezeOption"]; onClose: (done?: boolean) => void }) {
+function Freeze({ id, rule, onClose }: { id: string; rule: Schemas["FreezeOption"]; onClose: (done?: Changed) => void }) {
   const { p, words, write } = useInside();
   const [from, setFrom] = useState(rule.first_day);
   const [until, setUntil] = useState("");
@@ -263,7 +278,7 @@ function Freeze({ id, rule, onClose }: { id: string; rule: Schemas["FreezeOption
   );
 }
 
-function Leave({ id, rule, onClose }: { id: string; rule: Schemas["CancelOption"]; onClose: (done?: boolean) => void }) {
+function Leave({ id, rule, onClose }: { id: string; rule: Schemas["CancelOption"]; onClose: (done?: Changed) => void }) {
   const { words } = useInside();
   const [last, setLast] = useState(rule.first_last_day);
   return (
@@ -280,8 +295,19 @@ function ComingUp() {
   const cancel = useCancelBooking();
   const [open, setOpen] = useState<string>();
   const [many, setMany] = useState(5);
+  const [asked, follow] = useState<Schemas["MyRequest"]>();
+  const waiting = useRequests().data ?? [];
+  const first = waiting.find((r) => r.class_id);
+  if (!asked && first) follow(first);
+  async function drop(id: string) {
+    const made = await cancel.run(id);
+    if (!made) return;
+    setOpen(undefined);
+    follow(isRequest(made) ? made : undefined);
+  }
   return (
     <Section title={words.comingUp}>
+      {asked && <Request key={asked.id} asked={asked} name={all.data?.find((b) => b.class_id === asked.class_id)?.name ?? words.aClass} />}
       {all.error ? (
         <parts.Problem error={all.error} onRetry={all.reload} />
       ) : !all.data ? (
@@ -302,14 +328,15 @@ function ComingUp() {
                 </div>
                 <div {...p("cell")}>
                   {b.room}
-                  {b.in_line != null && <span {...p("quiet")}>{words.waiting(b.in_line)}</span>}
+                  {b.state === "waiting" && <span {...p("quiet")}>{!b.in_line ? words.onWaitlist : b.in_line_at ? words.waitingThen(b.in_line, write.dayAndTime(b.in_line_at, b.time_zone)) : words.waiting(b.in_line)}</span>}
+                  {b.state === "cancelled" && <span {...p("quiet")}>{words.cancelledByClub}</span>}
                 </div>
                 <div {...p("cell", "action")}>
-                  {b.can_cancel && <parts.Button small aria-label={words.cancelNamed(b.name, when)} aria-expanded={open === b.id} onClick={() => (cancel.clear(), setOpen(open === b.id ? undefined : b.id))}>{words.cancel}</parts.Button>}
+                  {waiting.some((r) => r.result_id === b.id) ? <span {...p("quiet")}>{words.checking}</span> : b.can_cancel && <parts.Button small aria-label={words.cancelNamed(b.name, when)} aria-expanded={open === b.id} onClick={() => (cancel.clear(), setOpen(open === b.id ? undefined : b.id))}>{words.cancel}</parts.Button>}
                 </div>
                 {open === b.id && (
                   <Panel label={words.cancelAsk(b.name)} onClose={() => setOpen(undefined)}>
-                    <CancelAsk booking={b} busy={cancel.busy} onKeep={() => setOpen(undefined)} onCancel={async () => { if (await cancel.run(b.id)) setOpen(undefined); }} />
+                    <CancelAsk booking={b} busy={cancel.busy} onKeep={() => setOpen(undefined)} onCancel={() => void drop(b.id)} />
                     {cancel.error && <parts.Problem error={cancel.error} />}
                   </Panel>
                 )}
@@ -421,7 +448,8 @@ function Children() {
 
 function PaysWith({ returnUrl }: { returnUrl?: string }) {
   const { p, words, write, parts } = useInside();
-  const all = useBalance().data;
+  // Where another system still takes the payments, a card is changed there.
+  const all = useBalance().data?.filter((b) => !b.kept_elsewhere);
   const pay = usePay(returnUrl);
   if (!all?.length) return null;
   return (

@@ -65,7 +65,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let ended: i64 = sqlx::query_scalar("SELECT members.end_sessions($1, 'by_staff')").bind(id).fetch_one(&mut **tx).await?;
     if ended > 0 {
-        audit(tx, &caller.actor(), "member.signed_out", ("person", id), Some(id), None, Some(json!({ "count": ended }))).await?;
+        audit(tx, &caller.actor(), "member.signed_out_everywhere", ("person", id), Some(id), None, Some(json!({ "count": ended }))).await?;
     }
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
 }
