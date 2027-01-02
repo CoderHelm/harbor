@@ -76,7 +76,8 @@ pub struct MemberBillLine {
 /// What was put against a bill. Below zero when it went back.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct MemberBillPart {
-    /// `payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note.
+    /// `payment`, `credit`, `balance`, `gift_card`, `refund`, `refund_owed` for money that was given back and is to be paid again, `dispute` for a payment
+    /// the bank took back, `to_credit`, `write_off`, or `taken_off` for a credit note.
     kind: String,
     /// How a payment was made: with a kind of card or account, or `cash`, `check` or `wire`.
     how: Option<String>,
@@ -144,7 +145,7 @@ pub async fn bill(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> R
 }
 
 /// What the page shows of a bill, and what its paper says.
-async fn read(db: &mut PgConnection, payer: Uuid, id: Uuid) -> Result<MemberBill> {
+pub async fn read(db: &mut PgConnection, payer: Uuid, id: Uuid) -> Result<MemberBill> {
     let head: Option<Head> = sqlx::query_as(
         "SELECT i.prefix || lpad(i.number::text, 5, '0') AS number, i.issued_on, i.due_on, i.club_id, c.name AS club, c.time_zone, i.currency::text AS currency, i.total_minor, i.tax_minor, i.open_minor
          FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = i.club_id WHERE i.id = $1 AND a.person_id = $2",
@@ -168,8 +169,11 @@ async fn read(db: &mut PgConnection, payer: Uuid, id: Uuid) -> Result<MemberBill
             .await?;
     let put = sqlx::query_as(
         "SELECT * FROM (
-           SELECT s.kind, p.how, m.label, s.created_at AS at, s.amount_minor FROM billing.settlement s
-           LEFT JOIN billing.payment p ON p.id = s.source_id LEFT JOIN billing.payment_method m ON m.id = p.method_id WHERE s.invoice_id = $1
+           -- A refund is owed again only where staff said so. One that came out of what the bill had left as credit opens nothing.
+           SELECT CASE WHEN s.kind = 'refund' AND NOT r.owes_less AND NOT EXISTS (SELECT 1 FROM billing.settlement k
+               WHERE k.invoice_id = s.invoice_id AND k.source_id = s.source_id AND k.kind = 'to_credit' AND k.amount_minor = -s.amount_minor) THEN 'refund_owed' ELSE s.kind END AS kind,
+             p.how, m.label, s.created_at AS at, s.amount_minor FROM billing.settlement s
+           LEFT JOIN billing.refund r ON r.id = s.source_id LEFT JOIN billing.payment p ON p.id = s.source_id LEFT JOIN billing.payment_method m ON m.id = p.method_id WHERE s.invoice_id = $1
            UNION ALL SELECT 'taken_off', NULL, NULL, n.created_at, n.total_minor FROM billing.invoice n WHERE n.credits_id = $1) x ORDER BY x.at, x.kind",
     )
     .bind(id)
@@ -214,7 +218,15 @@ struct Names {
 pub async fn file(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Response> {
     me.asks("billing")?;
     let mut db = app.pool.acquire().await?;
-    let bill = read(&mut db, me.id, id).await?;
+    let (name, bytes) = written(&mut db, me.id, id).await?;
+    let mut answer = documents::download(&name, documents::FILES, bytes)?;
+    answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(answer)
+}
+
+/// The paper of a bill and the name of its file.
+pub async fn written(db: &mut PgConnection, payer: Uuid, id: Uuid) -> Result<(String, Vec<u8>)> {
+    let bill = read(&mut *db, payer, id).await?;
     let names: Names = sqlx::query_as(
         "SELECT CASE WHEN w.sent THEN i.bill_from ->> 'name' ELSE coalesce(s.legal_name, c.name) END AS from_name,
            CASE WHEN w.sent THEN i.bill_from ->> 'address' ELSE s.address END AS from_address,
@@ -226,13 +238,9 @@ pub async fn file(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> R
          LEFT JOIN billing.club_settings s ON s.club_id = i.club_id CROSS JOIN LATERAL (SELECT i.bill_from ->> 'name' IS NOT NULL AS sent) w WHERE i.id = $1",
     )
     .bind(id)
-    .fetch_one(&mut *db)
+    .fetch_one(db)
     .await?;
-    drop(db);
-    let bytes = paper(&bill, names, Utc::now())?;
-    let mut answer = documents::download(&format!("{}-{}.pdf", bill.title(), bill.number), documents::FILES, bytes)?;
-    answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(answer)
+    Ok((format!("{}-{}.pdf", bill.title(), bill.number), paper(&bill, names, Utc::now())?))
 }
 
 impl MemberBill {
@@ -248,10 +256,9 @@ impl MemberBill {
             _ => "Paid",
         }
     }
-    /// Money that went back does not take the receipt away. What is only taken off was never paid, and what the bank took back is owed again.
+    /// A receipt once something was paid and nothing is open. What is only taken off was never paid.
     fn title(&self) -> &'static str {
-        let back: i64 = self.put.iter().filter(|p| p.kind == "refund").map(|p| -p.amount_minor).sum();
-        if self.paid() > 0 && self.open_minor <= back.max(0) { "Receipt" } else { "Invoice" }
+        if self.paid() > 0 && self.open_minor <= 0 { "Receipt" } else { "Invoice" }
     }
 }
 
@@ -272,7 +279,10 @@ fn said(p: &MemberBillPart) -> String {
         "balance" => "Paid ahead",
         "gift_card" => "Gift card",
         "refund" => "Refund",
-        "dispute" => "Taken back by the bank",
+        "refund_owed" => "Given back, to pay again",
+        "dispute" if p.amount_minor > 0 => "Payment came after all",
+        "dispute" => "Payment returned",
+        "to_credit" if p.amount_minor > 0 => "Taken from your credit",
         "to_credit" => "Kept as credit",
         "write_off" | "taken_off" => "Taken off by the club",
         _ => "Payment",
@@ -358,7 +368,8 @@ mod tests {
             ("Receipt", "Paid", 100, 0, &[("payment", 60), ("payment", 40)]),
             ("Receipt", "Paid", 100, 0, &[("credit", 100)]),
             ("Receipt", "Paid and taken off", 100, 0, &[("payment", 100), ("taken_off", 100), ("refund", -100)]),
-            ("Receipt", "Paid", 100, 100, &[("payment", 100), ("refund", -100)]),
+            ("Invoice", "Paid", 100, 100, &[("payment", 100), ("refund_owed", -100)]),
+            ("Invoice", "Paid", 100, 40, &[("payment", 100), ("refund_owed", -40)]),
             ("Receipt", "Paid and taken off", 100, 0, &[("payment", 100), ("taken_off", 30), ("to_credit", -30)]),
             ("Receipt", "Paid and taken off", 100, 0, &[("payment", 60), ("write_off", 40)]),
             ("Invoice", "Taken off", 100, 0, &[("write_off", 100)]),

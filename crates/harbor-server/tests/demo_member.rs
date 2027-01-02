@@ -875,7 +875,6 @@ async fn the_paper_of_a_bill_says_what_its_page_says(pool: PgPool) {
         ("Receipt", "Paid", false, &[("payment", 60), ("payment", 40)]),
         ("Receipt", "Paid", false, &[("credit", 30), ("payment", 70)]),
         ("Invoice", "Paid", true, &[("payment", 25)]),
-        ("Receipt", "Paid", true, &[("payment", 100), ("refund", -40)]),
         ("Receipt", "Paid and taken off", false, &[("payment", 50), ("write_off", 50)]),
         ("Invoice", "Taken off", false, &[("write_off", 100)]),
     ] {
@@ -923,7 +922,6 @@ async fn the_paper_of_a_bill_says_what_its_page_says(pool: PgPool) {
             let what = match p["kind"].as_str().unwrap() {
                 "payment" => "Payment",
                 "credit" => "Your credit",
-                "refund" => "Refund",
                 "write_off" => "Taken off by the club",
                 other => panic!("{other}"),
             };

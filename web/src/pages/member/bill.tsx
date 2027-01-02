@@ -15,22 +15,26 @@ type Its = {
   put: { kind: string; how: string | null; label: string | null; at: string; amount_minor: number }[];
 };
 const kinds: Record<string, string> = {
-  payment: "Payment", credit: "Your credit", balance: "Paid ahead", gift_card: "Gift card", refund: "Refund", dispute: "Taken back by the bank", to_credit: "Kept as credit", write_off: "Taken off by the club", taken_off: "Taken off by the club",
+  payment: "Payment", credit: "Your credit", balance: "Paid ahead", gift_card: "Gift card", refund: "Refund", refund_owed: "Given back, to pay again", dispute: "Payment returned", to_credit: "Kept as credit", write_off: "Taken off by the club", taken_off: "Taken off by the club",
 };
+/** The same when the sum goes the other way. */
+const turned: Record<string, string> = { dispute: "Payment came after all", to_credit: "Taken from your credit" };
 /** What pays a bill. Anything else takes a sum back, or off the bill. */
 const pays = ["payment", "credit", "balance", "gift_card"];
 const hows: Record<string, string> = { cash: "Cash", check: "Check", wire: "Bank transfer" };
 
-/** What was paid on it and what the club took off. */
+/** What was paid on it, what of that stayed, what was given back, and what the club took off. */
 function became(b: Its) {
   const of = (which: (p: Its["put"][number]) => boolean) => { const all = b.put.filter(which), last = all.at(-1); return last && { sum: all.reduce((s, p) => s + p.amount_minor, 0), on: date(dayAt(last.at, b.time_zone)) }; };
-  return { paid: of((p) => pays.includes(p.kind) && p.amount_minor > 0), off: of((p) => ["write_off", "taken_off"].includes(p.kind)) };
+  const off = ["write_off", "taken_off"];
+  return { paid: of((p) => pays.includes(p.kind) && p.amount_minor > 0), stayed: b.put.reduce((s, p) => s + (off.includes(p.kind) ? 0 : p.amount_minor), 0), back: of((p) => p.kind === "refund"), off: of((p) => off.includes(p.kind)) };
 }
 
 /** What became of a bill that has nothing open. Where a part was taken off, it never says that all of it was paid. */
 function closed(b: Its) {
-  const { paid, off } = became(b);
-  return paid && off ? `${money(paid.sum, b.currency)} paid, ${money(off.sum, b.currency)} taken off` : paid ? `Paid on ${paid.on}` : b.total_minor > 0 && off ? `Taken off by the club on ${off.on}` : "Nothing to pay";
+  const { paid, stayed, back, off } = became(b);
+  if (paid && back && stayed <= 0) return `Given back on ${back.on}`;
+  return paid && off && stayed > 0 ? `${money(stayed, b.currency)} paid, ${money(off.sum, b.currency)} taken off` : paid && stayed > 0 ? `Paid on ${paid.on}` : b.total_minor > 0 && off ? `Taken off by the club on ${off.on}` : "Nothing to pay";
 }
 
 /** The server names the file by what the bill is now. */
@@ -73,7 +77,7 @@ function One({ b }: { b: Its }) {
         </div>
         <aside>
           <Part title={paid && off ? "Paid and taken off" : off ? "Taken off" : "Paid"}>
-            {b.put.length ? <ul>{b.put.map((p, n) => <Row key={n} title={(p.kind === "payment" && (p.label ?? hows[p.how ?? ""])) || kinds[p.kind] || "Payment"} text={date(dayAt(p.at, b.time_zone))} end={<b>{sum(p.amount_minor)}</b>} />)}</ul> : <Nothing>Nothing yet.</Nothing>}
+            {b.put.length ? <ul>{b.put.map((p, n) => <Row key={n} title={(p.kind === "payment" && (p.label ?? hows[p.how ?? ""])) || (p.amount_minor > 0 && turned[p.kind]) || kinds[p.kind] || "Payment"} text={date(dayAt(p.at, b.time_zone))} end={<b>{sum(p.amount_minor)}</b>} />)}</ul> : <Nothing>Nothing yet.</Nothing>}
           </Part>
           <SaveButton b={b} />
         </aside>
