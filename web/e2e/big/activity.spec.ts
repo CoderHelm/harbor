@@ -35,6 +35,7 @@ test("a name that fits several is asked about, and words nobody understood are s
   await expect(rows(page)).toHaveCount(0);
   await answer.getByRole("button").first().click();
   await expect(page).toHaveURL(/\/activity\?by=staff-/);
+  await expect(box(page)).toHaveValue("");
   await box(page).fill("flurble");
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(answer).toContainText("Harbor didn't understand “flurble”");

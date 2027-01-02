@@ -14,7 +14,7 @@ Ask in your own words, and Harbor answers with the name, the time and the reason
 2. Type a question and press **Ask**.
 3. Read the answer, and the lines it comes from below it.
 
-![Activity: when, what was done and by whom. A changed name shows what it was before](../images/activity-wide-light.webp)
+![Activity: a question, its answer with the name and the time, and the line it comes from](../images/activity-wide-light.webp)
 
 | You ask | You get |
 | --- | --- |
