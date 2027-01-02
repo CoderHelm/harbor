@@ -112,13 +112,7 @@ impl Class {
     }
     /// The times of a request do not change, so the test goes around the rule.
     async fn decided(&self, at: &'static str) {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "ALTER TABLE platform.command DISABLE TRIGGER command_goes_forward; UPDATE platform.command SET decided_at = {at};
-             ALTER TABLE platform.command ENABLE TRIGGER command_goes_forward;"
-        )))
-        .execute(&self.f.pool)
-        .await
-        .unwrap();
+        common::past_the_rules(&self.f.pool, &format!("UPDATE platform.command SET decided_at = {at}")).await;
     }
     /// Who has what here, as `Ada booked`.
     async fn here(&self) -> Vec<String> {
@@ -149,9 +143,9 @@ async fn the_other_system_gives_the_last_place(pool: PgPool) {
     // Harbor may not know everybody who waits there. Only the other system says at which place Ben stands, and for a day.
     for (told, hours, shown) in [("'3'", 1, json!(3)), ("'3'", 25, json!(null)), ("'0'", 1, json!(null)), ("'null'", 1, json!(null))] {
         let sql = format!(
-            "ALTER TABLE platform.command DISABLE TRIGGER USER; UPDATE platform.command SET made = jsonb_set(made, '{{in_line}}', {told}), decided_at = now() - interval '{hours} hours' WHERE state = 'done'; ALTER TABLE platform.command ENABLE TRIGGER USER"
+            "UPDATE platform.command SET made = jsonb_set(made, '{{in_line}}', {told}), decided_at = now() - interval '{hours} hours' WHERE state = 'done'"
         );
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.f.pool).await.unwrap();
+        common::past_the_rules(&c.f.pool, &sql).await;
         let his = c.staff.get(&format!("/v1/people/{}/bookings", c.ben)).await.body["upcoming"][0].clone();
         let class = c.staff.get(&format!("/v1/schedule/sessions/{}", c.id)).await.body;
         assert_eq!((&his["waitlist_position"], &class["waitlist"][0]["waitlist_position"], &class["line_there"]), (&shown, &shown, &json!(true)), "{told}");
