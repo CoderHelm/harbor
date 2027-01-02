@@ -129,6 +129,7 @@ export const REFERENCE = [
     { slug: "spaces", name: "Spaces", object: "Space", about: "Rooms, courts, rinks and pools, and the times they are kept free.", routes: [
       ["addSpace", "Create a space", "Creates a room, a court, a rink or a pool."],
       ["changeSpace", "Update a space", "Changes a space."],
+      ["readSpaceAhead", "Check setup and clearing time", "Tells what other minutes around each use of a space would mean for what is booked there. Nothing is changed. What is booked keeps the minutes it has."],
       ["divideSpace", "Divide a space", "Says which parts a space has, such as the halves of a field. The space and a part of it are never booked at the same time."],
       ["addHold", "Reserve a space", "Keeps a space for upkeep, a rental or your own use."],
       ["removeHold", "Release a space", "Frees a space that was reserved."],
@@ -170,7 +171,9 @@ export const REFERENCE = [
       ["changeInstructor", "Update an instructor", "Changes an instructor's profile."],
       ["readMyDay", "Get an instructor's day", "Returns what an instructor does on one day."],
       ["readInstructorPhoto", "Get an instructor's photo", "Returns the photo itself."],
-      ["setInstructorPhoto", "Set an instructor's photo", "Sets the photo: a JPEG, PNG or WebP of at most one megabyte. Harbor keeps only what it shows, not where or when it was taken."],
+      ["setInstructorPhoto", "Set an instructor's photo", "Sets the photo: a JPEG, PNG or WebP of at most one megabyte. Harbor keeps only what it shows, not where or when it was taken. Members don't see it until the instructor agrees to it."],
+      ["readCoachCard", "Get what members see", "Returns the words and the photo that members may see of an instructor, and whether the instructor agreed."],
+      ["saveCoachCard", "Update what members see", "Changes the words members may see. Only the instructor can agree that members see them, signed in as themself. Other words or another photo end that yes."],
       ["setInstructorHours", "Set bookable hours", "Sets the hours in which an instructor's time can be booked. They replace the hours there were."],
       ["addInstructorAway", "Add time away", "Marks an instructor as away. Their classes stay as they are and count as uncovered until somebody else takes them. The answer says how many there are."],
       ["previewInstructorAway", "Preview time away", "Shows every class an absence would touch, with the best coaches for each. Nothing is saved."],
@@ -587,6 +590,12 @@ export const REFERENCE = [
       ["addClub", "Create a club", "Creates a club. The first one is how a new Harbor begins when nothing is brought from another system."],
       ["readOverview", "Get today's overview", "Returns how the clubs stand today."],
     ] },
+    { slug: "members-look", name: "How members see the club", object: "MembersLookOf", about: "The color, the logo and the picture on the members’ pages, for all clubs or for one.", routes: [
+      ["readMembersLook", "Get the look", "Returns the look of a club, or that of all clubs. A club without its own follows that of all."],
+      ["tryMembersColor", "Try a color", "Returns the shades Harbor makes of a color, without saving anything."],
+      ["saveMembersLook", "Update the look", "Changes the look of a club, or that of all clubs. Send the version you read, or 0 if there was none. Only a person can do this."],
+      ["followMembersLook", "Follow the look of all clubs", "Removes the look a club has of its own. Only a person can do this."],
+    ] },
     { slug: "reports", name: "Reports", object: "ReportOverview", about: "What happened on a day, at every club, against a week and a year before.", routes: [
       ["listReportNumbers", "List the numbers", "Lists the numbers you may see, and what each of them means."],
       ["readReportOverview", "Get a day", "Returns each number for a day, for all clubs together and for each club, beside the same weekday a week and a year before."],
@@ -849,6 +858,7 @@ export const REFERENCE = [
       ["findStaff", "Find staff to choose", "Returns the few staff members who match what was typed, for a field where one is chosen."],
       ["inviteStaff", "Invite a staff member", "Invites a person to sign in."],
       ["changeStaff", "Update a staff member", "Changes the roles of a staff member, or takes their access away."],
+      ["inviteStaffAgain", "Send an invitation again", "Sends a new first password to someone who has not signed in yet. The one before it stops working. At most three times in an hour for one person."],
       ["resetSecondStep", "Reset the second step", "For a person who lost their phone: the next sign in with their password sets up a new second step."],
       ["endStaffSessions", "Sign a staff member out", "Signs a staff member out everywhere."],
       ["listStaffPasskeys", "List a staff member's passkeys", "Lists the passkeys of a staff member, and from when each one counts."],
@@ -858,8 +868,8 @@ export const REFERENCE = [
     ] },
     { slug: "roles", name: "Roles", object: "Role", about: "Named lists of permissions.", routes: [
       ["listRoles", "List roles", "Lists the roles."],
-      ["addRole", "Create a role", "Creates a role."],
-      ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on."],
+      ["addRole", "Create a role", "Creates a role. A permission to change something brings the permission to see it, and the answer has the full list."],
+      ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on. What its permissions need to see is added, as when a role is created."],
       ["changeRoleDirectory", "Require the directory for a role", "Sets whether a role counts only for people who signed in with the company directory. Only a person can do this."],
       ["removeRole", "Delete a role", "Deletes a role that is not in use."],
     ] },
@@ -988,7 +998,7 @@ export const SAMPLES = {
   // Clubs, classes and rooms
   club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
   "NewClub.name": "Tidewater Harbour", "ClubCard.name": "Tidewater Harbour", "ClubCard.address": "1 Harbour Street\nNew York, NY 10004", "ClubChange.name": "Tidewater Harbour", "ClubChange.address": "1 Harbour Street\nNew York, NY 10004", "Region.name": "Northeast", "NewRegion.name": "Northeast", "RegionTerms.name": "Northeast", region: "Northeast", club_count: 14, whole: true, "RoleReach.name": "Lena Marsh", "RoleReach.role": "Club manager", "RoleReach.off": false, "RegionTerms.seen": "5d0c1f6a93be42e87a10c3fd", "RegionEffect.seen": "5d0c1f6a93be42e87a10c3fd", "ClubSet.name": "Clubs with a pool", "ClubSetTerms.name": "Clubs with a pool", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
-  activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "BlockedBy.kind": "session", "BlockedBy.name": "Mat Pilates", "SpaceDivision.rows": 1, "SpaceDivision.across": 2, "SpacePart.name": "Studio 1 north", "Space.cells": 1, "SpacePart.cells": 1, "DivisionResult.in_the_way_count": 1, "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
+  activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", setup_minutes: 10, clearing_minutes: 15, "SpaceAhead.keep": 14, "SpaceAhead.too_close": 2, "SpaceAhead.weekly": 1, "BlockedBy.kind": "session", "BlockedBy.name": "Mat Pilates", "SpaceDivision.rows": 1, "SpaceDivision.across": 2, "SpacePart.name": "Studio 1 north", "Space.cells": 1, "SpacePart.cells": 1, "DivisionResult.in_the_way_count": 1, "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
   "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
   "MarkedAway.name": "Rafael Moss", "MarkedAway.uncovered": 2, "Timetable.uncovered": 2, "AwayPreview.name": "Rafael Moss", "AwayPreview.elsewhere": 1, ends_local: "2030-01-19T00:00", "Uncovered.name": "Mat Pilates", "Uncovered.kind": "class", "Uncovered.more": 4, "Uncovered.people": 11, "UncoveredClasses.total": 2,
   "CoachNews.kind": "cover_given", "CoachNews.text": "You are teaching Mat Pilates on Thursday, March 4 at 4:30 PM", "SettledClass.name": "Mat Pilates", "SettledClass.told_members": 11, "SettledClass.told_coaches": 1, "SettleClass.action": "assign", "SettleSet.more": true, "SettledClass.action": "assign", "Teaches.name": "Rafael Moss", "Teaches.role": "lead", "SuggestedCoach.name": "Lena Marsh", "Uncovered.state": "published",
@@ -1046,7 +1056,7 @@ export const SAMPLES = {
 
   // Staff, keys and sign-in
   "OwnRole.name": "Front desk", "OwnRole.about": "Members, bookings and check-in.", "RoleTerms.name": "Front desk", "RoleChange.role": "Front desk", "GroupRule.role": "Front desk", "GroupRule.label": "Front desk", group_value: "harbor-front-desk", permissions: "people.read",
-  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
+  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.seen_with": [], "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
   "Provider.name": "Tidewater sign-in", "NewProvider.name": "Tidewater sign-in", "NewProvider.kind": "openid", "NewProvider.address": "https://harbor.tidewater.example.com", "Provider.kind": "openid", "Provider.address": "https://harbor.tidewater.example.com", ".address": "https://harbor.tidewater.example.com", "Trip.url": "https://login.tidewater.example.com/authorize?client_id=harbor-tidewater", "Begin.address": "https://harbor.tidewater.example.com", issuer: "https://login.tidewater.example.com", client_id: "harbor-tidewater", domains: "tidewater.example.com", proof_values: "mfa",
   return_address: "https://harbor.tidewater.example.com/sign-in", "Return.state": "Yq7dV2mB0x", "LinkSignIn.token": "c0ZkN3pWb1R4", device: "Firefox on Windows", idle_minutes: 15, session_hours: 12, "HostedHelpFor.hours": 24, "UpdateTo.version": "0.9.0",
 
@@ -1058,6 +1068,7 @@ export const SAMPLES = {
   "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
   "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
   "TableKind.label": "People", "TableKind.about": "One row for each person.", "TableRecipe.name": "members.csv", "NewImportFile.name": "members.csv", "NewImportFile.size": 482000, "Sketch.name": "Move from the old system", "Example.name": "members.csv",
+  "MembersShade.button": "#0b57a4", "MembersShade.on_button": "#ffffff", "MembersShade.over": "#004486", "MembersShade.edge": "#0b57a4", "MembersShade.link": "#0b57a4",
   "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "Refused.values": "11/31/1986", "Refused.everywhere": 0, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
   held_why: "There are 1210 people. The delivery before had 1840, and you asked to be told when more than 20% are gone.", every_minutes: 1440, full_every_days: 1, shrink_percent: 20,
   file_name: "bills-january.csv", "NewComparison.csv": "member,amount\nM-10482,129.00", "NewProof.csv": "member,amount\nM-10482,129.00", payer_column: "member", amount_column: "amount", differ: 2, different: 2, not_found: 1, only_here: 1, only_there: 1,
@@ -1112,7 +1123,7 @@ export const SAMPLES = {
   "MembershipException.reason": "Works on a ship until June.", "MembershipException.state": "waiting", "MembershipException.asked_by": "Lena Marsh", "MembershipExceptions.waiting": 1, "ExceptionAnswer.approved": true, "ExceptionAnswer.note": "Agreed for this season.",
   "ContentChecked.counted": ["It applies to 1,240 memberships at 6 clubs.", "31 freezes are longer than this and stay as they are."],
   "ContentDifference.kind": "booking_policy", "ContentDifference.title": "Classes", "ContentUnlike.places": ["Tidewater Harbour"], "ContentUnlike.published": "12 hours before", "ContentUnlike.applied": "6 hours before",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
+  "SeenWith.permission": "people.write", "SeenWith.reads": ["people.read"], "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.
@@ -1149,7 +1160,7 @@ export const SAMPLES = {
 
   // The front desk: a sale of one can of tennis balls for 5.00 with 8 percent tax on top
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
-  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8], "CheckInScreensOf.own": true, "CheckInScreens.photo": true, "CheckInScreens.first_name": true, "CheckInScreens.amount": true, "CheckInScreens.answers": "soft", "CheckInScreens.background": "dark", "CheckInScreens.accent": "blue", "CheckInScreens.no_photo": "ask", "CheckInScreens.photo_years_child": 1, "CheckInScreens.photo_years_adult": 5, "ScreenWords.checked_in": "Checked in", "ScreenWords.not_yet": "Not checked in yet", "ScreenWords.cannot": "Can’t check in", "ScreenWords.again": "Scan again", "ScreenWords.waiting": "Scan your card or phone", "ScreenWords.welcome": "Good to see you, {first name}", "ScreenWords.see_desk": "Please see the front desk", "ScreenWords.see_desk_more": "It is on your right", "ScreenWords.scan_again": "Scan again", "ScreenSounds.yes": "soft", "ScreenSounds.no": "soft", "ScreenSounds.again": "none",
+  "CoachCard.name": "Rafael M.", "CoachCard.text": "I teach swimming, from the first strokes to the open water.", "SaveCoachCard.text": "I teach swimming, from the first strokes to the open water.", "ContentImageRow.shown_by": "How members see the club", "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8], "CheckInScreensOf.own": true, "CheckInScreens.photo": true, "CheckInScreens.first_name": true, "CheckInScreens.amount": true, "CheckInScreens.answers": "soft", "CheckInScreens.background": "dark", "CheckInScreens.accent": "blue", "CheckInScreens.no_photo": "ask", "CheckInScreens.photo_years_child": 1, "CheckInScreens.photo_years_adult": 5, "ScreenWords.checked_in": "Checked in", "ScreenWords.not_yet": "Not checked in yet", "ScreenWords.cannot": "Can’t check in", "ScreenWords.again": "Scan again", "ScreenWords.waiting": "Scan your card or phone", "ScreenWords.welcome": "Good to see you, {first name}", "ScreenWords.see_desk": "Please see the front desk", "ScreenWords.see_desk_more": "It is on your right", "ScreenWords.scan_again": "Scan again", "ScreenSounds.yes": "soft", "ScreenSounds.no": "soft", "ScreenSounds.again": "none",
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
   "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.photo_declined": false, "DeskCard.child": false, "DeskCard.restricted": ["book"], "DeskCard.born": null, "PhotoChoice.photo": null, "PhotoChoice.declined": true, "PhotoChoice.by_parent": false, "PhotoChoice.said_at": "2030-01-08T17:05:00Z", "PhotoChoice.said_to": "Ola Fenn", "NewPhotoChoice.declined": true, "NewDeskEntry.photo": "skipped", "DeskCard.guests_left": 2,

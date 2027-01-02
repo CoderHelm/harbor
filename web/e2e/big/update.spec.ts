@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { openClub, setup } from "../full-club";
+import { openClub, setup, timetable } from "../full-club";
 import { world } from "./open";
 import { answer, staff } from "./world";
 
@@ -78,17 +78,33 @@ test("the sign in page opens while the server is still the one of before", async
 });
 
 test("the calendar and the rooms open while the server does not say how rooms are divided", async ({ page }) => {
-  const errors: string[] = [], old = <T extends object>(spaces: T[]) => spaces.map((s) => Object.fromEntries(Object.entries(s).filter(([name]) => !["cells", "touches", "floor_id", "rows", "across"].includes(name))));
+  const errors: string[] = [], old = <T extends object>(spaces: T[]) => spaces.map((s) => Object.fromEntries(Object.entries(s).filter(([name]) => !["cells", "touches", "floor_id", "rows", "across", "setup_minutes", "clearing_minutes"].includes(name))));
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 900 });
   await openClub(page);
   await before(page, "**/v1/schedule/setup*", () => ({ ...setup, spaces: old(setup.spaces) }));
+  await page.route((url) => url.pathname === "/v1/schedule", (route) => {
+    const q = new URL(route.request().url()).searchParams, said = timetable(q.get("from")!, q.get("to")!);
+    return route.fulfill({ json: { ...said, sessions: said.sessions.map(({ setup_minutes: _, ...s }) => s), holds: said.holds.map(({ setup_minutes: _, turnover_minutes: _t, ...h }) => h) } });
+  });
   for (const query of ["view=day&by=room", "view=day&by=time&q=Ride", "view=day&by=coach", "view=week&by=room", "view=week&by=time&q=Ride", "view=list"]) {
     await page.goto(`/schedule?${query}`);
     await expect(page.locator("[data-id], [data-row]").first(), query).toBeVisible();
   }
   await page.goto("/schedule?view=month");
   await expect(page.getByRole("heading", { level: 1, name: "January 2027" })).toBeVisible();
+  // A room that is taken still says so.
+  await page.setViewportSize({ width: 1728, height: 1050 });
+  await page.goto("/schedule?view=day");
+  const one = page.locator(".cal-block").and(page.getByRole("button", { description: /^Ride 45, 5:00/ }));
+  await one.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  const at = (await one.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 132, at.y + 12, { steps: 4 });
+  await page.mouse.move(at.x + at.width / 2 + 264, at.y + 12, { steps: 4 });
+  await expect(page.locator(".cal-ghost.wrong")).toContainText("Ride Studio 3 is taken by Endurance Ride");
+  await page.mouse.up();
   // A room says nothing about parts.
   await page.goto("/schedule-setup/rooms");
   await page.getByRole("link", { name: setup.spaces[0]!.name, exact: true }).click();

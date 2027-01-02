@@ -21,6 +21,7 @@ use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
+use crate::schedule::coach_card::COACH;
 use crate::schedule::rules::{self, Asks, Cover, Holds, Terms};
 use crate::schedule::sessions::{self, Session};
 
@@ -37,8 +38,8 @@ const SEEN: &str = "s.offering_id IS NULL AND EXISTS (SELECT 1 FROM bookings.act
 
 /// What a class and a booking both show.
 const SHOWN: &str = "s.starts_at, s.ends_at, s.state AS session_state, sp.name AS room,
-     (SELECT i.name FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
-       WHERE st.session_id = s.id AND st.removed_at IS NULL AND st.role <> 'assistant' ORDER BY st.created_at, st.id LIMIT 1) AS coach,
+     teacher.name AS coach, CASE WHEN teacher.shown THEN teacher.member_text END AS coach_text,
+     CASE WHEN teacher.shown THEN substr(teacher.photo, 8)::uuid END AS coach_photo,
      r.who, r.opens_days, r.opens_hours, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor,
      (SELECT k.opens_by_rules FROM platform.connected k WHERE k.club_id = s.club_id AND 'classes' = ANY(k.areas)
        AND platform.runner(s.club_id, 'classes', NULL, s.activity_id) = 'there') AS asks_there";
@@ -53,6 +54,8 @@ struct Shown {
     session_state: String,
     room: Option<String>,
     coach: Option<String>,
+    coach_text: Option<String>,
+    coach_photo: Option<Uuid>,
     /// The class is changed in another system, and Harbor only follows.
     kept_elsewhere: bool,
     /// Harbor asks that system for a place and gives it back there. True when the booking rules here say when booking opens.
@@ -103,7 +106,7 @@ struct BookingRow {
 }
 
 /// Members read the first name of a coach and the letter their last name begins with.
-fn coach(name: &str) -> Option<String> {
+pub(crate) fn coach(name: &str) -> Option<String> {
     let words: Vec<&str> = name.split_whitespace().collect();
     let first = *words.first()?;
     Some(match words.last().and_then(|w| w.chars().next()) {
@@ -123,6 +126,10 @@ pub struct MemberClass {
     free_until: Option<DateTime<Utc>>,
     late_cost: Option<String>,
     missed_cost: Option<String>,
+    /// A few words of the coach, when the coach agreed and the club shows them.
+    coach_text: Option<String>,
+    /// The same for the photo, for `/v1/me/coach-photos/{id}`.
+    coach_photo: Option<Uuid>,
 }
 
 impl ClassRow {
@@ -160,6 +167,7 @@ impl ClassRow {
             () => "full",
         };
         let free_until = late_cost.is_some().then(|| s.terms.free_until(starts));
+        let (coach_text, coach_photo) = (s.coach_text.clone(), s.coach_photo);
         let class = Class {
             id: self.id,
             group: self.group_name,
@@ -175,7 +183,7 @@ impl ClassRow {
             name: self.name,
             room: self.shown.room,
         };
-        Ok(MemberClass { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost })
+        Ok(MemberClass { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost, coach_text, coach_photo })
     }
 }
 
@@ -220,6 +228,8 @@ impl BookingRow {
             can_cancel,
             moved_from: self.moved_from.filter(|_| ahead),
             cancelled_by_club: self.called_off,
+            coach_text: self.shown.coach_text,
+            coach_photo: self.shown.coach_photo,
             name: self.name,
             time_zone: self.time_zone,
             room: self.shown.room,
@@ -289,7 +299,7 @@ fn class_rows(rest: &str) -> String {
     format!(
         "SELECT s.id, coalesce(s.title, a.name) AS name, g.name AS group_name, a.description, s.on_date, s.capacity, s.taken, s.waitlist_size, s.waiting, t.min_age, t.max_age,
            s.club_id, c.name AS club, c.time_zone, c.currency::text AS currency, {kept} AS kept_elsewhere, {SHOWN}
-         FROM {FROM} JOIN bookings.activity_group g ON g.id = a.group_id JOIN platform.club c ON c.id = s.club_id
+         FROM {FROM} {COACH} JOIN bookings.activity_group g ON g.id = a.group_id JOIN platform.club c ON c.id = s.club_id
          WHERE {rest} AND {SEEN} ORDER BY s.starts_at, lower(coalesce(s.title, a.name)), s.id"
     )
 }
@@ -479,7 +489,7 @@ fn booking_rows(rest: &str) -> String {
         "SELECT b.id, b.person_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, s.club_id, c.time_zone, c.currency::text AS currency, b.state,
            l.waitlist_position::int AS in_line, l.waitlist_told_at AS in_line_at,
            b.pack_used AS from_pack, b.enrolment_id IS NOT NULL AS in_program, b.moved_from, b.called_off, {kept} AS kept_elsewhere, {SHOWN}
-         FROM bookings.booking b JOIN ({FROM}) ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+         FROM bookings.booking b JOIN ({FROM} {COACH}) ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
            LEFT JOIN LATERAL bookings.place_in_line(b.id) l ON true
          WHERE s.state <> 'planned' AND {rest}"
     )
