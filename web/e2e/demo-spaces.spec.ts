@@ -20,7 +20,7 @@ const times = () => panel().getByRole("group", { name: /Morning|Afternoon|Evenin
 const ahead = () => page.getByRole("complementary", { name: "Your bookings" }).getByRole("listitem");
 const sheet = () => page.getByRole("dialog");
 const loaded = async () => { await expect(page.locator(".loading, .m-waits")).toHaveCount(0); await page.waitForLoadState("networkidle"); };
-const courts = async () => { await page.goto("/my/spaces"); await expect(page.getByRole("heading", { level: 1, name: "Courts and fields" })).toBeVisible(); await loaded(); };
+const courts = async () => { await page.goto("/my/classes"); await page.getByRole("group", { name: "What to book" }).getByRole("button", { name: "Courts and fields" }).click(); await expect(page).toHaveURL(/\/my\/spaces/); await loaded(); };
 
 async function works(name: string) {
   await loaded();
@@ -53,9 +53,16 @@ test("a member finds a free court and books it", async () => {
   await times().first().click();
   await expect(panel()).toContainText(/Free to cancel until|too late to cancel/);
   await works("book");
+  // On a narrow window the court was a page of its own for a moment, which begins anew.
+  await times().first().click();
   await panel().getByRole("button", { name: /^Book / }).click();
   await expect(page.getByText(/^Booked.* to .*\.$/).first()).toBeVisible();
-  await expect(panel().getByRole("button", { name: /^Change the booking/ })).toHaveCount(1);
+  await expect(panel().getByRole("button", { name: /^Cancel the booking/ })).toHaveCount(1);
+  // The choice is closed until somebody asks for it again.
+  await expect(times()).toHaveCount(0);
+  await works("has-one");
+  await panel().getByRole("button", { name: "Book another time" }).click();
+  await expect(times().first()).toBeVisible();
   await panel().getByRole("link", { name: "Close" }).click();
   await expect(ahead().filter({ hasText: room })).toHaveCount(1);
   day = await page.evaluate(async () => {
@@ -105,13 +112,12 @@ test("a member cancels in time", async () => {
   await loaded();
   await times().last().click();
   await panel().getByRole("button", { name: /^Book / }).click();
-  await panel().getByRole("button", { name: /^Change the booking/ }).waitFor();
-  await panel().getByRole("link", { name: "Close" }).click();
+  await panel().getByRole("button", { name: /^Cancel the booking/ }).click();
   const mine = ahead().filter({ hasText: "Squash Court 1" });
-  await mine.getByRole("button").click();
-  await sheet().getByRole("button", { name: "Cancel booking" }).click();
   await works("cancel");
   await sheet().getByRole("button", { name: "Cancel booking" }).click();
+  await expect(sheet()).toHaveCount(0);
+  await panel().getByRole("link", { name: "Close" }).click();
   await expect(mine).toHaveCount(0);
 });
 

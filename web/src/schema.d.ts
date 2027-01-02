@@ -18302,6 +18302,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether members can book a court, a lane or a field there. */
+            spaces: boolean;
             time_zone: string;
         };
         MemberEntryCode: {

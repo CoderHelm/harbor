@@ -132,6 +132,7 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
         "/receipts",
         "/memberships",
         "/usual-classes",
+        "/space-bookings",
     ]
     .iter()
     .map(|p| ("GET", (*p).to_string()))
@@ -140,12 +141,14 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
     all.push(("GET", format!("/classes/{some}/cover")));
     all.push(("GET", format!("/classes/fits?club_id={some}")));
     all.push(("GET", format!("/clubs/{some}/today")));
+    all.push(("GET", format!("/spaces?club_id={some}")));
+    all.push(("DELETE", format!("/space-bookings/{some}")));
     all.push(("GET", format!("/documents/{some}/file")));
     all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
     all.push(("PATCH", String::new()));
-    for path in ["/bookings", "/sign-links", "/payments", "/card"] {
+    for path in ["/bookings", "/space-bookings", "/sign-links", "/payments", "/card"] {
         all.push(("POST", path.into()));
     }
     all.push(("POST", format!("/memberships/{some}/changes")));
@@ -921,6 +924,14 @@ async fn the_home_of_a_member_has_what_it_shows(pool: PgPool) {
     let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
     let me = a.get("").await["id"].clone();
     let place = a.place(&main).await;
+
+    // A club says that it has courts to book only while there is one.
+    let clubs = a.get("/clubs").await;
+    let has = |clubs: &Value| clubs.as_array().unwrap().iter().find(|c| c["id"] == json!(club)).unwrap()["spaces"].clone();
+    assert_eq!(has(&clubs), json!(true));
+    assert!(!a.get(&format!("/spaces?club_id={club}")).await["spaces"].as_array().unwrap().is_empty());
+    sqlx::query("UPDATE spaces.online SET members = false").execute(&place.pool).await.unwrap();
+    assert_eq!(has(&a.get("/clubs").await), json!(false));
 
     // The hours and the address the club published. What only stands in a draft is not told.
     let today = a.get(&format!("/clubs/{club}/today")).await;

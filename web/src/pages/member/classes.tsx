@@ -63,6 +63,7 @@ export function Classes() {
       : <Day {...shown} day={day} today={today} now={now} />;
   return (
     <>
+      <Ways />
       <header className="m-head">
         <h1 tabIndex={-1}>{people.length < 2 ? "Classes" : <Choose name={`Classes for ${person?.name ?? "everyone"}`} all={[["", "Everyone"], ...people.map((p) => [p.id, p.name] as [string, string])]} value={person?.id ?? ""} onChoose={(v) => at.put({ for: v || undefined, kinds: undefined })} />}</h1>
         {wide ? club && <><span className="m-note">{days7(from)}</span>{clubs!.length > 1 && <span><Clubs club={club} clubs={clubs!} onChoose={(c) => at.put({ club: c, kinds: undefined })} /></span>}<button type="button" className="m-tool" onClick={() => at.put({ day: from === today ? second : undefined })}>{from === today ? "Next week" : "This week"}</button></>
@@ -73,6 +74,13 @@ export function Classes() {
       {wide ? <div className={one ? "m-split m-open" : "m-split"}><div ref={week_}>{list}</div>{one ? <aside className="m-panel" aria-label="Class"><Link className="m-x" aria-label="Close" to={`/my/classes${at.search}`} onClick={() => shown.hold!(id!)}><Drawn name="close" /></Link>{one}</aside> : mine}</div> : list}
     </>
   );
+}
+
+/** What can be booked: classes, and courts and fields where a club has some for its members. Who it is for, the day and the club go along. */
+export function Ways({ spaces }: { /** These are the courts and fields. */ spaces?: boolean }) {
+  const some = useClubs().data?.some((c) => c.spaces), at = useChosen(), go = useNavigate();
+  const to = (page: string) => { const with_ = new URLSearchParams(at.search); with_.delete("kinds"); go(`${page}${with_.size ? `?${with_}` : ""}`); };
+  return some && <div className="m-names" role="group" aria-label="What to book"><button type="button" aria-pressed={!spaces} onClick={() => to("/my/classes")}>Classes</button><button type="button" aria-pressed={Boolean(spaces)} onClick={() => to("/my/spaces")}>Courts and fields</button></div>;
 }
 
 /** Words that open a short list to choose from. */

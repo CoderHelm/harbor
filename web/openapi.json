@@ -81096,7 +81096,8 @@
         "required": [
           "id",
           "name",
-          "time_zone"
+          "time_zone",
+          "spaces"
         ],
         "properties": {
           "id": {
@@ -81105,6 +81106,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "spaces": {
+            "type": "boolean",
+            "description": "Whether members can book a court, a lane or a field there."
           },
           "time_zone": {
             "type": "string"
