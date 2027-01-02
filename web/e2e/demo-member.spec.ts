@@ -167,7 +167,7 @@ test("what is ahead says for whom in a family of six, and never to one alone", a
 });
 
 test("every page of the member can be read on every screen", async () => {
-  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/details", "Your details"], ["/my/account", (await member()).last_name]] as const) {
+  for (const [path, name] of [["/my/classes", "Classes"], ["/my/programs", "Programs"], ["/my/bookings", "Bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/details", "Your details"], ["/my/account", (await member()).last_name]] as const) {
     await go(path, name);
     await works(path.slice(4));
   }
@@ -552,6 +552,65 @@ test("five busy minutes on both sides ask for less than half of what one address
   expect(asked).toBeLessThan(500);
   await side("Member").click();
   await expect(phone).toHaveCount(0);
+});
+
+test("a program is bought for a child once, in the words that are kept, and another is waited for", async () => {
+  type Program = { id: string; name: string; state: string; can_wait: boolean; parts: { id: string; name: string; choice: string | null; full: boolean }[] };
+  type Can = { person_id: string; why: string | null; place: string | null };
+  type Place = { id: string; program_id: string; state: string; bill: { id: string; open_minor: number } | null };
+  const club = await page.evaluate(async () => (await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { club: { id: string } }).club.id);
+  const children = await ask<{ id: string; first_name: string }[]>("/household"), sold = await ask<Program[]>(`/programs?club_id=${club}`);
+  const mine = async (id: string) => (await ask<Place[]>("/places")).filter((p) => p.program_id === id && p.state !== "ended");
+  /** A program in this state, and a child who can join it. */
+  const find = async (state: string) => {
+    for (const p of sold.filter((p) => p.state === state && p.parts.every((x) => !x.full) && (state === "open" || p.can_wait))) {
+      const can = (await ask<{ people: Can[] }>(`/programs/${p.id}`)).people, child = children.find((c) => can.some((x) => x.person_id === c.id && !x.why && !x.place));
+      if (child) return { ...p, child };
+    }
+    throw new Error(`no program is ${state} for a child`);
+  };
+  const choose = (name: string) => page.locator("label", { has: page.getByRole("radio", { name: new RegExp(`^${name}`) }) }).click();
+
+  const open = await find("open"), yes = page.getByRole("button", { name: new RegExp(`^Pay \\$.+ for ${open.child.first_name}$`) });
+  await go("/my/classes", "Classes");
+  await page.getByRole("link", { name: "Programs", exact: true }).click();
+  await loaded();
+  await page.locator(`a[href^="/my/programs/${open.id}"]`).first().click();
+  await choose(open.child.first_name);
+  const quote = await ask<{ agreement: string; given_up: string }>(`/programs/${open.id}/quote?person_id=${open.child.id}`);
+  // A camp asks which weeks first, and one of each choice.
+  const asked = new Set<string>();
+  for (const x of open.parts) if (!asked.has(x.choice ?? "")) { asked.add(x.choice ?? ""); await page.locator("label", { hasText: x.name }).first().click(); }
+  const box = page.getByRole("checkbox", { name: quote.agreement, exact: true });
+  await expect(page.getByText(quote.given_up)).toBeVisible();
+  expect(quote.agreement).toMatch(/^I agree to pay /);
+  await expect(yes).toBeDisabled();
+  await page.locator("label", { has: box }).click();
+  await expect(yes).toBeEnabled();
+  await works("program");
+  await yes.click();
+  await expect(page.getByRole("status").getByText(new RegExp(`^${open.child.first_name} has a place\\. \\$.+ paid\\.$`))).toBeVisible();
+  await works("program-bought");
+  const has = await mine(open.id);
+  expect(has.map((p) => [p.state, p.bill?.open_minor])).toEqual([["held", 0]]);
+  await page.getByRole("link", { name: `Bill for ${open.child.first_name}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/my/bills/${has[0]!.bill!.id}`));
+  await expect(page.getByText(open.name).first()).toBeVisible();
+
+  const full = await find("waitlist"), bills = async () => (await ask<{ receipts: unknown[] }>("/receipts?limit=100")).receipts.length, before = await bills();
+  await page.goto(`/my/programs/${full.id}`);
+  await loaded();
+  await choose(full.child.first_name);
+  await expect(page.getByText("Nothing is charged while you wait.")).toBeVisible();
+  await works("program-full");
+  await page.getByRole("button", { name: `Join the waitlist for ${full.child.first_name}` }).click();
+  await expect(page.getByRole("status").getByText(/ on the waitlist\.$/)).toBeVisible();
+  expect((await mine(full.id)).map((p) => [p.state, p.bill])).toEqual([["waiting", null]]);
+  expect(await bills()).toBe(before);
+  await page.getByRole("button", { name: `Leave the waitlist, ${full.child.first_name}` }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Leave waitlist" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await mine(full.id)).toEqual([]);
 });
 
 test("a bill is paid with an invented card", async () => {

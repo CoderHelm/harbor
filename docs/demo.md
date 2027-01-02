@@ -71,6 +71,7 @@ This shows the same clubs to one invented member, who has a family membership at
 | --- | --- |
 | Home | See what is on next, what there is to sign or pay, when the club is open today, what the family has booked, and the classes the member usually takes |
 | Classes | See the classes that fit the member or a child, book one for one person or several at once, and join a waitlist. What covers it and what cancelling late costs is said first |
+| Programs | See what runs for some weeks and what it costs, buy a place for the member or a child, or join a waitlist. Before the payment the page shows the amount, what happens to the money when the place is given up, and the words the member agrees to |
 | Bookings | See every booking by day, for all or for one person, put one in a calendar, cancel it or leave a waitlist, and see when the club moved or cancelled a class |
 | You | See the membership and what is to pay, and go to everything below |
 | Door code | Show the member's code for the door, or a child's |

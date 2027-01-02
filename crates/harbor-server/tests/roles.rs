@@ -432,7 +432,7 @@ async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool)
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 64] = [
+const BESIDE: [&str; 70] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -459,6 +459,12 @@ const BESIDE: [&str; 64] = [
     "/v1/demo/me/memberships/{id}/options",
     "/v1/demo/me/messages",
     "/v1/demo/me/payments",
+    "/v1/demo/me/places",
+    "/v1/demo/me/places/{id}",
+    "/v1/demo/me/programs",
+    "/v1/demo/me/programs/{id}",
+    "/v1/demo/me/programs/{id}/places",
+    "/v1/demo/me/programs/{id}/quote",
     "/v1/demo/me/receipts",
     "/v1/demo/me/receipts/{id}",
     "/v1/demo/me/requests",
