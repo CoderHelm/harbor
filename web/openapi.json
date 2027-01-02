@@ -84211,7 +84211,14 @@
           },
           "outside": {
             "type": "boolean",
-            "description": "It is paid outside Harbor, so no bill is made. Needs the right to bill members, and a reason."
+            "description": "It is paid outside Harbor, so no bill is made. Needs the right to bill members, and `paid_how`."
+          },
+          "paid_how": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it is paid outside Harbor. It is kept with the place once they have one, and lets nobody in whom the rules would not."
           },
           "part_ids": {
             "type": "array",
@@ -84237,7 +84244,7 @@
               "string",
               "null"
             ],
-            "description": "Why staff let them in when the rules would not, or how it is paid outside Harbor. Staff only."
+            "description": "Why staff let them in when the rules would not. Staff only."
           },
           "seen": {
             "type": [
@@ -101337,6 +101344,13 @@
             "type": "integer",
             "format": "int64",
             "description": "What is still to be paid."
+          },
+          "paid_how": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it is paid outside Harbor, as staff wrote it."
           },
           "payer": {
             "type": [
