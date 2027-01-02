@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
 import { useKept } from "../../kept";
 import { moment } from "../../format";
-import { useSession } from "../../session";
+import { useMay, useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
 import { ClubPicker, Copy, RightsTable, useClubs, useKeyRights, when } from "./parts";
 import { clubNames, rightOfKey, toStart } from "./rights";
@@ -32,7 +32,7 @@ export function Keys() {
   const client = useQueryClient();
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => ask(api.GET("/v1/keys")), refetchOnMount: "always" });
   const [clubs, rights] = [useClubs(), useKeyRights()];
-  const [ending, setEnding] = useState<Key>();
+  const [ending, setEnding] = useState<Key>(), sees = useMay("audit.read");
   const revoke = useKept(
     (k: Key, key) => sure(() => api.DELETE("/v1/keys/{id}", { params: { path: { id: k.id } }, headers: key })),
     (_, k) => { setEnding(undefined); toast(`${k.name} is turned off.`); for (const key of ["keys", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
@@ -48,6 +48,7 @@ export function Keys() {
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
         ...(rows.some((k) => k.permissions.includes("export.read")) ? [{ name: "Copy of everything", cell: (k: Key) => k.permissions.includes("export.read") && <span title={k.last_copy_at ? moment(k.last_copy_at) : undefined}>{k.last_copy_at ? `Taken ${when(k.last_copy_at)}` : "Never taken"}</span> }] : []),
+        ...(sees ? [{ name: "Activity", quiet: true, cell: (k: Key) => <Link className="link" aria-label={`Activity of ${k.name}`} to={`/activity?by=${k.id}`}>See activity</Link> }] : []),
         { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at, "No end date")) },
         ...(off ? [] : [{ name: "Turn off", quiet: true, right: true, phone: true, cell: (k: Key) => <TextButton aria-label={`Turn off ${k.name}`} onClick={() => { revoke.reset(); setEnding(k); }}>Turn off</TextButton> }]),
       ]}

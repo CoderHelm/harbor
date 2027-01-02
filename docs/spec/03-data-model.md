@@ -200,6 +200,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `staff_user`, `staff_session`, `sign_in_link` | A staff member, a signed in browser, a link that works once | built |
 | `api_key` | A key a system calls with, stored as a hash | built |
 | `audit_log` | Who did what, with before and after | built |
+| `refusal` | How often someone tried the same thing without the permission for it, by hour | built |
 | `audit_seal` | A fingerprint over each stretch of the audit log and the seal before it | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |

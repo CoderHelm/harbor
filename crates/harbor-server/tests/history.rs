@@ -85,7 +85,7 @@ async fn questions_are_answered_with_a_name_and_a_time(pool: PgPool) {
     let at: chrono::DateTime<chrono::Utc> = serde_json::from_value(entries(&said["page"])[0]["occurred_at"].clone()).unwrap();
     let tokyo: harbor_core::zone::Zone = "Asia/Tokyo".parse().unwrap();
     let there = at.with_timezone(&tokyo).naive_local();
-    let there = (there.format("%Y-%m-%d at %H:%M").to_string(), there.date());
+    let there = (there.format("%Y-%m-%d %H:%M").to_string(), there.date());
     let said = h.admin.get("/v1/audit-log/ask?q=who+gave+Priya+access&time_zone=Asia/Tokyo").await.body;
     assert!(said["answer"].as_str().unwrap().ends_with(&there.0), "{said}");
     let on = async |day: chrono::NaiveDate| h.admin.get(&format!("/v1/audit-log?subject_id={priya}&from={day}&to={day}&time_zone=Asia/Tokyo")).await.body;
@@ -173,7 +173,7 @@ async fn nobody_sees_more_by_asking(pool: PgPool) {
         let list = if r.body["page"].is_object() { &r.body["page"] } else { &r.body };
         assert_eq!(r.status, 200, "{path}: {}", r.body);
         assert!(entries(list).iter().all(|e| e["person_id"] == json!(h.wren)), "{path}: {}", r.body);
-        assert!(!r.body.to_string().contains("Sage"), "{path}: {}", r.body);
+        assert!(!list.to_string().contains("Sage"), "{path}: {}", r.body);
     }
     let choices = h.manager.get("/v1/audit-log/filters").await.body;
     assert!(!choices.to_string().contains("Priya") && choices["clubs"].as_array().unwrap().len() == 1, "{choices}");

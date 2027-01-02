@@ -609,7 +609,11 @@ export const REFERENCE = [
       ["removeClubSet", "Delete a set of clubs", "Deletes a set. Its clubs stay as they are."],
     ] },
     { slug: "activity-log", name: "Activity log", object: "AuditPage", about: "Who did what, and when.", routes: [
-      ["readAuditLog", "List activity", "Lists who did what, newest first."],
+      ["readAuditLog", "List activity", "Lists who did what, newest first, each line as a sentence. Filter by person, record, who did it, what was done, club and days."],
+      ["askAuditLog", "Ask who did something", "Takes a question in plain words, such as `who cancelled Wren Holt's membership`, and returns the answer, what was understood and the lines it comes from."],
+      ["listAuditFilters", "List activity filters", "Returns what the list can be filtered by: what was done, who did it, and the clubs."],
+      ["downloadAuditLog", "Download activity as CSV", "Returns the same lines as a file, up to 100,000 of them. Only for a person who signed in within the last ten minutes, and the download itself is in the log."],
+      ["listAuditGaps", "List missing entries", "Returns changes of the last 30 days that were made without a line in the log. The list is empty when all is well."],
       ["readAuditSeals", "Check the activity log", "Returns how far the log is sealed, and whether it still fits its seals."],
     ] },
   ] },
@@ -1219,7 +1223,8 @@ export const SAMPLES = {
 
   // Webhooks and the activity log
   "Endpoint.name": "Accounting", "Endpoint.url": "https://accounting.example.com/harbor", "Endpoint.events": ["person.created", "membership.joined"], "Endpoint.delivered_7_days": 214, "Endpoint.failed_7_days": 0, "Endpoint.waiting": 0, "EndpointFields.name": "Accounting", "EndpointFields.url": "https://accounting.example.com/harbor",
-  "WebhookDelivery.event_type": "membership.joined", "WebhookDelivery.state": "delivered", "WebhookDelivery.resend": false, "DeliveryDetail.body": "{\"type\": \"membership.joined\"}", "Try.took_ms": 184, "AuditSeals.seals": 412, "AuditSeals.broken": [],
+  "WebhookDelivery.event_type": "membership.joined", "WebhookDelivery.state": "delivered", "WebhookDelivery.resend": false, "DeliveryDetail.body": "{\"type\": \"membership.joined\"}", "Try.took_ms": 184, "AuditSeals.seals": 412, "AuditEntry.title": "Cancelled the One Club membership of June Harrow", "AuditEntry.details": ["Ends 2030-01-31"], "AuditEntry.by": "Lena Marsh", "AuditEntry.reason": "Moving away", "AuditAnswer.answer": "Lena Marsh, on 2030-01-15 09:12", "AuditAnswer.missed": [], "AuditAnswer.unsure": [], "AuditQuestion.q": "who cancelled June Harrow's membership",
+  "AuditFilter.field": "about", "AuditFilter.label": "June Harrow", "AuditUnsure.word": "Harrow", "AuditChoiceOf.field": "person_id", "AuditChoiceOf.label": "June Harrow, Tidewater Harbour", "AuditChoice.value": "membership cancel", "AuditChoice.label": "Memberships cancelled", "AuditGap.route": "POST /v1/people", "AuditGap.times": 1, "AuditSeals.broken": [],
 
   // Websites and apps
   "RegisteredApp.name": "Tidewater website", "RegisteredApp.origins": ["https://tidewater.example.com"], "RegisteredApp.redirects": ["https://tidewater.example.com/signed-in"], "RegisteredApp.scopes": ["profile", "bookings"], "RegisteredApp.signed_in": 86, "AppFields.name": "Tidewater website", "MemberSignIn.app": "Tidewater website", "SignedIn.app": "Tidewater website",

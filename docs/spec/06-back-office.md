@@ -47,7 +47,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Products, Images | The image library, each image with words for people who cannot see it | built |
 | One record | One form for every kind, beside what somebody would see and pay at a club, on a day. What changed, every version, publish now or from a day | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
-| Settings, Activity | The audit log in words | built |
+| Settings, Activity | The audit log in words, with questions such as "who cancelled Wren Holt's membership" | built |
 | Settings, Updates | The running version and the next one | built |
 | Front desk | Scan, see, check in, sell, count the drawer | built |
 | Front desk, Check-ins | Who came in, and who was not checked in | built |

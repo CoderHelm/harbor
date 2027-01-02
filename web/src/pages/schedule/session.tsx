@@ -6,6 +6,7 @@ import { useZone } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
+import { Recorded } from "../log";
 import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
@@ -37,6 +38,7 @@ export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The 
         ["Note", s.note],
       ]} />
       {live && <People s={s} own={own} guest={guest?.id !== undefined} over={over} zone={zone} />}
+      {!guest && <Recorded id={s.id} />}
       {doing === "change" && <ChangeForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "book" && who && <BookForm s={s} whom={{ id: who.id, name: `${who.first_name} ${who.last_name}` }} first={who.first_name} onClose={() => setDoing(undefined)} onBooked={guest!.done} />}
       {doing === "cancel" && <CancelForm s={s} onClose={() => setDoing(undefined)} />}

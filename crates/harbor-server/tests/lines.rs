@@ -82,7 +82,7 @@ impl Code {
             uses.insert(path.clone(), words.collect());
             routes.extend(route.captures_iter(code).filter(|r| &r[1] != "get").map(|r| (r[2].to_string(), path.clone(), r[3].to_string())));
         }
-        let call = Regex::new(r"(?:^|[^.\w:])((?:\w+::)*[a-z]\w+)(?:::<[^>]*>)?\(").unwrap();
+        let call = Regex::new(r"((?:\w+::)*[a-z]\w+)(?:::<[^>]*>)?\(").unwrap();
         Self { functions, uses, routes, call, writes: Regex::new(r"\b(?:audit|all_done|fetched|looked)\(|INTO platform\.audit_log").unwrap() }
     }
 
@@ -114,7 +114,9 @@ impl Code {
         if self.writes.is_match(body) {
             return true;
         }
-        let calls: BTreeSet<String> = self.call.captures_iter(body).map(|c| c[1].to_string()).collect();
+        // A method is not looked for, since its name alone does not say whose it is.
+        let own = |at: usize| !body[..at].ends_with(|c: char| c.is_alphanumeric() || "_.:".contains(c));
+        let calls: BTreeSet<String> = self.call.captures_iter(body).filter(|c| own(c.get(0).unwrap().start())).map(|c| c[1].to_string()).collect();
         calls.iter().any(|call| {
             let name = call.rsplit("::").next().unwrap();
             self.meant(file, call).into_iter().any(|(path, body)| seen.insert((path.clone(), name.to_string())) && self.writes(path, body, seen))

@@ -453,7 +453,7 @@ const FILE_LINES: usize = 100_000;
 
 /// The same lines as a file for a spreadsheet, up to 100,000 of them, from the clubs whose lists the caller may export.
 /// Only for a person who signed in within the last ten minutes.
-#[utoipa::path(get, path = "/v1/audit-log.csv", operation_id = "downloadAuditLog", tag = "Audit", params(AuditFind), 
+#[utoipa::path(get, path = "/v1/audit-log.csv", operation_id = "downloadAuditLog", tag = "Audit", params(AuditFind),
     responses((status = 200, body = String, content_type = "text/csv"), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Query(mut q): Query<AuditFind>) -> Result<Response> {
     let mut sight = Sight::of(&caller)?;

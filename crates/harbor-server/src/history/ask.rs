@@ -31,6 +31,8 @@ struct Name {
     kind: Kind,
     id: Uuid,
     text: String,
+    /// What tells two of one name apart.
+    more: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -531,7 +533,8 @@ fn read(question: &str, all: &[Name], today: NaiveDate, decimals: u32) -> Read {
             Kind::Staff | Kind::Key => "subject_id",
         };
         let [one] = who[..] else {
-            let choices = who.iter().take(8).map(|n| AuditChoiceOf { field: field(n).into(), value: n.id, label: n.text.clone() }).collect();
+            let label = |n: &Name| n.more.as_ref().map_or(n.text.clone(), |more| format!("{}, {more}", n.text));
+            let choices = who.iter().take(8).map(|n| AuditChoiceOf { field: field(n).into(), value: n.id, label: label(n) }).collect();
             r.unsure.push(AuditUnsure { word: typed, choices });
             continue;
         };
@@ -628,7 +631,7 @@ pub struct AuditAnswer {
 fn answer(asks: Asks, first: Option<&AuditEntry>, asked: Option<&str>, home: Zone) -> Result<Option<String>> {
     let Some(e) = first else { return Ok((asks != Asks::What).then(|| "Harbor found no record of that.".into())) };
     let zone = reading::clock(asked, e, home)?;
-    let at = time::local(zone, e.occurred_at).format("%Y-%m-%d at %H:%M");
+    let at = time::local(zone, e.occurred_at).format("%Y-%m-%d %H:%M");
     Ok(match asks {
         Asks::Who => Some(format!("{}, on {at}", e.by)),
         Asks::When => Some(format!("On {at}, by {}", e.by)),
@@ -652,16 +655,17 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
     }
     let mut db = app.pool.acquire().await?;
     let doers = reading::doers(&mut db, clubs.as_deref()).await?;
-    let mut all: Vec<Name> = doers.into_iter().map(|d| Name { kind: if d.key { Kind::Key } else { Kind::Staff }, id: d.id, text: d.name }).collect();
+    let mut all: Vec<Name> =
+        doers.into_iter().map(|d| Name { kind: if d.key { Kind::Key } else { Kind::Staff }, id: d.id, text: d.name, more: None }).collect();
     let here: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT id, name FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)").bind(clubs).fetch_all(&mut *db).await?;
-    all.extend(here.into_iter().map(|(id, text)| Name { kind: Kind::Club, id, text }));
+    all.extend(here.into_iter().map(|(id, text)| Name { kind: Kind::Club, id, text, more: None }));
     if let Ok(known) = caller.clubs("people.read") {
         // Every word, and every two or three beside each other, could be a last name.
         let said: Vec<String> = Text::new(question).0.into_iter().map(|w| w.plain).collect();
         let runs: Vec<String> = (1..=3).flat_map(|n| said.windows(n).map(|w| w.join(" ")).collect::<Vec<_>>()).collect();
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.listed l JOIN people.person p ON p.id = l.id
+        let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+            "SELECT p.id, p.first_name || ' ' || p.last_name, c.name FROM people.listed l JOIN people.person p ON p.id = l.id LEFT JOIN platform.club c ON c.id = p.home_club_id
              WHERE (l.last_name = ANY($1) OR l.first_name = ANY($1)) AND people.at_clubs(l.id, $2)
              ORDER BY (l.last_name = ANY($1) AND l.first_name = ANY($1)) DESC, l.state = 'active' DESC, l.id LIMIT 200",
         )
@@ -669,7 +673,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
         .bind(known)
         .fetch_all(&mut *db)
         .await?;
-        all.extend(rows.into_iter().map(|(id, text)| Name { kind: Kind::Member, id, text }));
+        all.extend(rows.into_iter().map(|(id, text, more)| Name { kind: Kind::Member, id, text, more }));
     }
     let home = reading::zone(&mut db, q.time_zone.as_deref(), None, clubs.as_deref()).await?;
     let currency: Option<String> = sqlx::query_scalar(
@@ -699,7 +703,7 @@ mod tests {
     const KIOSK: Uuid = Uuid::from_u128(9);
 
     fn of(question: &str) -> Read {
-        let name = |kind, id, text: &str| Name { kind, id, text: text.into() };
+        let name = |kind, id, text: &str| Name { kind, id, text: text.into(), more: None };
         let all = [
             name(Kind::Staff, GRACE, "Grace Lin"),
             name(Kind::Staff, PRIYA, "Priya Shah"),

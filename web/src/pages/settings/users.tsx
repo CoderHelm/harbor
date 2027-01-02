@@ -6,6 +6,7 @@ import { useGoAfter, useKept } from "../../kept";
 import { many } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, Page, Problem, Section, TextButton, toast } from "../../ui";
+import { Recorded } from "../log";
 import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { StaffPasskeys } from "./passkeys";
@@ -122,6 +123,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
           {out.error && <Failed error={out.error} />}
           {me ? <p className="quiet">This is you. Another administrator can turn your access off.</p> : !only && !(emergency && (off || who.roles.some((g) => g.role_id === administrator?.id))) && <p><Button busy={off && change.isPending} onClick={() => { change.reset(); if (off) change.mutate({ off: false }); else setAsking("off"); }}>{off ? "Turn access back on" : "Turn off access"}</Button></p>}
         </Section>
+        <Recorded id={who.id} />
       </div>
       {asking === "off" && (
         <Dialog title={`Turn off access for ${who.name}?`} onClose={() => setAsking(undefined)}>

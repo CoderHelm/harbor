@@ -2530,6 +2530,102 @@
           {
             "name": "person_id",
             "in": "query",
+            "description": "Everything about this person.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "Everything about one record: a membership, a class, a role, an API key and so on.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Who did it: the id of someone on staff, a key or a member.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "what",
+            "in": "query",
+            "description": "What was done, such as `membership cancel` or `access give`. All of the words have to fit.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "at_least_minor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "at_most_minor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "part_of",
+            "in": "query",
+            "description": "The lines one line stands for.",
             "required": false,
             "schema": {
               "type": "string",
@@ -2572,6 +2668,390 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/audit-log.csv": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "The same lines as a file for a spreadsheet, up to 100,000 of them, from the clubs whose lists the caller may export.\nOnly for a person who signed in within the last ten minutes.",
+        "operationId": "downloadAuditLog",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "Everything about this person.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "query",
+            "description": "Everything about one record: a membership, a class, a role, an API key and so on.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Who did it: the id of someone on staff, a key or a member.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "what",
+            "in": "query",
+            "description": "What was done, such as `membership cancel` or `access give`. All of the words have to fit.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "at_least_minor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "at_most_minor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "part_of",
+            "in": "query",
+            "description": "The lines one line stands for.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The id of the last entry you have.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "sign_ins",
+            "in": "query",
+            "description": "`false` leaves out who signed in and out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/audit-log/ask": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Ask who did something, as you would ask a person.",
+        "operationId": "askAuditLog",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Such as \"who cancelled Wren Holt's membership\".",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/audit-log/filters": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "What the activity list can be filtered by.",
+        "operationId": "listAuditFilters",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditChoices"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/audit-log/gaps": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Changes of the last 30 days that Harbor did not write down. The list is empty when all is well.",
+        "operationId": "listAuditGaps",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditGap"
+                  }
                 }
               }
             }
@@ -62021,11 +62501,127 @@
           }
         }
       },
+      "AuditAnswer": {
+        "type": "object",
+        "required": [
+          "find",
+          "shown",
+          "unsure",
+          "missed",
+          "page"
+        ],
+        "properties": {
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The answer in words, when one line answers it. Days are written `2030-01-31`."
+          },
+          "find": {
+            "$ref": "#/components/schemas/AuditFind",
+            "description": "What was understood. Send the same to `/v1/audit-log` for more."
+          },
+          "missed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Words that were not understood, and not used."
+          },
+          "page": {
+            "$ref": "#/components/schemas/AuditPage"
+          },
+          "shown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditFilter"
+            }
+          },
+          "unsure": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditUnsure"
+            },
+            "description": "Names that fit more than one. Choose, and ask again with its field."
+          }
+        }
+      },
+      "AuditChoice": {
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "What to send: words for `what`, an id for `by` and `club_id`."
+          }
+        }
+      },
+      "AuditChoiceOf": {
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "label"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The filter to send it in: `person_id`, `subject_id` or `by`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AuditChoices": {
+        "type": "object",
+        "required": [
+          "what",
+          "by",
+          "clubs"
+        ],
+        "properties": {
+          "by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditChoice"
+            },
+            "description": "Staff and API keys."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditChoice"
+            }
+          },
+          "what": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditChoice"
+            }
+          }
+        }
+      },
       "AuditEntry": {
         "type": "object",
         "required": [
           "id",
           "occurred_at",
+          "title",
+          "details",
+          "by",
+          "links",
           "actor",
           "action",
           "subject_type",
@@ -62050,13 +62646,57 @@
               "null"
             ]
           },
+          "by": {
+            "type": "string",
+            "description": "Who did it, in words."
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many lines this one stands for. Ask for them with `part_of`."
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditLink"
+            }
+          },
           "occurred_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "part_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "person_id": {
             "type": [
@@ -62066,6 +62706,13 @@
             "format": "uuid"
           },
           "person_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty once their record is gone."
+          },
+          "reason": {
             "type": [
               "string",
               "null"
@@ -62080,10 +62727,200 @@
               "string",
               "null"
             ],
-            "description": "The name of the member of staff, role, key or provider it is about."
+            "description": "The name of what it is about, when it has one."
           },
           "subject_type": {
             "type": "string"
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The time zone of the club, for showing the time."
+          },
+          "times": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How often it happened within the hour, for something that was refused."
+          },
+          "title": {
+            "type": "string",
+            "description": "What was done, as a sentence. Days are written `2030-01-31` and amounts `135.45 USD`."
+          }
+        }
+      },
+      "AuditFilter": {
+        "type": "object",
+        "required": [
+          "field",
+          "label"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "`about`, `by`, `what`, `club` or `when`."
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditFind": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The id of the last entry you have."
+          },
+          "at_least_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "at_most_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who did it: the id of someone on staff, a key or a member."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "part_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The lines one line stands for."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Everything about this person."
+          },
+          "sign_ins": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` leaves out who signed in and out."
+          },
+          "subject_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Everything about one record: a membership, a class, a role, an API key and so on."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day."
+          },
+          "what": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was done, such as `membership cancel` or `access give`. All of the words have to fit."
+          }
+        }
+      },
+      "AuditGap": {
+        "type": "object",
+        "required": [
+          "route",
+          "times",
+          "last_at"
+        ],
+        "properties": {
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "route": {
+            "type": "string",
+            "description": "The route that changed something and wrote nothing down."
+          },
+          "times": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AuditLink": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`person`, or a subject type such as `membership` or `staff_user`."
+          },
+          "text": {
+            "type": "string",
+            "description": "Its name, as it stands in the title."
           }
         }
       },
@@ -62172,6 +63009,24 @@
           "seals": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "AuditUnsure": {
+        "type": "object",
+        "required": [
+          "word",
+          "choices"
+        ],
+        "properties": {
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditChoiceOf"
+            }
+          },
+          "word": {
+            "type": "string"
           }
         }
       },

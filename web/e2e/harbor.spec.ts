@@ -103,7 +103,7 @@ test("a person is added, put right and written about, and it is all on record", 
   await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("preferred name:")).toContainText("Wrenny");
   await page.goto("/activity");
-  await expect(page.getByRole("row").filter({ hasText: "Wrote a note about" }).first()).toContainText(`Wren ${last}`);
+  await expect(page.getByRole("row").filter({ hasText: "Added a note about" }).first()).toContainText(`Wren ${last}`);
 });
 
 test("files are checked before anything is saved, and every row is accounted for", async () => {

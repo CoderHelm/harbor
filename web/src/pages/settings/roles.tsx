@@ -8,6 +8,7 @@ import { count, many } from "../../format";
 import { among, find } from "../../lists";
 import { type Session, useSession } from "../../session";
 import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, recent, Rows, Tick, toast, useFirstWrong, useLine } from "../../ui";
+import { Recorded } from "../log";
 import { canGive, Changes, type Role, RightsTable, useClubs, useRoles, useStaff, Yes } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
 import { DirectoryTick, NeedsDirectory, saveDirectory, touched } from "./rule";
@@ -129,6 +130,7 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
       <div className="narrow over-table"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>
       <RightsTable every={every} chosen={role.everything ? every : role.permissions} />
+      <Recorded id={role.id} />
     </Page>
   );
 }
@@ -197,6 +199,7 @@ function Edit({ role, from, every, session, answered }: { role?: Role; from?: Ro
         {save.error && !wrong("name") && !wrong("about") && !wrong("permissions") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{kept.id ? "Save role" : "Add role"}</Button></div>
       </form>
+      {role && <Recorded id={role.id} />}
       {removing && (
         <Dialog title={`Delete ${role!.name}?`} onClose={() => setRemoving(false)}>
           <div className="stack">

@@ -10,7 +10,7 @@ import { Pop } from "./pop";
 export type FilterField = { key: string; name: string } & (
   | { kind: "choice"; options: { value: string; name: string }[] }
   /** Chosen on the server, such as a club or a plan. */
-  | { kind: "pick"; find: Find }
+  | { kind: "pick"; find: Find; /** One of them at a time. */ one?: boolean }
   | { kind: "number"; unit?: string }
   | { kind: "money"; currency: string; say: (minor: number) => string }
   | { kind: "day" }
@@ -133,14 +133,14 @@ function Editor({ field: f, its, onDone }: { field: FilterField; its: Part[]; on
   const [high, setHigh] = useState(its.find((p) => p.op === "under" || p.op === "to")?.value ?? "");
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => form.current?.querySelector<HTMLElement>("input, .picker")?.focus(), []);
-  const day = f.kind === "day", several = f.kind === "choice" || f.kind === "pick";
+  const day = f.kind === "day", several = f.kind === "choice" || f.kind === "pick", single = f.kind === "pick" && f.one;
   const keep = (rows: Found[]) => { for (const r of rows) known.set(`${f.key}:${r.id}`, r.name); };
   const done = () => onDone(several ? (ids.length ? [make(f.key, not ? "none" : "any", packed(ids))] : []) : [...(low ? [make(f.key, day ? "from" : "over", low)] : []), ...(high ? [make(f.key, day ? "to" : "under", high)] : [])]);
   if (f.kind === "yes") return <ul className="fields">{["yes", "no"].map((v) => <li key={v}><button type="button" onClick={() => onDone([make(f.key, "is", v)])}>{v === "yes" ? "Yes" : "No"}</button></li>)}</ul>;
   const digits = (v: string) => v.replace(/\D/g, "");
   let inside: ReactNode;
   if (f.kind === "choice") inside = <ul className="ticks">{f.options.map((o) => <li key={o.value}><label><input type="checkbox" checked={ids.includes(o.value)} onChange={() => setIds(ids.includes(o.value) ? ids.filter((x) => x !== o.value) : [...ids, o.value])} />{o.name}</label></li>)}</ul>;
-  else if (f.kind === "pick") inside = <PickerField label={f.name} quiet many find={f.find} value={ids} onChange={(next, rows) => { keep(rows); setIds(next); }} />;
+  else if (f.kind === "pick") inside = <PickerField label={f.name} quiet many={!f.one} find={f.find} value={ids} onChange={(next, rows) => { keep(rows); setIds(next); if (f.one) onDone(next.length ? [make(f.key, "any", packed(next))] : []); }} />;
   else if (f.kind === "money") inside = <div className="two"><MoneyField label="Over" currency={f.currency} value={low ? Number(low) : null} onChange={(v) => setLow(v === null ? "" : String(v))} /><MoneyField label="Under" currency={f.currency} value={high ? Number(high) : null} onChange={(v) => setHigh(v === null ? "" : String(v))} /></div>;
   else if (day) inside = <div className="two"><DateField label="From" value={low || null} onChange={(v) => setLow(v ?? "")} /><DateField label="To" value={high || null} onChange={(v) => setHigh(v ?? "")} /></div>;
   else inside = <div className="two"><Field label="Over" inputMode="numeric" value={low} onChange={(e) => setLow(digits(e.target.value))} /><Field label="Under" inputMode="numeric" value={high} onChange={(e) => setHigh(digits(e.target.value))} /></div>;
@@ -149,8 +149,8 @@ function Editor({ field: f, its, onDone }: { field: FilterField; its: Part[]; on
       <b>{f.name}</b>
       {inside}
       <footer>
-        {several && <label className="all-but"><input type="checkbox" checked={not} onChange={(e) => setNot(e.target.checked)} />All but these</label>}
-        <button type="submit" className="button main small">Show</button>
+        {several && !single && <label className="all-but"><input type="checkbox" checked={not} onChange={(e) => setNot(e.target.checked)} />All but these</label>}
+        {!single && <button type="submit" className="button main small">Show</button>}
       </footer>
     </form>
   );

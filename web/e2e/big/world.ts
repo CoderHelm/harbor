@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { also } from "./also";
+import { log } from "./log";
 import { reports } from "./reports";
 
 /** An invented organization at full size: 250 clubs in 12 regions, a million members, 6,000 staff. Everything is worked out from its number, so it is the same each time and nothing is stored. */
@@ -452,7 +453,7 @@ function family(i: number) {
 type Found = { id: string; name: string; number?: string | null; detail?: string | null };
 function found(what: string, q: URLSearchParams, seen: typeof clubs, may: Set<string> | null): Said {
   const ids = q.get("ids")?.split(","), text = q.get("search") ?? "", words = text.toLowerCase().split(/\s+/).filter(Boolean), limit = Number(q.get("limit") ?? 20);
-  if (what === "people") return ok({ rows: Array.from(fits("people", new URLSearchParams({ search: text }), may).slice(0, limit), (i) => { const p = person(i); return { id: p.id, name: p.name, number: p.number, detail: `${p.club}, ${p.plan}` }; }), more: true });
+  if (what === "people") return ok({ rows: Array.from(ids ? ids.map((i) => Number(i.slice(1))) : fits("people", new URLSearchParams({ search: text }), may).slice(0, limit), (i) => { const p = person(i); return { id: p.id, name: p.name, number: p.number, detail: `${p.club}, ${p.plan}` }; }), more: true });
   const all: Found[] = what === "coaches" ? coaches
     : what === "clubs" ? seen.map((c) => ({ id: c.id, name: c.name, detail: regions[c.region]![0] }))
     : what === "regions" ? regionRows.map(({ id, name }) => ({ id, name }))
@@ -527,7 +528,7 @@ export function answer(method: string, address: string, body: string | null, rol
     });
   }
   if (path === "reports" || path.startsWith("reports/")) return ok(reports(path, q, seen, NOW));
-  if (path === "audit-log") return ok({ entries: [], next: null });
+  if (path.startsWith("audit-log") && who.permissions.includes("audit.read")) return ok(log(path, q, NOW, staff, seen, { id: `p${MATEO}`, name: person(MATEO).name }));
   if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, left_out: [], version: 1, ...sent() } : []);
   if (path.startsWith("views/")) return ok({});
   if (path === "list-exports") {

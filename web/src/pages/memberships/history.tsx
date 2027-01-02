@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { useClock } from "../../club";
 import { date, local } from "../../format";
-import { may, useSession } from "../../session";
+import { may, useMay, useSession } from "../../session";
 import { Empty, Failed, Loading, Section, TextButton } from "../../ui";
 import { type Entry, nameOf, rightToUndo, useTimeline } from "./data";
 import { useTakeBack } from "./take-back";
@@ -9,7 +10,7 @@ import { useTakeBack } from "./take-back";
 /** Everything that was done for one person, by whom and why, and what is still to come. */
 export function History({ person }: { person: string }) {
   const q = useTimeline(person);
-  const [most, setMost] = useState(50);
+  const [most, setMost] = useState(50), sees = useMay("audit.read");
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
   const { ahead, past } = q.data;
@@ -17,7 +18,7 @@ export function History({ person }: { person: string }) {
   return (
     <>
       {ahead.length > 0 && <Section title="Planned"><Rows entries={ahead} when="On" /></Section>}
-      <Section title="Done">
+      <Section title="Done" aside={sees && <Link className="link" to={`/activity?person_id=${person}`}>See all activity</Link>}>
         {past.length ? <Rows entries={past.slice(0, most)} when="When" /> : <p className="quiet">Nothing yet.</p>}
         {past.length > most && <p className="more"><button type="button" className="button plain" onClick={() => setMost(most + 100)}>Show more</button></p>}
       </Section>

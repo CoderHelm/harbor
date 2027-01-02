@@ -3010,6 +3010,19 @@
     {
      "id": "01a2a01d-dd7b-777f-8c41-5efbdfa6f1f0",
      "occurred_at": "2026-12-22T23:37:21.509822Z",
+     "title": "Signed in",
+     "details": [
+      "On Chrome on a Mac"
+     ],
+     "reason": null,
+     "by": "Grace Lin",
+     "club_id": null,
+     "club": null,
+     "time_zone": null,
+     "count": null,
+     "part_of": null,
+     "times": null,
+     "links": [],
      "actor": {
       "id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
       "kind": "staff",
@@ -3029,6 +3042,23 @@
     {
      "id": "01a2a01d-d24c-769b-be64-4724fb7f5b19",
      "occurred_at": "2026-12-22T23:37:18.646064Z",
+     "title": "Grace Lin became the first administrator",
+     "details": [],
+     "reason": null,
+     "by": "Harbor",
+     "club_id": null,
+     "club": null,
+     "time_zone": null,
+     "count": null,
+     "part_of": null,
+     "times": null,
+     "links": [
+      {
+       "kind": "staff_user",
+       "id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
+       "text": "Grace Lin"
+      }
+     ],
      "actor": {
       "kind": "harbor",
       "name": "Harbor"

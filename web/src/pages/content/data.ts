@@ -25,7 +25,7 @@ const called: Record<string, Partial<Kind>> = {
   requirement: { plural: "Signature rules" }, entitlement: { plural: "Includes" }, club_details: { name: "Club hours", plural: "Club hours" },
 };
 const inMenuWords = (kinds: Kind[]) => kinds.map((k) => ({ ...k, ...called[k.code] }));
-export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
+export const useKinds = (on = true) => useQuery({ enabled: on, queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
@@ -50,8 +50,8 @@ export const newOne = (kind: Kind) => {
 export const pageOf = (kind: Kind) => own[kind.code] ?? pages[kind.section] ?? "/plans";
 
 /** Where a record is opened. */
-export function useAddress() {
-  const kinds = useKinds().data;
+export function useAddress(on = true) {
+  const kinds = useKinds(on).data;
   return (kind: string, id: string, view = "") => {
     const k = kinds?.find((x) => x.code === kind);
     return `${k ? pageOf(k) : "/plans"}/${kind}/${id}${view && `/${view}`}`;
