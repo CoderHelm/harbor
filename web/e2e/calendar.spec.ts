@@ -130,7 +130,7 @@ test("a new class is drawn where it is to be", async ({ page }) => {
   await expect(page.locator(".cal-ghost")).toContainText("3:00 PM to 4:00 PM, Ride Studio 1");
   await page.mouse.up();
   await expect(page.getByRole("dialog")).toContainText("Add a class");
-  await expect(page.getByRole("dialog").getByLabel(/^Minutes|^Length/)).toHaveValue("60");
+  await expect(page.getByRole("dialog").getByLabel("Minutes", { exact: true })).toHaveValue("60");
 });
 
 test("many classes move together, and the ones that cannot say why", async ({ page }) => {
@@ -269,7 +269,7 @@ test("whoever teaches a class hears of its new time or room, wherever it is chan
   await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   await expect(tick).toHaveCount(0);
-  await page.getByRole("dialog").getByLabel("Minutes").fill("20");
+  await page.getByRole("dialog").getByLabel("Minutes", { exact: true }).fill("20");
   await expect(tick).toBeChecked();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect.poll(() => sent.map((x) => x.body.tell_coaches)).toEqual([true, true, false, true]);
