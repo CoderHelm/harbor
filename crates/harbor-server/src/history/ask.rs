@@ -54,8 +54,10 @@ pub struct AuditChoiceOf {
     pub field: String,
     pub value: Uuid,
     pub label: String,
-    /// What tells two of one name apart, such as `Front desk at Tidewater North` or `Member at Tidewater North, number P-00504`.
+    /// Where they work or are a member, such as `Front desk at Tidewater North`.
     pub about: String,
+    /// What else tells two apart who have the same name at the same place: an email, or a number.
+    pub also: Option<String>,
     #[serde(skip)]
     #[schema(ignore)]
     pub(super) kind: Kind,
@@ -536,7 +538,7 @@ fn read(question: &str, all: &[Name], today: NaiveDate, decimals: u32) -> Read {
             Kind::Staff | Kind::Key => "subject_id",
         };
         let [one] = who[..] else {
-            let one = |n: &&&Name| AuditChoiceOf { field: field(n).into(), value: n.id, label: n.text.clone(), about: String::new(), kind: n.kind };
+            let one = |n: &&&Name| AuditChoiceOf { field: field(n).into(), value: n.id, label: n.text.clone(), about: String::new(), also: None, kind: n.kind };
             let choices = who.iter().take(8).map(one).collect();
             r.unsure.push(AuditUnsure { word: typed, choices });
             continue;
