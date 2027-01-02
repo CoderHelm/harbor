@@ -407,6 +407,18 @@ async fn a_member_sees_of_a_coach_only_what_the_coach_agreed_to(pool: PgPool) {
     let mut a = Visitor::new(&demo).await;
     let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
     let place = a.place(&main).await;
+    // What a coach of the demo says about themselves begins with the classes they have in it, all of them and no other.
+    let said: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT i.agreed_text, array(SELECT DISTINCT a.name FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id JOIN bookings.activity a ON a.id = s.activity_id
+            WHERE st.instructor_id = i.id AND st.removed_at IS NULL AND st.role = 'lead' ORDER BY 1) FROM bookings.instructor i WHERE i.agreed_text IS NOT NULL",
+    )
+    .fetch_all(&place.pool)
+    .await
+    .unwrap();
+    assert!(!said.is_empty());
+    for (words, classes) in said {
+        assert!(words.starts_with(&format!("I teach {}. ", classes.join(" and "))), "{words} {classes:?}");
+    }
     // A coach with a class in the days that the member reads, and the photo that staff have of them.
     let coach: Uuid = sqlx::query_scalar(
         "SELECT i.id FROM bookings.instructor i JOIN bookings.session_staff st ON st.instructor_id = i.id AND st.removed_at IS NULL JOIN bookings.session s ON s.id = st.session_id

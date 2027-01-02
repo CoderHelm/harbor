@@ -66,7 +66,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
         {above}
         <div className="m-page" ref={page}>
           <header className="m-bar">
-            <Link to="/my" className="m-club"><Mark logo={look?.logo} /><b>{visit.data?.club.name}</b></Link>
+            {visit.data ? <Link to="/my" className="m-club"><Mark logo={look?.logo} /><b>{visit.data.club.name}</b></Link> : <span className="m-club">{visit.isPending && <i />}</span>}
             {!soon && <><nav aria-label="Pages">{tabs.map(([to, name]) => <Link key={to} to={to} aria-current={here(to)}>{name}</Link>)}</nav>
             {me.data && <Link to="/my/account" className="m-me" aria-label={`You, ${me.data.preferred_name || me.data.first_name} ${me.data.last_name}`}>{me.data.preferred_name || me.data.first_name} {me.data.last_name}</Link>}</>}
           </header>
