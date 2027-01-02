@@ -7,6 +7,7 @@ import { count, date, many } from "../../format";
 import { everywhere, useSession } from "../../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Failed, Field, List, Loading, Page, PersonField, Section, type Someone, TextButton, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
+import { Contacts } from "./contacts";
 import { seen, usePlans } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
 
@@ -14,16 +15,20 @@ type Company = Schemas["Company"];
 type Agreement = Schemas["Agreement"];
 const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "No plan" : "Not in Harbor yet"}</span>;
 
+export const sorts: Record<string, string> = { company: "Company", school: "School", club: "Club", public: "Public body", other: "Other" };
+
 export function Details({ company: c, onClose, onDone }: { company?: Company; onClose: () => void; onDone?: (c: Company) => void }) {
   const [name, setName] = useState(c?.name ?? "");
   const [contact, setContact] = useState(c?.contact_name ?? "");
   const [email, setEmail] = useState(c?.contact_email ?? "");
-  const body = { name, contact_name: contact || null, contact_email: email || null };
+  const [sort, setSort] = useState(c?.sort ?? "company");
+  const body = { name, sort, contact_name: contact || null, contact_email: email || null };
   const save = useSave((key) => (c ? ask(api.PATCH("/v1/companies/{id}", { params: seen(c.id, c.version), headers: key, body })) : ask(api.POST("/v1/companies", { headers: key, body }))), (made) => { onClose(); onDone?.(made); }, () => (c ? "Company changed." : `${name} added.`));
   const wrong = wrongIn(save);
   return (
     <Ask title={c ? "Change the company" : "Add a company"} button={c ? "Save" : "Add company"} save={save} onClose={onClose} fields={["name", "contact_name", "contact_email"]}>
       <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} error={wrong("name")} autoComplete="off" />
+      <Choose label="Kind" value={sort} onChange={(e) => setSort(e.target.value)}>{Object.entries(sorts).map(([value, word]) => <option key={value} value={value}>{word}</option>)}</Choose>
       <div className="two"><Field label="Contact" optional value={contact} onChange={(e) => setContact(e.target.value)} error={wrong("contact_name")} autoComplete="off" /><Field label="Email" optional type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={wrong("contact_email")} autoComplete="off" /></div>
     </Ask>
   );
@@ -40,8 +45,9 @@ export function CompanyPage() {
   if (!q.data) return <Page title="Company"><Loading rows={8} /></Page>;
   const c = q.data, close = () => setDoing(undefined);
   return (
-    <Page title={c.name} about={`Pays a part of ${many(c.shares, "membership")}.`} actions={writes && <Button kind="main" onClick={() => setDoing("list")}>Add people</Button>}>
-      <Columns aside={<Aside title="Contact"><ul>{c.contact_name && <li>{c.contact_name}</li>}{c.contact_email && <li><a href={`mailto:${c.contact_email}`}>{c.contact_email}</a></li>}{!c.contact_name && !c.contact_email && <li className="quiet">Nobody yet</li>}</ul>{writes && <TextButton onClick={() => setDoing("details")}>Change</TextButton>}</Aside>}>
+    <Page title={c.name} standing={[(c.shares > 0 || c.agreements_list.length > 0) && `Pays a part of ${many(c.shares, "membership")}`]} actions={writes && <Button kind="main" onClick={() => setDoing("list")}>Add people</Button>}>
+      <Columns aside={<Aside title="Details"><ul><li>{sorts[c.sort] ?? c.sort}</li>{c.contact_name && <li>{c.contact_name}</li>}{c.contact_email && <li><a href={`mailto:${c.contact_email}`}>{c.contact_email}</a></li>}</ul>{writes && <TextButton onClick={() => setDoing("details")}>Change</TextButton>}</Aside>}>
+        <Contacts company={c} writes={writes} />
         <Section title="Agreements" aside={writes && <TextButton onClick={() => setDoing("agreement")}>Add</TextButton>}>
           {c.agreements_list.length ? (
             <table className="log headed few">

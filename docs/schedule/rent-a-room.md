@@ -13,12 +13,20 @@ A rental has one renter and up to 200 dates. While a date is held or confirmed, 
 ## Add a rental
 
 1. Open **Calendar**, **Rentals** and press **New rental**.
-2. Choose who rents it, a person or a company, and enter the purpose.
+2. Choose who rents it, a person or a company or school, and enter the purpose. For a company or school, also choose the contact who gets the messages.
 3. Choose the room, the day and the time. For more dates choose **Every week** and choose the last day.
 4. Check the dates. Each one that is taken shows what is already there. Press **Leave out**, or choose another time.
 5. Choose **Hold it** with a last day, or **Confirm it**, and press the button below.
 
 Only an adult can rent. For a child, choose the parent. When Harbor has no birth date, it asks you.
+
+## Who gets the messages
+
+A person who rents gets the messages about it. For a company or school, it is the contact you choose. They hear when dates are held, confirmed, moved or cancelled, when a hold ends the next day, and when it has ended.
+
+Contacts are on the page of the company, under **Members**, **Companies**. Only a contact who books can be chosen. To choose another one later, open the rental and press **Change** under **Contact**.
+
+When you move or cancel a date, take the check mark off **Tell** if you have spoken to them already. The reason you enter is for staff only, and is not in the message. To change the texts or switch one off, see [Change the words](../messages/change-the-words.md).
 
 ## Confirm it, or hold it longer
 

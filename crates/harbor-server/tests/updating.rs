@@ -111,8 +111,14 @@ async fn what_an_installation_held_is_there_after_an_update(pool: PgPool) {
     for pool in [new, updated] {
         debts::refresh(&app(pool.clone())).await.unwrap();
     }
-    let (one, other) = (answers(new).await, answers(updated).await);
+    let (mut one, mut other) = (answers(new).await, answers(updated).await);
     assert!(one.len() > 30, "{}", one.len());
+    // The release before did not know a school from a company, so after the update each of them is a company until somebody says otherwise.
+    for (_, _, companies) in one.iter_mut().chain(&mut other).filter(|(path, ..)| path == "/v1/companies") {
+        for c in companies.as_array_mut().unwrap() {
+            assert!(c.as_object_mut().unwrap().remove("sort").is_some(), "{c}");
+        }
+    }
     for ((path, status, body), (_, now, after)) in one.iter().zip(&other) {
         assert_eq!(status, now, "{path}: {after}");
         // What members have and owe is the same to the letter.
