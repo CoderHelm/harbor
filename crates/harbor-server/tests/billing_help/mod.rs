@@ -256,6 +256,25 @@ impl World {
         panic!("somebody is still at a run after half a minute: {held:?}");
     }
 
+    /// Four workers go at one run at the same time. Only one at a time is at it. Whoever waits for that one for longer than a few
+    /// seconds gives up, and says false while somebody is left to bill, so on a slow machine only one of them has to come to the end.
+    pub async fn four_at_a_run(&self, run: Uuid) {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let app = self.app.clone();
+                tokio::spawn(async move { harbor::billing::runs::bill(&crate::common::program(&app).await, run, None).await })
+            })
+            .collect();
+        let mut done = vec![];
+        for worker in workers {
+            done.push(worker.await.unwrap().unwrap());
+        }
+        assert!(done.contains(&true), "nobody came to the end of the run: {done:?}");
+        // To say false because something went wrong is another thing, and the run says so.
+        let failure = self.text("SELECT failure FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "{failure:?}: {done:?}");
+    }
+
     /// Works this month out.
     pub async fn looked(&self, compare: bool) -> Uuid {
         self.looked_at(month().0, compare).await
