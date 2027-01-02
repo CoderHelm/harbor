@@ -18,7 +18,7 @@ export function Family() {
       {asked.isPending || asked.error || !children.data?.length || !visit.data
         ? <Part title="Children" asked={asked}><Nothing>Nobody is linked to you. To add a child, please see the front desk.</Nothing></Part>
         : <div className="m-children">{children.data.map((c) => <One key={c.id} c={c} zone={visit.data.club.time_zone} />)}</div>}
-      {others.length > 0 && <Part title="Also on your membership"><ul>{others.map((name) => <Row key={name} title={name} text={`You can't book or sign for ${name}.`} />)}</ul></Part>}
+      {others.length > 0 && <div className="m-children"><Part title="Also on your membership"><ul>{others.map((name) => <Row key={name} title={name} text={`You can't book or sign for ${name}.`} />)}</ul></Part></div>}
     </>
   );
 }

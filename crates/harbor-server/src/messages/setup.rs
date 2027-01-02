@@ -207,7 +207,7 @@ pub async fn person_language(State(app): State<App>, caller: Caller, Path(id): P
     Ok(Json(own.unwrap_or(PersonLanguage { language: None })))
 }
 
-/// Choose the language somebody is written to in.
+/// Choose the language somebody is written to in. For a child it is kept and not used while an adult gets the messages about them, who is written to in their own.
 #[utoipa::path(put, path = "/v1/people/{id}/language", operation_id = "changeLanguage", tag = "Messages", params(("id" = Uuid, Path)), request_body = PersonLanguage,
     responses((status = 200, body = PersonLanguage), (status = 422, body = Problem)))]
 pub async fn save_person_language(
@@ -226,15 +226,19 @@ pub async fn save_person_language(
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
-    sqlx::query("INSERT INTO messages.person_language (person_id, language) VALUES ($1, $2) ON CONFLICT (person_id) DO UPDATE SET language = excluded.language, updated_at = now()")
-        .bind(id)
-        .bind(&body.language)
-        .execute(&mut **tx)
-        .await?;
-    let actor = caller.actor();
-    audit(tx, &actor, "language.set", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
-    event(tx, &actor, "person.updated", ("person", id), 1, json!({ "changed": ["language"] })).await?;
+    set_language(tx, id, &body, &caller.actor()).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &body)?).await
+}
+
+/// The person is held by whoever calls this.
+pub(crate) async fn set_language(tx: &mut PgConnection, person: Uuid, to: &PersonLanguage, actor: &Value) -> Result<()> {
+    sqlx::query("INSERT INTO messages.person_language (person_id, language) VALUES ($1, $2) ON CONFLICT (person_id) DO UPDATE SET language = excluded.language, updated_at = now()")
+        .bind(person)
+        .bind(&to.language)
+        .execute(&mut *tx)
+        .await?;
+    audit(tx, actor, "language.set", ("person", person), Some(person), None, Some(serde_json::to_value(to)?)).await?;
+    event(tx, actor, "person.updated", ("person", person), 1, json!({ "changed": ["language"] })).await
 }
 
 /// The language Harbor writes to you in.
@@ -283,19 +287,23 @@ pub struct AddressStop {
 
 /// Why nothing goes to this address, when that is so. Phones are the same when their last ten digits are.
 pub(crate) async fn stopped(db: &mut PgConnection, channel: &str, address: &str) -> Result<Option<String>> {
-    let why: Option<(String,)> = sqlx::query_as(
+    Ok(why_stopped(db, channel, address).await?.map(|w| match w.as_str() {
+        "came_back" => "An earlier message to this address bounced.".into(),
+        "complained" => "They marked an earlier message as spam.".into(),
+        _ => "They texted STOP.".into(),
+    }))
+}
+
+/// The same in one word, for whoever it is about.
+pub(crate) async fn why_stopped(db: &mut PgConnection, channel: &str, address: &str) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
         "SELECT why FROM messages.address_stop WHERE channel = $1 AND lifted_at IS NULL
            AND (lower(address) = lower($2) OR ($1 = 'sms' AND right(regexp_replace(address, '\\D', '', 'g'), 10) = right(regexp_replace($2, '\\D', '', 'g'), 10))) LIMIT 1",
     )
     .bind(channel)
     .bind(address)
     .fetch_optional(db)
-    .await?;
-    Ok(why.map(|w| match w.0.as_str() {
-        "came_back" => "An earlier message to this address bounced.".into(),
-        "complained" => "They marked an earlier message as spam.".into(),
-        _ => "They texted STOP.".into(),
-    }))
+    .await?)
 }
 
 /// Addresses nothing is sent to any more, newest first.

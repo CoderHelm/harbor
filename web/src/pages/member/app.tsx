@@ -7,6 +7,7 @@ import { Answers } from "./asked";
 import { Bill } from "./bill";
 import { Bills } from "./bills";
 import { Bookings } from "./bookings";
+import { Choices } from "./choices";
 import { Classes } from "./classes";
 import { Code } from "./code";
 import { useLook, useMe, useVisit } from "./data";
@@ -25,10 +26,10 @@ import "./member.css";
 
 const tabs: [to: string, name: string, icon: Drawing][] = [["/my", "Home", "home"], ["/my/classes", "Classes", "classes"], ["/my/code", "Door code", "code"], ["/my/account", "You", "you"]];
 /** Everything else is found under You. */
-const under = ["/my/membership", "/my/family", "/my/bills", "/my/papers", "/my/sign", "/my/messages", "/my/details"];
+const under = ["/my/membership", "/my/family", "/my/bills", "/my/papers", "/my/sign", "/my/messages", "/my/choices", "/my/details"];
 /** How far down each page was read, by its place in the history. */
 const seen = new Map<string, number>();
-const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/bookings", "Bookings"], ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/sign", "Sign"], ["/my/details", "Your details"]]);
+const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/bookings", "Bookings"], ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/choices", "What we send you"], ["/my/sign", "Sign"], ["/my/details", "Your details"]]);
 
 /** What a member of the club sees. The club's name and color lead, and Harbor's own stay out of it. */
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
@@ -85,6 +86,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
                 <Route path="/my/papers" element={<Papers />} />
                 <Route path="/my/sign" element={<Signing />} />
                 <Route path="/my/messages" element={<Messages />} />
+                <Route path="/my/choices" element={<Choices />} />
                 <Route path="/my/details" element={<Details />} />
                 <Route path="*" element={<><h1 tabIndex={-1}>Page not found</h1><Nothing>There is nothing at this address.</Nothing><LinkButton to="/my">Go to the first page</LinkButton></>} />
               </Routes>

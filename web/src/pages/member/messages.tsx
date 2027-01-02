@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router";
 import { momentIn } from "../../format";
 import { More } from "../../ui";
 import { call, type Message, said, useVisit } from "./data";
@@ -22,7 +23,7 @@ export function Messages() {
       <Back />
       <h1 tabIndex={-1}>Messages</h1>
       <div className="m-two">
-        <Part title={many ? "From your clubs" : "From the club"} asked={both(asked, visit)} rows={5}>
+        <Part title={many ? "From your clubs" : "From the club"} asked={both(asked, visit)} rows={5} end={<Link className="m-word" to="/my/choices">What we send you</Link>}>
           {all.length && zone ? <ul>{all.map((m) => <Row key={m.id} title={m.subject} text={said(momentIn(m.sent_at, zone), many && m.club)} on={wide && shown?.id === m.id} onOpen={() => setOpen(m)} />)}</ul> : <Nothing>No messages yet.</Nothing>}
           {asked.hasNextPage && <More busy={asked.isFetchingNextPage} load={() => asked.fetchNextPage()} />}
         </Part>

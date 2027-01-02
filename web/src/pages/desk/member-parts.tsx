@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClock, useClub, useDay } from "../../club";
 import { date, size } from "../../format";
@@ -155,11 +156,36 @@ function Code({ person: p, onClose }: { person: Person; onClose: () => void }) {
   return <Dialog title={`Code of ${p.first_name}`} onClose={onClose}>{q.error ? <Failed error={q.error} /> : !q.data ? <Loading rows={2} /> : <img className="code-picture" alt="Entry code" src={`data:image/svg+xml,${encodeURIComponent(q.data.picture)}`} />}<p className="hint">It changes every few seconds, so a photo of it soon stops working.</p></Dialog>;
 }
 
-/** What they agreed to be sent, and what was sent. */
+/** Who reads what is about them, what that person agreed to, and what was sent. */
 export function MemberMessages({ person: p }: { person: Person }) {
+  const reads = useMay("messages.send");
+  const who = useQuery({ queryKey: ["message-reader", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/message-reader", { params: { path: { id: p.id } } })) });
+  return (
+    <>
+      {who.error ? <Failed error={who.error} again={() => who.refetch()} /> : !who.data ? <Loading rows={4} /> : who.data.themselves ? <Allowed person={p} /> : <OfChild name={p.first_name} who={who.data} />}
+      {reads && <Sent person={p.id} />}
+    </>
+  );
+}
+
+/** The messages about a child go to an adult, whose own choices count. So there is nothing to choose here. */
+function OfChild({ name, who: { email, sms } }: { name: string; who: Schemas["MessageReader"] }) {
+  const to = (r: Schemas["ReaderOf"]) => r.person_id ? <Link className="link" to={`/members/${r.person_id}/messages`}>{r.name}</Link> : "an adult at another club", one = email && sms && email.person_id === sms.person_id;
+  return (
+    <Section title="Who gets the messages">
+      {!email && !sms && <p>Nobody gets messages about {name}. Add a parent or guardian with an email address.</p>}
+      {email && <p>{one || !sms ? "Messages" : "Emails"} about {name} go to {to(email)}.</p>}
+      {sms && !one && <p>{email ? "Texts" : "Only texts"} about {name} go to {to(sms)}.{!email && " For emails, add a parent or guardian with an email address."}</p>}
+      {(email || sms) && <p className="hint">What they chose for themselves counts for these messages too.</p>}
+    </Section>
+  );
+}
+
+/** What an adult agreed to be sent, and in which language. */
+function Allowed({ person: p }: { person: Person }) {
   const day = useDay();
   const all = useQuery({ queryKey: ["consents", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/consents", { params: { path: { id: p.id } } })) });
-  const writes = useMay("people.write"), reads = useMay("messages.send");
+  const writes = useMay("people.write");
   const set = useChange(({ c, agreed }: { c: Schemas["Consent"]; agreed: boolean }, key) => ask(api.POST("/v1/people/{id}/consents", { params: { path: { id: p.id } }, headers: key, body: { channel: c.channel, purpose: c.purpose, agreed, how: "Told staff" } })), { fresh: ["consents"], done: () => toast("Saved.") });
   const spoken = useQuery({ queryKey: ["language", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/language", { params: { path: { id: p.id } } })) });
   const speak = useChange((language: string, key) => ask(api.PUT("/v1/people/{id}/language", { params: { path: { id: p.id } }, headers: key, body: { language: language || undefined } })), { fresh: ["language"], done: () => toast("Saved.") });
@@ -173,7 +199,6 @@ export function MemberMessages({ person: p }: { person: Person }) {
         )}
       </Section>
       {spoken.data && writes && <Section title="Language of messages">{speak.error && <Failed error={speak.error} />}<div className="whose"><Language empty="The language of the club" value={spoken.data.language ?? ""} onChange={(l) => speak.go(l)} /></div></Section>}
-      {reads && <Sent person={p.id} />}
     </>
   );
 }

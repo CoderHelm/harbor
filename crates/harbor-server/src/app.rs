@@ -1123,6 +1123,7 @@ fn message_routes() -> OpenApiRouter<App> {
         .routes(routes!(messages::editor::preview))
         .routes(routes!(messages::editor::test))
         .routes(routes!(messages::consents, messages::add_consent))
+        .routes(routes!(messages::message_reader))
         .routes(routes!(messages::list))
 }
 

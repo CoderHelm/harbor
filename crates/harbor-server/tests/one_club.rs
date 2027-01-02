@@ -175,7 +175,7 @@ async fn a_visitor_is_served_at_the_door_and_nothing_else_of_them_opens(pool: Pg
     assert_eq!(here_only.status, 201, "{}", here_only.body);
 
     // Everything else is as good as not there.
-    for path in ["", "/papers", "/consents", "/language", "/cards", "/entry-code"] {
+    for path in ["", "/papers", "/consents", "/message-reader", "/language", "/cards", "/entry-code"] {
         not_there(&here, "GET", &format!("/v1/people/{{}}{path}"), ben, json!({})).await;
     }
     not_there(&here, "GET", "/v1/documents/{}/file", paper, json!({})).await;
@@ -410,6 +410,7 @@ async fn a_club_reads_and_changes_its_own_messages(pool: PgPool) {
     not_there(&here, "POST", "/v1/people/{}/consents", ben, yes).await;
     not_there(&here, "GET", "/v1/people/{}/consents", ben, json!({})).await;
     not_there(&here, "GET", "/v1/people/{}/language", ben, json!({})).await;
+    not_there(&here, "GET", "/v1/people/{}/message-reader", ben, json!({})).await;
     not_there(&here, "PUT", "/v1/people/{}/language", ben, json!({ "language": "en" })).await;
 
     for address in ["ada@example.com", "ben@example.com"] {

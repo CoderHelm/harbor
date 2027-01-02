@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod bills;
+pub mod choices;
 pub mod classes;
 pub mod demo;
 pub mod describe;
@@ -67,6 +68,8 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::household))
         .routes(routes!(mine::entry_code))
         .routes(routes!(mine::messages))
+        .routes(routes!(choices::read, choices::save))
+        .routes(routes!(choices::language))
         .routes(routes!(me::sessions))
         .routes(routes!(me::end_session))
         .routes(routes!(classes::clubs))

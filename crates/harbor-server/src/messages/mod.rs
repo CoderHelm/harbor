@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveTime, Utc};
 use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -352,6 +352,63 @@ pub async fn consents(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     ))
 }
 
+/// Who reads what is about a person, and so whose yes or no counts.
+#[derive(Serialize, ToSchema)]
+pub struct MessageReader {
+    /// True for an adult, who reads and decides for themselves.
+    pub themselves: bool,
+    /// For a child, who gets the email. Null when nobody who may sign for them has one.
+    pub email: Option<ReaderOf>,
+    /// The same for texts.
+    pub sms: Option<ReaderOf>,
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ReaderOf {
+    /// Null for somebody of a club you do not see. So is the name.
+    pub person_id: Option<Uuid>,
+    pub name: Option<String>,
+}
+
+async fn is_child(db: &mut PgConnection, person: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT NOT people.is_adult(p) FROM people.person p WHERE id = $1").bind(person).fetch_one(db).await?)
+}
+
+/// Who gets the messages about somebody. What is about a child goes to one adult who may sign for them, and that adult's choices count.
+#[utoipa::path(get, path = "/v1/people/{id}/message-reader", operation_id = "readMessageReader", tag = "Messages", params(("id" = Uuid, Path)), responses((status = 200, body = MessageReader)))]
+pub async fn message_reader(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<MessageReader>> {
+    let clubs = caller.clubs("people.read")?;
+    let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
+    if !is_child(&mut db, id).await? {
+        return Ok(Json(MessageReader { themselves: true, email: None, sms: None }));
+    }
+    let club: Option<Uuid> = sqlx::query_scalar("SELECT home_club_id FROM people.person WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
+    let club = match club {
+        Some(c) => Some(Club::read(&mut db, c).await?),
+        None => None,
+    };
+    let mut found: Vec<Option<ReaderOf>> = Vec::new();
+    for channel in ["email", "sms"] {
+        let (who, address) = reader(&mut db, id, channel, club.as_ref()).await?;
+        found.push(match address {
+            Some(_) => {
+                sqlx::query_as(
+                    "SELECT CASE WHEN s.seen THEN p.id END AS person_id, CASE WHEN s.seen THEN p.first_name || ' ' || p.last_name END AS name
+                 FROM people.person p CROSS JOIN LATERAL (SELECT people.at_clubs(p.id, $2) AS seen) s WHERE p.id = $1",
+                )
+                .bind(who)
+                .bind(&clubs)
+                .fetch_optional(&mut *db)
+                .await?
+            }
+            None => None,
+        });
+    }
+    let sms = found.pop().flatten();
+    Ok(Json(MessageReader { themselves: false, email: found.pop().flatten(), sms }))
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewConsent {
     pub channel: String,
@@ -361,9 +418,9 @@ pub struct NewConsent {
     pub how: String,
 }
 
-/// Write down a yes or a no. The ones before stay in the record.
+/// Write down a yes or a no. The ones before stay in the record. None is taken for a child, because the adult who reads the messages decides.
 #[utoipa::path(post, path = "/v1/people/{id}/consents", operation_id = "addConsent", tag = "Messages", params(("id" = Uuid, Path)), request_body = NewConsent,
-    responses((status = 201, body = NewConsent), (status = 422, body = Problem)))]
+    responses((status = 201, body = NewConsent), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewConsent>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
     let Json(body) = body?;
@@ -377,21 +434,31 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
-    let (consent, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ($1, $2, $3, $4, $5, $6, $7)")
-        .bind(consent)
-        .bind(id)
-        .bind(&body.channel)
-        .bind(&body.purpose)
-        .bind(body.agreed)
-        .bind(body.how.trim())
-        .bind(&actor)
-        .execute(&mut **tx)
-        .await?;
-    audit(tx, &actor, if body.agreed { "consent.given" } else { "consent.refused" }, ("consent", consent), Some(id), None, Some(serde_json::to_value(&body)?))
-        .await?;
-    event(tx, &actor, "person.consent_noted", ("person", id), 1, json!({ "consent_id": consent })).await?;
+    if is_child(tx, id).await? {
+        return Err(Error::conflict(
+            "Messages about a child go to the parent or guardian who may sign for them. Write down what that adult said on their own page.",
+        ));
+    }
+    note_consent(tx, id, &body, &caller.actor()).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &body)?).await
+}
+
+/// Writes down what somebody said, whoever wrote it down. The person is held by whoever calls this.
+pub(crate) async fn note_consent(tx: &mut PgConnection, person: Uuid, said: &NewConsent, actor: &Value) -> Result<()> {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        .bind(id)
+        .bind(person)
+        .bind(&said.channel)
+        .bind(&said.purpose)
+        .bind(said.agreed)
+        .bind(said.how.trim())
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+    audit(tx, actor, if said.agreed { "consent.given" } else { "consent.refused" }, ("consent", id), Some(person), None, Some(serde_json::to_value(said)?))
+        .await?;
+    event(tx, actor, "person.consent_noted", ("person", person), 1, json!({ "consent_id": id })).await
 }
 
 /// The newest word on it. With none, what they hold may be written about by email. News and every text message need a yes.
