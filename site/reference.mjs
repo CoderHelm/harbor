@@ -215,6 +215,7 @@ export const REFERENCE = [
       ["enroll", "Enroll a person", "Enrolls a person in a program, with a place in every one of its classes. In a program with a price it bills the payer you name, and only a person can do that."],
       ["passLevel", "Record a passed level", "Records that a person passed a level."],
       ["cancelEnrollment", "Cancel an enrollment", "Ends an enrollment, or leaves the waitlist. The places in classes still to come go to the next person waiting."],
+      ["giveOfferOn", "Give a kept place to the next person", "Ends the offer of a free place to a person on the waitlist, and offers the place to the next. The person goes off the waitlist and is told. Nobody is billed."],
     ] },
     { slug: "teams", name: "Teams and games", object: "Team", about: "The teams of a league, their players and their games.", routes: [
       ["addTeam", "Create a team", "Creates a team. Its captain plays in it."],

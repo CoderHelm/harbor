@@ -14,7 +14,7 @@ use crate::hosted::teams::allowance;
 use crate::messages::kinds::About;
 use crate::messages::{self, coaches, facts, prepare, together};
 use crate::outside::{self, End, Outcome, Parcel, Way, sign};
-use crate::schedule::uncovered;
+use crate::schedule::{offers, uncovered};
 use crate::webhooks;
 
 /// Minutes to wait before each new try. After the last one it has failed.
@@ -81,7 +81,13 @@ pub async fn stay(app: &App) -> Result<()> {
     if uncovered::end_sets_left_open(app).await? | anything_wanted(app).await? {
         each(app).await?;
     }
-    would_send(&mut *app.pool.acquire().await?).await
+    would_send(&mut *app.pool.acquire().await?).await?;
+    // Nothing comes by in a copy, so each change looks at the places that are kept.
+    if offers::look(app).await? && anything_wanted(app).await? {
+        each(app).await?;
+        offers::look(app).await?;
+    }
+    Ok(())
 }
 
 async fn each(app: &App) -> Result<()> {

@@ -657,6 +657,37 @@
     ],
     "sms": "A spot opened up at {{club}}: {{course}} for {{for_whom}}, starting {{starts_on}}. If you no longer want it, let us know soon."
   },
+  "course_offer": {
+    "subject": "A place is free for {{for_whom}}: {{course}}",
+    "preview": "We're keeping it for you for 24 hours.",
+    "body": [
+      "Hello {{first_name}},",
+      "A place came free, and {{for_whom}} is next on the waitlist. We're keeping it for you for 24 hours from when we sent this. After that, or once the course starts, it's no longer kept for you.",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| Season | {{season}}",
+      "| Sessions | {{part}}",
+      "| First day | {{starts_on}}",
+      "| Last day | {{ends_on}}",
+      "| Kept no later than | {{kept_at_most}}",
+      "To take the place, call us or come to the front desk. Nothing is charged until you say yes.",
+      "If you don't want it, please tell us so the next person on the waitlist can have it."
+    ],
+    "sms": "{{club}}: a place is free in {{course}} for {{for_whom}}. We keep it for 24 hours, and no longer than until it starts. To take it, call us or come to the front desk."
+  },
+  "course_offer_over": {
+    "subject": "{{for_whom}} is off the waitlist: {{course}}",
+    "preview": "The free place is no longer kept for you.",
+    "body": [
+      "Hello {{first_name}},",
+      "We were keeping a free place for {{for_whom}}, and it wasn't taken. It's no longer kept for you, and {{for_whom}} is off the waitlist. Nothing was charged.",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| Season | {{season}}",
+      "Would you still like a place? Call us or ask at the front desk to join the waitlist again. You would then be at the end of the line."
+    ],
+    "sms": "{{club}}: the free place in {{course}} is no longer kept for {{for_whom}}, who is now off the waitlist. Nothing was charged. Call us or ask at the front desk to join the waitlist again."
+  },
   "course_starts_soon": {
     "subject": "{{course}} starts on {{starts_on}}",
     "preview": "Where to go and what to bring.",

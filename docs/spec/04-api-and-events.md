@@ -153,7 +153,8 @@ An event with `tell` set to false sends no message: whoever did it chose to tell
 | `booking.several_changed` | Several classes were changed or cancelled at once, such as a whole weekly class. One for each person, after the `booking.session_changed` and `booking.cancelled` it lists in `events`. Those have the same `together`. Write to the person from this one, not from each class |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
 | `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
-| `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
+| `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program. A cancelled one has `went_on` when a place was kept for somebody on the waitlist and went to the next, because their time was up or staff gave it on |
+| `enrolment.offered` | A place came free in a program with a price, and is kept for the next in line. Nobody is billed by it. With `offer_id` |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it. With `offered_to` in the first and `instructor_id` in the second |
 | Any of these with `"tell": false` | Whoever did it chose to tell nobody. It happened all the same, but do not send a message about it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |

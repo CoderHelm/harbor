@@ -37,6 +37,7 @@ pub fn routes() -> Vec<Route> {
         ("takeCover", Any(&["schedule.own", "schedule.read", "schedule.write"]), json!({ "instructor_id": NOBODY })),
         ("withdrawCover", May("schedule.write", Its), none()),
         ("cancelEnrollment", May("bookings.write", Its), none()),
+        ("giveOfferOn", May("bookings.write", Its), json!({ "reason": "x" })),
         ("setScore", May("bookings.write", Its), json!({ "home": 30, "away": 30 })),
         ("endInstructorAway", Any(&["schedule.away", "schedule.write"]), none()),
         ("previewInstructorAway", Any(&["schedule.away", "schedule.write"]), query("first_day=2030-01-07&last_day=2030-01-07")),

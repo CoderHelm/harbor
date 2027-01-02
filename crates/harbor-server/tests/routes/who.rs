@@ -441,6 +441,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "promoteBooking",
             "chooseSpot",
             "cancelEnrollment",
+            "giveOfferOn",
             "setScore",
             "enroll",
             "quoteProgram",

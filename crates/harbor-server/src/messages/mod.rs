@@ -432,6 +432,34 @@ pub async fn reader(db: &mut PgConnection, person: Uuid, channel: &str, club: Op
     Ok(grown.map_or((own, None), |r| (r.0, r.2)))
 }
 
+/// The one who can take a place that is kept for a person: themselves, or for a child whoever may book for them. Whoever can pay for the
+/// child too comes first.
+pub async fn booker(db: &mut PgConnection, person: Uuid, channel: &str, club: Option<&Club>) -> Result<(Uuid, Option<String>)> {
+    let kind = if channel == "sms" { "phone" } else { "email" };
+    let today = match club {
+        Some(club) => club.today(),
+        None => crate::db::today(&mut *db, None).await?,
+    };
+    let rows: Vec<(Uuid, bool, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, people.is_adult(p), (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1)
+         FROM people.person p LEFT JOIN people.relationship r ON r.from_person_id = p.id AND r.to_person_id = $1 AND 'book_for' = ANY(r.rights)
+           AND (r.starts_on IS NULL OR r.starts_on <= $3) AND (r.ends_on IS NULL OR r.ends_on >= $3)
+         WHERE p.id = $1 OR (r.id IS NOT NULL AND p.status = 'active') ORDER BY (p.id = $1) DESC, 'pay_for' = ANY(r.rights) DESC, r.created_at, p.id",
+    )
+    .bind(person)
+    .bind(kind)
+    .bind(today)
+    .fetch_all(db)
+    .await?;
+    let (own, adult, address) = rows.first().cloned().ok_or_else(|| Error::not_found("person"))?;
+    if adult && address.is_some() {
+        return Ok((own, address));
+    }
+    // Somebody grown up without an address can still have a person who books for them.
+    let other = rows.into_iter().skip(1).find(|r| r.2.is_some());
+    Ok(other.map_or((own, None), |r| (r.0, r.2)))
+}
+
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct MessageRow {
     pub id: Uuid,

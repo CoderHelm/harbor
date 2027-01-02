@@ -18,8 +18,8 @@ use crate::developer::door::Member;
 use crate::developer::me::{acts_for, may};
 use crate::developer::public::club_today;
 use crate::error::{Error, Result};
-use crate::schedule::By;
 use crate::schedule::programs::{self, Meets, NewEnrolment, Offering, ProgramPart};
+use crate::schedule::{By, offers};
 
 /// A program, without anything written for staff.
 #[derive(Serialize)]
@@ -68,7 +68,7 @@ struct Met {
 
 impl From<&ProgramPart> for Part {
     fn from(p: &ProgramPart) -> Self {
-        let full = p.capacity.is_some_and(|c| p.taken >= c);
+        let full = p.capacity.is_some_and(|c| p.taken + p.kept >= c);
         Self { id: p.id, name: p.name.clone(), choice: p.choice.clone(), starts_on: p.starts_on, ends_on: p.ends_on, full }
     }
 }
@@ -104,7 +104,7 @@ async fn seen(db: &mut PgConnection, o: &Offering) -> Result<Program> {
     let price = o.price.as_ref().ok_or_else(|| Error::not_found("program"))?;
     let club = settings::club(db, o.club_id).await?;
     let (starts_on, ends_on) = programs::dates(o, &programs::season(db, o.season_id).await?);
-    let free = o.taken < o.capacity && !programs::passed_over(db, o, None).await?;
+    let free = o.taken + o.kept < o.capacity && !programs::passed_over(db, o, None).await?;
     Ok(Program {
         id: o.id,
         club_id: o.club_id,
@@ -121,7 +121,7 @@ async fn seen(db: &mut PgConnection, o: &Offering) -> Result<Program> {
             () => "full",
         },
         can_wait: o.waiting < o.waitlist_size,
-        places_left: if free { o.capacity - o.taken } else { 0 },
+        places_left: if free { o.capacity - o.taken - o.kept } else { 0 },
         price_minor: price.amount_minor,
         currency: price.currency.clone(),
         tax_included: club.settings.prices_include_tax,
@@ -289,8 +289,10 @@ pub struct Place {
     part_ids: Vec<Uuid>,
     /// Where they stand on the waitlist.
     in_line: Option<i32>,
-    /// A place is free, and nobody waits longer.
+    /// A place came free and is kept for them, so they can take it.
     free: bool,
+    /// Until when it is kept. Empty while the message about it has not gone out.
+    kept_until: Option<DateTime<Utc>>,
     ended_at: Option<DateTime<Utc>>,
     /// Only for whoever pays it.
     bill: Option<Bill>,
@@ -330,9 +332,11 @@ async fn of(db: &mut PgConnection, me: &Member, people: &[Uuid], only: Option<Uu
     .await?;
     let mut all = Vec::new();
     for r in rows {
-        let free = r.state == "waiting" && {
+        let kept = if r.state == "waiting" {
             let o = programs::offering(db, r.program_id).await?;
-            programs::no_room(&o, &r.part_ids).is_none() && !programs::passed_over(db, &o, Some(r.id)).await?
+            offers::of(db, &o, r.id).await?.filter(offers::Open::stands)
+        } else {
+            None
         };
         let bill = match (r.invoice_id, r.total_minor, r.open_minor, r.credited_minor, r.currency) {
             (Some(id), Some(total_minor), Some(open_minor), Some(off_minor), Some(currency)) => {
@@ -356,7 +360,8 @@ async fn of(db: &mut PgConnection, me: &Member, people: &[Uuid], only: Option<Uu
             last_on: r.last_on,
             part_ids: r.part_ids,
             in_line: r.in_line,
-            free,
+            free: kept.is_some(),
+            kept_until: kept.and_then(|f| f.offer.kept_until),
             ended_at: r.ended_at,
             bill,
         });

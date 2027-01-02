@@ -398,6 +398,11 @@ impl App {
         if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
             tracing::error!(error = %e, "could not look again at who needs somebody");
         }
+        match Box::pin(schedule::offers::look(self)).await {
+            Ok(true) => self.publish().await,
+            Ok(false) => {}
+            Err(e) => tracing::error!(error = %e, "free places could not be offered to the people waiting"),
+        }
         if let Err(e) = people_find::later(self).await {
             tracing::error!(error = %e, "some members are not up to date in the list");
         }

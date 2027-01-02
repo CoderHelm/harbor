@@ -58,7 +58,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 | Memberships | `membership.joined`, `membership.change_made`, `membership.change_applied`, `membership.change_undone`, `membership.exception_waits`, `membership.exception_answered`, `membership.state_changed` |
 | Classes | `session.created`, `session.published`, `session.changed`, `session.covered`, `session.cancelled` |
 | Bookings | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled`, `booking.attended`, `booking.missed` |
-| Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
+| Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.offered`, `enrolment.promoted`, `enrolment.cancelled` |
 | Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
 | What the club sells and shows | `content.started`, `content.review_asked`, `content.published`, `content.in_effect`, `content.called_off`, `release.started`, `release.changed`, `release.published`, `image.added`, `image.described` |
 | Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |

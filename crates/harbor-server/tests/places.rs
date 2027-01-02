@@ -349,7 +349,7 @@ async fn the_last_place_is_sold_and_billed_once(pool: PgPool) {
     let all = futures_util::future::join_all(sales.into_iter().map(|s| c.ask("POST", &path, s))).await;
     assert_eq!(all.iter().filter(|r| r.status == 201).count(), 2, "{:?}", all.iter().map(|r| r.status.as_u16()).collect::<Vec<_>>());
     assert_eq!((c.w.owes(0).await, c.w.number("SELECT count(*) FROM billing.place WHERE club_id = $1").await), (80_000, 2));
-    // Whoever waits is not moved up by itself, since nobody agreed to pay. Staff give them the place, and it is billed then.
+    // Whoever waits is not moved up by itself, since nobody agreed to pay. The place is kept for them, and billed when they take it.
     let enrolled = c.detail().await["enrolments"].clone();
     let taken: Vec<&str> = enrolled.as_array().unwrap().iter().map(|e| e["person_id"].as_str().unwrap()).collect();
     let rest: Vec<Uuid> = kids.iter().filter(|k| !taken.contains(&k.to_string().as_str())).copied().collect();
@@ -359,11 +359,11 @@ async fn the_last_place_is_sold_and_billed_once(pool: PgPool) {
     }
     c.end(&enrolled[0]).await;
     assert_eq!((c.detail().await["taken"].as_i64(), c.w.owes(0).await), (Some(1), 80_000));
-    // The second in line, and somebody new, are passed over the first only with a reason.
+    // It is kept for the first in line, so neither the second nor somebody new gets it.
     for kid in [rest[1], rest[2]] {
         let q = c.quote(kid).await;
         let r = c.ask("POST", &path, c.sale(kid, &q)).await;
-        assert!(r.status == 422 && r.body["detail"].as_str().unwrap().contains("waiting longer"), "{}", r.body);
+        assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("is kept for Kid Moss"), "{}", r.body);
     }
     let given = c.sold(rest[0]).await;
     assert_eq!((&given["state"], &given["place"]["how"], c.w.owes(0).await), (&json!("enrolled"), &json!("billed"), 120_000));
