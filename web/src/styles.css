@@ -82,7 +82,7 @@ th, td { text-align: left; font-weight: 400; }
 thead th { padding: 0 16px 8px 0; border-bottom: 1px solid var(--ink); font-size: .8125rem; font-weight: 500; color: var(--mute); white-space: nowrap; }
 tbody > tr > * { padding: var(--row) 16px var(--row) 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; } tbody > tr:has(small) > * { padding-block: var(--row-two); }
 /* The columns of a list share the room there is. The first, which says what a row is, takes the most of it */
-@media (min-width: 1300px) { main.wide .few:not(.narrow *, dialog *, .columns *, .halves *) > * > tr > :first-child { width: 36%; } }
+@media (min-width: 1300px) { main.wide .few:not(.narrow *, dialog *, .with-dates *, .columns *, .halves *) > * > tr > :first-child { width: 36%; } }
 /* When something was done takes little room */
 @media (min-width: 1300px) { .log:not(.few) thead th { &:nth-child(1) { width: 200px; } &:nth-child(2) { width: 50%; } } }
 /* A button in a row stands on the line of its words and does not make the row taller */
