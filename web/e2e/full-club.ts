@@ -41,7 +41,7 @@ const starts = [360, 375, 390, 420, 435, 450, 480, 510, 540, 555, 600, 630, 660,
 
 const roomNames = kinds.flatMap(([, rooms]) => rooms);
 const spaceKind = (name: string) => (/Studio|Room|Floor|Turf/.test(name) && !/Kids|Stretch|Meditation|Clinic/.test(name) ? "studio" : /Pool|Diving/.test(name) ? "pool" : /Court|Squash/.test(name) ? "court" : /Hall|Wall|Kids|Field|Rink/.test(name) ? "hall" : "quiet");
-const spaces: S["Space"][] = roomNames.map((name, n) => ({ id: uid(2, n), club_id: club, name, kind: spaceKind(name), holds: 40, state: "open", version: 1, spots: [] }));
+const spaces: S["Space"][] = roomNames.map((name, n) => ({ id: uid(2, n), club_id: club, name, kind: spaceKind(name), holds: 40, state: "open", version: 1, spots: [], cells: [], touches: [] }));
 const groups: S["Group"][] = kinds.map(([name], n) => ({ id: uid(3, n), name, version: 1 }));
 const activities = kinds.flatMap(([, , classes], g) => classes.map(([name, minutes, capacity]) => ({ name, minutes, capacity, group_id: uid(3, g) }))).map((a, n): S["Activity"] => ({
   ...a, id: uid(4, n), club_id: null, clubs: [], kind: "class", picks_spot: false, qualification_id: uid(12, Number(a.group_id.slice(-3))), qualification_level: 0, rule_id: uid(5, 0), state: "offered", turnover_minutes: 5, waitlist_size: 10, version: 1,
