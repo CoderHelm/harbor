@@ -38,7 +38,7 @@ Harbor turns your question into the filters above the list. Change or remove any
 
 ## Read a line
 
-A line is one sentence, such as **Cancelled the All Clubs membership of Wren Holt**. Below it are what changed, what it was before, and the reason if there is one. The time is by the clock of the club.
+A line is one sentence, such as **Cancelled the All Clubs membership of Wren Holt**. Below it are what changed, what it was before, and the reason if there is one. With one club chosen, times are by the clock of that club. Over clubs in several time zones they are by your own clock, and the list says which one it is.
 
 Many changes made at once are one line. Press **Show all** to see each of them.
 

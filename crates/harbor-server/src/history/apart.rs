@@ -27,9 +27,7 @@ pub(super) async fn tell(db: &mut PgConnection, caller: &Caller, unsure: &mut [A
         let same = |c: &AuditChoiceOf| u.choices.iter().filter(|o| (&o.label, &o.about) == (&c.label, &c.about)).count() > 1;
         let twice: Vec<bool> = u.choices.iter().map(same).collect();
         for (c, _) in u.choices.iter_mut().zip(twice).filter(|c| c.1) {
-            if let Some(last) = own.get(&c.value) {
-                c.about = format!("{}, {last}", c.about);
-            }
+            c.also = own.remove(&c.value);
         }
     }
     Ok(())
@@ -59,5 +57,5 @@ async fn belongs(db: &mut PgConnection, id: Uuid) -> Result<(String, Option<Stri
     .fetch_one(db)
     .await?;
     let about = club.map_or("Member".into(), |c| format!("Member at {c}"));
-    Ok((about, number.map(|n| format!("number {n}")).or(email)))
+    Ok((about, number.map(|n| format!("Number {n}")).or(email)))
 }

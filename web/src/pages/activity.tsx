@@ -8,7 +8,7 @@ import { local, many, money } from "../format";
 import { among, type Find as Finds, find as finder } from "../lists";
 import { everywhere, may, useSession } from "../session";
 import { Button, Conditions, Empty, Failed, type FilterField, Now, Page, TextButton, Tick } from "../ui";
-import { type Find, Log } from "./log";
+import { type Find, Log, useListClock } from "./log";
 
 const words = ["person_id", "subject_id", "by", "what", "club_id", "from", "to"] as const;
 const sums = ["at_least_minor", "at_most_minor"] as const;
@@ -19,11 +19,12 @@ const people = finder("people");
 /** Everything that was done, with a question at the top. What was understood of it stands in the filters. */
 export function Activity() {
   const [params, setParams] = useSearchParams();
-  const time_zone = useClub().club?.time_zone, session = useSession().data;
+  const session = useSession().data;
   const asked = params.get("q") ?? "", signIns = params.get("sign_ins") === "true";
   const find: Find = { sign_ins: signIns };
   for (const k of words) { const v = params.get(k); if (v) find[k] = v; }
   for (const k of sums) { const v = params.get(k); if (v) find[k] = Number(v); }
+  const time_zone = useListClock(find.club_id);
   const answer = useQuery({ queryKey: ["audit", "ask", asked, time_zone], queryFn: () => ask(api.GET("/v1/audit-log/ask", { params: { query: { q: asked, time_zone } } })), enabled: asked !== "" });
 
   // What was understood goes into the address, where the filters read it and anyone can change it.
@@ -55,7 +56,7 @@ export function Activity() {
         <Narrow find={find} about={got?.shown.find((s) => s.field === "about")?.label} change={change} />
         <Tick label="Show sign ins" checked={signIns} onChange={(e) => change({ sign_ins: e.target.checked ? "true" : null })} />
       </div>
-      {asked && (!params.has("read") || got?.unsure.length) ? null : <Log find={find} here={find.person_id ?? find.subject_id} empty={params.size ? <Empty title="No changes match" action={<Button onClick={() => setParams({})}>Show everything</Button>} /> : <Empty title="Nothing has happened yet" />} />}
+      {asked && (!params.has("read") || got?.unsure.length) ? null : <Log find={find} clock={time_zone} here={find.person_id ?? find.subject_id} empty={params.size ? <Empty title="No changes match" action={<Button onClick={() => setParams({})}>Show everything</Button>} /> : <Empty title="Nothing has happened yet" />} />}
     </Page>
   );
 }
@@ -90,7 +91,7 @@ function Answer({ got, choose }: { got: Schemas["AuditAnswer"]; choose: (to: Par
     <div className="log-answer" role="status" aria-label="Answer">
       {got.answer && <h2>{local(got.answer)}</h2>}
       {got.missed.length > 0 && <p className="quiet">Harbor didn't understand {got.missed.map((w) => `“${w}”`).join(", ")}, so it isn't part of the answer.</p>}
-      {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><ul>{u.choices.map((c) => <li key={c.value}><TextButton onClick={() => choose({ [c.field]: c.value })}>{c.label}</TextButton> <span className="quiet">{c.about}</span></li>)}</ul></div>)}
+      {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><ul>{u.choices.map((c) => <li key={c.value}><TextButton onClick={() => choose({ [c.field]: c.value })}>{c.label}</TextButton> <span className="quiet">{c.about}</span>{c.also && <small>{c.also}</small>}</li>)}</ul></div>)}
     </div>
   );
 }

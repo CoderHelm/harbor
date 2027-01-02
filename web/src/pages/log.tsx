@@ -53,14 +53,22 @@ function Title({ entry: e, here }: { entry: AuditEntry; here?: string }) {
   return <>{parts.map((p, n) => (typeof p === "string" ? <Addresses key={n} text={local(p)} /> : p))}{view && <> <Link className="link" to={view} aria-label={`View: ${e.title}`}>View</Link></>}</>;
 }
 
-function Line({ entry: e, here, inner }: { entry: AuditEntry; here?: string; /** One of the lines that another one stands for. */ inner?: boolean }) {
-  const [open, setOpen] = useState(false), clock = useClock(), { clubs } = useClub();
-  // By the clock of the club it happened at. With clubs in several time zones each line says which one that is.
-  const at = e.occurred_at, zone = e.time_zone ?? clock.zone(at), several = new Set(clubs.map((c) => c.time_zone)).size > 1;
+/** One clock for a list over clubs: that of the club it is narrowed to or that they share, and with clubs in several time zones that of the reader. */
+export function useListClock(club_id?: string) {
+  const { club, clubs } = useClub(), several = useSeveral(), one = clubs.find((c) => c.id === club_id) ?? club;
+  return one?.time_zone ?? (several ? Intl.DateTimeFormat().resolvedOptions().timeZone : clubs[0]?.time_zone);
+}
+const useSeveral = () => new Set(useClub().clubs.map((c) => c.time_zone)).size > 1;
+const zoneNow = (zone: string) => zoneName(new Date().toISOString(), zone);
+
+function Line({ entry: e, here, clock, inner }: { entry: AuditEntry; here?: string; clock?: string; /** One of the lines that another one stands for. */ inner?: boolean }) {
+  const [open, setOpen] = useState(false), own = useClock(), several = useSeveral();
+  // Without a clock for the whole list a line goes by that of its club, and says which one that is.
+  const at = e.occurred_at, zone = clock ?? e.time_zone ?? own.zone(at), said = zoneName(at, zone);
   return (
     <>
       <tr className={inner ? "inner" : undefined}>
-        <td><time dateTime={at}>{dayIn(at, zone) === todayIn(zone) ? clockIn(at, zone) : momentIn(at, zone)}</time>{several && <small>{zoneName(at, zone)}</small>}</td>
+        <td><time dateTime={at}>{dayIn(at, zone) === todayIn(zone) ? clockIn(at, zone) : momentIn(at, zone)}</time>{several && !(clock && said === zoneNow(clock)) && <small>{said}</small>}</td>
         <td>
           <Title entry={e} here={here} />
           {e.details.map((d) => <small key={d}><Addresses text={local(d)} /></small>)}
@@ -72,13 +80,13 @@ function Line({ entry: e, here, inner }: { entry: AuditEntry; here?: string; /**
         </td>
         <td><Addresses text={e.by} /></td>
       </tr>
-      {open && <Inner part={e.part_of!} />}
+      {open && <Inner part={e.part_of!} clock={clock} />}
     </>
   );
 }
 
-function useLines(find: Find) {
-  const time_zone = useClub().club?.time_zone;
+function useLines(find: Find, clock?: string) {
+  const chosen = useClub().club?.time_zone, time_zone = clock ?? chosen;
   return useInfiniteQuery({
     queryKey: ["audit", find, time_zone], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { ...find, time_zone, after: pageParam } } })),
@@ -86,19 +94,19 @@ function useLines(find: Find) {
   });
 }
 
-function Inner({ part }: { part: string }) {
-  const q = useLines({ part_of: part });
+function Inner({ part, clock }: { part: string; clock?: string }) {
+  const q = useLines({ part_of: part }, clock);
   return (
     <>
-      {q.data?.pages.flatMap((p) => p.entries).map((e) => <Line key={e.id} entry={e} inner />)}
+      {q.data?.pages.flatMap((p) => p.entries).map((e) => <Line key={e.id} entry={e} clock={clock} inner />)}
       {(!q.data || q.hasNextPage) && <tr className="inner whole-row"><td colSpan={3}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={1} /> : <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</td></tr>}
     </>
   );
 }
 
 /** What was done, as sentences: for everything, one person or one thing. */
-export function Log({ find, here, empty, first }: { find: Find; /** The id of what the page is about. */ here?: string; empty: ReactNode; /** Only the newest. */ first?: boolean }) {
-  const q = useLines(find);
+export function Log({ find, clock, here, empty, first }: { find: Find; /** The time zone of every line. Left out on the page of one thing, which has the clock of its club. */ clock?: string; /** The id of what the page is about. */ here?: string; empty: ReactNode; /** Only the newest. */ first?: boolean }) {
+  const q = useLines(find, clock), several = useSeveral();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={find.limit ?? 8} />;
   const entries = q.data.pages.flatMap((p) => p.entries);
@@ -106,8 +114,8 @@ export function Log({ find, here, empty, first }: { find: Find; /** The id of wh
   return (
     <>
       <table className={q.isPlaceholderData ? "log old" : "log"}>
-        <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
-        <tbody>{entries.map((e) => <Line key={e.id} entry={e} here={here} />)}</tbody>
+        <thead><tr><th scope="col">When{clock && several && `, ${zoneNow(clock)}`}</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
+        <tbody>{entries.map((e) => <Line key={e.id} entry={e} here={here} clock={clock} />)}</tbody>
       </table>
       {q.hasNextPage && !first && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}
     </>

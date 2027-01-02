@@ -6,6 +6,8 @@ import { person } from "./world";
 const rows = (page: Page) => page.locator(".log tbody tr");
 const box = (page: Page) => page.getByRole("searchbox", { name: "Ask who did something" });
 
+test.use({ timezoneId: "America/New_York" });
+
 test("a question is answered, and what was understood stands in the filters", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/activity");
@@ -34,7 +36,7 @@ test("a name that fits several is asked about, and words nobody understood are s
   await expect(answer).toContainText("Who is “Priya”?");
   await expect(rows(page)).toHaveCount(0);
   await expect(answer.getByRole("listitem")).toHaveCount(5);
-  await expect(answer.getByRole("listitem").nth(1)).toHaveText("Priya Shah Front desk at Tidewater Harbour, pshah@tidewater.example.com");
+  await expect(answer.getByRole("listitem").nth(1)).toHaveText("Priya Shah Front desk at Tidewater Harbourpshah@tidewater.example.com");
   await answer.getByRole("button").first().click();
   await expect(page).toHaveURL(/\/activity\?subject_id=staff-/);
   await expect(box(page)).toHaveValue("");
@@ -101,4 +103,23 @@ for (const width of [390, 1440, 2560]) test(`activity fits at ${width}`, async (
   await expect(rows(page)).toHaveCount(10);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   expect(await problems(page)).toEqual([]);
+});
+
+const whens = (page: Page) => rows(page).locator("td:first-child").allInnerTexts().then((all) => all.map((t) => t.replaceAll(/\s+/g, " ")));
+
+test.describe("somebody in Amsterdam", () => {
+  test.use({ timezoneId: "Europe/Amsterdam" });
+
+  test("a list over clubs in several zones has one clock, and the one of a club its own", async ({ page }) => {
+    await world(page, { role: "administrator" });
+    await page.goto("/activity");
+    await expect(page.getByRole("columnheader", { name: "When, GMT+1" })).toBeVisible();
+    // Newest first, and no line is told by another clock than the one before it.
+    await expect.poll(() => whens(page)).toEqual(["11:31 PM", "10:44 PM", "9:57 PM", "9:10 PM", "8:23 PM", "Dec 22, 7:36 PM", "Dec 22, 6:49 PM", "Dec 22, 6:02 PM", "Dec 18, 2025, 5:15 PM", "Dec 17, 2025, 4:28 PM"]);
+    await page.goto("/activity?club_id=club-0-3");
+    await expect(page.getByRole("columnheader", { name: "When, EST" })).toBeVisible();
+    await expect.poll(async () => (await whens(page))[0]).toBe("5:31 PM");
+    await page.goto("/activity?q=who+froze+Mateo+Abara%27s+membership");
+    await expect(page.getByRole("status", { name: "Answer" })).toContainText(/Jo Ek, on Dec 23, 11:31\sPM/);
+  });
 });

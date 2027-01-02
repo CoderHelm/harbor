@@ -111,7 +111,7 @@ fn told_apart(said: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| format!("{}: {}", c["label"].as_str().unwrap(), c["about"].as_str().unwrap()))
+        .map(|c| ["label", "about", "also"].iter().filter_map(|k| c[k].as_str()).collect::<Vec<_>>().join(", "))
         .collect();
     all.sort();
     all
@@ -136,20 +136,20 @@ async fn two_of_one_name_are_told_apart_by_what_the_caller_may_see(pool: PgPool)
             .unwrap();
     }
     let all = [
-        "Jo Ek: Front desk at Tidewater North, jo.ek@example.com",
-        "Jo Ek: Front desk at Tidewater North, jo@example.com",
-        "Jo Ek: Member at Tidewater North, number P-7",
-        "Jo Ek: Member at Tidewater North, number P-8",
-        "Jo Lund: Member at Tidewater South",
-        "Jo Sand: Front desk at Tidewater North",
+        "Jo Ek, Front desk at Tidewater North, jo.ek@example.com",
+        "Jo Ek, Front desk at Tidewater North, jo@example.com",
+        "Jo Ek, Member at Tidewater North, Number P-7",
+        "Jo Ek, Member at Tidewater North, Number P-8",
+        "Jo Lund, Member at Tidewater South",
+        "Jo Sand, Front desk at Tidewater North",
     ];
     assert_eq!(told_apart(&h.ask("who changed Jo").await), all);
 
     // Without the right to look after staff, nobody reads a role or an email here.
     let finance = Browser::staff(&h.app, "fin@example.com", &[("Finance", None)]).await;
     let said = finance.get("/v1/audit-log/ask?q=who+changed+Jo").await.body;
-    assert_eq!(told_apart(&said)[..2], ["Jo Ek: Member at Tidewater North, number P-7", "Jo Ek: Member at Tidewater North, number P-8"]);
-    assert!(told_apart(&said).iter().filter(|t| !t.contains("Member")).all(|t| t.ends_with(": Staff")) && !said["unsure"].to_string().contains('@'), "{said}");
+    assert_eq!(told_apart(&said)[..2], ["Jo Ek, Member at Tidewater North, Number P-7", "Jo Ek, Member at Tidewater North, Number P-8"]);
+    assert!(told_apart(&said).iter().filter(|t| !t.contains("Member")).all(|t| t.ends_with(", Staff")) && !said["unsure"].to_string().contains('@'), "{said}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
