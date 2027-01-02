@@ -1872,6 +1872,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clubs/clocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The clocks your clubs go by, each once. Use them to show a time at a club, since what your own software knows of time zones may be older. */
+        get: operations["listClubClocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs/marks": {
         parameters: {
             query?: never;
@@ -10857,6 +10874,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/updates/clocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was put right when the rules of a time zone changed, in the last 90 days, and what still has to be moved by hand. */
+        get: operations["listClocksMended"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/views": {
         parameters: {
             query?: never;
@@ -12467,6 +12501,10 @@ export interface components {
              */
             times: number;
         };
+        CameOff: {
+            coach: string;
+            other?: components["schemas"]["StandsThere"] | null;
+        };
         CancelBooking: {
             /** @description Why staff let a late cancel go without its cost. Only a person can. */
             waive?: string | null;
@@ -12830,6 +12868,8 @@ export interface components {
              * @description When booking opens, while it is `not_yet`.
              */
             opens_at?: string | null;
+            /** @description The same on the clock at the club. */
+            opens_local?: string | null;
             /** Format: int32 */
             places: number;
             /** Format: int32 */
@@ -12838,6 +12878,11 @@ export interface components {
             room?: string | null;
             /** Format: date-time */
             starts_at: string;
+            /**
+             * @description Date and time as the clock at the club shows it. Show this one: a browser's own time zones may be out of date.
+             * @example 2030-01-07T06:00
+             */
+            starts_local: string;
             /**
              * @description `open`, `waitlist` when full with room to wait, `full`, `not_yet` before booking opens, `closed` or `cancelled`.
              * @example open
@@ -12979,6 +13024,57 @@ export interface components {
             kinds: components["schemas"]["ClassKind"][];
             /** @description Who writes each part of a class, before Harbor takes over and after. */
             parts: components["schemas"]["ClassPart"][];
+        };
+        /** @description A time that was saved for later when the rules of the club's time zone changed. */
+        ClockMended: {
+            /** @description What it was planned for, on the club's own clock. */
+            at_local: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description The coach who came off it. */
+            coach?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description `session`, `hold`, `rental`, `away` or `sign_up`. */
+            kind: string;
+            /** Format: date-time */
+            made_at: string;
+            /** @description Of the class, the closure, the room, the coach or the season. */
+            name: string;
+            /** @description It was moved, and its coach teaches somewhere else at that time. It needs another one. */
+            needs_coach: boolean;
+            other?: components["schemas"]["StandsThere"] | null;
+            /**
+             * Format: uuid
+             * @description The id of that class, hold, request, absence or season.
+             */
+            record_id: string;
+            /** @description It could not be moved, because something else is in its place. Move it by hand. */
+            stays: boolean;
+            /** @description What the clock would have shown if it had not been moved. While `stays` is true it shows this. */
+            without_local: string;
+        };
+        /** @description A club where some of what is planned still shows another hour than it was planned for. */
+        ClockWaits: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int64
+             * @description How many are still to be moved. Harbor goes on with them by itself, the nearest days first.
+             */
+            left: number;
+        };
+        ClocksMended: {
+            /** @description The newest 200. Those that somebody has to look at come first. */
+            items: components["schemas"]["ClockMended"][];
+            /** Format: int64 */
+            moved: number;
+            /** Format: int64 */
+            stay: number;
+            /** @description The clubs that are still being put right. */
+            waiting: components["schemas"]["ClockWaits"][];
         };
         Club: {
             currency: string;
@@ -13163,6 +13259,14 @@ export interface components {
         ClubChoices: {
             /** @description One for every club that the test found. */
             clubs: components["schemas"]["ClubChoice"][];
+        };
+        /** @description The clock of a time zone, by the rules Harbor goes by. */
+        ClubClock: {
+            /** @description When the clock changes, in seconds since 1970. */
+            moments: number[];
+            /** @description Seconds from UTC: the first is before every moment, and each of the others from its moment on. */
+            offsets: number[];
+            time_zone: string;
         };
         /** @description What a club wrote about itself that counts on one day. */
         ClubDay: {
@@ -18114,6 +18218,8 @@ export interface components {
              * @description When another system said that place. Null when Harbor keeps the line.
              */
             in_line_at?: string | null;
+            /** @description The same on the clock at the club. */
+            in_line_at_local?: string | null;
             /**
              * @description What cancelling after that costs, in words. Null when it costs nothing.
              * @example You lose the session.
@@ -18131,6 +18237,11 @@ export interface components {
             room?: string | null;
             /** Format: date-time */
             starts_at: string;
+            /**
+             * @description Date and time as the clock at the club shows it. Show this one: a browser's own time zones may be out of date.
+             * @example 2030-01-07T06:00
+             */
+            starts_local: string;
             /**
              * @description `booked`, `waiting`, `attended`, `missed` or `cancelled`.
              * @example booked
@@ -25844,6 +25955,15 @@ export interface components {
             /** Format: uuid */
             turn_id: string;
         };
+        /** @description What stands at the hour of a class or a closure. Only its club is named when that is one you do not look after. */
+        StandsThere: {
+            club: string;
+            /** Format: uuid */
+            id?: string | null;
+            name?: string | null;
+            /** @description When it begins, on the clock of its club. */
+            starts_local: string;
+        };
         StepNow: {
             /** @description What Harbor sees now. */
             evidence: string;
@@ -26242,6 +26362,12 @@ export interface components {
         };
         Timetable: {
             busy: components["schemas"]["Busy"][];
+            /**
+             * Format: int64
+             * @description Classes in this span that show another hour than they were planned for, because the rules of the time zone changed.
+             *     Harbor is moving them back to it.
+             */
+            clocks_waiting: number;
             /** Format: uuid */
             club_id: string;
             holds: components["schemas"]["Hold"][];
@@ -26563,6 +26689,7 @@ export interface components {
             asked: components["schemas"]["Candidate"][];
             /** Format: int32 */
             booked: number;
+            came_off?: components["schemas"]["CameOff"] | null;
             /** @description Whether you may do something about it here. */
             can: boolean;
             /** Format: int32 */
@@ -33744,6 +33871,44 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClubClocks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubClock"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -66317,6 +66482,44 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClocksMended: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClocksMended"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
