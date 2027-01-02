@@ -4782,7 +4782,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Notices from a provider that fit no payment and no payer here. The latest 500.",
+        "summary": "Notices from a provider that fit no payment and no payer here. The latest 500, and before them every report that was not read yet.",
         "operationId": "listUnplacedNotices",
         "parameters": [
           {
@@ -4821,6 +4821,93 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Decide about a report that Harbor did not load, because it is not at the provider's own address. It stays listed until it was read or somebody closes it.",
+        "operationId": "decideOnNotice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideNotice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeDecided"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -64921,6 +65008,34 @@
           }
         }
       },
+      "DecideNotice": {
+        "type": "object",
+        "required": [
+          "provider_account_id",
+          "notice_id",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "For a report that is not at the provider's own address: `read_again` once the account is corrected in Billing setup, or `close` when it is settled in another way."
+          },
+          "notice_id": {
+            "type": "string"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `close`: how it was settled."
+          }
+        }
+      },
       "Defaults": {
         "type": "object",
         "description": "What the files do not say.",
@@ -65367,6 +65482,10 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "despite_unread": {
+            "type": "boolean",
+            "description": "Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in."
           },
           "invoice_id": {
             "type": [
@@ -79459,6 +79578,18 @@
           "written_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "NoticeDecided": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "`reading` or `closed`."
           }
         }
       },
@@ -96803,7 +96934,7 @@
         "properties": {
           "cause": {
             "type": "string",
-            "description": "`refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `full`: too many do not match it, and no more are kept.\n`unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers."
+            "description": "`refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `token_key`: there are such notices, and no key for them is entered. `full`: too many do not match it, and no more are kept.\n`unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers."
           },
           "next_at": {
             "type": [
