@@ -19,7 +19,7 @@ const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "num
 /** A day of the next months. The year is only said when it is another one. */
 export const soon = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? dayShort : dayFormat).format(day(text));
 /** Whether a day was within the last twelve months, where month and day alone say which one it was. */
-const lately = (text: string) => { const now = today(); return text <= now && text > `${Number(now.slice(0, 4)) - 1}${now.slice(4)}`; };
+const lately = (text: string, now = today()) => text <= now && text > `${Number(now.slice(0, 4)) - 1}${now.slice(4)}`;
 /** A day that is over. The year is only said when it is more than twelve months ago. */
 export const past = (text: string) => (lately(text) ? dayShort : dayFormat).format(day(text));
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
@@ -39,7 +39,7 @@ export const moment = (text: string) => sayMoment(text);
 /** A moment by the clock of a club. */
 export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
 /** A moment that is over, by the clock of a club. The year is only said when it is more than twelve months ago. */
-export const pastIn = (text: string, timeZone: string) => sayMoment(text, timeZone, lately(text.slice(0, 10)));
+export const pastIn = (text: string, timeZone: string) => sayMoment(text, timeZone, lately(dayIn(text, timeZone), todayIn(timeZone)));
 /** A time zone in short, such as EST. */
 export const zoneName = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
 /** Whether a clock there and the clock of this device say the same. */
