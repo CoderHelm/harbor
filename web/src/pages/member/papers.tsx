@@ -1,21 +1,36 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 import type { Schemas } from "../../api";
 import { useKept } from "../../kept";
-import { LinkButton } from "../../ui";
+import { Button, Failed, LinkButton } from "../../ui";
 import { Sign } from "../desk/sign";
 import { call, date, dayAt, type Paper, renew, said, save, shortDay, type Signed, useMe, useNames, usePapers, useSigned } from "./data";
 import { Back, Goes, Nothing, Part, Row } from "./parts";
 
 type Page = Schemas["Page"];
 /** The code of the papers that are being signed. In memory only, so nothing of it is left in the browser. */
-let handed: string | undefined;
+let handed: { code?: string; back: Way } | undefined;
+/** Where the way back leads, what it is called there, and who was ticked. */
+type Way = { to: string; name: string; going?: string[] };
+/** Who was ticked on the page that was left to sign. */
+export const ticked = (to: string) => (handed?.back.to === to ? handed.back.going : undefined);
 
-export function SignButton({ paper, }: { paper: Schemas["Paper"] }) {
+/** Opens the page for signing. Its code is asked for when it is pressed. */
+function useSigning(ask: Partial<Schemas["SignAsk"]>, back: Way) {
   const go = useNavigate();
-  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; void go("/my/sign"); });
+  return useKept((_: void, key) => call<Page>("/sign-links", ask, key), (page) => { handed = { code: page.url.split("#")[1], back }; void go("/my/sign"); });
+}
+
+export function SignButton({ paper }: { paper: Schemas["Paper"] }) {
+  const link = useSigning({ person_id: paper.person_id }, { to: "/my/papers", name: "papers" });
   return <Goes busy={link.isPending} error={link.error} go={() => link.mutate()} label={`Sign: ${paper.title}`}>Sign</Goes>;
+}
+
+/** The one button of a question that can only be answered once something is signed. */
+export function SignFirst({ ask, back, children }: { ask: Partial<Schemas["SignAsk"]>; back: Way; children: ReactNode }) {
+  const link = useSigning(ask, back);
+  return <>{link.error && <Failed error={link.error} />}<Button kind="main" busy={link.isPending} onClick={() => link.mutate()}>{children}</Button></>;
 }
 
 /** A paper to sign, and why now: the door, or a class that is booked. Otherwise only whom it is for. */
@@ -27,9 +42,10 @@ export function ToSign({ paper: p, whose }: { paper: Paper; /** Whose it is, whe
 
 /** The same page for signing that a link in an email opens, inside the member's own pages. */
 export function Signing() {
-  const client = useQueryClient(), [code] = useState(() => handed);
+  const client = useQueryClient(), [its] = useState(() => handed);
   useEffect(() => () => { void renew(client); }, [client]);
-  return code ? <Sign handed={code} back={<LinkButton to="/my/papers">Back to papers</LinkButton>} /> : <Navigate to="/my/papers" replace />;
+  if (its?.code) return <><Back to={its.back.to}>{its.back.name[0]!.toUpperCase() + its.back.name.slice(1)}</Back><Sign handed={its.code} back={<LinkButton to={its.back.to}>Back to {its.back.name}</LinkButton>} /></>;
+  return <Navigate to="/my/papers" replace />;
 }
 
 function ReadButton({ paper }: { paper: Signed }) {

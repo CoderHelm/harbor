@@ -19,7 +19,9 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event, looked};
 use crate::developer::limits::{self, Limit};
-use crate::documents::{self, FILES, ForClass, Question, club_for, download, fill, locked_file, needed, needed_for_classes, print_of, values};
+use crate::documents::{
+    self, BeforeClass, Booked, FILES, ForClass, Question, club_for, download, fill, locked_file, needed, needed_for_classes, print_of, values,
+};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::messages;
 use crate::messages::facts::{self, Facts, Happened, To, tame};
@@ -76,6 +78,8 @@ pub struct NewSignLink {
     #[serde(default)]
     pub send: bool,
     pub club_id: Option<Uuid>,
+    /// Also what has to be signed before this is booked.
+    pub before: Option<ForClass>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -190,7 +194,7 @@ pub(crate) struct Covered {
     /// Whoever it is about is not let in without it.
     pub at_door: bool,
     /// The class that asks for it, when nothing else does.
-    pub before: Option<ForClass>,
+    pub before: Option<Booked>,
     says: String,
 }
 
@@ -211,29 +215,41 @@ pub(crate) async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, clu
     let mut classes = needed_for_classes(&mut *db, club, &people, today).await?;
     let mut out: Vec<Covered> = Vec::new();
     for person in people {
-        let always = needs.remove(&person).unwrap_or_default().into_iter().map(|n| (n, None));
-        let theirs = classes.extract_if(.., |(n, _)| n.person_id == person).map(|(n, class)| (n, Some(class)));
-        for (n, before) in always.chain(theirs).collect::<Vec<_>>() {
-            if out.iter().any(|o| o.person == person && o.version == n.template_version_id) {
+        let always = needs.remove(&person).unwrap_or_default().into_iter().filter(|n| n.why != "age_unknown").map(|n| {
+            let at_door = n.stops_entry;
+            (BeforeClass { template_version_id: n.template_version_id, title: n.title, signer: n.signer, renew_months: n.renew_months }, at_door, None)
+        });
+        let theirs = classes.extract_if(.., |(who, ..)| *who == person).map(|(_, paper, class)| (paper, false, Some(class)));
+        for (paper, at_door, before) in always.chain(theirs).collect::<Vec<_>>() {
+            if out.iter().any(|o| o.person == person && o.version == paper.template_version_id) {
                 continue;
             }
-            if let Some(signed_as) = standing(&mut *db, signer, person, &n.signer, today).await? {
-                let name: String =
-                    sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
-                out.push(Covered {
-                    person,
-                    version: n.template_version_id,
-                    renew_months: n.renew_months,
-                    signed_as,
-                    at_door: n.stops_entry && before.is_none(),
-                    before,
-                    says: format!("{} for {name}", n.title),
-                    title: n.title,
-                });
+            if let Some(signed_as) = standing(&mut *db, signer, person, &paper.signer, today).await? {
+                out.push(covered(&mut *db, person, paper, signed_as, at_door, before).await?);
             }
         }
     }
     Ok(out)
+}
+
+/// The same, with what somebody has to sign before they book a class.
+pub(crate) async fn covers_class(db: &mut PgConnection, signer: Uuid, person: Uuid, club: &Club, class: ForClass) -> Result<Vec<Covered>> {
+    let mut out = covers(&mut *db, signer, person, club).await?;
+    for paper in documents::before_class(&mut *db, club.id, person, class, club.today()).await?.0 {
+        if out.iter().any(|c| c.person == person && c.version == paper.template_version_id) {
+            continue;
+        }
+        if let Some(signed_as) = standing(&mut *db, signer, person, &paper.signer, club.today()).await? {
+            out.push(covered(&mut *db, person, paper, signed_as, false, None).await?);
+        }
+    }
+    Ok(out)
+}
+
+async fn covered(db: &mut PgConnection, person: Uuid, paper: BeforeClass, signed_as: &'static str, at_door: bool, before: Option<Booked>) -> Result<Covered> {
+    let BeforeClass { template_version_id: version, title, renew_months, .. } = paper;
+    let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(db).await?;
+    Ok(Covered { person, version, renew_months, signed_as, at_door, before, says: format!("{title} for {name}"), title })
 }
 
 /// A link as it is kept. Its code is only ever kept hashed.
@@ -326,7 +342,11 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let mut papers = Vec::new();
     let (mut unproven, mut left_out) = (false, false);
-    for p in covers(tx, signer, id, &club).await? {
+    let open = match body.before {
+        Some(class) => covers_class(tx, signer, id, &club, class).await?,
+        None => covers(tx, signer, id, &club).await?,
+    };
+    for p in open {
         if proof_missing(tx, club_rule.needs_proof, p.signed_as, signer, p.person, today).await? {
             // Whoever the link is asked for is never left out of it without a word.
             unproven = true;

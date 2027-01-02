@@ -8,6 +8,7 @@ import { Button, Choose, Dialog, Failed, Field, Loading, MoneyField, PersonField
 import { TakePayment } from "../billing/payment";
 import { useCan, useSettings } from "../billing/shared";
 import { DeskPayment } from "../desk/pay";
+import { SignBefore } from "../desk/sign-before";
 import { ask, fresh, loose, match, useChange, wrong } from "./data";
 
 type Offering = Schemas["Offering"];
@@ -98,6 +99,7 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
   // Whoever waits already is not put on the waitlist again.
   const full = !waiting && (o.taken >= o.capacity || o.parts.some((p) => parts.includes(p.id) && p.capacity != null && p.taken >= p.capacity) || (save.error instanceof Failure && save.error.kind === "full"));
   const refused = wrong(save.error, "person_id"), sells = priced && !(full && wait);
+  const first = o.parts.filter((p) => parts.includes(p.id) && p.starts_on).map((p) => p.starts_on!).sort()[0] ?? o.season.starts_on;
   // What the payer agreed to is these words. Other words, such as a new amount, have to be agreed to again.
   const agrees = !q?.agreement || agreed === q.agreement;
   const ready = Boolean(who) && (!sells || (outside ? reason.trim() !== "" : Boolean(q) && !quote.isFetching && !q?.why_not && agrees));
@@ -109,6 +111,7 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
         {loose(save.error, "person_id", "part_ids", "reason", "agreed") && <Failed error={save.error} again={changed ? () => { save.reset(); void quote.refetch(); } : undefined} />}
         {waiting ? <p><strong>{who!.name}</strong> is on the waitlist.</p> : <PersonField label="Person" value={who} error={refused} onChange={(p) => { setWho(p); setPayer(undefined); setAgreed(undefined); save.reset(); }} />}
         {waiting && refused && <Problem>{refused}</Problem>}
+        {refused && (save.error as Failure).kind === "sign_first" && <SignBefore person={who!.id} club={o.club_id} before={{ activity_id: o.activity_id, day: first }} />}
         {o.parts.some((p) => !p.choice) && <fieldset className="which"><legend>Which parts</legend>{o.parts.filter((p) => !p.choice).map((p) => <label className="tick" key={p.id}><input type="checkbox" checked={parts.includes(p.id)} onChange={(e) => pick(e.target.checked ? [...parts, p.id] : parts.filter((x) => x !== p.id))} />{p.name}{p.capacity != null && p.taken >= p.capacity && <span className="problem">Full</span>}</label>)}</fieldset>}
         {choices.map((c) => <Choose key={c} label={c} value={parts.find((x) => o.parts.some((p) => p.id === x && p.choice === c)) ?? ""} onChange={(e) => pick([...parts.filter((x) => !o.parts.some((p) => p.id === x && p.choice === c)), ...(e.target.value ? [e.target.value] : [])])}><option value="">Choose one</option>{o.parts.filter((p) => p.choice === c).map((p) => <option key={p.id} value={p.id}>{p.name}{p.capacity != null && p.taken >= p.capacity ? ", full" : ""}</option>)}</Choose>)}
         {wrong(save.error, "part_ids") && <p className="wrong">{wrong(save.error, "part_ids")}</p>}

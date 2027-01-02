@@ -124,7 +124,8 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `session`, `session_staff` | One date with its time, room and places, how many came, did not come or cancelled late, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
-| `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
+| `pack` | Sessions paid for ahead. This stands in until the catalog module owns it | built |
+| `document_on_file` | Papers that were handed in. No longer read: what a class asks for is a signed `document` | kept |
 | `entitlement` | What every plan lets a person book. Coaching is on the plan itself | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
@@ -171,6 +172,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published, with the day it begins | built |
 | `text_rule`, `text_approval` | Whether a second person approves a text before it is published, and each answer with exactly the words it was given to | built |
 | `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
+| `requirement_draft`, `requirement_change` | What was saved of a rule and is not published, and every wording that was, with who wrote and who published it | built |
+| `signing`, `rule_tally` | For each member which rules ask for a signature and which are missing, and the numbers of each rule, kept up as things change | built |
 | `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
 | `club_rule`, `right_proof` | How a club lets people sign, and how staff know that somebody may sign for a child | built |

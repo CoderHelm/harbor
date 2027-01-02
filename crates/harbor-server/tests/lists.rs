@@ -237,7 +237,7 @@ fn a_step_measures_what_it_adds_to_a_list() {
     let words: BTreeSet<&str> = lists.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
     let mut found = 0;
     // The other steps up to 91 are in use and stay as they are.
-    for step in harbor::db::MIGRATIONS.iter().filter(|m| m.version == 90 || m.version > 91) {
+    for step in harbor::db::MIGRATIONS.iter().filter(|m| [65, 90].contains(&m.version) || m.version > 91) {
         for change in step.sql.as_str().split("ALTER TABLE ").skip(1) {
             let change = change.split(';').next().unwrap();
             let table = change.split_whitespace().next().unwrap();

@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::classes;
 use super::door::Member;
 use super::me::acts_for;
 use super::parts::{Asker, Page, Paper, PaperFor};
@@ -20,6 +21,7 @@ use crate::access::Club;
 use crate::app::App;
 use crate::change::{audit, event};
 use crate::db::fixed;
+use crate::documents::ForClass;
 use crate::error::{Error, Problem, Result};
 use crate::{auth, documents, signing};
 
@@ -39,15 +41,30 @@ async fn clubs_of(db: &mut PgConnection, people: &[Uuid]) -> Result<Vec<(Uuid, U
 }
 
 /// What this member can sign now. Not a paper that waits for the club to write down who may sign for a child: staff do that.
-async fn at_club(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -> Result<Vec<signing::Covered>> {
+async fn at_club(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club, class: Option<ForClass>) -> Result<Vec<signing::Covered>> {
     let needs_proof = signing::rule(&mut *db, club.id).await?.needs_proof;
+    let all = match class {
+        Some(class) => signing::covers_class(&mut *db, signer, first, club, class).await?,
+        None => signing::covers(&mut *db, signer, first, club).await?,
+    };
     let mut out = Vec::new();
-    for p in signing::covers(&mut *db, signer, first, club).await? {
+    for p in all {
         if !signing::proof_missing(&mut *db, needs_proof, p.signed_as, signer, p.person, club.today()).await? {
             out.push(p);
         }
     }
     Ok(out)
+}
+
+/// A paper as a member reads it.
+fn paper(p: &signing::Covered) -> Paper {
+    Paper {
+        id: p.version,
+        title: p.title.clone(),
+        person_id: p.person,
+        at_door: p.at_door,
+        before: p.before.as_ref().map(|c| PaperFor { name: c.name.clone(), starts_at: c.starts_at, time_zone: c.time_zone.clone() }),
+    }
 }
 
 pub async fn open(db: &mut PgConnection, signer: Uuid, people: &[Uuid]) -> Result<Vec<Paper>> {
@@ -57,27 +74,32 @@ pub async fn open(db: &mut PgConnection, signer: Uuid, people: &[Uuid]) -> Resul
     for (person, club) in clubs_of(&mut *db, people).await? {
         if !at.contains_key(&club) {
             let club = Club::read(&mut *db, club).await?;
-            let papers = at_club(&mut *db, signer, signer, &club).await?;
+            let papers = at_club(&mut *db, signer, signer, &club, None).await?;
             at.insert(club.id, papers);
         }
         let theirs = at[&club].iter().filter(|p| p.person == person);
-        out.extend(theirs.map(|p| Paper {
-            id: p.version,
-            title: p.title.clone(),
-            person_id: person,
-            at_door: p.at_door,
-            before: p.before.as_ref().map(|c| PaperFor { name: c.name.clone(), starts_at: c.starts_at, time_zone: c.time_zone.clone() }),
-        }));
+        out.extend(theirs.map(paper));
     }
     Ok(out)
 }
 
-/// A link to the page for signing, for whoever is signed in. It is shown once, to them.
-pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid) -> Result<Page> {
+/// A link to the page for signing, for whoever is signed in. It is shown once, to them. For a class it has only what is
+/// asked before that is booked.
+pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid, class: Option<Uuid>) -> Result<Page> {
     let nothing = || Error::conflict("There is nothing to sign.");
-    let (_, club) = clubs_of(tx, &[person]).await?.pop().ok_or_else(nothing)?;
+    let (club, before) = match class {
+        Some(class) => classes::asks_at(tx, class).await.map(|(club, asks)| (club, Some(asks)))?,
+        None => (clubs_of(tx, &[person]).await?.pop().ok_or_else(nothing)?.1, None),
+    };
     let club = Club::read(tx, club).await?;
-    let papers = at_club(tx, by.person, person, &club).await?;
+    let mut papers = at_club(tx, by.person, person, &club, before).await?;
+    if let Some(class) = before {
+        let asked = documents::before_class(tx, club.id, person, class, club.today()).await?.0;
+        papers.retain(|p| p.person == person && asked.iter().any(|a| a.template_version_id == p.version));
+        if papers.len() < asked.len() {
+            return Err(Error::conflict("You can't sign this paper here. Please talk to the front desk."));
+        }
+    }
     if !papers.iter().any(|p| p.person == person) {
         return Err(nothing());
     }

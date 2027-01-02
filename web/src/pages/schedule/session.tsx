@@ -10,6 +10,7 @@ import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, kept, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
 import { dayOf, edges, span } from "./plan";
+import { SignBefore } from "../desk/sign-before";
 import { heardOf, TellCoaches } from "./tell";
 
 type Detail = Schemas["SessionDetail"];
@@ -197,6 +198,7 @@ export function BookForm({ s, whom, first, onClose, onBooked }: { s: Detail; /**
             {full ? <p className="problem">The class and its waitlist are full.</p> : <p className="quiet">{wait ? `The class is full. ${many(c.waitlist_left, "place", "places")} left on the waitlist.` : `${many(c.places_left, "place", "places")} left.`}</p>}
           </div>
         )}
+        {c && !c.already && c.refusals.some((r) => r.code === "document") && <SignBefore person={who!.id} club={s.club_id} before={{ activity_id: s.activity_id, day: s.on_date }} />}
         {c && c.refusals.length > 0 && !hard && <Field label="Let them in anyway because" value={reason} error={wrong(book.error, "reason")} onChange={(e) => setReason(e.target.value)} />}
         {c && !hard && !wait && s.picks_spot && <Room s={s} free={free} value={spot} onChoose={setSpot} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={book.isPending} disabled={!c || hard || full || (c.refusals.length > 0 && !reason.trim())}>{wait && !full ? "Add to waitlist" : "Book"}</Button></footer>

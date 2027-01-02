@@ -6,9 +6,11 @@ use harbor_core::zone::Zone;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::bookings::Refusal;
 use super::{day, time};
 use crate::access::{Opens, opens, plan_opens};
-use crate::error::Result;
+use crate::documents::{self, ForClass};
+use crate::error::{Error, Problem, Result};
 
 /// The booking rule of one activity at one club.
 #[derive(FromRow, Clone)]
@@ -241,16 +243,24 @@ pub async fn give_back(db: &mut PgConnection, pack: Uuid) -> Result<()> {
     Ok(())
 }
 
-pub async fn has_document(db: &mut PgConnection, person: Uuid, name: &str, date: NaiveDate) -> Result<bool> {
-    let (has,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM bookings.document_on_file WHERE person_id = $1 AND lower(name) = lower($2) AND (expires_on IS NULL OR expires_on >= $3))",
-    )
-    .bind(person)
-    .bind(name)
-    .bind(date)
-    .fetch_one(db)
-    .await?;
-    Ok(has)
+/// What of the papers stands in the way of a place in a class, in words for staff.
+pub async fn papers(db: &mut PgConnection, club: Uuid, person: Uuid, name: &str, class: ForClass, today: NaiveDate) -> Result<Option<(&'static str, String)>> {
+    let (unsigned, nowhere) = documents::before_class(db, club, person, class, today).await?;
+    if let Some(paper) = nowhere {
+        return Ok(Some((
+            "no_such_document",
+            format!("This class asks for \"{paper}\", and there is no published document with that name. Choose another one for the class."),
+        )));
+    }
+    let titles: Vec<String> = unsigned.into_iter().map(|p| p.title).collect();
+    Ok((!titles.is_empty()).then(|| ("document", format!("{name} still needs to sign: {}.", titles.join(", ")))))
+}
+
+/// What stands in the way, as an error about the person. A program can tell when a signature is all that is missing.
+pub fn refused(stop: &[&Refusal]) -> Error {
+    let detail = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
+    let kind = if stop.iter().all(|r| r.code == "document") { "sign_first" } else { "invalid" };
+    Error::Told(Box::new(Problem { kind: kind.into(), status: 422, detail, field: Some("person_id".into()), blocked_by: None }))
 }
 
 /// Whether one person holds the right to book for another.
