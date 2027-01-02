@@ -346,6 +346,14 @@ async fn a_member_sees_the_club_the_way_the_staff_set_it(pool: PgPool) {
         assert!(r.headers[header::CACHE_CONTROL].to_str().unwrap().starts_with("private"));
     }
     assert_eq!(a.mine("GET", &format!("/look?club_id={}", Uuid::now_v7()), Value::Null).await.status, 404);
+
+    // What one visitor chose is nothing in the copy of another.
+    let mut b = Visitor::new(&demo).await;
+    let theirs = b.member().await.body;
+    for id in [mark, room] {
+        assert_eq!(b.mine("GET", &format!("/images/{id}/800"), Value::Null).await.status, 404);
+    }
+    assert_eq!(b.get(&format!("/look?club_id={}", theirs["club"]["id"].as_str().unwrap())).await, first);
     end(&main).await;
 }
 
