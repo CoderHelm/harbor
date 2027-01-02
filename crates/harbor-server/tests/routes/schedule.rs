@@ -80,6 +80,13 @@ pub fn routes() -> Vec<Route> {
         ("answerRental", May("schedule.write", Its), json!({ "state": "x" })),
         ("readSchedule", May("schedule.read", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
         ("addHold", May("schedule.write", Its), json!({ "space_id": NOBODY, "kind": "x", "title": "x", "starts_local": "x", "minutes": 30 })),
+        ("listClosures", May("schedule.read", Named), query(&format!("club_id={NOBODY}"))),
+        (
+            "addClosure",
+            May("schedule.write", Named),
+            json!({ "club_id": NOBODY, "space_ids": [NOBODY], "kind": "x", "title": "x", "at_time": "x", "minutes": 30, "starts_on": "2030-01-07" }),
+        ),
+        ("changeClosure", May("schedule.write", Its), json!({ "from": "2030-01-07" })),
         ("readSpaceOnline", May("schedule.read", Its), none()),
         (
             "changeSpaceOnline",

@@ -4,6 +4,7 @@
 //! then an offering, then sessions by id. A booking locks only its session.
 
 pub mod bookings;
+pub mod closures;
 pub mod cover;
 pub mod demo;
 pub mod floors;
@@ -84,6 +85,8 @@ fn class_routes() -> OpenApiRouter<App> {
         .routes(routes!(patterns::list, patterns::create))
         .routes(routes!(patterns::update))
         .routes(routes!(patterns::end))
+        .routes(routes!(closures::list, closures::create))
+        .routes(routes!(closures::update))
         .routes(routes!(holds::create))
         .routes(routes!(holds::remove))
         .routes(routes!(online::read, online::change))
@@ -350,12 +353,13 @@ pub fn differences(before: &impl Serialize, after: &impl Serialize) -> Result<(V
     Ok((a.into(), b.into()))
 }
 
-/// What keeps the schedule going each day: patterns make their next sessions, and qualifications
-/// about to run out are announced. Each pattern is saved on its own, so a stop loses nothing.
+/// What keeps the schedule going each day: closures and patterns make their next dates, and qualifications
+/// about to run out are announced. Each of them is saved on its own, so a stop loses nothing.
 /// Answers whether it got to the end.
 pub async fn upkeep(app: &App, deadline: Option<Instant>) -> Result<bool> {
     instructors::warn_of_expiry(app).await?;
-    patterns::extend_all(app, deadline).await
+    // What is closed comes before the classes that would be made in it.
+    Ok(closures::extend_all(app, deadline).await? && patterns::extend_all(app, deadline).await?)
 }
 
 /// A day in words that every screen can read back in its own way.

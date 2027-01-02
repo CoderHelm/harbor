@@ -1,6 +1,6 @@
 const nouns: Record<string, string> = {
   session: "a class", pattern: "a weekly class", season: "a season", program: "a program", team: "a team", game: "a game", activity: "an activity", activity_group: "an activity group",
-  space: "a room", booking_rule: "a booking rule", qualification: "a qualification", level: "a level", instructor: "a coach's details", hold: "a closure",
+  space: "a room", booking_rule: "a booking rule", qualification: "a qualification", level: "a level", instructor: "a coach's details", hold: "a closure", closure: "a closure",
 };
 const verbs: Record<string, string> = { added: "added", created: "added", changed: "changed", updated: "changed", removed: "removed", cancelled: "cancelled", ended: "ended" };
 
@@ -26,6 +26,9 @@ export function scheduleWords(action: string, after: Record<string, unknown>, be
     case "team.declined": return to(`turned down the invitation to ${it}`);
     case "team.left": return to(`took a player off ${it}`);
     case "team.added": return person ? `added the team ${it} with` : `added the team ${it}`;
+    case "session.cancelled": return `cancelled ${it ?? "a class"}`;
+    case "space_booking.made": return to(`booked ${after.space ?? "a room"}`);
+    case "space_booking.cancelled": return to(`cancelled a booking of ${before.space ?? "a room"}`);
     case "rental.asked": return to(`asked to rent ${after.space ?? "a room"}`);
     case "rental.answered": return to("answered a request to rent a room");
     case "schedule.published": return "published the schedule";

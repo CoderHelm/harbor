@@ -44,3 +44,6 @@ GRANT SELECT ON ALL TABLES IN SCHEMA spaces TO harbor_app;
 GRANT EXECUTE ON FUNCTION spaces.divide, spaces.touching TO harbor_app;
 -- What members may book, and what they booked.
 GRANT INSERT, UPDATE ON spaces.online, spaces.booking TO harbor_app;
+-- Closures, and the rooms they are for.
+GRANT INSERT, UPDATE ON spaces.closure, spaces.closure_room TO harbor_app;
+GRANT DELETE ON spaces.closure_room TO harbor_app;

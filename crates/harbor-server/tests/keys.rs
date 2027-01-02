@@ -241,6 +241,8 @@ const FREE: &[&str] = &[
     "DELETE /v1/roles/{id}",
     "PUT /v1/roles/{id}",
     "PUT /v1/roles/{id}/directory",
+    "POST /v1/schedule/closures",
+    "PATCH /v1/schedule/closures/{id}",
     "POST /v1/schedule/holds",
     "POST /v1/schedule/holds/{id}/remove",
     "POST /v1/schedule/patterns",

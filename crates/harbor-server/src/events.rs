@@ -64,6 +64,8 @@ pub const MADE: &[&str] = &[
     "card.added",
     "card.ended",
     "check_in_screens.changed",
+    "closure.created",
+    "closure.updated",
     "club.added",
     "club.changed",
     "club_set.added",

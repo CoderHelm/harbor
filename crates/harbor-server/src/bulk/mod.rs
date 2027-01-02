@@ -250,7 +250,17 @@ async fn start(app: &App, caller: &Caller, headers: &HeaderMap, me: Uuid, action
     if !same(&was_chosen, ids) || !same(&was_can, can.iter().map(|r| r.id).collect()) {
         return Err(look_again());
     }
-    let id = Uuid::now_v7();
+    let can: Vec<(Uuid, String)> = can.iter().map(|r| (r.id, r.name.clone())).collect();
+    let id = put_down(tx, caller, action.name, &body.set, &can).await?;
+    let answer = change.finish(app, Answer::unversioned(StatusCode::ACCEPTED, &BulkStart { job_id: id })?).await?;
+    begin(app, id, can.len()).await?;
+    Ok(answer)
+}
+
+/// Writes down the work of doing one thing to these rows. Nothing of it is done before `begin`, which comes after the commit.
+pub async fn put_down(tx: &mut PgConnection, caller: &Caller, name: &str, set: &Value, rows: &[(Uuid, String)]) -> Result<Uuid> {
+    let action = action(name)?;
+    let (me, id) = (action.allow(caller)?, Uuid::now_v7());
     let session = if let Caller::Staff { session, .. } = caller { Some(*session) } else { None };
     sqlx::query(
         "INSERT INTO platform.long_job (id, kind, name, asked_by, identity_id, ask, total)
@@ -260,25 +270,27 @@ async fn start(app: &App, caller: &Caller, headers: &HeaderMap, me: Uuid, action
     .bind(action.title)
     .bind(me)
     .bind(session)
-    .bind(json!({ "action": action.name, "set": body.set }))
-    .bind(can.len() as i64)
+    .bind(json!({ "action": action.name, "set": set }))
+    .bind(rows.len() as i64)
     .execute(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO platform.long_job_row (job_id, n, row_id, name) SELECT $1, n, id, name FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS r (id, name, n)")
         .bind(id)
-        .bind(can.iter().map(|r| r.id).collect::<Vec<_>>())
-        .bind(can.iter().map(|r| r.name.clone()).collect::<Vec<_>>())
+        .bind(rows.iter().map(|r| r.0).collect::<Vec<_>>())
+        .bind(rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>())
         .execute(&mut *tx)
         .await?;
-    let few = can.len() <= PART;
-    let answer = change.finish(app, Answer::unversioned(StatusCode::ACCEPTED, &BulkStart { job_id: id })?).await?;
-    // What is not done here is done by the worker, also when this stops half way.
-    if !few {
+    Ok(id)
+}
+
+/// Does a few rows now and leaves more to the worker. What is not done here is done by the worker, also when this stops half way.
+pub async fn begin(app: &App, id: Uuid, rows: usize) -> Result<()> {
+    if rows > PART {
         app.start(Job::Long(id)).await?;
     } else if let Err(e) = long_jobs::run(app, id, None).await {
         tracing::error!(error = %e, job = %id, "work on a few rows was left to the worker");
     }
-    Ok(answer)
+    Ok(())
 }
 
 #[derive(Deserialize)]

@@ -72,6 +72,20 @@ impl Town {
         town
     }
 
+    /// The same town, seen by somebody else.
+    pub fn new_like(t: &Town, staff: Client) -> Self {
+        Self {
+            app: t.app.clone(),
+            staff,
+            group: t.group.clone(),
+            room: t.room.clone(),
+            second_room: t.second_room.clone(),
+            class: t.class.clone(),
+            coaches: t.coaches.clone(),
+            ..*t
+        }
+    }
+
     pub async fn post(&self, path: &str, body: Value) -> Reply {
         self.staff.send("POST", path, Some(body)).await
     }

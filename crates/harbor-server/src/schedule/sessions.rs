@@ -946,6 +946,8 @@ pub struct Hold {
     pub title: String,
     pub starts_local: String,
     pub minutes: i32,
+    /// The closure it is a date of.
+    pub closure_id: Option<Uuid>,
     /// The booking, when a member booked it.
     pub booking_id: Option<Uuid>,
     /// Who it is for. Only for those who may read people at this club.
@@ -1001,7 +1003,7 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         .await?;
     let holds = sqlx::query_as(
         "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(h.starts_at AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
-           (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes, h.setup_minutes, h.turnover_minutes, b.id AS booking_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person
+           (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes, h.setup_minutes, h.turnover_minutes, h.closure_id, b.id AS booking_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person
          FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind
            LEFT JOIN spaces.booking b ON b.hold_id = h.id LEFT JOIN people.person p ON p.id = b.person_id AND $5
          WHERE sp.club_id = $1 AND h.removed_at IS NULL AND h.starts_at < $3 AND h.ends_at > $2 ORDER BY h.starts_at, h.id",
