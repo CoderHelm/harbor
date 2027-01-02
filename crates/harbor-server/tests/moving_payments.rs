@@ -834,26 +834,54 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
             .unwrap();
     assert_eq!(sums, list(&[("bank", 38_730), ("fees", 970), ("opening", -12_900), ("unmatched", -1_000)]));
     // A report from anywhere else is not fetched. The notice is a real one all the same, so a person hears of it, once.
+    let host = async |host: &str| {
+        sqlx::query("UPDATE billing.provider_account SET settings = jsonb_set(settings, '{test_host}', to_jsonb($1::text)) WHERE provider = 'adyen'")
+            .bind(host)
+            .execute(&m.pool)
+            .await
+            .unwrap();
+    };
     let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     elsewhere.set_nonblocking(true).unwrap();
-    let away = item(
-        "REPORT_AVAILABLE",
-        "settlement_detail_report_batch_8.csv",
-        "",
-        "",
-        0,
-        true,
-        json!({ "reason": format!("http://{}/settlement_detail_report_batch_8.csv", elsewhere.local_addr().unwrap()) }),
-    );
+    let address = |batch: u8| format!("{}/reports/download/MerchantAccount/{ACCOUNT}/settlement_detail_report_batch_{batch}.csv", m.fake.host);
+    let ready =
+        |batch: u8| item("REPORT_AVAILABLE", &format!("settlement_detail_report_batch_{batch}.csv"), "", "", 0, true, json!({ "reason": address(batch) }));
+    host(&format!("http://{}", elsewhere.local_addr().unwrap())).await;
+    let listed = async || {
+        let news = m.get(&format!("/v1/billing/notices?club_id={}", m.club)).await;
+        news.as_array().unwrap().iter().filter(|n| n["why"] == "report_elsewhere").cloned().collect::<Vec<_>>()
+    };
+    let payouts = async || m.get(&format!("/v1/billing/matching?club_id={}", m.club)).await["payouts"].as_array().unwrap().len();
     for _ in 0..2 {
-        assert_eq!(m.notice(std::slice::from_ref(&away)).await, StatusCode::OK);
+        assert_eq!(m.notice(&[ready(8)]).await, StatusCode::OK);
     }
-    assert!(elsewhere.accept().is_err(), "nobody asked there");
-    let news = m.get(&format!("/v1/billing/notices?club_id={}", m.club)).await;
-    let news: Vec<_> = news.as_array().unwrap().iter().filter(|n| n["why"] == "report_elsewhere").collect();
+    let news = listed().await;
     assert_eq!((news.len(), news[0]["account"].as_str(), news[0]["kind"].as_str()), (1, Some(ACCOUNT), Some("REPORT_AVAILABLE")), "{news:?}");
-    let matching = m.get(&format!("/v1/billing/matching?club_id={}", m.club)).await;
-    assert_eq!(matching["payouts"].as_array().unwrap().len(), 1, "{matching}");
+    let decide = async |action: &str, reason: Value| {
+        let go =
+            json!({ "provider_account_id": news[0]["provider_account_id"], "notice_id": listed().await[0]["notice_id"], "action": action, "reason": reason });
+        m.ask("POST", "/v1/billing/notices", go).await.status
+    };
+    // It is fetched only once the address is right.
+    let books = m.fake.books.lock().unwrap().report.clone();
+    let payout = format!("Tidewater,{ACCOUNT},,,,{first} 04:00:00,EST,MerchantPayout,,USD,,,1,USD,20.00,,8\n");
+    let paid = format!("Tidewater,{ACCOUNT},WHO8,,visa,{first} 04:00:00,EST,Settled,,USD,,20.00,1,USD,,20.00,8\n");
+    m.fake.books.lock().unwrap().report = format!("{}\n{paid}{payout}", books.lines().next().unwrap());
+    assert_eq!(decide("read_again", Value::Null).await, StatusCode::CONFLICT);
+    assert_eq!((payouts().await, listed().await.len()), (1, 1));
+    assert!(elsewhere.accept().is_err(), "nobody asked there");
+    host(&m.fake.host).await;
+    assert_eq!(decide("read_again", Value::Null).await, StatusCode::OK);
+    assert_eq!((payouts().await, listed().await.len()), (2, 0));
+
+    // Or a person closes it and says why.
+    host("http://127.0.0.1:1").await;
+    assert_eq!(m.notice(&[ready(9)]).await, StatusCode::OK);
+    assert_eq!(decide("close", json!(" ")).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(listed().await.len(), 1);
+    assert_eq!(decide("close", json!("Entered by hand")).await, StatusCode::OK);
+    assert_eq!(m.notice(&[ready(9)]).await, StatusCode::OK);
+    assert_eq!((payouts().await, listed().await.len()), (2, 0));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
