@@ -973,7 +973,7 @@ async fn the_paper_of_a_bill_says_what_its_page_says(pool: PgPool) {
         }
         if open {
             sums.push(("Still to pay".into(), usd(&page["open_minor"])));
-            says(&format!("Due\n"));
+            says("Due\n");
             says(&day(page["due_on"].as_str().unwrap().parse().unwrap()));
         }
         for (what, sum) in &sums {
