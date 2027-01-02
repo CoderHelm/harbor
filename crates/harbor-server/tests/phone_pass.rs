@@ -196,10 +196,7 @@ async fn the_desk_sees_that_somebody_just_came_in_at_another_door(pool: PgPool) 
     assert_eq!((&first["entry"]["let_in"], &first["just_in"]), (&json!(true), &json!(null)), "{first}");
     let second = p.scan(&phone.code(pass, Utc::now() + Duration::seconds(5))).await;
     assert_eq!(second["just_in"]["point"], "Side door", "{second}");
-    sqlx::raw_sql("ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '2 minutes'")
-        .execute(&p.app.pool)
-        .await
-        .unwrap();
+    common::past_the_rules(&p.app.pool, "UPDATE access.entry SET happened_at = happened_at - interval '2 minutes'").await;
     assert_eq!(p.scan(&phone.code(pass, Utc::now() + Duration::seconds(10))).await["just_in"], json!(null));
 }
 
