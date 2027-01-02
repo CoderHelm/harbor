@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::parts::{Later, Money, Parts, PublicPlan};
+use super::parts::{Money, PublicPlan};
 use crate::catalog::{Shelf, Version};
 use crate::error::Result;
 
@@ -35,16 +35,11 @@ pub async fn on_sale(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result
     Ok(shelf.all("plan").map(plan).collect())
 }
 
-/// Shows the club's plans, and nobody joins one alone here. Every other function says it is not there yet.
-pub struct Shown;
-impl Parts for Shown {
-    fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
-        Box::pin(async move {
-            let mut plans = on_sale(db, club, on).await?;
-            for plan in &mut plans {
-                plan.can_join = false;
-            }
-            Ok(plans)
-        })
+/// The same for a page that anybody reads. Nobody joins a plan alone there.
+pub async fn shown(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Vec<PublicPlan>> {
+    let mut plans = on_sale(db, club, on).await?;
+    for plan in &mut plans {
+        plan.can_join = false;
     }
+    Ok(plans)
 }

@@ -5,6 +5,7 @@ import { useClub } from "../../club";
 import { count, length, many } from "../../format";
 import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
+import { PartsForm, PartsLine } from "./parts";
 import "../schedule.css";
 
 type Activity = Lists["activities"][number];
@@ -24,8 +25,8 @@ export function ScheduleSetup() {
   const [query, setQuery] = useSearchParams(), asked = query.get("edit"), [adds, setAdds] = useState(false);
   const open = asked ? { what: view, id: asked === "new" ? undefined : asked } : adds ? { what: "qualification", id: undefined } : undefined;
   const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
-  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); return q; }, { replace: true }); };
-  const s = q.data;
+  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); return q; }, { replace: true }); };
+  const s = q.data, divided = s?.spaces.find((x) => x.id === asked && x.club_id === id);
   const buttons: Record<string, string> = { "": "Add a class type", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
   const titles: Record<string, string> = { "": "Class types", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
   const lessons = useMemo((): Lesson[] => (s?.activities ?? []).filter((a) => !a.club_id || a.club_id === id).map((a) => { const h = here(a, id); return {
@@ -48,7 +49,7 @@ export function ScheduleSetup() {
         </>
       )}
       {s && open?.what === "" && <ActivityForm s={s} a={s.activities.find((a) => a.id === open.id)} club={id} onClose={close} />}
-      {s && open?.what === "rooms" && <SpaceForm s={s} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />}
+      {s && open?.what === "rooms" && (query.get("parts") && divided ? <PartsForm key={divided.id} r={divided} spaces={s.spaces.filter((x) => x.club_id === id)} onClose={close} /> : <SpaceForm s={s} onParts={(x) => setQuery((q) => { q.set("edit", x); q.set("parts", "yes"); return q; })} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />)}
       {s && open?.what === "rules" && <RuleForm r={s.rules.find((r) => r.id === open.id)} currency={club?.currency ?? "USD"} onClose={close} />}
       {s && (open?.what === "levels" || open?.what === "qualification") && <NameForm s={s} level={open.what === "levels"} onClose={close} />}
     </Page>
@@ -70,11 +71,13 @@ const lessonBy = { name: (a: Lesson) => a.name, group: (a: Lesson) => a.group, m
 const ruleCols: Col<Rule>[] = [
   { key: "default", name: "Used", width: 200, held: (r) => r.is_default, cell: (r) => (r.is_default ? <span className="quiet">When a class has no other</span> : null) },
   { key: "who", name: "Who may book", width: 140, cell: (r) => who[r.who], phone: "below" },
-  { key: "opens", name: "Opens", width: 140, sort: "opens", cell: (r) => `${many(r.opens_days, "day")} before` },
+  { key: "opens", name: "Opens", width: 140, sort: "opens", cell: (r) => `${opensBefore(r)} before` },
   { key: "cancel", name: "Free to cancel until", width: 180, sort: "cancel", cell: (r) => hours(r.cancel_minutes), phone: "right" },
   { key: "late", name: "Cancelled late", width: 170, cell: (r) => cost[r.late_cancel] }, { key: "missed", name: "Missed", width: 170, cell: (r) => cost[r.no_show] },
 ];
-const ruleBy = { name: (r: Rule) => r.name, opens: (r: Rule) => r.opens_days, cancel: (r: Rule) => r.cancel_minutes };
+/** "1 day and 1 hour", and "1 hour" when there are no whole days. */
+const opensBefore = (r: Rule) => [(r.opens_days > 0 || r.opens_hours === 0) && many(r.opens_days, "day"), r.opens_hours > 0 && many(r.opens_hours, "hour")].filter(Boolean).join(" and ");
+const ruleBy = { name: (r: Rule) => r.name, opens: (r: Rule) => r.opens_days * 24 + r.opens_hours, cancel: (r: Rule) => r.cancel_minutes };
 const roomBy = { name: (r: Space) => r.name, holds: (r: Space) => r.holds ?? 0, kind: (r: Space) => r.kind, spots: (r: Space) => r.spots.filter((x) => x.open).length };
 
 function Rooms({ rows, kinds }: { rows: Space[]; kinds: Lists["space_kinds"] }) {
@@ -83,6 +86,7 @@ function Rooms({ rows, kinds }: { rows: Space[]; kinds: Lists["space_kinds"] }) 
   return <Rows<Space> name="setup-rooms" label="Rooms" rows={rows} first={{ name: "Room", width: 240, sort: "name", cell: (r) => r.name }} by={roomBy} sort="name" to={(r) => `/schedule-setup/rooms?edit=${r.id}`} hint="Find a room" words={(r) => `${r.name} ${kind(r) ?? ""}`} columns={[
     { key: "kind", name: "Kind", width: 160, sort: "kind", cell: kind, phone: "below" }, { key: "holds", name: "People", width: 100, right: true, sort: "holds", cell: (r) => (r.holds ? count(r.holds) : null), phone: "right", small: (r) => (r.holds ? many(r.holds, "person", "people") : null) },
     { key: "spots", name: "Spots to choose", width: 150, right: true, sort: "spots", held: (r) => r.spots.some((x) => x.open), cell: (r) => count(r.spots.filter((x) => x.open).length) },
+    { key: "parts", name: "Parts", width: 180, held: (r) => r.floor_id ?? r.rows, cell: (r) => (r.floor_id ? `Part of ${rows.find((x) => x.id === r.floor_id)?.name ?? "another room"}` : r.rows ? many(rows.filter((x) => x.floor_id === r.id).length, "part") : null) },
     { key: "state", name: "Status", width: 110, held: (r) => r.state !== "open", cell: (r) => (r.state === "open" ? null : "Closed") },
   ]} />;
 }
@@ -165,7 +169,7 @@ function Differs({ a, club, onClose }: { a: Activity; club: { id: string; name: 
   );
 }
 
-function SpaceForm({ s, r, club, onClose }: { s: Lists; r?: Space; club: string; onClose: () => void }) {
+function SpaceForm({ s, r, club, onParts, onClose }: { s: Lists; r?: Space; club: string; /** Opens the picture of this room. */ onParts: (id: string) => void; onClose: () => void }) {
   const [name, setName] = useState(r?.name ?? "");
   const [kind, setKind] = useState(r?.kind ?? s.space_kinds[0]?.code ?? "");
   const [holds, setHolds] = useState(String(r?.holds ?? ""));
@@ -186,6 +190,7 @@ function SpaceForm({ s, r, club, onClose }: { s: Lists; r?: Space; club: string;
           <Field label="How many people fit" optional inputMode="numeric" value={holds} error={wrong(save.error, "holds")} onChange={(e) => setHolds(digits(e.target.value))} />
         </div>
         <fieldset className="which"><legend>Spots people can choose, such as bikes</legend><div className="two"><Field label="Rows" optional inputMode="numeric" value={rows} onChange={(e) => { setRows(digits(e.target.value).slice(0, 2)); setTouched(true); }} /><Field label="In each row" optional inputMode="numeric" value={across} onChange={(e) => { setAcross(digits(e.target.value).slice(0, 2)); setTouched(true); }} /></div></fieldset>
+        {r?.state === "open" && <PartsLine r={r} spaces={s.spaces} onOpen={onParts} />}
         {r && <Tick label="Closed for good" checked={closed} onChange={(e) => setClosed(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>{r ? "Save changes" : "Add room"}</Button></footer>
       </form>
@@ -194,13 +199,13 @@ function SpaceForm({ s, r, club, onClose }: { s: Lists; r?: Space; club: string;
 }
 
 function RuleForm({ r, currency, onClose }: { r?: Rule; currency: string; onClose: () => void }) {
-  const [f, setF] = useState({ name: r?.name ?? "", who: r?.who ?? "members", opens: String(r?.opens_days ?? 14), closes: String(r?.closes_minutes ?? 0), cancel: String((r?.cancel_minutes ?? 720) / 60), cutoff: String(r?.waitlist_cutoff_minutes ?? 60), late: r?.late_cancel ?? "lose_session", missed: r?.no_show ?? "lose_session" });
+  const [f, setF] = useState({ name: r?.name ?? "", who: r?.who ?? "members", opens: String(r?.opens_days ?? 14), hours: String(r?.opens_hours ?? 0), closes: String(r?.closes_minutes ?? 0), cancel: String((r?.cancel_minutes ?? 720) / 60), cutoff: String(r?.waitlist_cutoff_minutes ?? 60), late: r?.late_cancel ?? "lose_session", missed: r?.no_show ?? "lose_session" });
   const [fee, setFee] = useState<number | null>(r?.fee_minor ?? null);
   const set = (change: Partial<typeof f>) => setF({ ...f, ...change });
   const pays = f.late === "fee" || f.missed === "fee";
-  const body = { name: f.name, who: f.who, opens_days: Number(f.opens), closes_minutes: Number(f.closes), cancel_minutes: Math.round(Number(f.cancel) * 60), waitlist_cutoff_minutes: Number(f.cutoff), late_cancel: f.late, no_show: f.missed, fee_minor: pays ? fee : null };
+  const body = { name: f.name, who: f.who, opens_days: Number(f.opens), opens_hours: Number(f.hours), closes_minutes: Number(f.closes), cancel_minutes: Math.round(Number(f.cancel) * 60), waitlist_cutoff_minutes: Number(f.cutoff), late_cancel: f.late, no_show: f.missed, fee_minor: pays ? fee : null };
   const save = useChange((_: void, key) => (r ? ask(api.PUT("/v1/booking-rules/{id}", { params: { path: { id: r.id }, header: match(r.version) }, headers: key, body })) : ask(api.POST("/v1/booking-rules", { headers: key, body }))), () => { onClose(); return "Rule saved. It counts for every booking from now on."; });
-  const own = ["name", "opens_days", "closes_minutes", "cancel_minutes", "waitlist_cutoff_minutes", "fee_minor"];
+  const own = ["name", "opens_days", "opens_hours", "closes_minutes", "cancel_minutes", "waitlist_cutoff_minutes", "fee_minor"];
   const choices = Object.entries(cost).map(([v, w]) => <option key={v} value={v}>{w}</option>);
   return (
     <Dialog title={r ? `Edit ${r.name}` : "Add a rule"} wide onClose={onClose}>
@@ -210,6 +215,7 @@ function RuleForm({ r, currency, onClose }: { r?: Rule; currency: string; onClos
           <Field label="Name" value={f.name} error={wrong(save.error, "name")} onChange={(e) => set({ name: e.target.value })} />
           <Choose label="Who may book" hint={f.who === "members" ? "Members whose plan opens the club at the time of the class. A pack that covers the class counts too." : undefined} value={f.who} onChange={(e) => set({ who: e.target.value })}>{Object.entries(who).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose>
           <Field label="Opens, days before" inputMode="numeric" value={f.opens} error={wrong(save.error, "opens_days")} onChange={(e) => set({ opens: digits(e.target.value) })} />
+          <Field label="Plus hours before" hint="1 day and 1 hour is 25 hours." inputMode="numeric" value={f.hours} error={wrong(save.error, "opens_hours")} onChange={(e) => set({ hours: digits(e.target.value) })} />
           <Field label="Closes, minutes before" inputMode="numeric" value={f.closes} error={wrong(save.error, "closes_minutes")} onChange={(e) => set({ closes: digits(e.target.value) })} />
           <Field label="Free to cancel, hours before" inputMode="decimal" value={f.cancel} error={wrong(save.error, "cancel_minutes")} onChange={(e) => set({ cancel: e.target.value.replace(/[^\d.]/g, "") })} />
           <Field label="Waitlist stops, minutes before" hint="After this nobody is moved up by surprise." inputMode="numeric" value={f.cutoff} error={wrong(save.error, "waitlist_cutoff_minutes")} onChange={(e) => set({ cutoff: digits(e.target.value) })} />

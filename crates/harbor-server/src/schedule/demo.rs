@@ -63,6 +63,19 @@ const ACTIVITIES: &[Offered] = &[
         Some("classes"),
         "A coached set for people who already swim a mile.",
     ),
+    (
+        "Family Swim",
+        "Swimming",
+        "class",
+        60,
+        30,
+        6,
+        0,
+        Some(("Lifeguard", 1)),
+        (None, None),
+        Some("classes"),
+        "Warm water, floats and games for all ages. Children under eight swim beside an adult.",
+    ),
     ("Mat Pilates", "Pilates", "class", 50, 14, 6, 10, Some(("Group fitness", 1)), ADULTS, Some("classes"), "Control, breath and a strong middle."),
     (
         "Boxing Basics",
@@ -185,6 +198,8 @@ const SPACES: &[(&str, &str, &str, i32)] = &[
     ("Harbour", "pool", "Main Pool", 60),
     ("Harbour", "pool", "Small Pool", 20),
     ("Harbour", "court", "Sports Hall", 80),
+    ("Harbour", "court", "Sports Hall North", 40),
+    ("Harbour", "court", "Sports Hall South", 40),
     ("Harbour", "room", "Boxing Room", 18),
     ("North Shore", "studio", "Studio", 26),
     ("North Shore", "studio", "Ride Room", 20),
@@ -229,6 +244,9 @@ const WEEK: &[Weekly] = &[
     ("Harbour", &[5, 7], "17:30", "Boxing Basics", "Boxing Room", "Priya Santoro", 60),
     ("Harbour", &[6, 7], "10:30", "Strength Hour", "Studio 2", "Jonas Whitlock", 75),
     ("Harbour", &[7], "17:00", "Slow Yoga", "Studio 1", "Keiko Varga", 60),
+    // Three days a week, so that a family finds one in any seven days.
+    ("Harbour", &[3], "17:30", "Family Swim", "Main Pool", "Rafael Moss", 45),
+    ("Harbour", &[6, 7], "12:00", "Family Swim", "Main Pool", "Rafael Moss", 55),
     ("North Shore", &[1, 3, 5], "06:30", "Ride 45", "Ride Room", "Silas Quill", 80),
     ("North Shore", &[2, 4], "06:30", "Strength Hour", "Studio", "Silas Quill", 75),
     ("North Shore", &[1, 2, 3, 4, 5], "09:00", "Morning Flow", "Studio", "Tobias Fennimore", 75),
@@ -396,6 +414,9 @@ async fn lay_out(tx: &mut PgConnection) -> Result<Option<Town>> {
         }
         space.insert((*club, *name), id);
     }
+    let halves =
+        json!([{ "space_id": space[&("Harbour", "Sports Hall North")], "cells": [1] }, { "space_id": space[&("Harbour", "Sports Hall South")], "cells": [2] }]);
+    sqlx::query("SELECT spaces.divide($1, 1, 2, $2)").bind(space[&("Harbour", "Sports Hall")]).bind(halves).execute(&mut *tx).await?;
     let today = time::today(sites["Harbour"].zone);
     let mut coach = HashMap::new();
     for (name, bio, clubs, holds, pay) in COACHES {
@@ -911,6 +932,7 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
     for (room, kind, title, day, at, minutes) in [
         ("Main Pool", "upkeep", "Filter service", 1, clock(13, 0), 150),
         ("Sports Hall", "rental", "Quay Road School, sports morning", 2, clock(9, 0), 180),
+        ("Sports Hall North", "rental", "Quay Road Badminton Club", 2, clock(18, 0), 120),
         ("Studio 1", "own_use", "Staff meeting", 3, clock(14, 0), 60),
         ("Small Pool", "upkeep", "Water test", 4, clock(13, 0), 30),
     ] {

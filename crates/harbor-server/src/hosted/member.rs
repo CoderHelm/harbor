@@ -4,42 +4,43 @@
 //! no session is kept, and no route for staff takes what a visitor gets here.
 
 mod bills;
-mod classes;
-mod mine;
-mod papers;
 mod scene;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::Path;
 use axum::http::{HeaderMap, header};
-use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Router};
+use chrono::Utc;
 use serde::Serialize;
 use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth;
-use crate::content::photos;
+use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
-use crate::developer::{me, memberships, parts};
+use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
 
 /// What a member may do here. Joining a plan is not among it.
-const SCOPES: [&str; 5] = ["profile", "bookings", "documents", "billing", "membership"];
+const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membership", "entry"];
 
 pub fn routes() -> Router<App> {
     let shared: parts::Shared = Arc::new(mine::Mine);
     Router::new()
-        .route("/v1/demo/me", get(me::read))
+        .route("/v1/demo/me", get(me::read).patch(me::update))
         .route("/v1/demo/me/household", get(me::household))
         .route("/v1/demo/me/clubs", get(classes::clubs))
+        .route("/v1/demo/me/clubs/{id}/today", get(classes::club_day))
         .route("/v1/demo/me/classes", get(classes::list))
+        .route("/v1/demo/me/classes/{id}/cover", get(classes::cover))
+        .route("/v1/demo/me/classes/fits", get(classes::fits))
+        .route("/v1/demo/me/usual-classes", get(classes::usual))
         .route("/v1/demo/me/bookings", get(me::bookings).post(me::book))
         .route("/v1/demo/me/bookings/{id}", delete(me::cancel_booking))
+        .route("/v1/demo/me/requests", get(requests::all))
+        .route("/v1/demo/me/requests/{id}", get(requests::one))
         .route("/v1/demo/me/entry-code", get(mine::entry_code))
         .route("/v1/demo/me/messages", get(mine::messages))
         .route("/v1/demo/me/documents", get(me::documents))
@@ -48,7 +49,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/sign-links", post(me::sign_link))
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
-        .route("/v1/demo/me/receipts/{id}", get(bills::bill))
+        .route("/v1/demo/me/receipts/{id}", get(receipts::bill))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
@@ -65,8 +66,6 @@ pub struct Visit {
     /// Good for this copy and as long as it is there. The page keeps it in memory only.
     access_token: String,
     club: ItsClub,
-    /// A picture for each kind of class, by its name, and one of the club under an empty name.
-    pictures: HashMap<String, String>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -90,8 +89,7 @@ pub async fn enter(app: &App, secret: &str) -> Result<Visit> {
     .bind(id)
     .fetch_one(&app.pool)
     .await?;
-    let pictures = PICTURES.iter().map(|(name, word)| ((*name).into(), format!("/v1/demo/pictures/{word}"))).collect();
-    Ok(Visit { access_token: token(secret), club, pictures })
+    Ok(Visit { access_token: token(secret), club })
 }
 
 /// The member of this copy, when the request brings its token as well as its cookie.
@@ -112,37 +110,9 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
         scopes: scopes.clone(),
         clubs: None,
         may_join: false,
+        run_by: None,
+        needs_key: false,
+        has_secret: false,
     };
-    Ok(Member { id, name, session: Uuid::nil(), scopes, site })
-}
-
-/// Photographs of rooms and of sport, and of no member.
-const PICTURES: &[(&str, &str)] = &[
-    ("", "hall"),
-    ("Row 45", "rowers"),
-    ("Ride 45", "bikes"),
-    ("Strength Hour", "weights"),
-    ("Boxing Basics", "gym"),
-    ("Morning Flow", "studio"),
-    ("Slow Yoga", "studio"),
-    ("Mat Pilates", "studio"),
-    ("Aqua Fit", "hall"),
-    ("Masters Swim", "pool"),
-    ("Learn to Swim", "water"),
-];
-
-/// The same for everybody, and nothing of a club.
-pub async fn picture(Path(word): Path<String>) -> Result<Response> {
-    let bytes = photos::named(&word).ok_or_else(|| Error::not_found("picture"))?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response())
-}
-
-/// A page of a list, from the `limit` that was asked for.
-fn size(limit: Option<i64>) -> usize {
-    limit.unwrap_or(25).clamp(1, 100) as usize
-}
-
-/// So that one place answers with JSON that nothing on the way keeps.
-fn unkept<T: Serialize>(what: T) -> Response {
-    ([(header::CACHE_CONTROL, "no-store")], Json(what)).into_response()
+    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now() })
 }

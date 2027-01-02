@@ -29,8 +29,13 @@ export function staffShown() {
   return () => { staff = false; tell(); };
 }
 
-/** The page of the member that was open last, so the phone and the whole page go on where the other was left, and the door code while the phone shows it. */
-export const phone: { at: string; code?: string } = { at: "/my" };
+/** The page of the member that was open last, so the phone and the whole page go on where the other was left, and the door code while the phone shows it. The page is kept for this window,
+ *  so the phone stays where it is when the staff's page is loaded again. The code is never kept. */
+const AT = "harbor-phone";
+export const phone: { at: string; code?: string } = {
+  get at() { return sessionStorage.getItem(AT) ?? "/my"; },
+  set at(to) { sessionStorage.setItem(AT, to); },
+};
 
 /** Whether somebody pressed on the other side than the one this stands on. What is open here is not meant by that, and stays. */
 export function acrossFrom(own: Element, x: number) {

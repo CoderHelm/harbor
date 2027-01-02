@@ -299,7 +299,7 @@ pub struct Directory {
 }
 
 /// Refuses to look up names that lead into a private network.
-struct PublicOnly;
+pub(crate) struct PublicOnly;
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
@@ -315,7 +315,7 @@ impl Resolve for PublicOnly {
 pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
             let shared = a == 100 && (64..128).contains(&b);
             !(v4.is_private()
                 || v4.is_loopback()
@@ -325,12 +325,18 @@ pub(crate) fn public(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || a == 0
                 || shared
+                || (a, b, c) == (192, 0, 0)
+                || a == 198 && (18..20).contains(&b)
                 || a >= 240)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => public(IpAddr::V4(v4)),
-            // Only the part of the address space that is handed out to the public.
-            None => v6.segments()[0] & 0xe000 == 0x2000 && v6.segments()[0] != 0x2002,
+            // Only the part of the address space that is handed out to the public, without 2002::/16 and 2001::/23: an address
+            // there can carry an IPv4 address inside.
+            None => {
+                let [a, b, ..] = v6.segments();
+                a & 0xe000 == 0x2000 && a != 0x2002 && !(a == 0x2001 && b < 0x200)
+            }
         },
     }
 }
@@ -341,6 +347,8 @@ impl Directory {
             .timeout(Duration::from_secs(8))
             // A provider that sends us elsewhere is not the one that was checked.
             .redirect(reqwest::redirect::Policy::none())
+            // A provider closes a connection that was quiet for a while. A code sent over it at that moment is lost, and is not sent again.
+            .pool_max_idle_per_host(0)
             .user_agent("harbor");
         if !local {
             http = http.https_only(true).dns_resolver(Arc::new(PublicOnly));
@@ -858,8 +866,82 @@ pub async fn seal(files: &Files, team: Option<Uuid>, provider: Uuid, secret: &st
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::sync::Mutex;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
+
+    /// A provider that gives one answer on each connection, and closes it when something more comes. Also gives back what it was sent.
+    pub(crate) async fn answers_once(answer: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let all = sent.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut line, _) = listener.accept().await.unwrap();
+                let all = all.clone();
+                tokio::spawn(async move {
+                    let Some(first) = request(&mut line).await else { return };
+                    all.lock().unwrap().push(first);
+                    let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}", answer.len());
+                    line.write_all(reply.as_bytes()).await.unwrap();
+                    if let Some(second) = request(&mut line).await {
+                        all.lock().unwrap().push(second);
+                    }
+                });
+            }
+        });
+        (address, sent)
+    }
+
+    /// A whole request with its body.
+    async fn request(line: &mut tokio::net::TcpStream) -> Option<String> {
+        let (mut bytes, mut part) = (Vec::new(), [0; 4096]);
+        loop {
+            let n = line.read(&mut part).await.ok().filter(|n| *n > 0)?;
+            bytes.extend_from_slice(&part[..n]);
+            let text = String::from_utf8_lossy(&bytes);
+            let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+            let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
+            if body.len() >= length {
+                return Some(text.into_owned());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_code_arrives_when_the_provider_closes_the_connection_from_before() {
+        let it = Directory::new(Keep::Folder("x".into()), Accounts::None, None, true).unwrap();
+        let (address, sent) = answers_once("{}").await;
+        it.read(it.http.get(&address)).await.unwrap_or_else(|t| panic!("{}", t.text));
+        // Long enough for the connection to be kept, if it is.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        it.read(it.http.post(&address).form(&[("code", "1")])).await.unwrap_or_else(|t| panic!("{}", t.text));
+        assert_eq!(sent.lock().unwrap().iter().filter(|r| r.ends_with("code=1")).count(), 1);
+    }
+
+    #[test]
+    fn a_range_that_leads_inside_is_refused_from_its_first_to_its_last_address() {
+        for (first, last, before, after) in [
+            ("192.0.0.0", "192.0.0.255", "191.255.255.255", "192.0.1.0"),
+            ("198.18.0.0", "198.19.255.255", "198.17.255.255", "198.20.0.0"),
+            ("2001::", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::"),
+        ] {
+            for ip in [first, last] {
+                assert!(!public(ip.parse().unwrap()), "{ip}");
+            }
+            for ip in [before, after] {
+                assert!(public(ip.parse().unwrap()), "{ip}");
+            }
+        }
+        // The same behind an IPv6 address, and an IPv4 address inside one.
+        for ip in ["::ffff:192.0.0.170", "::ffff:198.18.0.1", "2001:0:a00:1::1"] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn a_provider_may_not_lead_into_a_private_network() {
@@ -875,6 +957,16 @@ mod tests {
             "fe80::1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            "64:ff9b:1::a00:1",
+            "::10.0.0.1",
+            "::ffff:0:10.0.0.1",
+            "2002:a00:1::1",
+            "2001:0:a00:1::1",
+            "fd00:ec2::254",
+            "::",
+            "ff02::1",
+            "192.0.0.170",
+            "198.18.0.1",
         ] {
             assert!(!public(ip.parse().unwrap()), "{ip}");
         }

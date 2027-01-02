@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
 use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours, Place};
+use harbor_core::phone_code::is_phone_code;
 use harbor_core::zone::Zone;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -21,6 +22,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::debts::{self, Overdue};
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
+use crate::connected::{command, door, pass};
 use crate::db::fixed;
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
@@ -60,7 +62,7 @@ pub struct EntryRule {
     pub owes_limit_minor: Option<i64>,
     /// How long a code on a phone lasts.
     pub code_seconds: i32,
-    /// How long doors work without a link.
+    /// How long doors work without a link, up to 168 hours. While another system decides who comes in, it is 24 at most.
     pub allow_list_hours: i32,
     /// Guests each member may bring in a month.
     pub guest_passes_month: i32,
@@ -69,13 +71,31 @@ pub struct EntryRule {
     #[serde(default)]
     pub card_lengths: Vec<i32>,
     pub version: i32,
+    /// The club's current system decides who comes in, so a door without its link goes by its list for no longer than a day.
+    /// Not something to choose, and not looked at when you save.
+    #[serde(default)]
+    #[schema(read_only)]
+    pub decided_there: bool,
 }
 
+impl EntryRule {
+    /// The other system may stop somebody without Harbor hearing of it, so its list is good for a day at most. What the club
+    /// chose stays saved, and counts again once Harbor decides.
+    pub fn list_hours(&self) -> i32 {
+        if self.decided_there { self.allow_list_hours.min(24) } else { self.allow_list_hours }
+    }
+}
+
+/// Whether another system decides who comes in to this club, also while it cannot be reached.
+const DECIDED_THERE: &str = "SELECT platform.runner($1, 'access', NULL) IS NOT DISTINCT FROM 'there' AND EXISTS (SELECT 1 FROM platform.connected c WHERE c.club_id = $1 AND 'access' = ANY(c.areas))";
+
 pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
-    let found = sqlx::query_as(
-        "SELECT club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version FROM access.club_rule WHERE club_id = $1",
+    let decided_there: bool = sqlx::query_scalar(DECIDED_THERE).bind(club).fetch_one(&mut *db).await?;
+    let found: Option<EntryRule> = sqlx::query_as(
+        "SELECT club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version, $2 AS decided_there FROM access.club_rule WHERE club_id = $1",
     )
     .bind(club)
+    .bind(decided_there)
     .fetch_optional(db)
     .await?;
     Ok(found.unwrap_or(EntryRule {
@@ -86,6 +106,7 @@ pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
         guest_passes_month: 2,
         card_lengths: vec![],
         version: 0,
+        decided_there,
     }))
 }
 
@@ -249,13 +270,16 @@ pub async fn blocked(db: &mut PgConnection, club: Uuid, people: &[Uuid], from: &
 }
 
 /// The places held in classes of this club between two moments, for these people or for everybody. The wait list holds none. A place a
-/// membership paid for ends with it.
+/// membership paid for ends with it. Where another system decides who comes in, a place opens nothing: only that system knows whether
+/// its class does.
 pub async fn places(db: &mut PgConnection, club: &Club, people: Option<&[Uuid]>, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<(Uuid, Place)>> {
     let whose = if people.is_some() { "b.person_id = ANY($4)" } else { "$4::uuid[] IS NULL" };
     let rows: Vec<(Uuid, String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(fixed(format!(
         "SELECT b.person_id, coalesce(s.title, o.name, a.name), s.starts_at, s.ends_at
          FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          WHERE {whose} AND s.club_id = $1 AND s.state = 'published' AND b.state IN ('booked', 'attended') AND s.starts_at < $3 AND s.ends_at > $2
+           AND (platform.runner($1, 'access', b.person_id) IS DISTINCT FROM 'there'
+             OR NOT EXISTS (SELECT 1 FROM platform.connected c WHERE c.club_id = $1 AND 'access' = ANY(c.areas)))
            AND (b.covered_by IS DISTINCT FROM 'membership' OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
              WHERE mp.person_id = b.person_id AND m.state IN ('active', 'pending', 'frozen') AND greatest(m.starts_on, mp.starts_on) <= s.on_date
                AND coalesce(least(m.ends_on, mp.ends_on), s.on_date) >= s.on_date
@@ -272,7 +296,7 @@ pub async fn places(db: &mut PgConnection, club: &Club, people: Option<&[Uuid]>,
 }
 
 /// When a plan opens a club: `own` is the club the membership was sold for. Empty when it does not. A plan that says nothing opens its own at any hour.
-fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) -> Vec<Hours> {
+fn hours_at(opens: &Opens, plan: Uuid, own: bool) -> Vec<Hours> {
     match opens.get(&plan) {
         Some(rows) => rows.iter().filter(|(every, _)| *every || own).map(|(_, h)| h.clone()).collect(),
         None if own => vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }],
@@ -281,17 +305,19 @@ fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) ->
 }
 
 /// Whether a plan opens a club at this moment of its clock, or the sentence that says why not.
-pub async fn plan_opens(db: &mut PgConnection, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Result<Option<String>> {
-    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(&opens(db).await?, plan, own) };
+pub fn plan_opens(opens: &Opens, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Option<String> {
+    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(opens, plan, own) };
     let said = rules::decide(&Facts { holds: vec![hold], ..Default::default() }, at);
-    Ok((!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day."))))
+    (!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day.")))
 }
 
 /// Where and when each plan opens the door. True is every club.
-async fn opens(db: &mut PgConnection) -> Result<HashMap<Uuid, Vec<(bool, Hours)>>> {
+pub type Opens = HashMap<Uuid, Vec<(bool, Hours)>>;
+
+pub async fn opens(db: &mut PgConnection) -> Result<Opens> {
     let rows: Vec<(Uuid, bool, Vec<i32>, i32, i32)> =
         sqlx::query_as("SELECT plan_id, every_club, days, opens, closes FROM access.plan_access ORDER BY opens").fetch_all(db).await?;
-    let mut out: HashMap<Uuid, Vec<(bool, Hours)>> = HashMap::new();
+    let mut out = Opens::new();
     for (plan, every, days, opens, closes) in rows {
         out.entry(plan).or_default().push((every, Hours { days: days.into_iter().map(|d| d as u32).collect(), opens: opens as u32, closes: closes as u32 }));
     }
@@ -403,10 +429,11 @@ async fn part_of_a_card(db: &mut PgConnection, text: &str) -> Result<bool> {
 /// Who a scan belongs to, when it may have been cut short on its way. A part of one card can be the whole of another, and must
 /// not let that person in. `sure` is a number that came the same way twice, or was typed by hand. Nothing found is always said
 /// as what it is: a card nobody has, or one that was not read completely.
-pub async fn read(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Utc>, sure: bool) -> Result<Found> {
+/// `first` is what `who` said, which is asked once only: a code from a phone opens a door once.
+pub async fn read(db: &mut PgConnection, first: Option<Found>, text: &str, club: Uuid, sure: bool) -> Result<Found> {
     let (text, lengths) = (text.trim(), rule(&mut *db, club).await?.card_lengths);
     let whole = sure || lengths.contains(&(text.chars().count() as i32));
-    match who(&mut *db, text, club, now).await? {
+    match first {
         Some(Found::Person(_, "card")) if !whole && part_of_a_card(&mut *db, text).await? => Ok(Found::No(None, rules::cut_short())),
         Some(found) => Ok(found),
         None if rules::is_part(text, if sure { &[] } else { &lengths }) => Ok(Found::No(None, rules::cut_short())),
@@ -416,8 +443,12 @@ pub async fn read(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<U
     }
 }
 
-pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Utc>) -> Result<Option<Found>> {
+/// `reader` is the desk or the door that read it, and nothing where a number is only looked up.
+pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, reader: Option<Uuid>, now: DateTime<Utc>) -> Result<Option<Found>> {
     let text = text.trim();
+    if is_phone_code(text) {
+        return pass::who(db, text, club, reader, now).await.map(Some);
+    }
     if rules::is_code(text) {
         let seconds = rule(&mut *db, club).await?.code_seconds;
         let keys = signing(&mut *db).await?.public_keys;
@@ -440,13 +471,17 @@ pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Ut
         Some((person, false)) => return Ok(Some(Found::No(Some(person), EntryDecision::no("card_ended", "This card was switched off.")))),
         None => {}
     }
-    let old: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT person_id FROM people.person_external_ref WHERE lower(value) = lower($1) AND system IN (SELECT system FROM access.card_system) LIMIT 1",
+    let old: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT person_id, access.ended_there(id, person_id) IS NOT NULL FROM people.person_external_ref
+         WHERE lower(value) = lower($1) AND system IN (SELECT system FROM access.card_system) ORDER BY 2 LIMIT 1",
     )
     .bind(text)
     .fetch_optional(db)
     .await?;
-    Ok(old.map(|(person,)| Found::Person(person, "card")))
+    Ok(old.map(|(person, ended)| match ended {
+        true => Found::No(Some(person), EntryDecision::no("card_ended", "This card was switched off in the system it came from.")),
+        false => Found::Person(person, "card"),
+    }))
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -469,7 +504,8 @@ pub async fn cards(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     Ok(Json(
         sqlx::query_as(
             "SELECT id, kind, value, ended_at, ended_why, created_at FROM access.entry_credential WHERE person_id = $1
-             UNION ALL SELECT NULL, 'card', r.value, NULL, NULL, r.created_at FROM people.person_external_ref r
+             UNION ALL SELECT NULL, 'card', r.value, e.at, CASE WHEN e.at IS NOT NULL THEN 'Switched off in the system it came from' END, r.created_at
+               FROM people.person_external_ref r CROSS JOIN LATERAL (SELECT access.ended_there(r.id, r.person_id) AS at) e
                WHERE r.person_id = $1 AND r.system IN (SELECT system FROM access.card_system)
                  AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))
              ORDER BY 4 DESC NULLS FIRST, 6 DESC",
@@ -508,13 +544,21 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if !["card", "band", "barcode"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use card, band or barcode."));
     }
+    // Asked before anything is held. A request that is only repeated still gets the answer it had.
+    let taken = door::card_taken_there(&app, id, value).await?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
-    match who(tx, value, Uuid::nil(), Utc::now()).await? {
+    if door::is_their_code(tx, value).await? {
+        return Err(Error::invalid("value", "This is the code of a phone, and it is only good for a moment. Scan the card."));
+    }
+    match who(tx, value, Uuid::nil(), None, Utc::now()).await? {
         Some(Found::Person(other, _)) if other != id => return Err(Error::conflict("Someone else has this card. Switch it off on their page first.")),
         Some(Found::Person(..)) => return Err(Error::conflict("They already have this card.")),
         _ => {}
+    }
+    if let Some(no) = taken {
+        return Err(no);
     }
     let made: Card = sqlx::query_as(
         "INSERT INTO access.entry_credential (id, person_id, kind, value) VALUES ($1, $2, $3, $4) RETURNING id, kind, value, ended_at, ended_why, created_at",
@@ -530,7 +574,12 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let card = made.id.unwrap_or_default();
     audit(tx, &actor, "pass.given", ("card", card), Some(id), None, Some(json!({ "kind": made.kind }))).await?;
     event(tx, &actor, "card.added", ("card", card), 1, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
+    let passed = door::card(tx, &actor, id, (card, value), door::Card::Given { kind: &made.kind }).await?;
+    let answer = change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await?;
+    if let Some(passed) = passed {
+        command::soon(&app, passed).await?;
+    }
+    Ok(answer)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -554,7 +603,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
-    if !matches!(who(tx, &body.value, Uuid::nil(), Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
+    if !matches!(who(tx, &body.value, Uuid::nil(), None, Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
         return Err(Error::not_found("card"));
     }
     // A card from an old system gets a row here that says it has ended.
@@ -575,7 +624,12 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let card = ended.id.unwrap_or_default();
     audit(tx, &actor, "pass.taken_back", ("card", card), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "card.ended", ("card", card), 2, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer::new(StatusCode::OK, 2, &ended)?).await
+    let passed = door::card(tx, &actor, id, (card, body.value.trim()), door::Card::Ended { reason: why }).await?;
+    let answer = change.finish(&app, Answer::new(StatusCode::OK, 2, &ended)?).await?;
+    if let Some(passed) = passed {
+        command::soon(&app, passed).await?;
+    }
+    Ok(answer)
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -621,7 +675,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
          ON CONFLICT (club_id) DO UPDATE SET owes_limit_minor = excluded.owes_limit_minor, code_seconds = excluded.code_seconds,
            allow_list_hours = excluded.allow_list_hours, guest_passes_month = excluded.guest_passes_month, card_lengths = excluded.card_lengths,
            version = access.club_rule.version + 1, updated_at = now() WHERE access.club_rule.version = $6
-         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version",
+         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version, $8 AS decided_there",
     )
     .bind(body.club_id)
     .bind(body.owes_limit_minor)
@@ -630,6 +684,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(body.guest_passes_month)
     .bind(body.version)
     .bind(&body.card_lengths)
+    .bind(before.decided_there)
     .fetch_optional(&mut **tx)
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;

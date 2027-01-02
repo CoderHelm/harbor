@@ -18,7 +18,7 @@ Take over the classes from your current system, before the club switches or toge
 
 ![The types of class, how many people are booked, and who runs each](../images/move-classes-light.webp)
 
-From then on Harbor makes the weekly classes, and staff change them here.
+From then on Harbor makes the weekly classes, and staff change them here. The booking rules of these classes come along too. If Harbor's rules gave a different result than your current system for one of them, somebody has to review that difference first.
 
 ## Show the classes before you take them over
 

@@ -407,10 +407,11 @@ test("every sample card gives the front desk an answer", async () => {
       await page.getByRole("menuitem", { name }).click();
       await expect.poll(() => sent.length, { message: `${name}, press ${press}`, timeout: 15_000 }).toBe(answers.length);
       page.off("request", hears);
-      const said = await Promise.all(sent.map(async (r) => ((await (await r.response())!.json()) as { answer: string }).answer));
-      expect(said, `${name}, press ${press}`).toEqual(answers);
-      // The last of them stands there for a while.
+      const said = await Promise.all(sent.map(async (r) => (await (await r.response())!.json()) as { answer: string; photo: string | null }));
+      expect(said.map((a) => a.answer), `${name}, press ${press}`).toEqual(answers);
+      // The last of them stands there for a while, with the face that is drawn for them.
       await expect(says).toHaveText(words[answers.at(-1)!]);
+      await expect(says.locator(".scan-photo.there img")).toHaveCount(said.at(-1)!.photo ? 1 : 0);
       if (press === 2) await page.screenshot({ path: `shots/demo-scan-${name.toLowerCase().replaceAll(" ", "-")}.png` });
     }
   }

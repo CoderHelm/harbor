@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use harbor_core::access::{AllowList, Device, EntryDecision, MachineAnswer, MachineEntry, MachineReport, decide_offline, is_code, open_list};
+use harbor_core::phone_code::{Seen, is_phone_code};
 use uuid::Uuid;
 
 use crate::drivers::{Door, Scanner};
-use crate::link::{Link, Trouble};
+use crate::link::{AT_THE_DOOR, Link, Trouble};
 use crate::store::{Identity, Store};
 
 const BATCH: usize = 200;
@@ -23,6 +24,8 @@ pub struct Desk {
     link: Link,
     store: Mutex<Store>,
     list: Mutex<Option<AllowList>>,
+    /// Codes that opened this door while it had no link.
+    seen: Mutex<Seen>,
     door: Option<Mutex<Box<dyn Door>>>,
     devices: Mutex<Vec<Device>>,
     /// Wakes the sender when something was written down.
@@ -56,6 +59,7 @@ impl Desk {
             link,
             store: Mutex::new(store),
             list: Mutex::new(list),
+            seen: Mutex::default(),
             door: door.map(Mutex::new),
             devices: Mutex::new(devices),
             news: Default::default(),
@@ -66,9 +70,15 @@ impl Desk {
         lock(&self.store).waiting()
     }
 
+    /// Harbor takes longer where it asks another system first, and says in the list how long. Giving up before that would let the
+    /// list decide while a no is on its way.
+    fn patience(&self) -> Duration {
+        lock(&self.list).as_ref().and_then(|l| l.wait_ms).map_or(AT_THE_DOOR, |ms| AT_THE_DOOR.max(Duration::from_millis(ms.into())))
+    }
+
     /// Decides, writes it down, and only then opens.
     pub fn scan(&self, text: &str) -> anyhow::Result<Shown> {
-        let (answer, offline) = match self.link.check(text) {
+        let (answer, offline) = match self.link.check(text, self.patience()) {
             Ok(answer) => (answer, false),
             Err(Trouble::Down(_)) => (self.alone(text), true),
             Err(Trouble::SwitchedOff) => {
@@ -83,7 +93,7 @@ impl Desk {
             sequence,
             person_id: answer.person_id,
             let_in: d.allowed,
-            how: if is_code(text) { "code" } else { "card" }.into(),
+            how: if is_code(text) || is_phone_code(text) { "code" } else { "card" }.into(),
             reason: d.reason.clone(),
             words: d.words.clone(),
             offline,
@@ -102,7 +112,7 @@ impl Desk {
     fn alone(&self, text: &str) -> MachineAnswer {
         match &*lock(&self.list) {
             Some(list) => {
-                let (person_id, decision) = decide_offline(list, &self.public_key, text, Utc::now());
+                let (person_id, decision) = decide_offline(list, &self.public_key, &mut lock(&self.seen), text, Utc::now());
                 MachineAnswer { person_id, decision }
             }
             None => MachineAnswer { person_id: None, decision: EntryDecision::no("not_on_list", "The door has no list yet. Ask at the desk.") },

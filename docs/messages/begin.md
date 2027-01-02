@@ -3,7 +3,7 @@ menu: Start sending messages
 description: Connect a way to send email, enter the club's address and quiet hours, and turn messages on.
 order: 10
 who: Any role that can send messages. An administrator sets them up
-needs: An address verified in Amazon SES, or a program of your own that sends
+needs: A domain set up in Amazon SES, or a program of your own that sends
 also: email sms text ses setup sender notifications switch on quiet hours
 ---
 
@@ -12,7 +12,7 @@ also: email sms text ses setup sender notifications switch on quiet hours
 A new club sends nothing. After these steps, your members get messages about bookings, payments and changes that happen from then on.
 
 1. Open **Members**, **Messages**, **Setup**.
-2. Under **Ways to send** press **Add one**. Email goes through Amazon SES. Text messages, or email through another service, go through your own program.
+2. Under **Ways to send** press **Add one**. Email goes through Amazon SES, which you [set up first](email.md). Text messages, or email through another service, go through your own program.
 3. Under the name of your club press **Change**. Enter the address and phone number shown at the bottom of every message, and the quiet hours.
 4. Under **Where buttons lead** press **Change**. Write the pages of your website for booking, paying and the account.
 5. Open **What is sent**, choose a message and press **Send me a test**.

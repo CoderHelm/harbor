@@ -5,7 +5,7 @@ import { count } from "../../format";
 import { Failed, Icon, Loading } from "../../ui";
 import { sayTime } from "../schedule/plan";
 import { clockThere, Face } from "./common";
-import { shortWhy } from "./why";
+import { ofStranger, shortWhy } from "./why";
 import { DESK_WINDOW } from "./window";
 
 type Waiting = Schemas["InLine"];
@@ -46,7 +46,7 @@ export function Line({ club, open, folds, sent, onSent, onOpen }: { club: Schema
     <li key={s.entry_id}>
       <button type="button" className="line-row" onClick={() => onSent(s)}>
         <span className="face"><Icon name={s.guest ? "people" : "billing"} size={16} /></span>
-        <span><strong>{s.guest?.name ?? "Card not recognized"}</strong><small>{s.guest ? "Guest" : "Scanned at the entrance"}</small></span>
+        <span><strong>{s.guest?.name ?? ofStranger(s.reason)}</strong><small>{s.guest ? "Guest" : "Scanned at the entrance"}</small></span>
         <time>{clockThere(s.happened_at, club.time_zone)}</time>
       </button>
     </li>

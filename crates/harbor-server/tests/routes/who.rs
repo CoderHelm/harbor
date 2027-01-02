@@ -5,6 +5,30 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &[],
         &[
+            "addMemberProvider",
+            "changeAppProof",
+            "changeMemberSignIn",
+            "connectClubs",
+            "forgetAppConnection",
+            "listAppConnections",
+            "listClubMatches",
+            "listCompared",
+            "listConnectors",
+            "listMemberProviders",
+            "lookAtDifference",
+            "makeAppSecret",
+            "readAppConnection",
+            "readAppProof",
+            "readClubFront",
+            "readMemberSignIn",
+            "readOwnSignIn",
+            "removeMemberProvider",
+            "removeOwnSignIn",
+            "saveAppConnection",
+            "saveClubFront",
+            "saveClubMatches",
+            "saveOwnSignIn",
+            "useAppConnection",
             "addClub",
             "readClub",
             "changeClub",
@@ -215,6 +239,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &["Club manager", "Finance"],
         &[
+            "sayLastCharge",
             "readAuditLog",
             "readBilling",
             "listBillingClubs",
@@ -312,6 +337,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &["Club manager"],
         &[
+            "listEmailChanges",
+            "settleEmailChange",
             "listStaff",
             "readStaff",
             "pageStaff",
@@ -529,6 +556,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "rollSeason",
             "addSpace",
             "changeSpace",
+            "divideSpace",
         ],
     ),
     // A coach says when they are away themselves, and may ask others to take their own classes.
@@ -600,6 +628,10 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &["Club manager", "Front desk"],
         &[
+            "listRequests",
+            "readRequest",
+            "settleRequest",
+            "toldAboutRequest",
             "scan",
             "scanAtScreen",
             "readScreen",
@@ -696,6 +728,12 @@ pub const WHO: &[(&[&str], &[&str])] = &[
 
 /// Open to anyone, or to whoever is signed in and about themselves.
 pub const ANYONE: &[&str] = &[
+    "aboutMemberSignIn",
+    "linkMyAccount",
+    "listMyVisits",
+    "readMyEntryCards",
+    "listMyRequests",
+    "readMyRequest",
     "health",
     "ready",
     "signInOptions",
@@ -774,4 +812,15 @@ pub const ANYONE: &[&str] = &[
     "readMembershipOptions",
     "previewMyChange",
     "changeMyMembership",
+    "downloadMyDocument",
+    "listMyClasses",
+    "listMyClubs",
+    "listMyMessages",
+    "listMySignedDocuments",
+    "listMyFittingClasses",
+    "listMyUsualClasses",
+    "readMyClassCover",
+    "readMyClubToday",
+    "readMyEntryCode",
+    "readMyReceipt",
 ];
