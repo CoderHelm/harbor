@@ -124,5 +124,5 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
         needs_key: false,
         has_secret: false,
     };
-    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now() })
+    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now(), handed_over: false })
 }

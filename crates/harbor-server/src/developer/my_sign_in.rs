@@ -283,6 +283,14 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            // What came over and is signed out already would come again by itself.
+            sqlx::query(
+                "UPDATE members.session SET ended_why = 'by_member' WHERE person_id = $1 AND app_id = $2 AND ended_why IN ('hand_over_off', 'signed_out') AND 'handed_over' = ANY (ways)",
+            )
+            .bind(v.person_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
             Some(("That app can no longer see anything.", Some(("member.app_ended", Some(json!({ "app": app, "with_id": id })))), None))
         }
         _ => None,
