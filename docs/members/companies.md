@@ -17,6 +17,15 @@ The company pays its part of the price, and the member pays the rest.
 
 ![The page of a company: what it agreed to pay, and the people it employs](../images/company-wide-light.webp)
 
+## Add contacts
+
+A contact is an adult who speaks for the company, school or club: who books, who signs, who gets the bills, and who is there on the day.
+
+1. On its page, under **Contacts**, press **Add a contact**.
+2. Choose the person, and choose what they do. If they are not in Harbor yet, add them under **Members** first.
+
+One contact can do several of these. Only one gets the bills. When you remove a contact, their rentals stay, and you choose another contact for the messages.
+
 ## Add the company's part to a membership
 
 1. Open the member. Above the membership choose **More**, **A company pays a part**.
@@ -29,4 +38,5 @@ The company pays its part of the price, and the member pays the rest.
 | --- | --- |
 | Nobody here is on the list of a company that pays for this plan. | Add the person to the company's list first. |
 | There is a company with this name already. | Open the existing one. |
+| Another contact gets the bills. Change that one first. | Open the other contact, take off **Gets the bills**, and save. |
 | Line 12 has no name and no email. | Every line needs a name or an email. |

@@ -64,6 +64,10 @@ pub fn routes() -> Vec<Route> {
         ("readCompany", Any(money), none()),
         ("addCompany", person(Both("people.write", "memberships.write")), company()),
         ("changeCompany", person(Both("people.write", "memberships.write")), company()),
+        ("listCompanyContacts", Any(money), none()),
+        ("addCompanyContact", person(Both("people.write", "memberships.write")), json!({ "person_id": NOBODY, "roles": ["books"] })),
+        ("changeCompanyContact", person(Both("people.write", "memberships.write")), json!({ "roles": ["books"] })),
+        ("endCompanyContact", person(Both("people.write", "memberships.write")), none()),
         (
             "addAgreement",
             person(Both("people.write", "memberships.write")),
