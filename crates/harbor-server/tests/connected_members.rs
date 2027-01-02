@@ -365,10 +365,10 @@ async fn the_code_of_a_child_is_offered_only_where_the_door_knows_the_child(pool
     for home in ["NULL", "'{club}'"] {
         at_home(home).await;
         let own = p.ada("GET", "/v1/me/entry-code", None).await;
-        assert_eq!(own.body["people"], json!([ada, ben]), "{home}: {}", own.text);
+        assert_eq!(own.body["people"], json!([ada, ben]), "{home}");
     }
     let shown = p.ada("GET", &bens, None).await;
-    assert_eq!((shown.status, &shown.body["person_id"]), (200, &json!(ben)), "{}", shown.text);
+    assert_eq!((shown.status, &shown.body["person_id"]), (200, &json!(ben)));
 
     // The other system never had him, so its door would take no code for him.
     let gone = sqlx::query("DELETE FROM platform.import_record WHERE file = 'people' AND target_id = $1").bind(ben).execute(&p.f.pool).await.unwrap();
@@ -376,10 +376,10 @@ async fn the_code_of_a_child_is_offered_only_where_the_door_knows_the_child(pool
     for home in ["'{club}'", "NULL"] {
         at_home(home).await;
         let own = p.ada("GET", "/v1/me/entry-code", None).await;
-        assert_eq!((own.status, &own.body["person_id"], &own.body["people"]), (200, &json!(ada), &json!([ada])), "{home}: {}", own.text);
+        assert_eq!((own.status, &own.body["person_id"], &own.body["people"]), (200, &json!(ada), &json!([ada])), "{home}");
     }
     let (no, none) = (p.ada("GET", &bens, None).await, p.ada("GET", &format!("/v1/me/entry-code?person_id={}", Uuid::now_v7()), None).await);
-    assert_eq!((no.status, &no.body), (404, &none.body), "{}", no.text);
+    assert_eq!((no.status, &no.body), (404, &none.body));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
