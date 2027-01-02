@@ -50,6 +50,7 @@ Memberships that nobody is charging for come first, with their monthly total.
 | People pay for a membership with nobody on it | Open the person and check who should be on it. |
 | Children with nobody who can sign for them | Add a parent and [say what they may do](../members/households.md). |
 | People have a freeze with no last day | Ask when they are coming back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |
+| People have a membership Harbor couldn't update | Open the person and press **Try again** at the membership. If that doesn't help, ask the people who run your Harbor. Nobody is billed for it until it works. |
 | People leave in the next 30 days | Call them. |
 
 If you teach, open **My day**. It shows your classes and the classes you could cover.

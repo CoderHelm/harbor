@@ -171,6 +171,97 @@ async fn work_that_is_overdue_is_noticed(pool: PgPool) {
     assert_eq!(harbor::watch::overdue(&crate::common::program(&c.app).await).await.unwrap(), [("memberships_late", 1), ("events_late", 1)]);
 }
 
+/// The day of this one came three days ago, and the database refuses what is to be written.
+async fn breaks(c: &Club, id: &str) {
+    let sql = format!(
+        "UPDATE memberships.membership SET next_on = '{}' WHERE id = '{id}';
+         CREATE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it breaks'; END $$;
+         CREATE TRIGGER breaks BEFORE UPDATE ON memberships.membership FOR EACH ROW WHEN (NEW.id = '{id}') EXECUTE FUNCTION public.breaks()",
+        day(-3)
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
+}
+
+async fn mended(c: &Club) {
+    sqlx::raw_sql("DROP TRIGGER breaks ON memberships.membership; DROP FUNCTION public.breaks()").execute(&c.pool).await.unwrap();
+}
+
+const NOTED: &str = "SELECT coalesce(sum(tries), 0)::bigint FROM platform.job_try WHERE kind = 'membership'";
+
+#[sqlx::test]
+async fn one_that_cannot_be_updated_is_shown_and_tried_again(pool: PgPool) {
+    let c = open(pool).await;
+    let ada = c.old(FAMILY, ADA, 12900, -10, None).await;
+    let ben = c.old(FAMILY, BEN, 12900, -10, None).await;
+    c.settle(0).await;
+    assert_eq!(c.read(&ada).await["not_updated_since"], json!(null));
+    breaks(&c, &ada).await;
+    sqlx::query("UPDATE memberships.membership SET next_on = $2::date WHERE id = $1::uuid").bind(&ben).bind(day(-3)).execute(&c.pool).await.unwrap();
+    c.settle(0).await;
+    assert_eq!(c.read(&ada).await["not_updated_since"], json!(day(-3)));
+    assert_eq!(c.read(&ben).await["not_updated_since"], json!(null), "it holds up nobody else");
+    // Once a day, and the alarm goes on all the time.
+    c.settle(0).await;
+    assert_eq!(c.count(NOTED).await, 1);
+    c.settle(1).await;
+    assert_eq!(c.count(NOTED).await, 2);
+    let program = crate::common::program(&c.app).await;
+    let late = || async { harbor::watch::overdue(&program).await.unwrap().into_iter().filter(|o| o.0 != "events_late").collect::<Vec<_>>() };
+    assert_eq!(late().await, [("memberships_late", 1)]);
+    // Nobody begins it again like a longer job, and that is all an earlier version does with what it finds there.
+    harbor::jobs::take_up(&program, true).await.unwrap();
+    assert_eq!((c.count(NOTED).await, late().await), (2, vec![("memberships_late", 1)]));
+
+    let found = c.desk.get("/v1/people/page?where=needs:any:up_to_date").await.body;
+    assert_eq!(
+        (found["rows"].as_array().unwrap().len(), &found["rows"][0]["id"], &found["rows"][0]["needs"]),
+        (1, &json!(ADA), &json!("up_to_date")),
+        "{found}"
+    );
+    let attention = || async { c.desk.get("/v1/overview").await.body["attention"].as_array().unwrap().iter().find(|a| a["code"] == "not_up_to_date").cloned() };
+    assert_eq!(attention().await.unwrap()["count"], 1);
+
+    let path = format!("/v1/memberships/{ada}/catch-up");
+    assert_eq!(c.post(&path, None, json!({})).await.status, 409);
+    assert_eq!(c.count(NOTED).await, 3);
+    mended(&c).await;
+    let done = c.post(&path, None, json!({})).await;
+    assert_eq!(done.status, 204, "{}", done.body);
+    assert_eq!((c.count(NOTED).await, late().await, attention().await), (0, vec![], None));
+    assert_eq!(c.read(&ada).await["not_updated_since"], json!(null));
+    assert_eq!(c.post(&path, None, json!({})).await.status, 204, "there is nothing to do any more");
+
+    // While Harbor is being updated, the version before may bring one up to date and leave the note.
+    sqlx::query("INSERT INTO platform.job_try (kind, job_id, tries, last_at) VALUES ('membership', $1::uuid, 1, now())")
+        .bind(&ada)
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    assert_eq!((c.read(&ada).await["not_updated_since"].clone(), attention().await, late().await), (json!(null), None, vec![]));
+}
+
+#[sqlx::test]
+async fn one_that_was_changed_is_tried_at_once(pool: PgPool) {
+    let c = open(pool).await;
+    let ada = c.old(FAMILY, ADA, 12900, -10, None).await;
+    c.settle(0).await;
+    breaks(&c, &ada).await;
+    c.settle(0).await;
+    mended(&c).await;
+    c.settle(0).await;
+    assert_eq!(c.count(NOTED).await, 1, "it is left alone for a day");
+    sqlx::query("UPDATE memberships.membership SET updated_at = clock_timestamp() WHERE id = $1::uuid").bind(&ada).execute(&c.pool).await.unwrap();
+    c.settle(0).await;
+    assert_eq!(c.count(NOTED).await, 0);
+    // What a person does writes it as well.
+    breaks(&c, &ada).await;
+    c.settle(0).await;
+    mended(&c).await;
+    assert_eq!(c.count(NOTED).await, 1);
+    c.made(&ada, json!({ "kind": "price", "price_minor": 9900, "price_reason": "staff_override", "on": day(12) })).await;
+    assert_eq!(c.count(NOTED).await, 0);
+}
+
 #[sqlx::test]
 async fn cancelling_goes_by_notice_and_commitment(pool: PgPool) {
     let c = open(pool).await;

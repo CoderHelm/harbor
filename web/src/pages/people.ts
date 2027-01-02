@@ -9,6 +9,7 @@ const problems: Record<string, (n: number) => string> = {
   nobody_covered: (n) => (n === 1 ? "person pays for a membership nobody is on" : "people pay for a membership nobody is on"),
   no_guardian: (n) => (n === 1 ? "child has nobody to sign for them" : "children have nobody to sign for them"),
   endless_freeze: (n) => (n === 1 ? "person has a freeze with no last day" : "people have a freeze with no last day"),
+  not_up_to_date: (n) => (n === 1 ? "person has a membership Harbor couldn't update" : "people have a membership Harbor couldn't update"),
   ending_soon: (n) => (n === 1 ? "person leaves in the next 30 days" : "people leave in the next 30 days"),
 };
 /** A newer server may count something this page has no words for yet. */

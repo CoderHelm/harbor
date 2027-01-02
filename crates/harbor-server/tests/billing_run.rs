@@ -9,7 +9,8 @@ use billing_help::{World, club, membership, month, on, send, world};
 use common::{app, with_key, with_person};
 use harbor::billing::{debts, payments, runs, stops};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
+use uuid::Uuid;
 
 /// Everyone the run could meet: fine, declined, lost on the way there, lost on the way back, short, nothing on file.
 const EVERYONE: &[&str] = &["good", "declined", "lost", "timeout", "wrong", ""];
@@ -263,6 +264,36 @@ async fn what_changed_after_the_preview_is_held_and_not_billed(pool: PgPool) {
         ["gone", "held", "paid"]
     );
     assert_eq!(w.provider_took().await, PRICE);
+    w.sound().await;
+}
+
+/// A price that holds from today may be missing from one that could not be updated, so its payer waits and the others are billed.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_has_a_membership_that_cannot_be_updated_is_not_billed(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let (broken, late) = (billing_help::membership(&w, 0).await, billing_help::membership(&w, 1).await);
+    sqlx::query("UPDATE memberships.membership SET next_on = platform.today(club_id) - 1 WHERE id = ANY($1)")
+        .bind(vec![broken, late])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let breaks = format!(
+        "CREATE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it breaks'; END $$;
+         CREATE TRIGGER breaks BEFORE UPDATE OF next_on ON memberships.membership FOR EACH ROW WHEN (NEW.id = '{broken}') EXECUTE FUNCTION public.breaks()"
+    );
+    sqlx::raw_sql(AssertSqlSafe(breaks)).execute(&w.pool).await.unwrap();
+    let run = w.billed().await;
+    let states: Vec<(Uuid, String, Option<String>)> =
+        sqlx::query_as("SELECT account_id, state, note FROM billing.run_item WHERE run_id = $1").bind(run).fetch_all(&w.pool).await.unwrap();
+    let of = |n: usize| states.iter().find(|s| s.0 == w.accounts[n]).map(|s| (s.1.as_str(), s.2.as_deref())).unwrap();
+    assert_eq!(of(0), ("held", Some("Harbor couldn't update this membership, so it was not billed. Open it and choose Try again.")));
+    assert_eq!((of(1).0, of(2).0), ("paid", "paid"));
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.club_id = $1").await, 2);
+    assert_eq!(
+        w.number("SELECT count(*) FROM platform.job_try t JOIN memberships.membership m ON m.id = t.job_id WHERE t.kind = 'membership' AND m.club_id = $1")
+            .await,
+        1
+    );
     w.sound().await;
 }
 

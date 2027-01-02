@@ -42,8 +42,10 @@ use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{HALF_WRITTEN, half_written};
+use crate::memberships::catch_up;
 
 const CHANGED: &str = "This changed after the preview, so it was not billed.";
+const LATE: &str = "Harbor couldn't update this membership, so it was not billed. Open it and choose Try again.";
 
 /// How many payers are worked on at once.
 const AT_ONCE: usize = 8;
@@ -1537,6 +1539,14 @@ impl Run<'_> {
 
     /// Bills everyone in a group in one transaction. None when the run was paused.
     async fn invoice(&self, group: i32) -> Result<Option<Vec<Uuid>>> {
+        // What has changed by today is written first, and nobody is billed for a membership where that fails.
+        let whose: Vec<Uuid> =
+            sqlx::query_scalar("SELECT DISTINCT unnest(memberships) FROM billing.run_item WHERE run_id = $1 AND group_no = $2 AND state = 'new'")
+                .bind(self.id)
+                .bind(group)
+                .fetch_all(&self.app.pool)
+                .await?;
+        let late = catch_up(self.app, &whose).await?;
         let mut tx = self.app.pool.begin().await?;
         not_long(&mut tx).await?;
         // Before anything is held, because an import holds the same rows after this.
@@ -1586,6 +1596,7 @@ impl Run<'_> {
             not_ours.insert(i.account_id, why);
             left_out.extend(i.memberships.iter().map(|m| (*m, ("held", why))));
         }
+        left_out.extend(late.into_iter().map(|m| (m, ("held", LATE))));
         let club = self.club;
         let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
         let ways = Ways::read(&mut tx, club.id, &memberships).await?;

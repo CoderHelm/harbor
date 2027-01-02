@@ -18,6 +18,7 @@ pub fn routes() -> Vec<Route> {
         ("listFreezeWays", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.read", Its), json!({ "kind": "cancel" })),
         ("changeMembership", person(May("memberships.write", Its)), json!({ "kind": "cancel", "reason": "x" })),
+        ("catchUpMembership", person(May("memberships.write", Its)), none()),
         ("undoMembershipChange", person(Any(&["memberships.sell", "memberships.write"])), none()),
         ("previewUndo", May("memberships.read", Its), none()),
         // This needs memberships.read as well, which everyone in the test holds.

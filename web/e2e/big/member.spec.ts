@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
-import { person, type Role } from "./world";
+import { answer, person, type Role } from "./world";
 
 const who = (fits: (p: ReturnType<typeof person>) => boolean) => { for (let i = 100; ; i++) { const p = person(i); if (p.age > 30 && fits(p)) return p; } };
 const open = async (page: Page, p: ReturnType<typeof person>, role: Role = "administrator") => {
@@ -101,6 +101,47 @@ test("the household opens from the overview", async ({ page }) => {
   await page.getByRole("link", { name: "Open the household" }).click();
   await expect(page.getByRole("heading", { name: "Who may do what" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Member", exact: true }).getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+});
+
+test("a membership that could not be updated says since when, and whoever may change it can try again", async ({ page }) => {
+  const late = who((p) => p.status === "active" && !p.owes_minor && p.club_id === "club-0-3");
+  let tries = 0, since: string | null = "2026-12-20";
+  const held = (role: Role) => page.route("**/v1/people/*/memberships", (route) => {
+    const all = answer("GET", route.request().url(), null, role).body as object[];
+    return route.fulfill({ json: all.map((m) => ({ ...m, not_updated_since: since })) });
+  });
+  const says = page.getByText("Harbor couldn't update this membership on Dec 20, 2026.");
+
+  await world(page, { role: "administrator" });
+  await held("administrator");
+  await page.route("**/v1/memberships/*/catch-up", (route) => {
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    if (++tries === 1) return route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ title: "Conflict", status: 409, detail: "This membership still can't be updated." }) });
+    since = null;
+    return route.fulfill({ status: 200, json: {} });
+  });
+  await page.goto(`/members/${late.id}`);
+  await expect(says).toBeVisible();
+  await expect(page.getByText("it isn't billed until this is fixed")).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `at ${width}`).toBeLessThanOrEqual(0);
+    expect(await problems(page)).toEqual([]);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/late-${width}.png` });
+  }
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("This membership still can't be updated.")).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(says).toHaveCount(0);
+  expect(tries).toBe(2);
+
+  since = "2026-12-20";
+  await page.unrouteAll();
+  await world(page, { role: "front-desk" });
+  await held("front-desk");
+  await page.goto(`/members/${late.id}`);
+  await expect(says).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
 
 test("the page fits every screen", async ({ page }) => {

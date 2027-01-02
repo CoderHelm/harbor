@@ -24,6 +24,7 @@ pub(crate) mod store;
 pub mod terms;
 pub(crate) mod words;
 
+pub(crate) use settle::catch_up;
 pub(crate) use store::{run_here, today_in};
 
 /// What one membership owes for the dates asked about.

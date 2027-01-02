@@ -126,6 +126,9 @@ pub struct HeldMembership {
     pub billed_through: Option<NaiveDate>,
     /// Called off or taken back, so nothing is owed for it.
     pub void: bool,
+    /// The day whose changes Harbor could not write, while that is so. Until then its lists may show an older price or state, and
+    /// nobody is billed for it. Harbor tries again every day, and `catchUpMembership` tries at once.
+    pub not_updated_since: Option<NaiveDate>,
     pub price_minor: i64,
     pub covers: u32,
     pub notice_days: u32,
@@ -333,6 +336,13 @@ fn by_itself(r: &Record, planned: &[MembershipEntry]) -> Result<Vec<MembershipEn
 
 async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembership>> {
     let names = Names::load(db, records).await?;
+    let ids: Vec<Uuid> = records.iter().map(|r| r.row.id).collect();
+    let late: HashSet<Uuid> = sqlx::query_scalar("SELECT job_id FROM platform.job_try WHERE kind = 'membership' AND job_id = ANY($1)")
+        .bind(ids)
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .collect();
     let mut out = Vec::with_capacity(records.len());
     for r in records {
         let built = r.built()?;
@@ -388,6 +398,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             starts_on: r.row.starts_on,
             billed_through: r.row.billed_through,
             void: life.void_from.is_some(),
+            not_updated_since: late.contains(&r.row.id).then(|| r.row.next_on.unwrap_or(r.today)).filter(|day| *day <= r.today),
             price_minor: life.price_on(life.ends_on.map_or(day, |e| day.min(e))),
             covers: term.covers,
             notice_days: term.notice_days,

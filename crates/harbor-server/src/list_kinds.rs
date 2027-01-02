@@ -130,7 +130,13 @@ const RUN: Holds = Holds::Says(&[
     ("done", "Done"),
     ("failed", "Could not be worked out"),
 ]);
-const NEEDS: Holds = Holds::Says(&[("guardian", "Guardian"), ("way_to_pay", "Payment method"), ("nobody_covered", "People"), ("no_end", "End of freeze")]);
+const NEEDS: Holds = Holds::Says(&[
+    ("guardian", "Guardian"),
+    ("way_to_pay", "Payment method"),
+    ("nobody_covered", "People"),
+    ("no_end", "End of freeze"),
+    ("up_to_date", "Membership update"),
+]);
 const NAME: Column = words("name", "Name");
 const NUMBER: Column = column("name", "Number", "number", Holds::Words);
 const OWES: Column = column("owes", "Owes", "owes_minor", Holds::Money);

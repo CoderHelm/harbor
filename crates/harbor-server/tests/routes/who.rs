@@ -512,6 +512,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &["Club manager", "Member services"],
         &[
             "changeMembership",
+            "catchUpMembership",
             "draftPriceIncrease",
             "leaveOutOfPriceIncrease",
             "commitPriceIncrease",
