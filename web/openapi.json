@@ -13592,6 +13592,180 @@
         ]
       }
     },
+    "/v1/companies/{id}/contacts": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "The contacts of a company, first those who book.",
+        "operationId": "listCompanyContacts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompanyContact"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Add a contact to a company. Only a person can.",
+        "operationId": "addCompanyContact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCompanyContact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompanyContact"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is not known whether the person is an adult",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/companies/{id}/people": {
       "post": {
         "tags": [
@@ -13752,6 +13926,228 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/company-contacts/{id}": {
+      "patch": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Change what a contact does for a company. Needs `If-Match`. Only a person can.",
+        "operationId": "changeCompanyContact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyContactRoles"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompanyContact"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/company-contacts/{id}/end": {
+      "post": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Take a contact off a company. Needs `If-Match`. Their rentals stay, and need another contact to hear of changes. Only a person can.",
+        "operationId": "endCompanyContact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompanyContact"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -51381,6 +51777,124 @@
         ]
       }
     },
+    "/v1/rental-agreements/{id}/contact": {
+      "post": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Choose who hears of a rental of a company from now on. Needs `If-Match`. Only a person can do this.",
+        "operationId": "changeRentalContact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RentalContactChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RentalAgreement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/rental-agreements/{id}/dates/{date}/cancel": {
       "post": {
         "tags": [
@@ -51547,7 +52061,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewRentalDate"
+                "$ref": "#/components/schemas/RentalMove"
               }
             }
           },
@@ -69312,6 +69826,61 @@
           }
         }
       },
+      "CompanyContact": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "person_id",
+          "name",
+          "roles"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where messages go. Null when no email address is on file."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Any of `books`, `signs`, `bills` and `on_site`. Bills go to one contact of a company at most."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "CompanyContactRoles": {
+        "type": "object",
+        "required": [
+          "roles"
+        ],
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "CompanyPage": {
         "allOf": [
           {
@@ -69339,6 +69908,7 @@
           "id",
           "version",
           "name",
+          "sort",
           "employees",
           "members",
           "shares",
@@ -69383,6 +69953,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Memberships it helps to pay today."
+          },
+          "sort": {
+            "type": "string",
+            "description": "`company`, `school`, `club`, `public` for a public body, or `other`."
           },
           "version": {
             "type": "integer",
@@ -86120,6 +86694,37 @@
           },
           "name": {
             "type": "string"
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`company`, `school`, `club`, `public` for a public body, or `other`. A new one is a company when it is left out, and a change leaves it as it is."
+          }
+        }
+      },
+      "NewCompanyContact": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "roles"
+        ],
+        "properties": {
+          "adult": {
+            "type": "boolean",
+            "description": "Say that the person is an adult, where Harbor does not know."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An adult who is in Harbor."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -88139,6 +88744,14 @@
           "adult": {
             "type": "boolean",
             "description": "Say that the person is an adult, where Harbor does not know."
+          },
+          "booked_by_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The contact of the company who books it and gets the messages. Nobody gets them when it is left out."
           },
           "club_id": {
             "type": "string",
@@ -96899,6 +97512,17 @@
               "dates"
             ],
             "properties": {
+              "contact": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RentalContact",
+                    "description": "Null when a company rents and nobody was chosen, so that nobody hears of it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "created_at": {
                 "type": "string",
                 "format": "date-time"
@@ -97085,7 +97709,54 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why. It stays in the history."
+            "description": "Why. It stays in the history, and the renter does not see it."
+          },
+          "tell": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the renter hears of it. They do when it is left out."
+          }
+        }
+      },
+      "RentalContact": {
+        "type": "object",
+        "description": "Who hears of a rental: the person who rents, or the contact who booked it for a company.",
+        "required": [
+          "person_id",
+          "name",
+          "has_email",
+          "books"
+        ],
+        "properties": {
+          "books": {
+            "type": "boolean",
+            "description": "Whether they still book for the company. Always true for a person who rents."
+          },
+          "has_email": {
+            "type": "boolean",
+            "description": "False when there is no email address on file, so that messages do not reach them."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "RentalContactChange": {
+        "type": "object",
+        "required": [
+          "booked_by_id"
+        ],
+        "properties": {
+          "booked_by_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A contact who books for the company."
           }
         }
       },
@@ -97166,6 +97837,37 @@
             ],
             "format": "uuid",
             "description": "Who rents. Says whether they are known to be an adult."
+          }
+        }
+      },
+      "RentalMove": {
+        "type": "object",
+        "required": [
+          "space_id",
+          "starts_local",
+          "minutes"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 15
+          },
+          "space_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_local": {
+            "type": "string",
+            "description": "When it starts on the club's clock, such as `2030-01-31T18:00`."
+          },
+          "tell": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the renter hears of it. They do when it is left out."
           }
         }
       },
