@@ -18233,7 +18233,10 @@ export interface components {
             at: string;
             /** @description How a payment was made: with a kind of card or account, or `cash`, `check` or `wire`. */
             how?: string | null;
-            /** @description `payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note. */
+            /**
+             * @description `payment`, `credit`, `balance`, `gift_card`, `refund`, `refund_owed` for money that was given back and is to be paid again, `dispute` for a payment
+             *     the bank took back, `to_credit`, `write_off`, or `taken_off` for a credit note.
+             */
             kind: string;
             /** @description The card or account on file it was paid with. */
             label?: string | null;
