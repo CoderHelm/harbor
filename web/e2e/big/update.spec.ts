@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openClub, setup } from "../full-club";
 import { world } from "./open";
 import { answer, staff } from "./world";
 
@@ -74,4 +75,34 @@ test("the sign in page opens while the server is still the one of before", async
   await before(page, "**/v1/session/options", () => options);
   await page.goto("/sign-in");
   await expect(page.getByRole("button", { name: "Continue with Microsoft" })).toBeVisible();
+});
+
+test("the calendar and the rooms open while the server does not say how rooms are divided", async ({ page }) => {
+  const errors: string[] = [], old = <T extends object>(spaces: T[]) => spaces.map((s) => Object.fromEntries(Object.entries(s).filter(([name]) => !["cells", "touches", "floor_id", "rows", "across"].includes(name))));
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openClub(page);
+  await before(page, "**/v1/schedule/setup*", () => ({ ...setup, spaces: old(setup.spaces) }));
+  for (const query of ["view=day&by=room", "view=day&by=time&q=Ride", "view=day&by=coach", "view=week&by=room", "view=week&by=time&q=Ride", "view=list"]) {
+    await page.goto(`/schedule?${query}`);
+    await expect(page.locator("[data-id], [data-row]").first(), query).toBeVisible();
+  }
+  await page.goto("/schedule?view=month");
+  await expect(page.getByRole("heading", { level: 1, name: "January 2027" })).toBeVisible();
+  // A room says nothing about parts.
+  await page.goto("/schedule-setup/rooms");
+  await page.getByRole("link", { name: setup.spaces[0]!.name, exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Divide it into parts" })).toHaveCount(0);
+
+  await page.unrouteAll();
+  await world(page);
+  await before(page, "**/v1/schedule/setup*", (address) => { const said = answer("GET", address, null, "regional-manager").body as typeof setup; return { ...said, spaces: old(said.spaces) }; });
+  for (const path of ["/schedule", "/weekly", "/rooms"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 }).first(), path).toBeVisible();
+    await expect(page.getByText("This page could not be shown"), path).toHaveCount(0);
+    await expect(page.locator(".loading"), path).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
 });

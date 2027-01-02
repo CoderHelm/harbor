@@ -8,7 +8,7 @@ import { useByRegion, useScope } from "../../../scope";
 import { ColumnsButton } from "../../../ui/table";
 import { ClassForm, type Start } from "../class-form";
 import { dayName, daySpan, longDay, shortDay, spanKey, useLists, useNarrow, useOneClub, useSpan } from "../data";
-import { clock, dayOf, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, shift, startOf, week, weekday } from "../plan";
+import { clock, dayOf, elsewhere, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, shift, startOf, week, weekday } from "../plan";
 import { Publish } from "../publish";
 import { SessionPanel } from "../session";
 import { Agenda } from "./agenda";
@@ -101,18 +101,18 @@ export function Calendar() {
     const order = [...new Set(its.map((r) => r.group))];
     return order.length > 1 && its.length > FEW ? order.flatMap((g) => its.filter((r) => r.group === g)) : its.map((r) => ({ ...r, group: "" }));
   }, [lists.setup, lists.spaces, v.rooms.join()]);
-  const busyOnly = v.busyOnly || filtered;
+  const busyOnly = v.busyOnly || filtered, others = useMemo(() => elsewhere({ sessions: all ?? [], holds }, lists.rooms), [all, holds, lists.rooms]);
   const columns = useMemo<Column[]>(() => {
     if (view === "week") return days.map((d) => ({ key: d, day: d, name: longDay(d), head: <button type="button" onClick={() => set({ view: "day", day: d })}>{dayName(d, true)} <b>{Number(d.slice(8))}</b></button>, now: d === today, sessions: found.filter((s) => dayOf(s.starts_local) === d), holds: [] }));
     if (v.by === "time") return [{ key: day, day, name: longDay(day), sub: many(inDay.length, "class", "classes"), sessions: inDay, holds: [] }];
     const by = grouped(inDay, (s) => s.space_id ?? ""), known = new Set(rooms.map((r) => r.id));
     const its = [...rooms.map((r) => ({ ...r, space: r.id as string | null })), ...[...by.keys()].filter((k) => !known.has(k)).map((k) => ({ id: k, name: lists.rooms.get(k) ?? "No room", group: "", space: k || null }))];
-    return its.map((r) => { const sessions = by.get(r.id) ?? []; return { key: r.id, space: r.space, name: r.name, group: r.group, day, sub: sessions.length ? many(sessions.length, "class", "classes") : "No classes", sessions, holds: holds.filter((h) => h.space_id === r.id && dayOf(h.starts_local) === day) }; }).filter((c) => !busyOnly || c.sessions.length > 0);
-  }, [view, v.by, day, days, found, inDay, holds, rooms, lists.rooms, today, busyOnly, set]);
+    return its.map((r) => { const sessions = by.get(r.id) ?? []; return { key: r.id, space: r.space, name: r.name, group: r.group, day, sub: sessions.length ? many(sessions.length, "class", "classes") : "No classes", sessions, holds: holds.filter((h) => h.space_id === r.id && dayOf(h.starts_local) === day), others: others.get(r.id)?.filter((x) => dayOf(x.starts_local) === day) }; }).filter((c) => !busyOnly || c.sessions.length > 0);
+  }, [view, v.by, day, days, found, inDay, holds, others, rooms, lists.rooms, today, busyOnly, set]);
   const rows = useMemo<Row[]>(() => {
     if (view !== "week" || v.by === "time") return [];
     const by = new Map<string, Row>(), row = (key: string, name: string) => { let r = by.get(key); if (!r) by.set(key, r = { key, name, days: days.map(() => []) }); return r; }, sum = (r: Row) => r.days.reduce((n, d) => n + d.length, 0);
-    if (v.by === "room") for (const r of rooms) row(r.id, r.name);
+    if (v.by === "room") for (const r of rooms) { const its = others.get(r.id); row(r.id, r.name).others = its && days.map((d) => its.filter((x) => dayOf(x.starts_local) === d)); }
     for (const s of found) {
       const n = days.indexOf(dayOf(s.starts_local));
       if (n < 0) continue;
@@ -125,7 +125,7 @@ export function Calendar() {
     const group = new Map(rooms.map((r) => [r.id, r.group])), kept = busyOnly ? out.filter((r) => sum(r) > 0) : out;
     if (!rooms.some((r) => r.group)) return kept;
     return [...grouped(kept, (r) => group.get(r.key) || "Other rooms")].flatMap(([name, its]) => [{ key: name, name, sub: `${many(its.length, "room", "rooms")}, ${many(its.reduce((n, r) => n + sum(r), 0), "class", "classes")}`, days: [], group: { folded: folded.has(name) } }, ...(folded.has(name) ? [] : its)]);
-  }, [view, v.by, days, found, rooms, busyOnly, folded]);
+  }, [view, v.by, days, found, others, rooms, busyOnly, folded]);
   const coachRows = useMemo<CoachRow[]>(() => {
     if (!turned || !span.data) return [];
     const by = new Map<string, Session[]>(), none = inDay.filter((s) => !s.staff.length), lane = lanes(none, startOf, (s) => startOf(s) + s.minutes), busy = grouped(span.data.busy.filter((b) => dayOf(b.starts_local) === day), (b) => b.instructor_id);
