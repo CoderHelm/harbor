@@ -10,6 +10,7 @@ type PaymentFailure = Schemas["Failure"];
 type PaidThere = Schemas["PaidThere"];
 type Fits = Schemas["Fits"];
 type Unseen = Schemas["Unseen"];
+type Unplaced = Schemas["UnplacedNotice"];
 
 export const causeWord: Record<string, string> = {
   provider: "A problem at the provider", bank_away: "The bank could not be reached", no_money: "Not enough money", bank_said_no: "The bank said no", too_often: "Tried too often",
@@ -39,7 +40,7 @@ export function ToDecide({ club }: { club?: string }) {
   const strange = useQuery({ queryKey: ["billing", "notices", club], queryFn: () => ask(api.GET("/v1/billing/notices", { params: { query: { club_id: club || undefined } } })) });
   const there = useQuery({ queryKey: ["billing", "paid-there", club], queryFn: () => ask(api.GET("/v1/billing/paid-there", { params: { query: { club_id: club || undefined } } })) });
   const unseen = useQuery({ queryKey: ["billing", "unseen", club], queryFn: () => ask(api.GET("/v1/billing/unseen", { params: { query: { club_id: club || undefined } } })) });
-  const [about, setAbout] = useState<PaidThere>(), [settling, setSettling] = useState<Unseen>();
+  const [about, setAbout] = useState<PaidThere>(), [settling, setSettling] = useState<Unseen>(), [report, setReport] = useState<Unplaced>();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
   return (
@@ -73,15 +74,42 @@ export function ToDecide({ club }: { club?: string }) {
       {strange.error ? <Failed error={strange.error} again={() => strange.refetch()} /> : strange.data && strange.data.length > 0 && (
         <Section title="News from the provider that fits nobody">
           <p className="quiet">Harbor changed nothing because of these. Look the reference up at your payment provider.</p>
-          <List label="News that fits nobody" first="Reference" rows={strange.data} id={(n) => `${n.provider_account_id}${n.notice_id}`} name={(n) => n.provider_ref ?? n.payer_ref ?? n.kind} sub={(n) => n.why === "report_elsewhere" ? `A report${n.account ? ` for the account ${n.account}` : ""} is at an address that isn't the provider's. Harbor didn't load it. Check the account at the provider` : unplaced[n.why] ?? n.why} columns={[
+          <List label="News that fits nobody" first="Reference" rows={strange.data} id={(n) => `${n.provider_account_id}${n.notice_id}`} name={(n) => n.provider_ref ?? n.payer_ref ?? n.kind} sub={(n) => n.why === "report_elsewhere" ? `A report${n.account ? ` for the account ${n.account}` : ""} is at an address that isn't the provider's. Harbor didn't load it` : unplaced[n.why] ?? n.why} columns={[
             { name: "What", cell: (n) => n.kind }, { name: "Came", right: true, phone: true, cell: (n) => date(dayOf(n.received_at)) },
+            ...(strange.data.some((n) => n.why === "report_elsewhere") ? [{ name: "", right: true, phone: true, cell: (n: Unplaced) => n.why === "report_elsewhere" && <Button small onClick={() => setReport(n)}>Decide</Button> }] : []),
           ]} />
         </Section>
       )}
+      {report && <Report key={report.notice_id} report={report} onClose={() => setReport(undefined)} />}
       {settling && <Settled key={settling.id} unseen={settling} onClose={() => setSettling(undefined)} />}
       {about && <Whose key={about.id} paid={about} onClose={() => setAbout(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
+  );
+}
+
+/** A report that Harbor did not load stays in the list until it was read or somebody closes it. */
+function Report({ report: n, onClose }: { report: Unplaced; onClose: () => void }) {
+  const [reason, setReason] = useState(""), writes = useCan(n.club_id)("billing.write"), client = useQueryClient();
+  const does = useDo((action: "read_again" | "close", key) => sure(() => api.POST("/v1/billing/notices", { headers: key, body: { provider_account_id: n.provider_account_id, notice_id: n.notice_id, action, reason: action === "close" ? reason : null } })), (made) => {
+    toast(made.state === "closed" ? "Closed." : "Harbor reads the report now.");
+    // On AWS the provider is asked a moment later.
+    setTimeout(() => void client.invalidateQueries({ queryKey: ["billing"] }), 5_000);
+    onClose();
+  });
+  return (
+    <Dialog title="A report that was not read" onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && reason.trim()) does.mutate("close"); }}>
+        <p>The provider says that a report{n.account ? ` for the account ${n.account}` : ""} is ready. It is at an address that isn’t the provider’s, so Harbor didn’t load it, and a payout may be missing in Harbor.</p>
+        <p>Compare the account in Billing setup with the one at the provider. Correct it first, and then read the report again.</p>
+        {writes ? <>
+          <p><Button busy={does.isPending} onClick={() => does.mutate("read_again")}>Read it again</Button></p>
+          <Area label="Or close it, and say how it was settled" rows={2} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+          <Wrong error={does.error} fields={["reason"]} />
+        </> : <WhoCan to="decide about this" needs={["billing.write"]} club={n.club_id} />}
+        <footer><Button onClick={onClose}>{writes ? "Cancel" : "Close"}</Button>{writes && <Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim()}>Close the report</Button>}</footer>
+      </form>
+    </Dialog>
   );
 }
 

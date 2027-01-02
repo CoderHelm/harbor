@@ -57,7 +57,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if !payments::may_charge(&mut tx, id).await? {
         return Err(Error::conflict(NOT_OURS));
     }
-    let waits = payments::let_go_unclear(&app, &mut tx, id).await?;
+    let waits = payments::let_go_unclear(&app, &mut tx, id, None).await?;
     payments::past_unread(&mut tx, &caller, payer.person_id, waits, body.despite_unread).await?;
     provider_for(&mut tx, payer.club_id, &body.kind).await?;
     let amount_minor = due(&mut tx, &payer).await?;
@@ -194,7 +194,7 @@ pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> R
 
 /// Asks for a page for what is due now. The payer must be held. Nothing comes back when a page
 /// is open already or another payment is on its way.
-pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind: &str, origin: &str) -> Result<Option<Ask>> {
+pub(crate) async fn begin(app: &App, tx: &mut PgConnection, payer: &Payer, link: Uuid, kind: &str, origin: &str) -> Result<Option<Ask>> {
     if let Some(open) = open(tx, payer.id).await? {
         let waited = Utc::now() - open.created_at > TimeDelta::minutes(1) || open.page_state.as_deref() == Some("no_answer");
         return if open.is_page() && (open.over_time() || (open.page_ref.is_none() && waited)) { next(tx, &open).await } else { Ok(None) };
@@ -215,22 +215,26 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     }
     let account = provider_for(tx, payer.club_id, kind).await?;
     let id = Uuid::now_v7();
-    let opened_at: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "INSERT INTO billing.payment (id, club_id, account_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'sent', 'link', $8, $9) ON CONFLICT DO NOTHING RETURNING created_at",
-    )
-    .bind(id)
-    .bind(payer.club_id)
-    .bind(payer.id)
-    .bind(account.id)
-    .bind(kind)
-    .bind(amount_minor)
-    .bind(&payer.currency)
-    .bind(&account.provider)
-    .bind(json!({ "kind": "link", "id": link, "name": "The payer" }))
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(opened_at) = opened_at else { return Ok(None) };
+    let since: DateTime<Utc> = sqlx::query_scalar("SELECT created_at FROM billing.method_link WHERE id = $1").bind(link).fetch_one(&mut *tx).await?;
+    let actor = json!({ "kind": "link", "id": link, "name": "The payer" });
+    let new = payments::NewAsk {
+        id,
+        invoice: None,
+        run_item: None,
+        method: None,
+        terminal: None,
+        account: account.id,
+        how: kind,
+        amount: amount_minor,
+        cause: "link",
+        provider: &account.provider,
+        actor: &actor,
+    };
+    let opened_at = match payments::save_new_payment(app, tx, payer, payments::Who::Payer { since: Some(since) }, &new).await? {
+        payments::Saved::At(at) => at,
+        payments::Saved::NotOurs(e) => return Err(e.into()),
+        _ => return Ok(None),
+    };
     sqlx::query(
         "UPDATE billing.method_link SET payment_id = $2, opened_at = coalesce(opened_at, now()),
            url = NULL, page_ref = NULL, page_state = NULL, asked_at = NULL, closing_at = NULL, gone_at = NULL, listed_at = NULL WHERE id = $1",
@@ -636,7 +640,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if pay.found_ref.is_some() && waits(&pay) {
         return Err(Error::conflict("Somebody else has found this payment at the provider meanwhile."));
     }
-    let waits = payments::unclear(&app, &mut tx, &pay).await?;
+    let waits = payments::unclear(&app, &mut tx, id).await?;
     payments::past_unread(&mut tx, &caller, payer.person_id, waits, body.despite_unread).await?;
     let (look, provider): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT look, provider FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
