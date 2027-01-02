@@ -997,7 +997,13 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         return Err(Error::invalid("fee_minor", text.clone()));
     }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
-        return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
+        return Err(Error::Told(Box::new(Problem {
+            kind: "terms".into(),
+            status: 409,
+            detail: no.text.clone(),
+            field: Some("waive".into()),
+            blocked_by: None,
+        })));
     }
     price_was_shown(&p, &body)?;
     let (status, made) = if p.worked.says.iter().any(|s| !s.ok) {
