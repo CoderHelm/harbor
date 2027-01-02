@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// What no request and no job does, only the keeper. On AWS that is the functions Keeper and Migrate, which
 /// sign in as harbor_owner. A server of one's own has a single user, who owns every table.
-const OWNER_ONLY: [(&str, &str, &str); 10] = [
+const OWNER_ONLY: [(&str, &str, &str); 11] = [
     ("hosted/keeper.rs", "platform.place", "clear: a copy of the demo has ended and its database is dropped"),
     ("hosted/teams/keeper.rs", "platform.team_database", "clear: a team's database is dropped, which only its owner can"),
     ("hosted/teams/copies.rs", "platform.team_copy", "forget_copies: a copy is too old"),
@@ -24,7 +24,8 @@ const OWNER_ONLY: [(&str, &str, &str); 10] = [
     ("hosted/teams/ending.rs", "platform.team", "throw_away: a team has ended"),
     ("copy.rs", "every table", "begin: a copy is put back into a team's new database, with its triggers off, which only the owner can do"),
     ("billing/demo/past.rs", "every table with days", "move_all: the days of a new demo are moved with the triggers off, which only the owner can do"),
-    ("zones.rs", "platform.zone", "keep: the rules of the clocks come with an update and with nothing else"),
+    ("zones.rs", "platform.zone", "settle: the rules of the clocks come with an update and with nothing else"),
+    ("zones.rs", "platform.zone_known", "settle: the same, for the rules of each release"),
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
@@ -105,8 +106,8 @@ fn texts(folder: &Path, root: &Path, out: &mut (Vec<String>, Vec<String>)) {
     }
 }
 
-/// Who does what to which table. A row is held with the right to update it. Functions of the database count
-/// too, unless they run as their owner.
+/// Who does what to which table. A row is held with the right to update it, which is needed only for the tables after `OF` where
+/// that stands. Functions of the database count too, unless they run as their owner.
 const USED: &str = r"
     WITH part AS (
         SELECT t.at, s.sql FROM unnest($1::text[], $2::text[]) t(at, sql), regexp_split_to_table(t.sql, ';') s(sql)
@@ -118,10 +119,12 @@ const USED: &str = r"
           regexp_matches(sql, '\m(DELETE\s+FROM|INSERT\s+INTO|MERGE\s+INTO|UPDATE|TRUNCATE)\s+(?:ONLY\s+)?([\w.{}]+)', 'g') m
         WHERE m[2] <> ALL('{SET,OF,SKIP,NOWAIT,ON,OR}')),
       held AS (SELECT at, regexp_replace(btrim(sql, E' \n'), '\s+', ' ', 'g') AS sql FROM part WHERE sql ~ '\mFOR (NO KEY UPDATE|UPDATE|SHARE|KEY SHARE)\M'),
-      named AS (SELECT at, sql, m[1] AS name FROM held LEFT JOIN LATERAL regexp_matches(sql, '\m(?:FROM|JOIN) (\w+\.\w+)\M(?!\()', 'g') m ON true)
+      named AS (SELECT at, sql, m[1] AS name, sql !~ '\mFOR (NO KEY UPDATE|UPDATE|SHARE|KEY SHARE)\M(?! OF)' AND sql ~ ('\mOF (\w+, )*' || m[2] || '\M') AS its
+        FROM held LEFT JOIN LATERAL regexp_matches(sql, '\m(?:FROM|JOIN) (\w+\.\w+)\M(?!\()(?: (?:AS )?(\w+))?', 'g') m ON true),
+      meant AS (SELECT at, sql, name, its, bool_or(its) OVER (PARTITION BY at, sql) AS said FROM named)
     SELECT at, CASE left(does, 6) WHEN 'TRUNCA' THEN 'TRUNCATE' ELSE left(does, 6) END, name FROM done
     UNION SELECT at, 'UPDATE', name FROM done WHERE does LIKE 'INSERT%' AND sql LIKE '%DO UPDATE%'
-    UNION SELECT at, 'UPDATE', coalesce(name, sql) FROM named";
+    UNION SELECT at, 'UPDATE', coalesce(name, sql) FROM meant WHERE its OR said IS NOT TRUE";
 
 /// The columns that `merge.rs` finds by itself, because they point at a person or an account, and whether it may write each.
 const MERGED: &str = "

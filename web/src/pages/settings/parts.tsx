@@ -22,7 +22,7 @@ export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], quer
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => ask(api.GET("/v1/roles")), refetchOnMount: "always" });
 /** What a key can be given, and which of it is sensitive. */
 export const useKeyRights = () => useQuery({ queryKey: ["keys", "permissions"], queryFn: () => ask(api.GET("/v1/keys/permissions")), staleTime: 300_000 });
-export const useClubs = () => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
+export { useClubList as useClubs } from "../../club";
 export const useOptions = () => useQuery({ queryKey: ["sign-in"], queryFn: () => ask(api.GET("/v1/session/options")), staleTime: 60_000 });
 
 const near = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });

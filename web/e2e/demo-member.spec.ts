@@ -79,7 +79,7 @@ const ask = <T>(path: string) => page.evaluate(async (path) => {
   const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
   return await (await fetch(`/v1/demo/me${path}`, { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json();
 }, path) as Promise<T>;
-type Its = { id: string; name: string; class_id: string; person_id: string; state: string; can_cancel: boolean; cancelled_by_club: boolean; moved_from?: string | null };
+type Its = { id: string; name: string; class_id: string; person_id: string; state: string; can_cancel: boolean; cancelled_by_club: boolean; moved_from?: string | null; starts_at: string; time_zone: string };
 type Class = { id: string; date: string; name: string; state: string; starts_at: string; ends_at: string; places_left: number };
 /** Whom the visitor is on the member's side. */
 const member = () => ask<{ id: string; first_name: string; last_name: string }>("");
@@ -179,6 +179,19 @@ test("every page of the member can be read on every screen", async () => {
   for (const name of covered) await expect(page.locator(".m-main").getByText(name).first()).toBeVisible();
   await go("/my/nowhere", "Page not found");
   await keepsNothing();
+});
+
+test("the member sees the hour the club goes by, also in a browser that knows other rules", async () => {
+  const first = (await theirs()).find((b) => b.state === "booked")!;
+  await page.route("**/v1/demo/member", async (route) => {
+    const answer = await route.fetch(), visit = await answer.json() as { clocks: { offsets: number[] }[] };
+    for (const c of visit.clocks) c.offsets = c.offsets.map((o) => o + 1800);
+    await route.fulfill({ response: answer, json: visit });
+  });
+  await go("/my/bookings", "Bookings");
+  const hour = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: first.time_zone }).format(Date.parse(first.starts_at) + 1_800_000).split(/\s/)[0];
+  await expect(booked().filter({ hasText: first.name }).locator(".m-at").filter({ hasText: new RegExp(`^${hour}`) }).first()).toBeVisible();
+  await page.unroute("**/v1/demo/member");
 });
 
 test("late in the day the classes that are over make room for tomorrow", async () => {

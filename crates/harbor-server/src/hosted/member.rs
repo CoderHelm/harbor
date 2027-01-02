@@ -23,6 +23,7 @@ use crate::developer::door::{Member, Site};
 use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
 use crate::members_look::{self, MyLook};
+use crate::plans::{ClubClock, clocks_of};
 use crate::schedule::coach_card;
 
 /// What a member may do here. Joining a plan is not among it.
@@ -74,6 +75,8 @@ pub struct Visit {
     club: ItsClub,
     /// So that the first page is never in another color than the one the club chose.
     look: MyLook,
+    /// The clocks of the clubs, which the page goes by.
+    clocks: Vec<ClubClock>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -99,7 +102,8 @@ pub async fn enter(app: &App, secret: &str) -> Result<Visit> {
     .fetch_one(&mut *db)
     .await?;
     let look = members_look::of(&mut db, club.id).await?.into();
-    Ok(Visit { access_token: token(secret), club, look })
+    drop(db);
+    Ok(Visit { access_token: token(secret), club, look, clocks: clocks_of(&app.pool, None).await? })
 }
 
 /// The member of this copy, when the request brings its token as well as its cookie.

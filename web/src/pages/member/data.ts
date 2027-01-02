@@ -4,6 +4,7 @@ import { date as asDate, local as asLocal } from "../../format";
 import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
+import { know } from "../../zone";
 import { dayAt, dayWord, hour, shortDay, whole } from "./days";
 
 export const date = (day: string) => whole(asDate(day));
@@ -38,6 +39,7 @@ type Visit = {
   access_token: string;
   club: Club & { phone: string | null };
   look: Look;
+  clocks?: Schemas["ClubClock"][];
 };
 
 let coming: Promise<Visit> | undefined;
@@ -45,7 +47,8 @@ let coming: Promise<Visit> | undefined;
 const enter = (again = false) => {
   if (!coming || again) {
     const headers = { "x-harbor-request": "1", "content-type": "application/json" };
-    coming = send<Visit>("/v1/demo/member", { method: "POST", headers, body: "{}" });
+    // No hour of a club is shown before its clock is known.
+    coming = send<Visit>("/v1/demo/member", { method: "POST", headers, body: "{}" }).then((v) => { know(v.clocks ?? []); return v; });
     coming.catch(() => { coming = undefined; });
   }
   return coming;
