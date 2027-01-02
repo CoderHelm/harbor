@@ -16194,10 +16194,22 @@ export interface components {
             /** Format: uuid */
             connection_id: string;
             /**
+             * @description The hosts where that system can be asked as a member. No other is taken.
+             * @example [
+             *       "members.example.com"
+             *     ]
+             */
+            hosts: string[];
+            /**
              * Format: date-time
              * @description Since when it is on. Empty while it is off.
              */
             on_since?: string | null;
+            /**
+             * Format: date-time
+             * @description Until when nobody comes over, because that system did not know many sign-ins in a row. Members sign in by email then.
+             */
+            paused_until?: string | null;
             /**
              * Format: int64
              * @description Phones that are signed in by it now.

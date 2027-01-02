@@ -74500,6 +74500,7 @@
         "required": [
           "connection_id",
           "system",
+          "hosts",
           "signed_in",
           "version"
         ],
@@ -74516,6 +74517,16 @@
             "type": "string",
             "format": "uuid"
           },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hosts where that system can be asked as a member. No other is taken.",
+            "example": [
+              "members.example.com"
+            ]
+          },
           "on_since": {
             "type": [
               "string",
@@ -74523,6 +74534,14 @@
             ],
             "format": "date-time",
             "description": "Since when it is on. Empty while it is off."
+          },
+          "paused_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when nobody comes over, because that system did not know many sign-ins in a row. Members sign in by email then."
           },
           "signed_in": {
             "type": "integer",
