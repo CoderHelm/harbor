@@ -195,7 +195,8 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         audit(tx, &actor, action, ("instructor", id), None, Some(was.said()), Some(now.said())).await?;
         event(tx, &actor, "instructor.updated", ("instructor", id), who.version + 1, json!({ "changed": ["members"] })).await?;
     }
-    let after = card(tx, &caller, &one(tx, id).await?).await?;
+    let now = one(tx, id).await?;
+    let after = card(tx, &caller, &now).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
 
