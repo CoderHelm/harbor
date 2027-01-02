@@ -298,7 +298,8 @@ async fn everyone_booked_is_told_of_a_change_and_of_a_cancellation(pool: PgPool)
 /// clock, and whether the club cancelled it.
 async fn changes(t: &Town, person: Uuid) -> Vec<(Option<String>, bool)> {
     sqlx::query_as(
-        "SELECT to_char(moved_from AT TIME ZONE 'America/New_York', 'HH24:MI'), called_off FROM bookings.booking WHERE person_id = $1 ORDER BY created_at, id",
+        "SELECT to_char(platform.local(b.moved_from, c.zone_moments, c.zone_offsets), 'HH24:MI'), b.called_off FROM bookings.booking b
+           JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id WHERE b.person_id = $1 ORDER BY b.created_at, b.id",
     )
     .bind(person)
     .fetch_all(&t.app.pool)
