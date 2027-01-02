@@ -18,6 +18,7 @@ use super::harbor;
 use super::invoices::{reason, use_credit};
 use super::ledger::PAYER;
 use super::payments::{self, Began, Pay, Want};
+use super::provider::{self, About, Ask};
 use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
@@ -646,7 +647,7 @@ pub struct NoticeFind {
     pub club_id: Option<Uuid>,
 }
 
-/// Notices from a provider that fit no payment and no payer here. The latest 500.
+/// Notices from a provider that fit no payment and no payer here. The latest 500, and before them every report that was not read yet.
 #[utoipa::path(get, path = "/v1/billing/notices", operation_id = "listUnplacedNotices", tag = "Billing", params(NoticeFind), responses((status = 200, body = Vec<UnplacedNotice>)))]
 pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<NoticeFind>) -> Result<Json<Vec<UnplacedNotice>>> {
     let clubs = caller.clubs("billing.read")?;
@@ -659,13 +660,100 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
              WHERE NOT (n.outcome = 'several' AND EXISTS (SELECT 1 FROM billing.old_payment o WHERE o.provider = p.provider AND o.payment_ref = n.about #>> '{charge,provider_ref}'
                  AND (o.account_id IS NOT NULL OR billing.beside_harbor(o))))
                AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown', 'which_card', 'report_elsewhere', 'dropped') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
-               AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
+               AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.outcome = 'report_elsewhere' DESC, n.received_at DESC, n.notice_id LIMIT 500",
         )
         .bind(clubs)
         .bind(q.club_id)
         .fetch_all(&app.pool)
         .await?,
     ))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct DecideNotice {
+    pub provider_account_id: Uuid,
+    pub notice_id: String,
+    /// For a report that is not at the provider's own address: `read_again` once the account is corrected in Billing setup, or `close` when it is settled in another way.
+    pub action: String,
+    /// For `close`: how it was settled.
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NoticeDecided {
+    /// `reading` or `closed`.
+    pub state: String,
+}
+
+/// Decide about a report that Harbor did not load, because it is not at the provider's own address. It stays listed until it was read or somebody closes it.
+#[utoipa::path(post, path = "/v1/billing/notices", operation_id = "decideOnNotice", tag = "Billing", request_body = DecideNotice,
+    responses((status = 200, body = NoticeDecided), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn decide_notice(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<DecideNotice>) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    caller.proved_person()?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/notices");
+    let tx = &mut change.tx;
+    let row: Option<(Uuid, String, Option<String>, Option<sqlx::types::Json<About>>)> = sqlx::query_as(
+        "SELECT p.club_id, n.outcome, p.settings ->> 'merchant_account', CASE WHEN n.outcome = $3 THEN n.about END FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
+         WHERE n.provider_account_id = $1 AND n.notice_id = $2 FOR UPDATE OF n",
+    )
+    .bind(body.provider_account_id)
+    .bind(&body.notice_id)
+    .bind(payments::REPORT_ELSEWHERE)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (club, outcome, merchant, about) = row.ok_or_else(|| Error::not_found("notice"))?;
+    caller.need_of("billing.write", club, "notice")?;
+    if outcome != payments::REPORT_ELSEWHERE {
+        return Err(Error::conflict("This is settled already. Look at the list again."));
+    }
+    let mut said = json!({ "notice_id": body.notice_id, "club_id": club });
+    let mut ask = None;
+    let (state, word) = match body.action.as_str() {
+        "read_again" => {
+            let account = payments::provider_account(tx, body.provider_account_id).await?;
+            let what = match about {
+                Some(sqlx::types::Json(About::ReportElsewhere { item })) => provider::report_again(&account.settings, &item),
+                _ => None,
+            };
+            let Some(what) = what else {
+                return Err(Error::conflict(format!(
+                    "The report is still at an address that isn't the provider's for the account {}. Nothing was loaded. Correct the account in Billing setup first, or close this with a reason.",
+                    merchant.unwrap_or_default()
+                )));
+            };
+            ask = Some(Ask {
+                id: Uuid::now_v7(),
+                provider_account: account.id,
+                provider: account.provider,
+                key_name: account.key_name,
+                settings: account.settings,
+                what,
+            });
+            ("reading", "report.read_again")
+        }
+        "close" => {
+            said["reason"] = json!(reason(body.reason.as_deref().unwrap_or_default())?);
+            sqlx::query(
+                "UPDATE billing.provider_notice SET outcome = 'report_closed', about = NULL, seen = NULL WHERE provider_account_id = $1 AND notice_id = $2",
+            )
+            .bind(body.provider_account_id)
+            .bind(&body.notice_id)
+            .execute(&mut **tx)
+            .await?;
+            ("closed", "report.closed")
+        }
+        _ => return Err(Error::invalid("action", "Choose to read it again or to close it.")),
+    };
+    audit(tx, &caller.actor(), word, ("provider_account", body.provider_account_id), None, None, Some(said)).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::OK, &NoticeDecided { state: state.into() })?).await?;
+    if let Some(ask) = ask
+        && payments::hear_notice(&app, ask).await? != payments::Taken::Recorded
+    {
+        return Err(Error::conflict("The provider did not give the report now, so it stays in the list. Try again later."));
+    }
+    Ok(answer)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -748,9 +836,8 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             };
             if due > 0 {
                 let want = Want { amount: due, invoice: pay.invoice_id, run_item: None, cause: "staff", method: pay.method_id, actor: &caller.actor() };
-                let waits = payments::let_go_unclear(&app, tx, payer.id).await?;
-                payments::past_unread(tx, &caller, payer.person_id, waits, body.despite_unread).await?;
-                match payments::begin_looked(&app, tx, &payer, want).await? {
+                let who = payments::Who::Staff { caller: &caller, despite: body.despite_unread };
+                match payments::begin_charge_for(&app, tx, &payer, want, who).await? {
                     Began::Asked(_, it) => ask = Some(*it),
                     Began::No(why) => return Err(Error::conflict(why)),
                 }
