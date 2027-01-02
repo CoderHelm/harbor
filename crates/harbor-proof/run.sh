@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places parts slow worlds beside companies_beside people links while_asked by_itself by_itself_stopped by_itself_waits by_itself_mended letting_go carried left_out settlement stopped one_bill steps billed_again teams updated files unbilled settled_days open_again shared_parts dispute_ends disk}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places parts slow worlds beside last_there companies_beside people links while_asked by_itself by_itself_stopped by_itself_waits by_itself_mended restored letting_go carried left_out settlement stopped one_bill steps billed_again teams updated files file_parts file_prices unbilled programs months_missed settled_days open_again shared_parts dispute_ends disk}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -95,6 +95,11 @@ done
 
 export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift" PROOF_CA="$work/clock/ca.pem"
 export PROOF_BEFORE="${PROOF_BEFORE:-}" PROOF_STRIPE_CERT="$work/stripe.crt" PROOF_STRIPE_KEY="$work/stripe.key"
+if [ "${PROOF_PATH:-}" = aws ]; then
+  # PROOF_TEMPLATE is the folder of another Harbor, whose template says what its functions may do.
+  node "$here/rights.mjs" "${PROOF_TEMPLATE:-$root}" > "$work/rights.json"
+  export PROOF_RIGHTS="$work/rights.json"
+fi
 # Harbor goes on after an error it logs, and so would the story.
 export PROOF_ERRORS="$work/errors" PROOF_CAUSED="$work/caused"
 : > "$PROOF_ERRORS"
@@ -142,6 +147,7 @@ if [ "${PROOF_PATH:-}" = aws ]; then
   # Nothing waits on its way to a provider where the server asks by itself.
   prove stopped
   prove functions
+  prove unread
 else
   set --
   if [ "$(uname)" != Linux ]; then
@@ -167,22 +173,32 @@ prove places "$@"
 prove slow "$@"
 prove settlement "$@"
 prove files "$@"
+prove file_parts "$@"
+prove file_prices "$@"
 prove written_off "$@"
 prove while_asked "$@"
 prove refused "$@"
 prove disk "$@"
 prove dispute_ends "$@"
 prove unbilled "$@"
+prove months_missed "$@"
 prove settled_days "$@"
 prove open_again "$@"
 prove shared_parts "$@"
+prove programs "$@"
 prove by_itself "$@"
 prove by_itself_stopped "$@"
 prove by_itself_waits "$@"
 prove by_itself_mended "$@"
+prove restored "$@"
+prove restored_list "$@"
+prove restored_refunds "$@"
+prove day_by_hand "$@"
+prove provider_knows "$@"
 prove unheard "$@"
 prove worlds "$@"
 prove beside "$@"
+prove last_there "$@"
 prove companies_beside "$@"
 prove people "$@"
 prove links "$@"

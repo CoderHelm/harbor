@@ -41,7 +41,7 @@ const starts = [360, 375, 390, 420, 435, 450, 480, 510, 540, 555, 600, 630, 660,
 
 const roomNames = kinds.flatMap(([, rooms]) => rooms);
 const spaceKind = (name: string) => (/Studio|Room|Floor|Turf/.test(name) && !/Kids|Stretch|Meditation|Clinic/.test(name) ? "studio" : /Pool|Diving/.test(name) ? "pool" : /Court|Squash/.test(name) ? "court" : /Hall|Wall|Kids|Field|Rink/.test(name) ? "hall" : "quiet");
-const spaces: S["Space"][] = roomNames.map((name, n) => ({ id: uid(2, n), club_id: club, name, kind: spaceKind(name), holds: 40, state: "open", version: 1, spots: [] }));
+const spaces: S["Space"][] = roomNames.map((name, n) => ({ id: uid(2, n), club_id: club, name, kind: spaceKind(name), holds: 40, state: "open", version: 1, spots: [], cells: [], touches: [] }));
 const groups: S["Group"][] = kinds.map(([name], n) => ({ id: uid(3, n), name, version: 1 }));
 const activities = kinds.flatMap(([, , classes], g) => classes.map(([name, minutes, capacity]) => ({ name, minutes, capacity, group_id: uid(3, g) }))).map((a, n): S["Activity"] => ({
   ...a, id: uid(4, n), club_id: null, clubs: [], kind: "class", picks_spot: false, qualification_id: uid(12, Number(a.group_id.slice(-3))), qualification_level: 0, rule_id: uid(5, 0), state: "offered", turnover_minutes: 5, waitlist_size: 10, version: 1,
@@ -109,10 +109,10 @@ function of(id: string, from: string, to: string): S["Timetable"] {
 
 const detail = { roster: Array.from({ length: 9 }, (_, n) => ({ id: uid(15, n), person_id: uid(16, n), first_name: firsts[n * 2]!, last_name: lasts[n * 2 + 1]!, state: "booked", version: 1 })), waitlist: [], spots: [], picks_spot: false, club: "Tidewater Harbour", free_until: `${now}:00-05:00`, waitlist_until: `${now}:00-05:00` };
 const session = {
-  id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], waiting_roles: [], has: [], lists: [],
+  id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], passkeys_waiting: [], passkeys_waiting_count: 0, proves_by: ["sign_in"], waiting_roles: [], has: [], lists: [],
   permissions: Object.fromEntries(["people.read", "schedule.read", "schedule.write", "schedule.own", "bookings.write", "memberships.read", "billing.read", "settings.manage", "staff.manage"].map((p) => [p, null])),
 } satisfies S["Session"];
-const setup: S["ScheduleSetup"] = {
+export const setup: S["ScheduleSetup"] = {
   activities, groups, spaces, activity_kinds: [{ code: "class", name: "Class", books: "place" }], busiest_club_id: club, entitlements: [], hold_kinds: [{ code: "upkeep", name: "Upkeep" }], levels: [], qualifications: kinds.map(([name], n) => ({ id: uid(12, n), name })), rules: [], season_kinds: [], space_kinds: [{ code: "studio", name: "Studios" }, { code: "pool", name: "Pools" }, { code: "court", name: "Courts" }, { code: "hall", name: "Halls and youth" }, { code: "quiet", name: "Recovery rooms" }],
 };
 

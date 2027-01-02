@@ -22,7 +22,8 @@ import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
 import { waitFor } from "./order.mjs";
-import { access, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
+import { where } from "./where.mjs";
+import { access, awayWall, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -51,8 +52,15 @@ const oneOnly = { Condition: "HoldsOne" };
 const makesDatabases = { Condition: "MakesDatabases" };
 /** What a team keeps in the bucket, each under the team's own name. The program has the same list. */
 const TEAM_KINDS = ["imports", "exports", "jobs", "moves", "photos", "images", "documents", "events", "outgoing", "sent", "directory/requests", "directory/answers", "directory/public",
-  "reading/requests", "reading/answers", "reading/public", "incoming"];
+  "reading/requests", "reading/to-deliver", "reading/answers", "reading/public", "reading/partial", "reading/replies", "reading/started", "incoming"];
+/** Of these, what other functions write for it. */
+const FOR_A_TEAM = ["directory/answers", "directory/public", "reading/answers", "reading/public", "reading/partial", "reading/replies", "reading/started", "incoming"];
 const clubOnly = { Condition: "IsForAClub" };
+
+/** How many requests one address may send in five minutes. */
+export const FROM_ONE_ADDRESS = { all: 60000, signIn: 6000 };
+/** Headers that let somebody in, or that can hold an address with a code in it. */
+const SECRET_HEADERS = ["authorization", "cookie", "referer", "x-api-key", "x-harbor-key", "x-harbor-link", "x-harbor-machine", "x-harbor-pair", "x-harbor-pass"];
 
 export function template({ version, files, source, helper, updater, mailer }) {
   const out = {};
@@ -84,7 +92,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("notices", "notices/", 30), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       // Deliveries nobody took hold people's data, and the other system still has it.
-      expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("incoming", "incoming/", 15),
+      expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("reading-parts", "reading/partial/", 1), expire("errands", "reading/to-deliver/", 1), expire("replies", "reading/replies/", 1), expire("begun", "reading/started/", 2), expire("incoming", "incoming/", 15),
       ifMany(expire("mail", "mail/", 1)),
       // The program throws copies of teams away after 30 days. This is for what it lost sight of.
       ifMany(expire("copies", "copies/data/", 60)),
@@ -94,14 +102,14 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["outgoing/", "Outgoing"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["reading/requests/", "ReaderRequests"], ["hosted/", "Hosted", "MakesDatabases"], ["mail/requests/", "Mail", "HoldsMany"], ["payments/asks/", "Payments", "IsForAClub"]].map(([prefix, queue, only]) => {
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["outgoing/", "Outgoing"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["reading/requests/", "ReaderRequests"], ["reading/to-deliver/", "Errands"], ["hosted/", "Hosted", "MakesDatabases"], ["mail/requests/", "Mail", "HoldsMany"], ["payments/asks/", "Payments", "IsForAClub"]].map(([prefix, queue, only]) => {
         const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
         // S3 tries the queue at once, so its policy has to be there. A thing that is not in every
         // install cannot be in DependsOn, and naming it here does the same.
         return only ? when(only, { ...one, Queue: { "Fn::Select": [0, [att(queue), ref(`${queue}Policy`)]] } }) : one;
       }),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "ReaderRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "ReaderRequestsPolicy", "ErrandsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // Signed papers and the seals over the audit log. The storage itself lets nobody change one, or delete one
@@ -147,6 +155,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   queue("Payments", "payments", 360, 5, clubOnly);
   queue("DirectoryRequests", "directory-requests", 180, 3);
   queue("ReaderRequests", "reader-requests", 960, 2);
+  queue("Errands", "errands", 90, 3);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
   // What came back of the email this install sent. Amazon SES tells it to the account's own bus.
@@ -295,7 +304,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Policies: [{ PolicyName: "own", PolicyDocument: policy(
       allow(["s3:GetObject", "s3:DeleteObject"], TEAM_KINDS.map((k) => s3("files", `/${k}/*`))),
       // Only the directory function and the reader write these.
-      allow("s3:PutObject", TEAM_KINDS.filter((k) => !["directory/answers", "directory/public", "reading/answers", "reading/public", "incoming"].includes(k)).map((k) => s3("files", `/${k}/*`))),
+      allow("s3:PutObject", TEAM_KINDS.filter((k) => !FOR_A_TEAM.includes(k)).map((k) => s3("files", `/${k}/*`))),
       // Signed papers, which the storage locks. This role cannot set that aside.
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObjectVersion"], s3("kept", "/kept/*")),
     ) }],
@@ -326,6 +335,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
       allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
+      when("IsForAClub", allow("rds:ModifyDBCluster", arn("rds", `cluster:${NAME}`))),
+      // Also while the firewall is off, since taking it away comes after that.
+      ...awayWall().map((s) => when("AwayFromEdge", s)),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
     toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
@@ -344,17 +356,21 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
+  // Last, when nothing can fail any more. A server with many teams is protected from the first moment.
+  custom("Protected", { Kind: "protected", Cluster: ref("Database"), Version: version }, { DependsOn: ["Room", "FirstAdmin", "Worker", "HelperRole"], ...clubOnly });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos", "images", "payments/demo"].map((p) => s3("files", `/${p}/*`)).concat(s3("files", "/documents/harbor_demo_*")))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos", "images", "payments/demo", "reading/answers", "incoming"].map((p) => s3("files", `/${p}/*`)).concat(s3("files", "/documents/harbor_demo_*")))];
   const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
   // One side writes that a payment is stopped and reads whether it is being asked for, and the function that asks does the reverse.
   const stops = [allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/stopped/*")), allow("s3:GetObject", ["asking", "asks", "answers"].map((p) => s3("files", `/payments/${p}/*`)))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
+  // In a demo the reader does nothing. A copy reads the invented app by itself.
+  const readsPretend = allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/reading/answers/*"), s3("files", "/incoming/*")]);
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   // The edge comes first, so that a new program finds what the edge says and nobody shares a limit during an update.
@@ -379,11 +395,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // For one organization the helper sets it, because AWS refuses a limit in an account that has too little to spare.
     ReservedConcurrentExecutions: when("LimitsRequests", ref("RequestsAtOnce"), when("HoldsMany", 60)),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
+    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends, readsPretend],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),
-      allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", [s3("files", "/updates/status.json"), s3("files", "/updates/install.json")]), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
-      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/payments/answers/*")]), ...stops],
+      allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", [s3("files", "/updates/status.json"), s3("files", "/updates/install.json")]), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "reading/to-deliver", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
+      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*"), s3("files", "/payments/answers/*")]), allow("s3:DeleteObject", s3("files", "/reading/partial/*")), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
   // Who the emails of a server with many teams come from.
@@ -416,9 +432,21 @@ export function template({ version, files, source, helper, updater, mailer }) {
     statements: [
       inQueue("ReaderRequests"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/requests/*")),
       allow("s3:PutObject", [s3("files", "/reading/answers/*"), s3("files", "/reading/public.json"), ifMany(sub(s3("files", "/reading/public/*"))), s3("files", "/incoming/*")]),
+      allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/reading/partial/*")),
       allow(["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], `${passwords}/*`), parameterKey,
     ],
     forMany: [allow("ssm:GetParametersByPath", `${passwords}/teams/*`)],
+  });
+  // Carries what people do in Harbor to a club's current system, from the same address and with the same key as the reader.
+  // It writes down that it began before it sends anything, so that a request that comes twice is sent once.
+  fn("Carrier", "carrier", {
+    ...rust("carrier", { HARBOR_SECRETS: sub(`/${NAME}/connections`) }), Timeout: 45, MemorySize: 512, DependsOn: "Release",
+    vpc: when("HasReaderAddress", { SubnetIds: [ref("ReaderInnerSubnet")], SecurityGroupIds: [att("ReaderGroup", "GroupId")] }, ref("AWS::NoValue")),
+    statements: [
+      inQueue("Errands"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/to-deliver/*")),
+      allow("s3:PutObject", [s3("files", "/reading/replies/*"), s3("files", "/reading/started/*"), s3("files", "/jobs/*")]),
+      allow("ssm:GetParameter", `${passwords}/*`), { ...parameterKey, Action: "kms:Decrypt" },
+    ],
   });
   fn("Keeper", "keeper", {
     ...rust("keeper", database("harbor_owner")), ...makesDatabases, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",
@@ -431,11 +459,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_owner"))],
   });
   fn("Worker", "worker", {
-    ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
+    ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends, readsPretend],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
     forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
-      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
+      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/reading/to-deliver/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*")]), allow("s3:DeleteObject", s3("files", "/reading/partial/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
       // It files letters, and takes back one that was filed already.
       allow("s3:PutObject", s3("files", "/documents/*")), allow("s3:DeleteObject", [s3("files", "/documents/letters/*"), s3("files", "/documents/attachments/*")]),
       // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.
@@ -513,6 +541,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("ReaderFeed", "Reader", "ReaderRequests", 1, when("HoldsMany", 10, 2));
+  feed("CarrierFeed", "Carrier", "Errands", 1, when("HoldsMany", 100, 30));
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   feed("KeeperFeed", "Keeper", "Hosted", 10, 2, makesDatabases);
   feed("MailerFeed", "Mailer", "Mail", 1, 5, manyOnly);
@@ -581,29 +610,59 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Route", "AWS::ApiGatewayV2::Route", { ApiId: ref("Gateway"), RouteKey: "$default", Target: sub("integrations/${Integration}") });
   add("GatewayAllowed", "AWS::Lambda::Permission", { FunctionName: ref("Api"), Action: "lambda:InvokeFunction", Principal: "apigateway.amazonaws.com", SourceArn: sub(arn("execute-api", "${Gateway}/*")) });
 
-  const rule = (Name, Priority, group) => ({
-    Name, Priority, OverrideAction: { None: {} }, Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group } },
-    VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: Name },
+  const seen = (MetricName) => ({ SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName });
+  // The pages show this sentence as it is.
+  const slower = { Block: { CustomResponse: { ResponseCode: 429, CustomResponseBodyKey: "slower", ResponseHeaders: [{ Name: "Retry-After", Value: "120" }] } } };
+  const often = (Name, Priority, Limit, by, ScopeDownStatement) => ({ Name, Priority, Action: slower, Statement: { RateBasedStatement: { Limit, ...by, ...(ScopeDownStatement && { ScopeDownStatement }) } }, VisibilityConfig: seen(Name) });
+  /** A list that AWS keeps. What is in `counted` is written down and let through. */
+  const rule = (Name, Priority, group, counted = []) => ({
+    Name, Priority, OverrideAction: { None: {} }, VisibilityConfig: seen(Name),
+    Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group, ...(counted.length && { RuleActionOverrides: counted.map((name) => ({ Name: name, ActionToUse: { Count: {} } })) }) } },
   });
-  add("Wall", "AWS::WAFv2::WebACL", {
-    Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "all" }, Tags: tags,
+  const address = { AggregateKeyType: "IP" }, asWritten = [{ Priority: 0, Type: "NONE" }];
+  const path = (PositionalConstraint, SearchString) => ({ ByteMatchStatement: { FieldToMatch: { UriPath: {} }, PositionalConstraint, SearchString, TextTransformations: asWritten } });
+  const pathLike = (RegexString) => ({ RegexMatchStatement: { FieldToMatch: { UriPath: {} }, RegexString, TextTransformations: asWritten } });
+  const postTo = (SearchString) => ({ AndStatement: { Statements: [["Method", "POST"], ["UriPath", SearchString]].map(([field, text]) => ({ ByteMatchStatement: { FieldToMatch: { [field]: {} }, PositionalConstraint: "EXACTLY", SearchString: text, TextTransformations: asWritten } })) } });
+  // The one place that says what the firewall does, in every region.
+  const wall = {
+    DefaultAction: { Allow: {} }, VisibilityConfig: seen("all"),
+    CustomResponseBodies: { slower: { ContentType: "APPLICATION_JSON", Content: JSON.stringify({ type: "too_many", status: 429, detail: "Too many requests came from your network. Try again in a few minutes." }) } },
+    // For the log and everything else AWS shows of a request: no cookie, key, link or question.
+    DataProtectionConfig: { DataProtections: [
+      { Action: "SUBSTITUTION", Field: { FieldType: "SINGLE_HEADER", FieldKeys: SECRET_HEADERS } }, ...["QUERY_STRING", "BODY"].map((FieldType) => ({ Action: "SUBSTITUTION", Field: { FieldType } })),
+    ] },
     Rules: [
-      { Name: "one-address", Priority: 0, Action: { Block: {} }, Statement: { RateBasedStatement: { Limit: when("IsDemo", 1000, 3000), AggregateKeyType: "IP" } }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-address" } },
-      rule("bad-addresses", 1, "AWSManagedRulesAmazonIpReputationList"),
-      rule("bad-inputs", 2, "AWSManagedRulesKnownBadInputsRuleSet"),
-      // One busy team, or an attack on one, does not take the whole server.
-      ifMany({
-        Name: "one-team", Priority: 4, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-team" },
-        Statement: { RateBasedStatement: { Limit: 30000, AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] } },
-      }),
+      // A company of 250 clubs can come from one address. Why these numbers: docs/spec/07-security.md.
+      often("one-address", 0, when("IsDemo", 1000, FROM_ONE_ADDRESS.all), address),
+      // Sign in, codes and links. Which session this is, GET /v1/session, is asked by every page and does not count.
+      often("signing-in", 1, FROM_ONE_ADDRESS.signIn, address, { OrStatement: { Statements: [pathLike("^/v1/(session/(begin|return)|sign|sign/.*|oauth/.*|method-links/.*|unsubscribe/.*|hosting/(links|codes))$"), postTo("/v1/session"), postTo("/v1/hosting/session")] } }),
       // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
-      when("IsDemo", {
-        Name: "new-visits", Priority: 3, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "new-visits" },
-        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { ByteMatchStatement: {
-          FieldToMatch: { UriPath: {} }, PositionalConstraint: "STARTS_WITH", SearchString: "/v1/demo", TextTransformations: [{ Priority: 0, Type: "NONE" }],
-        } } } },
-      }),
+      // The member's pages read from under the same path all the time, so only the limit for every address counts those.
+      when("IsDemo", often("new-visits", 2, 100, address, { AndStatement: { Statements: [
+        path("STARTS_WITH", "/v1/demo"),
+        { NotStatement: { Statement: { OrStatement: { Statements: [path("EXACTLY", "/v1/demo/me"), path("STARTS_WITH", "/v1/demo/me/"), path("STARTS_WITH", "/v1/demo/pictures/")] } } } },
+      ] } })),
+      // One busy team, or an attack on one, does not take the whole server.
+      ifMany(often("one-team", 3, FROM_ONE_ADDRESS.all, { AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] })),
+      rule("bad-addresses", 4, "AWSManagedRulesAmazonIpReputationList"),
+      rule("bad-inputs", 5, "AWSManagedRulesKnownBadInputsRuleSet"),
+      // Bodies hold photos, files and emails written in HTML, a provider's answer to a sign in can be long, and a program may leave out its name.
+      rule("common", 6, "AWSManagedRulesCommonRuleSet", ["SizeRestrictions_BODY", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "SizeRestrictions_QUERYSTRING", "NoUserAgent_HEADER"]),
+      // What staff type into a search can look like SQL, and Harbor hands it to the database apart from the statement.
+      rule("sql", 7, "AWSManagedRulesSQLiRuleSet", ["SQLi_QUERYARGUMENTS", "SQLiExtendedPatterns_QUERYARGUMENTS", "SQLi_BODY", "SQLiExtendedPatterns_BODY", "SQLi_COOKIE", "SQLiExtendedPatterns_HEADER"]),
     ],
+  };
+  add("Wall", "AWS::WAFv2::WebACL", { Name: sub(NAME), Scope: "CLOUDFRONT", ...wall, Tags: tags }, { Condition: "HasFirewall" });
+  // AWS keeps this kind only in us-east-1, so for a stack in another region the helper makes it. It keeps no log and no samples there,
+  // since both would lie in the United States. As text, because CloudFormation makes a word of every number on its way to a function.
+  const away = (...kind) => JSON.stringify(where(wall, ...kind));
+  custom("AwayWall", { Kind: "wall", Wall: when("HoldsMany", away("HoldsMany"), when("IsDemo", away("IsDemo"), away())), Tags: tags }, { DependsOn: "HelperRole", Condition: "HasFirewallAway" });
+  // AWS takes only a name that starts like this.
+  add("WallLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`aws-waf-logs-${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", Condition: "HasFirewall" });
+  // Only what was turned away or would have been.
+  add("WallLogs", "AWS::WAFv2::LoggingConfiguration", {
+    ResourceArn: att("Wall"), LogDestinationConfigs: [sub(arn("logs", "log-group:${WallLog}"))],
+    LoggingFilter: { DefaultBehavior: "DROP", Filters: [{ Behavior: "KEEP", Requirement: "MEETS_ANY", Conditions: ["BLOCK", "COUNT", "EXCLUDED_AS_COUNT"].map((Action) => ({ ActionCondition: { Action } })) }] },
   }, { Condition: "HasFirewall" });
   add("Certificate", "AWS::CertificateManager::Certificate", {
     // The two names are proven by one record.
@@ -632,7 +691,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Enabled: true, Comment: sub(NAME), HttpVersion: "http2and3", IPV6Enabled: true, PriceClass: "PriceClass_All",
       Aliases: when("HasHostname", [ref("Hostname"), ifMany(sub("*.${Hostname}"))]),
       ViewerCertificate: when("HasHostname", { AcmCertificateArn: when("MakesCertificate", ref("Certificate"), ref("DomainCertificateArn")), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
-      WebACLId: when("HasFirewall", att("Wall")),
+      WebACLId: when("HasFirewall", att("Wall"), when("HasFirewallAway", att("AwayWall"))),
       Origins: [{
         Id: "harbor", DomainName: sub("${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}"),
         CustomOriginConfig: { OriginProtocolPolicy: "https-only", OriginSSLProtocols: ["TLSv1.2"], OriginReadTimeout: 30 },

@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { useToday } from "../../club";
-import { date, dayOf, moment, money } from "../../format";
+import { useClock, useToday } from "../../club";
+import { date, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
 import { Beside, type Besides, comesBeside, how, lately, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
@@ -11,7 +11,7 @@ import { Beside, type Besides, comesBeside, how, lately, paymentWord, useCan, us
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
 
-const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Asked for by staff", installment: "A part that was due", deposit: "Matched by hand", link: "Paid by link" };
+const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Asked for by staff", member: "Asked for by the member", installment: "A part that was due", deposit: "Matched by hand", link: "Paid by link" };
 
 /** What became of a charge, in the words of the bank when it was refused. */
 export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null; cause?: string }) {
@@ -103,7 +103,7 @@ const Follows = (its: Parameters<typeof SidePanel>[0]) => <Panel follows {...its
 
 /** One payment beside its list: what it paid, what was given back, and what can be done with it. */
 export function PaymentPanel({ id, row, beside, refund, onClose }: { id: string; /** What the list knows of it already. */ row?: Schemas["PaymentRow"]; /** Beside a table, where the arrows walk on from row to row. */ beside?: boolean; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
-  const [refunding, setRefunding] = useState(Boolean(refund));
+  const [refunding, setRefunding] = useState(Boolean(refund)), at = useClock();
   const q = usePayment(id);
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
@@ -133,15 +133,15 @@ export function PaymentPanel({ id, row, beside, refund, onClose }: { id: string;
       <Facts rows={[
         ["Status", <span className={p.standing === "paid" ? undefined : p.standing === "declined" && !p.look ? "problem" : "stands"}>{paymentWord[p.standing] ?? p.standing}</span>],
         ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
-        ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Came from", causes[p.cause] ?? p.cause],
+        ["When", at.moment(p.created_at, p.club_id)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Came from", causes[p.cause] ?? p.cause],
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
         ["In the bank", p.in_bank_on ? date(p.in_bank_on) : still ? "Not yet" : null],
       ]} />
       <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
-      {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
-      {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(at.day(r.created_at, p.club_id)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
+      {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(at.day(d.created_at, p.club_id)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
       {keeping && twice > 0 && <KeepCredit payment={p} twice={twice} onClose={() => setKeeping(false)} />}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && writes && left > 0 && still && <Refund payment={p} left={left} first={refund ?? (twice || undefined)} onClose={() => setRefunding(false)} />}

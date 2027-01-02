@@ -21,6 +21,8 @@ pub struct Before {
     the_move: String,
     /// Every time some of them changed hands, with who they were.
     turns: Vec<(String, Vec<usize>)>,
+    /// Nobody can say yet how the last debits there ended.
+    last_open: bool,
 }
 
 impl Before {
@@ -41,7 +43,7 @@ impl Before {
                 charged: Vec::new(),
             })
             .collect();
-        Self { accounts, at: "adyen", the_move: String::new(), turns: Vec::new() }
+        Self { accounts, at: "adyen", the_move: String::new(), turns: Vec::new(), last_open: false }
     }
 
     pub(crate) fn files(&self, today: NaiveDate) -> Vec<(&'static str, String)> {
@@ -345,6 +347,44 @@ impl World {
         Ok(list(&off).iter().map(|p| string(p, "/name")).collect())
     }
 
+    /// Whoever hands them over cannot say how the last debits in the old system ended.
+    pub fn nobody_knows_the_last_debits(&mut self) -> Result<()> {
+        self.old_mut()?.last_open = true;
+        Ok(())
+    }
+
+    /// How a payer stands on the list of the last handover.
+    async fn last_there(&self, n: usize) -> Result<Value> {
+        let (turn, _) = self.before()?.turns.last().context("nobody was handed over")?;
+        let all = self.get(&format!("/v1/moves/{}/turns/{turn}/payers", self.before()?.the_move)).await?;
+        list(&all).iter().find(|p| p["person_id"] == self.told[n].person.as_str()).cloned().with_context(|| format!("Ada{n} is not on the list: {all}"))
+    }
+
+    /// Harbor says at a payer that it bills them nothing yet, and how much fell due meanwhile.
+    pub async fn waits_for_the_last_debit(&self, n: usize, due: i64) -> Result<()> {
+        let said = self.last_there(n).await?;
+        ensure!(said["last_charge"] == "open" && said["held"] == true, "nobody knows how their last debit there ended, and the page says: {said}");
+        ensure!(number(&said, "/held_minor") == due, "{due} fell due for them meanwhile, and the page says: {said}");
+        Ok(())
+    }
+
+    pub async fn waits_for_nothing(&self, n: usize) -> Result<()> {
+        let said = self.last_there(n).await?;
+        ensure!(said["held"] == false && number(&said, "/held_minor") == 0, "nothing of them is open there any more, and the page says: {said}");
+        Ok(())
+    }
+
+    /// Somebody says that the last debit of a payer there has ended, or on which day it will have. A key may not.
+    pub async fn the_last_debit_ended(&self, n: usize, until: Option<&str>) -> Result<()> {
+        let (turn, _) = self.before()?.turns.last().context("nobody was handed over")?;
+        let path = format!("/v1/moves/{}/turns/{turn}/last-charges", self.before()?.the_move);
+        let who = self.last_there(n).await?["id"].clone();
+        let what = json!({ "payers": [who], "settled": until.is_none(), "until": until, "reason": "The bank says so" });
+        let key = self.send(0, "PUT", &path, &[Self::fresh_key()], Some(what.clone())).await?;
+        ensure!(key.status == 403, "a key said how a debit ended, and was answered {} {}", key.status, key.body);
+        self.send(FINANCE, "PUT", &path, &[Self::fresh_key()], Some(what)).await?.done().map(drop)
+    }
+
     /// Takes back a switch that nobody confirmed. The old system never stopped.
     pub async fn unswitch(&self, turn: &str) -> Result<()> {
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
@@ -439,7 +479,10 @@ impl World {
         self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await.context("saying who billed the last days")?;
         self.take_on_what_is_open(who.map(|_| turn.as_str()), by_name, &theirs).await?;
         let off = self.get(&format!("{the_move}/turns/{turn}/payers")).await?;
-        let confirm = json!({ "payers": list(&off).len(), "made_at": made_at });
+        let mut confirm = json!({ "payers": list(&off).len(), "made_at": made_at });
+        if !self.before()?.last_open {
+            confirm["settled"] = "The bank shows that every one of them arrived".into();
+        }
         self.post_as(FINANCE, &format!("{the_move}/turns/{turn}/confirm"), confirm).await?.done()?;
         let now = self.clock.now()?;
         for n in &theirs {

@@ -29,6 +29,8 @@ pub enum About {
     Day,
     /// Classes that go from one coach to another.
     Cover,
+    /// Several classes of one person that changed at once.
+    Classes,
 }
 
 pub struct Kind {
@@ -209,7 +211,7 @@ pub static KINDS: &[Kind] = &[
     kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]).none_yet(),
     kind("refund_done", PAYMENTS, "Refund complete", "When the bank confirms it", "payment.refunded", About::Payment).needs(&["amount"]),
     kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent().none_yet(),
-    kind("card_link", PAYMENTS, "Link to add a way to pay", "When staff send one", "method_link.sent", About::Payment)
+    kind("card_link", PAYMENTS, "Link to add a payment method", "When staff send one", "method_link.sent", About::Payment)
         .needs(&["link:card"])
         .urgent()
         .none_yet(),
@@ -227,11 +229,35 @@ pub static KINDS: &[Kind] = &[
         .urgent(),
     kind("booking_changed", BOOKINGS, "Class changed", "When its time or room changes", "booking.session_changed", About::Booking)
         .needs(&["class", "starts"])
-        .only(|d| !only_coach(d))
+        .only(|d| d["waiting"] != true && !only_coach(d))
         .urgent(),
+    kind(
+        "waiting_changed",
+        BOOKINGS,
+        "Class changed, waitlist",
+        "When a class they are on the waitlist for changes",
+        "booking.session_changed",
+        About::Booking,
+    )
+    .needs(&["class", "starts"])
+    .only(|d| d["waiting"] == true)
+    .urgent(),
     kind("coach_changed", BOOKINGS, "New coach", "When only the coach changes", "booking.session_changed", About::Booking)
         .needs(&["class", "coach"])
-        .only(only_coach),
+        .only(|d| d["waiting"] != true && only_coach(d) && d["has_coach"] != false),
+    kind("coach_off", BOOKINGS, "No coach", "When the coach is taken off and no other is chosen yet", "booking.session_changed", About::Booking)
+        .needs(&["class", "starts"])
+        .only(|d| d["waiting"] != true && only_coach(d) && d["has_coach"] == false),
+    kind(
+        "classes_changed",
+        BOOKINGS,
+        "Several classes changed",
+        "When several of their classes change or are cancelled at once",
+        super::together::ENDED,
+        About::Classes,
+    )
+    .needs(&["what", "classes"])
+    .urgent(),
     kind("booking_reminder", BOOKINGS, "Reminder", "A few hours before", "booking.starts_soon", About::Booking).needs(&["class", "starts"]).ahead(24),
     kind("course_joined", COURSES, "Course enrollment", "When someone is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
     kind("course_waiting", COURSES, "Course waitlist", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
@@ -273,6 +299,15 @@ pub static KINDS: &[Kind] = &[
     kind("cover_lost", STAFF, "Class given to another coach", "When a class of theirs goes to another coach", "session.covered", About::Cover)
         .needs(&["classes", "coach"])
         .only(|d| d["took_it"] != true)
+        .urgent(),
+    kind("cover_off", STAFF, "Taken off a class", "When a coach is taken off a class and no other coach is put on it", "session.covered", About::Cover)
+        .needs(&["classes"])
+        .urgent(),
+    kind("taught_moved", STAFF, "Class at a new time or room", "When a class they teach gets a new time or room", "session.changed", About::Cover)
+        .needs(&["classes"])
+        .urgent(),
+    kind("taught_cancelled", STAFF, "Class they teach is cancelled", "When a class they teach is cancelled", "session.cancelled", About::Cover)
+        .needs(&["classes"])
         .urgent(),
     kind(
         "cover_taken",
@@ -321,10 +356,18 @@ const CLASS: &[Word] = &[
     w("class", "Class", "Junior swim"),
     w("starts", "Day and time", "Thursday, March 4 at 4:30 PM"),
     w("room", "Room", "Pool, lanes 1 to 3"),
+    w("old_starts", "Day and time before a change", "Thursday, March 4 at 3:30 PM"),
+    w("old_room", "Room before a change", "Pool, lane 5"),
     w("coach", "Coach", "Marta Reyes"),
     w("cancel_by", "Free cancellation until", "Wednesday, March 3 at 4:30 PM"),
     w("note", "Note on the class", "Bring goggles"),
     w("reason", "Reason it was cancelled", "The pool is being repaired"),
+];
+const CLASSES: &[Word] = &[
+    w("for_whom", "Who it is for", "Leo"),
+    w("what", "What changed, in a few words", "Junior swim is now every Thursday at 4:30 PM"),
+    w("classes", "The classes as they are now", "- Junior swim, every Thursday at 4:30 PM from March 4, 6 classes, Pool, was at 3:30 PM"),
+    w("reason", "Reason they were cancelled", "The pool is being repaired"),
 ];
 const COURSE: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
@@ -370,7 +413,7 @@ const PAYMENT: &[Word] = &[
 const CODE: &[Word] = &[w("code", "Code", "318 204"), w("minutes", "Minutes until it expires", "10")];
 const DAY: &[Word] = &[w("to_do", "What needs attention, one on each line", "4 members have a paper to sign")];
 const FRAME: &[Word] = &[
-    w("messages", "The messages, one on each line", "Your booking is confirmed: Junior swim"),
+    w("messages", "The messages, one on each line", "Booked for Leo: Junior swim, Thursday, March 4 at 4:30 PM"),
     w("phone", "Phone of the club", "+1 212 555 0134"),
     w("why_you", "Why they get it", "You are getting this because you are a member of Tidewater North."),
 ];
@@ -399,6 +442,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Staff => &[STAFF_WORDS],
         About::Day => &[DAY],
         About::Cover => &[COVER],
+        About::Classes => &[CLASSES],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
 }
@@ -406,6 +450,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
 /// What an event of a club's own choice is about, by its name.
 pub fn about(event: &str) -> About {
     match event.split('.').next().unwrap_or_default() {
+        _ if event == super::together::ENDED => About::Classes,
         "membership" => About::Membership,
         "booking" => About::Booking,
         "enrolment" => About::Course,
@@ -538,11 +583,16 @@ mod tests {
 
     #[test]
     fn a_change_of_coach_is_not_a_change_of_time() {
-        let sent = |changed: &[&str]| {
-            let data = serde_json::json!({ "changed": changed });
+        let sent = |changed: &[&str], more: serde_json::Value| {
+            let mut data = more;
+            data["changed"] = serde_json::json!(changed);
             KINDS.iter().filter(|k| k.event == "booking.session_changed" && (k.only)(&data)).map(|k| k.key).collect::<Vec<_>>()
         };
-        assert_eq!(sent(&["instructor"]), ["coach_changed"]);
-        assert_eq!(sent(&["time", "instructor"]), ["booking_changed"]);
+        let none = || serde_json::json!({});
+        assert_eq!(sent(&["instructor"], none()), ["coach_changed"], "one written before has_coach was kept");
+        assert_eq!(sent(&["time", "instructor"], none()), ["booking_changed"]);
+        assert_eq!(sent(&["instructor"], serde_json::json!({ "has_coach": false, "waiting": false })), ["coach_off"]);
+        assert_eq!(sent(&["time"], serde_json::json!({ "waiting": true })), ["waiting_changed"]);
+        assert_eq!(sent(&["instructor"], serde_json::json!({ "has_coach": false, "waiting": true })), ["waiting_changed"]);
     }
 }

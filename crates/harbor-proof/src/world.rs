@@ -26,6 +26,7 @@ use crate::page::PAGE;
 use crate::payouts::PageAsked;
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
+use crate::shared::There;
 use crate::stands::Asked;
 use crate::teams::House;
 use crate::{Deliver, Delivered, plain};
@@ -42,7 +43,7 @@ pub const KEY: &str = "harbor-key";
 /// The key of another company, and the one that is good where money is real.
 pub(crate) const OTHER_KEY: &str = "other-key";
 const REAL_KEY: &str = "real-key";
-pub(crate) const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
+pub const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
 /// What a year costs somebody who pays by the year.
 pub const YEAR: i64 = 120_000;
@@ -131,11 +132,27 @@ pub struct Member {
     pub paid_before: bool,
     /// They pay by the year, and a new one begins in March.
     pub yearly: bool,
+    /// The last day the old system has billed.
+    pub billed_through: &'static str,
+    /// Their last day, when the file names one.
+    pub leaves: &'static str,
+    /// Another member pays 50.00 of theirs each month. The old system billed both until 10 March, and the files
+    /// may say how much of it went to the other.
+    pub half_there: Option<(usize, There)>,
 }
 
 impl Member {
     pub fn card() -> Self {
-        Self { method: "visa".into(), spare: false, elsewhere: false, paid_before: false, yearly: false }
+        Self {
+            method: "visa".into(),
+            spare: false,
+            elsewhere: false,
+            paid_before: false,
+            yearly: false,
+            billed_through: "2031-02-28",
+            leaves: "",
+            half_there: None,
+        }
     }
 
     /// By a bank debit that is under way for days.
@@ -159,6 +176,11 @@ impl Member {
 
     pub fn by_the_year() -> Self {
         Self { yearly: true, ..Self::card() }
+    }
+
+    /// The old system has billed them half a year ahead.
+    pub fn billed_ahead() -> Self {
+        Self { billed_through: "2031-08-31", ..Self::card() }
     }
 
     pub fn who_paid_before(self) -> Self {
@@ -237,6 +259,8 @@ pub struct World {
     pub(crate) relay: Arc<Relay>,
     pub(crate) relayed: String,
     pub(crate) files: tempfile::TempDir,
+    /// How often Harbor was installed anew on a server around a copy of the database, where each install has a name.
+    pub(crate) installs: Option<usize>,
     pub(crate) provider: Program,
     pub(crate) harbor: Vec<Program>,
     /// The release from before runs, and not the one this story is about in the end.
@@ -279,6 +303,7 @@ pub struct World {
     /// What came twice and is credit since somebody pressed for that, and it went through.
     pub(crate) kept: std::sync::Mutex<Vec<Kept>>,
     pub(crate) bars: Vec<Bar>,
+    pub(crate) two_runs: Vec<(String, NaiveDate)>,
     /// Accounts at the provider that send their notices to an address of their own, by the name of the account and what
     /// Harbor calls it.
     pub(crate) own_address: Vec<(String, String)>,
@@ -389,7 +414,7 @@ pub(crate) fn number(v: &Value, path: &str) -> i64 {
     v.pointer(path).and_then(Value::as_i64).unwrap_or(0)
 }
 
-pub(crate) fn list(v: &Value) -> &[Value] {
+pub fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
@@ -405,6 +430,11 @@ pub fn spare(n: usize) -> String {
 fn behind(label: &str) -> Option<String> {
     let ending: usize = label.rsplit(' ').next()?.parse().ok()?;
     Some(if ending < 2000 { token(ending % 1000) } else { spare(ending % 1000) })
+}
+
+/// The last four digits of a card, for the first, the spare and the new one of a member.
+fn last_four(card: usize, n: usize) -> String {
+    (card * 1_000 + n).to_string()
 }
 
 pub fn shopper(n: usize) -> String {
@@ -583,6 +613,7 @@ impl World {
             looked_after: false,
             begins_by_itself: false,
             doors: Vec::new(),
+            installs: None,
             rented: None,
             house: None,
             host: None,
@@ -601,6 +632,7 @@ impl World {
             undecided: HashMap::new(),
             kept: std::sync::Mutex::default(),
             bars: Vec::new(),
+            two_runs: Vec::new(),
             old: None,
             own_address: Vec::new(),
             notice_times: 1,
@@ -637,7 +669,10 @@ impl World {
     pub(crate) fn own_files(&self) -> Vec<(&'static str, String)> {
         let mut people = String::from("id,first_name,last_name,birth_date\n");
         let at = if self.proxy.is_some() { "stripe" } else { "adyen" };
-        let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
+        // Only where somebody leaves, so that every other story can add rows without it.
+        let leaving = self.members.iter().any(|m| !m.leaves.is_empty());
+        let column = if leaving { "ends_on," } else { "" };
+        let mut memberships = format!("id,plan_id,club_id,payer_person_id,state,starts_on,{column}billed_through,amount,currency\n");
         let mut covered = String::from("id,membership_id,person_id\n");
         let mut methods = String::from("id,payer_person_id,club_id,provider,token_ref,payer_ref,kind,label,last_four,is_default,merchant_account\n");
         let mut payments = String::from(
@@ -649,14 +684,17 @@ impl World {
             }
             people += &format!("P{n},Ada{n},Moss,1980-02-03\n");
             let (plan, began, price) = if m.yearly { ("L3", "2030-03-01", crate::files::money(YEAR)) } else { ("L1", "2030-08-01", "129.00".into()) };
-            memberships += &format!("M{n},{plan},C1,P{n},active,{began},2031-02-28,{price},USD\n");
+            let leaves = if leaving { format!("{},", m.leaves) } else { String::new() };
+            memberships += &format!("M{n},{plan},C1,P{n},active,{began},{leaves}{},{price},USD\n", m.billed_through);
             covered += &format!("MP{n},M{n},P{n}\n");
             if !m.method.is_empty() {
                 let kind = if m.method == "visa" { "card" } else { "bank" };
-                methods += &format!("T{n},P{n},C1,{at},{},{},{kind},Ending 100{n},100{n},true,{}\n", token(n), shopper(n), m.merchant());
+                let four = last_four(1, n);
+                methods += &format!("T{n},P{n},C1,{at},{},{},{kind},Ending {four},{four},true,{}\n", token(n), shopper(n), m.merchant());
             }
             if m.spare {
-                methods += &format!("S{n},P{n},C1,{at},{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
+                let four = last_four(2, n);
+                methods += &format!("S{n},P{n},C1,{at},{},{},card,Ending {four},{four},false,{MERCHANT}\n", spare(n), shopper(n));
             }
         }
         let mut files = vec![
@@ -673,6 +711,17 @@ impl World {
         }
         if self.members.iter().any(|m| m.paid_before) {
             files.push(("payments.csv", payments));
+        }
+        for shared in (0..self.members.len()).filter_map(|n| self.shared_there(n)) {
+            files.push(("membership_payers.csv", format!("id,membership_id,person_id,pays,amount,currency\n{}", shared.part)));
+            if let Some(bill) = shared.bill {
+                let columns = "id,payer_person_id,club_id,membership_id,issued_on,period_from,period_to,amount,open,currency";
+                files.push(("invoices.csv", format!("{columns}\n{bill}")));
+            }
+            if let Some(payment) = shared.payment {
+                let columns = "id,payer_person_id,club_id,membership_id,invoice_id,paid_on,period_from,period_to,kind,cause,result,amount,currency";
+                files.push(("payments.csv", format!("{columns}\n{payment}")));
+            }
         }
         files
     }
@@ -700,7 +749,8 @@ impl World {
         let mut files = self.own_files();
         let cards = files.iter_mut().find(|(name, _)| *name == "payment_methods.csv").context("there is no file of cards")?;
         let at = if self.proxy.is_some() { "stripe" } else { "adyen" };
-        cards.1 += &format!("N{n},P{n},C1,{at},NEW{n},{},card,Ending 300{n},300{n},false,{}\n", shopper(n), self.members[n].merchant());
+        let four = last_four(3, n);
+        cards.1 += &format!("N{n},P{n},C1,{at},NEW{n},{},card,Ending {four},{four},false,{}\n", shopper(n), self.members[n].merchant());
 
         let named: Vec<Value> = files.iter().map(|(name, text)| json!({ "name": name, "size": text.len() })).collect();
         let import = self.at_the_desk("/v1/imports", json!({ "files": named })).await?.done()?;
@@ -739,6 +789,17 @@ impl World {
         Ok(list(&all).iter().any(|r| r["area"] == "payments" && r["runner"] == "there"))
     }
 
+    /// The two keys of the other programs. They last a year, so a story that takes longer makes them anew.
+    pub async fn makes_its_keys(&mut self) -> Result<()> {
+        for n in 0..2 {
+            let given = ["people.read", "people.write", "memberships.read", "billing.read", "billing.write", "settings.manage", "imports.run", "schedule.read"];
+            let name = format!("Desk {n}");
+            let said = self.command(&[&["api-key", name.as_str()][..], &given[..]].concat()).await?;
+            self.keys[n] = said.lines().last().context("no key was made")?.trim().to_string();
+        }
+        Ok(())
+    }
+
     /// Brings the club in, as somebody would at the start.
     async fn move_in(&mut self) -> Result<()> {
         match self.cloud() {
@@ -752,12 +813,7 @@ impl World {
                 sqlx::query("DELETE FROM platform.run_by").execute(&self.pool).await.context("making the club Harbor's own")?;
             }
         }
-        for n in 0..2 {
-            let given = ["people.read", "people.write", "memberships.read", "billing.read", "billing.write", "settings.manage", "imports.run"];
-            let name = format!("Desk {n}");
-            let said = self.command(&[&["api-key", name.as_str()][..], &given[..]].concat()).await?;
-            self.keys[n] = said.lines().last().context("no key was made")?.trim().to_string();
-        }
+        self.makes_its_keys().await?;
         let (club,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club").fetch_one(&self.pool).await.context("looking the club up")?;
         self.club = club;
         for n in 0..self.members.len() {
@@ -783,6 +839,9 @@ impl World {
             c.env("HARBOR_PAYMENT_KEYS", self.files.path().join(KEYS));
         }
         c.env("DATABASE_URL", &self.database).env("HARBOR_FILES", self.files.path().join("files")).env("HARBOR_LISTEN", "127.0.0.1:0").env("NO_COLOR", "1");
+        if let Some(n) = self.installs {
+            c.env("HARBOR_INSTALL_ID", format!("server-{n}"));
+        }
         Ok(c)
     }
 
@@ -874,7 +933,7 @@ impl World {
         let ended = tokio::time::timeout(COMMAND_LIMIT, asked.args(arguments).output()).await;
         let out = ended.with_context(|| format!("harbor {} hung", arguments[0]))?.with_context(|| format!("running harbor {}", arguments[0]))?;
         let said = String::from_utf8_lossy(&out.stderr);
-        ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
+        ensure!(out.status.success(), "harbor {} ended with {}: {said}{}", arguments[0], out.status, String::from_utf8_lossy(&out.stdout));
         // A job that fails is only logged, and then the story would go on without it.
         for line in said.lines().filter(|l| l.contains("ERROR")) {
             ensure!(self.grumbles.iter().any(|g| line.contains(g)), "harbor {} said: {said}", arguments[0]);
@@ -1029,7 +1088,7 @@ impl World {
     /// Everything that reads the time has to read the same one, or no result means anything.
     /// Waits until the database has the story's time. On a Mac it reads the clock file through another system, which
     /// may see a change late, and whatever is judged before that is judged on the wrong day.
-    pub(crate) async fn database_follows(&self) -> Result<()> {
+    pub async fn database_follows(&self) -> Result<()> {
         let mut off = 0;
         for _ in 0..600 {
             let (at,): (DateTime<Utc>,) = sqlx::query_as("SELECT clock_timestamp()").fetch_one(&self.pool).await.context("asking the database for the time")?;
@@ -1084,7 +1143,7 @@ impl World {
                 shopper: shopper(n),
                 token: token(n),
                 method: m.method,
-                last_four: format!("100{n}"),
+                last_four: last_four(1, n),
             }))
             .await?;
             if m.spare {
@@ -1093,7 +1152,7 @@ impl World {
                     shopper: shopper(n),
                     token: spare(n),
                     method: "visa".into(),
-                    last_four: format!("200{n}"),
+                    last_four: last_four(2, n),
                 }))
                 .await?;
             }
@@ -1141,7 +1200,7 @@ impl World {
         }
         for (n, m) in self.members.iter().enumerate().filter(|(_, m)| !m.method.is_empty()) {
             for merchant in [ELSEWHERE, OTHERS, REAL] {
-                let last_four = format!("100{n}");
+                let last_four = last_four(1, n);
                 self.bank(Event::Store(Stored { merchant: merchant.into(), shopper: shopper(n), token: token(n), method: m.method.clone(), last_four }))
                     .await?;
             }
@@ -1251,7 +1310,7 @@ impl World {
 
     /// Takes the usual card away and chooses no other.
     pub async fn remove_card(&mut self, n: usize) -> Result<()> {
-        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
+        ensure!(self.change_method(n, &last_four(1, n), "remove").await?, "the card could not be removed");
         self.bar(n, "the card was removed")
     }
 
@@ -1259,7 +1318,7 @@ impl World {
     pub async fn staff_may_not_remove_card(&self, n: usize) -> Result<()> {
         let path = format!("/v1/billing/accounts/{}", self.account(n));
         let before = self.get(&path).await?["methods"].clone();
-        let card = list(&before).iter().find(|m| string(m, "/label").ends_with(&format!("100{n}"))).context("the card is not there")?;
+        let card = list(&before).iter().find(|m| string(m, "/label").ends_with(&last_four(1, n))).context("the card is not there")?;
         let said = self.at_the_desk(&format!("/v1/billing/methods/{}", string(card, "/id")), json!({ "action": "remove" })).await?;
         let why = said.body.to_string();
         ensure!(said.status == 409 && why.contains("still on its way"), "a card with an open charge could be removed: {} {why}", said.status);
@@ -1273,7 +1332,7 @@ impl World {
         self.bank(Event::StoredIsGone { token: token(n) }).await?;
         self.deliver().await?;
         let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
-        let still = list(&account["methods"]).iter().any(|m| string(m, "/label").ends_with(&format!("100{n}")));
+        let still = list(&account["methods"]).iter().any(|m| string(m, "/label").ends_with(&last_four(1, n)));
         ensure!(!still, "the provider said that the card is gone, and Harbor keeps it: {}", account["methods"]);
         Ok(())
     }
@@ -1287,17 +1346,17 @@ impl World {
     }
 
     pub async fn use_spare_card(&self, n: usize) -> Result<bool> {
-        self.change_method(n, &format!("200{n}"), "use").await
+        self.change_method(n, &last_four(2, n), "use").await
     }
 
     /// The member types a new card in on Harbor's page, and it becomes the usual one.
     pub async fn new_card(&self, n: usize) -> Result<()> {
         self.open_page(self.account(n), "card").await?;
-        self.bank(Event::StoredOnPage { token: spare(n), method: "visa".into(), last_four: format!("200{n}") }).await?;
+        self.bank(Event::StoredOnPage { token: spare(n), method: "visa".into(), last_four: last_four(2, n) }).await?;
         self.deliver().await?;
         let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
         let usual = list(&account["methods"]).iter().find(|m| m["is_default"] == true).map(|m| string(m, "/label")).unwrap_or_default();
-        ensure!(usual.ends_with(&format!("200{n}")), "the new card is not what they pay with: {account}");
+        ensure!(usual.ends_with(&last_four(2, n)), "the new card is not what they pay with: {account}");
         Ok(())
     }
 
@@ -2232,6 +2291,9 @@ impl World {
         if !self.older && self.to_decide(n).await?.iter().any(|f| f["kind"] == "refused") {
             why.push("a charge that the provider did not try".into());
         }
+        if !self.older && !self.undecided_bills(n).await?.is_empty() {
+            why.push("the bills of places that have ended".into());
+        }
         let runs = self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?;
         // Days that Harbor leaves to another system count only with the amount the list gives. Two runs of a month list the same days.
         let mut waits: HashMap<String, i64> = HashMap::new();
@@ -2274,7 +2336,8 @@ impl World {
     }
 
     pub async fn books(&self) -> Result<Books> {
-        let mut b = Books { provider: self.book().await?, harbor_key: KEY.into(), bars: self.bars.clone(), ..Books::default() };
+        let mut b =
+            Books { provider: self.book().await?, harbor_key: KEY.into(), bars: self.bars.clone(), two_runs: self.two_runs.clone(), ..Books::default() };
         let first: NaiveDate = "2031-03-01".parse()?;
         for n in (0..self.told.len()).filter(|n| self.told[*n].gone_into.is_none()) {
             let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
@@ -2345,7 +2408,7 @@ impl World {
                     credit_before: credit,
                     beside_undecided: waited,
                     decided: since.and_then(|since| kept.iter().map(|k| k.at).filter(|at| *at >= since).min()),
-                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history" | "link"),
+                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "member" | "desk" | "history" | "link"),
                     for_bill,
                     asked,
                 });
@@ -2517,6 +2580,8 @@ impl World {
         if let Some(cloud) = self.cloud() {
             let (holding, off_by) = cloud.trouble();
             ensure!(off_by < 60, "a function's clock was {off_by} seconds away from the story's, so nothing here can be believed");
+            let refused = cloud.refused();
+            ensure!(refused.is_empty(), "AWS REFUSES WHAT HARBOR DOES: {}", refused.join("; "));
             // In a real install an alarm goes off, and the work is kept. It counts when no list shows what is missing.
             for why in &holding {
                 eprintln!("a queue gave up on {why}");

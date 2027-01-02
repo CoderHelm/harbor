@@ -56,6 +56,10 @@ name = "functions"
 required-features = ["stories"]
 
 [[test]]
+name = "programs"
+required-features = ["stories"]
+
+[[test]]
 name = "months"
 required-features = ["stories"]
 
@@ -124,6 +128,14 @@ name = "slow"
 required-features = ["stories"]
 
 [[test]]
+name = "file_parts"
+required-features = ["stories"]
+
+[[test]]
+name = "file_prices"
+required-features = ["stories"]
+
+[[test]]
 name = "files"
 required-features = ["stories"]
 
@@ -136,11 +148,19 @@ name = "stopped"
 required-features = ["stories"]
 
 [[test]]
+name = "unread"
+required-features = ["stories", "people", "links"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 
 [[test]]
 name = "beside"
+required-features = ["beside"]
+
+[[test]]
+name = "last_there"
 required-features = ["beside"]
 
 [[test]]
@@ -176,6 +196,10 @@ name = "open_again"
 required-features = ["stories"]
 
 [[test]]
+name = "months_missed"
+required-features = ["stories"]
+
+[[test]]
 name = "settled_days"
 required-features = ["stories"]
 
@@ -197,6 +221,26 @@ required-features = ["stories"]
 
 [[test]]
 name = "by_itself_mended"
+required-features = ["stories"]
+
+[[test]]
+name = "restored"
+required-features = ["stories"]
+
+[[test]]
+name = "restored_list"
+required-features = ["stories"]
+
+[[test]]
+name = "restored_refunds"
+required-features = ["stories"]
+
+[[test]]
+name = "day_by_hand"
+required-features = ["stories"]
+
+[[test]]
+name = "provider_knows"
 required-features = ["stories"]
 
 [[test]]

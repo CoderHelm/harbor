@@ -45,6 +45,7 @@ const NOW: &[&str] = &[
     "platform.sign_in_provider",
     "platform.sign_in_setting",
     "platform.staff_identity",
+    "platform.staff_passkey",
     "platform.staff_user",
 ];
 /// A machine at a door keeps the key it has now, and one that was switched off since stays off. The rest of

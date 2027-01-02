@@ -68,7 +68,7 @@ async fn two_people_load_while_a_run_goes_on() -> Result<()> {
     let second = w.sends_files(MANAGER, w.export(&CHILDREN)).await?;
     let run = w.preview().await?;
     let bills = w.hold(Saving::Bill).await?;
-    let memberships = w.stands_before(Before::Memberships).await?;
+    let freezes = w.stands_before(Before::Freezes).await?;
 
     let start = json!({ "action": "start" });
     let (one, other) = tokio::join!(w.act_as(0, &run, start.clone()), w.act_as(1, &run, start));
@@ -77,16 +77,18 @@ async fn two_people_load_while_a_run_goes_on() -> Result<()> {
     let (one, other) = tokio::join!(w.presses_load(FINANCE, &first), w.presses_load(MANAGER, &second));
     ensure!(one? || other?, "two people pressed Load, and neither could");
     // One of them can also wait for the run, and then it does not come this far.
-    let there = w.who_stands(Before::Memberships, Duration::from_secs(15)).await?;
+    let there = w.who_stands(Before::Freezes, Duration::from_secs(5)).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    eprintln!("{} of two loads came to the memberships", there.len().max(w.who_stands(Before::Memberships, Duration::ZERO).await?.len()));
-    tokio::try_join!(bills.let_go(), memberships.goes_on())?;
+    eprintln!("{} of two loads came to the freezes", there.len().max(w.who_stands(Before::Freezes, Duration::ZERO).await?.len()));
+    tokio::try_join!(bills.let_go(), freezes.goes_on())?;
 
     w.finished(&run).await?;
     w.nobody_paid_too_much([PRICE; 3], "The preview of this run knew nothing of the children").await?;
     w.is_loaded(FINANCE, &first).await?;
     w.is_loaded(MANAGER, &second).await?;
     w.nothing_came_twice(6).await?;
+    // The run of today knew nothing of the third child, and a person starts another one.
+    w.two_runs_take_a_bill_each_today(2)?;
     w.children_are_billed_once().await
 }
 
@@ -107,7 +109,8 @@ async fn an_old_yes(now: Newcomer) -> Result<()> {
     w.nobody_paid_too_much([PRICE; 3], &why).await?;
     ensure!(asked, "NOBODY IS ASKED AGAIN: {why}");
 
-    // Now somebody agrees to this one, and it is billed as it says.
+    // The next day somebody agrees to this one, and it is billed as it says.
+    w.days(1).await?;
     let path = w.sends_files(MANAGER, w.export(&[now])).await?;
     w.says_yes(MANAGER, &path).await?;
     w.presses_load(MANAGER, &path).await?;
@@ -119,6 +122,23 @@ async fn an_old_yes(now: Newcomer) -> Result<()> {
     let paid = w.paid_in_all(now.payer).await?;
     ensure!(paid == owe[now.payer], "LEFT OUT: Ada{} paid {} and owes {}", now.payer, money(paid), money(owe[now.payer]));
     w.owes_besides(now.payer, owe[now.payer] - PRICE);
+    w.proven().await
+}
+
+/// The month is billed and paid, and the same day somebody agrees to one more membership of the same payer. A person starts a second run.
+/// The card was good, so it pays both bills on that day, each of them once.
+#[tokio::test]
+async fn two_bills_of_one_day_are_both_taken_once() -> Result<()> {
+    let bea = Newcomer::of(0, "Bea");
+    let mut w = World::with_three_payers().await?;
+    w.bill().await?;
+    w.everybody_paid([PRICE; 3]).await?;
+    w.agrees_to(w.export(&[bea])).await?;
+    w.two_runs_take_a_bill_each_today(0)?;
+    w.bill().await?;
+    w.everybody_paid([2 * PRICE, PRICE, PRICE]).await?;
+    ensure!(w.times_taken().await? == 4, "four bills, and the provider took money {} times", w.times_taken().await?);
+    w.owes_besides(0, PRICE);
     w.proven().await
 }
 

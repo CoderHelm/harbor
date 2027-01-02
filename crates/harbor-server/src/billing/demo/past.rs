@@ -113,7 +113,7 @@ pub const MOVES: &[(&str, &str)] = &[
 /// What another system says it did has the days that system gave.
 /// How far a provider's list has been read is about the provider, and the demo asks none.
 pub const STAYS: &[(&str, &str)] = &[
-    ("billing.billed_days", "first_day last_day"),
+    ("billing.billed_days", "first_day last_day there_until"),
     ("billing.by_itself", "month once_at said_late said_month"),
     ("billing.by_itself_time", "from_month until_month"),
     ("billing.gift_card", "expires_on"),

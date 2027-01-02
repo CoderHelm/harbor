@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { date, many, moment, money } from "../../format";
+import { useClock } from "../../club";
+import { date, many, money } from "../../format";
 import { Button, Failed, List, Problem, Section, TextButton, Tick } from "../../ui";
 import { plainly } from "../plainly";
 import { type Move, useDo } from "./use";
@@ -26,6 +27,7 @@ const change: Record<string, string> = { price: "Change the price", frozen_there
 
 /** Memberships for which Harbor would ask others, or for another amount, than the last complete import says. */
 export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
+  const at = useClock();
   const q = useQuery({ queryKey: ["move", m.id, "who-pays", turn], queryFn: () => ask(api.GET("/v1/moves/{id}/who-pays", { params: { path: { id: m.id }, query: { turn } } })) });
   const [keys, setKeys] = useState<string[]>([]);
   const [why, setWhy] = useState(false);
@@ -43,10 +45,10 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
   return (
     <Section title="Billing differences">
       <p>{open ? <Problem>Harbor and the last complete import do not agree on {many(open, "membership")}.</Problem> : "Each of these has a reason."} {open > 0 && "Correct each in Harbor, or keep what Harbor has and add a reason. Nobody is charged before that."}</p>
-      {last && <p>Compared with <Link className="link" to={`/move/${last.id}`}>{last.name}</Link>, {last.time_known ? "made" : "which came"} on {moment(last.taken_at)}.{last.time_known && !last.refreshed && " That is when it was read. Your system does not say how new its data was."}</p>}
+      {last && <p>Compared with <Link className="link" to={`/move/${last.id}`}>{last.name}</Link>, {last.time_known ? "made" : "which came"} on {at.moment(last.taken_at, m.club_id)}.{last.time_known && !last.refreshed && " That is when it was read. Your system does not say how new its data was."}</p>}
       {old && <p><Problem>{old}</Problem></p>}
       {newer.map((n) => (
-        <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> from {moment(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
+        <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> from {at.moment(n.taken_at, m.club_id)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
       ))}
       {nobody.length > 0 && <p><Problem>{many(nobody.length, "membership")} of these would not be billed by either system.</Problem> Your current system is paid for {nobody.length === 1 ? "it, and its rows were" : "them, and their rows were"} refused, so Harbor does not have {nobody.length === 1 ? "it" : "them"}. Correct the files and load them again. What should stay out needs a reason for each membership.</p>}
       {shared.slice(0, 5).map(([what, of]) => <p key={what}><Problem>{of.length} have one cause: {plainly(what)}</Problem> That is most likely one thing to correct in your current system or in the files, and not {of.length}.</p>)}

@@ -2,7 +2,7 @@
 menu: Errors
 description: Every kind of refusal the API can answer with, why it comes, and what your program should do.
 order: 40
-also: error status code problem json 400 401 403 404 409 412 422 428 500 rate limit too many requests failure
+also: error status code problem json 400 401 403 404 409 412 422 428 429 500 rate limit too many requests failure
 ---
 
 # Errors
@@ -38,7 +38,7 @@ When a request is refused, nothing was changed.
 | `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
 | `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |
 
-A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One address may send 3,000 requests in five minutes. Wait, and ask less often.
+A `403` that is not JSON comes from the firewall on AWS, because the request looked like an attack. This can happen when the address or the query contains SQL, HTML or a file path. Send such text in the body.
 
 ## 404
 
@@ -76,15 +76,17 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 429
 
-`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says.
+`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says. One address can send 60,000 requests in five minutes, and 6,000 for signing in, codes and links.
 
 ## 500
 
-`broken`: a fault in Harbor. Nothing was changed. Try again after a few seconds, with the same `Idempotency-Key`. If it stays, [open an issue](https://github.com/CoderHelm/harbor/issues) with the time and the route, and without any member's data.
+`broken`: a fault in Harbor. Send the same request again after a few seconds, with the same `Idempotency-Key`, and it is done once at most. If it stays, [open an issue](https://github.com/CoderHelm/harbor/issues) with the time and the route, and without any member's data.
 
 ## 503
 
-`busy`: every connection to the database is taken. Nothing was done. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
+`busy`: every connection to the database is taken. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`. It is done once at most.
+
+`still_checking`: the club's current system may have done it, and Harbor is finding out. Do not ask with a new `Idempotency-Key`. The old one tells how it stands. The same type comes with `409` when somebody asks for something else about the same person or booking in the meantime.
 
 `too_long`: the database stopped a question after 25 seconds. Ask for less at once, such as fewer days. A change may be sent again as it is, with the same `Idempotency-Key`.
 

@@ -8,6 +8,7 @@ import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, Page, Problem, Section, TextButton, toast } from "../../ui";
 import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
+import { StaffPasskeys } from "./passkeys";
 import { shortClubs } from "./rights";
 
 const held = (s: Staff) => [...s.roles, ...s.group_roles.filter((g) => !s.roles.some((r) => r.role_id === g.role_id))];
@@ -110,6 +111,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
           )}
           {who.group_roles.length > 0 && <p className="quiet">From a directory group: {who.group_roles.map((g) => `${roles.find((r) => r.id === g.role_id)?.name}, ${shortClubs(g.clubs, clubs)}`).join("; ")}. Change it in the directory or under Sign-in.</p>}
         </Section>
+        {!emergency && <StaffPasskeys id={who.id} name={who.name} me={me} />}
         <Section title="Access">
           <Facts rows={[
             ["State", states[who.state] ?? who.state],

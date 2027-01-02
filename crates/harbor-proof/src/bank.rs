@@ -173,6 +173,8 @@ pub enum Event {
     },
     /// Every key is refused until this is taken back.
     KeysRefused(bool),
+    /// The list of all refunds cannot be read until this is taken back. Those of one payment can.
+    RefundsUnread(bool),
     /// Another company at the provider, or the same one where money is real. It has a key and a merchant account
     /// of its own, and nothing that others were asked is known there. `LIVE` before a key says that it is only
     /// good at the other address.
@@ -417,6 +419,7 @@ pub struct Bank {
     /// Why a charge was refused or disputed, by its reference.
     pub(crate) codes: HashMap<String, String>,
     keys_refused: bool,
+    pub(crate) refunds_unread: bool,
     refuses_after_next: Option<TimeDelta>,
     refuses_until: Option<DateTime<Utc>>,
     held: Held,
@@ -465,6 +468,7 @@ impl Default for Bank {
             at_stripe: false,
             codes: HashMap::new(),
             keys_refused: false,
+            refunds_unread: false,
             refuses_after_next: None,
             refuses_until: None,
             held: Held::default(),
@@ -1164,6 +1168,7 @@ impl Bank {
                 self.keys_refused = refused;
                 (self.refuses_after_next, self.refuses_until) = (None, None);
             }
+            Event::RefundsUnread(unread) => self.refunds_unread = unread,
             Event::Company { key, merchant } => {
                 if !self.companies.iter().any(|c| c.key == key) {
                     self.companies.push(Company { key, merchant });

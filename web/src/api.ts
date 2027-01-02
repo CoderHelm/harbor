@@ -13,17 +13,18 @@ export default client;
 
 /** A failure in words a person can act on. */
 export class Failure extends Error {
-  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number) {
+  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number, /** What fills the room at that time. */ readonly blocked?: Schemas["BlockedBy"] | null) {
     super(message);
   }
 }
 
 /**
  * Whether the key of a change cannot be sent again. Only then, and after a success, does the next press get a new one.
+ * So it is when a club still works in another system and that one said no: the same key would only bring back its no.
  * A change that Harbor refused leaves nothing behind, so its key is still good. And no other failure says whether an
  * earlier try went through: its answer may have been lost, and this one turned away before Harbor saw it.
  */
-export const spent = (e: unknown) => e instanceof Failure && e.kind === "key_reused";
+export const spent = (e: unknown) => e instanceof Failure && (e.kind === "key_reused" || (e.status === 202 && e.kind === "refused"));
 
 /** During an update a new page can meet the server of before. It knows some addresses for another method only, and others not at all. */
 export const unknown = (e: unknown) => e instanceof Failure && (e.status === 405 || (e.status === 404 && !e.kind));
@@ -33,20 +34,37 @@ const crowded = (status: number) => status === 429 || status === 502 || status =
 
 export type Reply<T> = { data?: T; error?: unknown; response: Response };
 
+/** A club may still work in another system, which was asked and has not answered. Then nobody knows yet, and it is not a no. */
+function stillOpen(data: unknown) {
+  // What staff asked for names what it is about, and what a member asked for names its result.
+  const all = ([data].flat() as { about_id?: string; result_id?: string; state?: string; detail?: string | null }[]).filter((r) => r?.about_id ?? r?.result_id);
+  const said = all.find((r) => r.state !== "done") ?? all[0];
+  if (!said) return;
+  // Done there is no failure either, but there is nothing here to show for it yet.
+  const kind = said.state === "done" ? "done_there" : said.state === "refused" ? "refused" : "still_checking";
+  throw new Failure(said.detail ?? "We are checking whether this went through. Please do not do it again yet.", 202, null, kind);
+}
+
+/** What Harbor did itself. A request to the club's current system is told as a Failure, so no page takes it for the thing it asked for. */
+type Made<T> = T extends { about_id: string; not_told: boolean } ? never : T;
+
 /** The answer, or a Failure. */
-export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
+export async function ask<T>(request: Promise<Reply<T>>): Promise<Made<T>> {
   let reply: Reply<T>;
   try {
     reply = await request;
   } catch {
     throw new Failure("Harbor could not be reached. Check your connection and try again.", 0);
   }
-  if (reply.response.ok) return reply.data as T;
+  if (reply.response.status === 202) stillOpen(reply.data);
+  if (reply.response.ok) return reply.data as Made<T>;
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
   const { status, headers } = reply.response;
-  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
+  // The firewall in front of Harbor answers with a page and not with words of ours.
+  const why = crowded(status) ? "Harbor is busy right now. Try again in a moment." : status === 403 ? "The firewall blocked this request. If it happens again, ask your administrator to check the firewall." : "Something went wrong. Try again.";
+  throw new Failure(problem.detail ?? why, status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined, problem.blocked_by);
 }
 
 let prove: (() => Promise<boolean>) | undefined;
@@ -64,7 +82,7 @@ export async function proved<T>(send: () => Promise<T>): Promise<T> {
   }
 }
 /** The same for a request to an address of the schema. */
-export const sure = <T>(request: () => Promise<Reply<T>>): Promise<T> => proved(() => ask(request()));
+export const sure = <T>(request: () => Promise<Reply<T>>): Promise<Made<T>> => proved(() => ask(request()));
 
 /** One key for one intention, so pressing twice or a retry never does it twice. */
 export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });

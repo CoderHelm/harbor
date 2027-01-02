@@ -23,6 +23,8 @@ A fixed amount counts once a month. If a month comes in two bills, the second ta
 
 A credit note lowers only the bill it's for. The fixed amount still counts as used for that month, so the member pays the rest of the month's price.
 
+If the membership moves to another club, everyone keeps their part and pays it at the new club. A fixed amount still counts once a month, even when both clubs bill part of that month.
+
 **Change** and **End** beside a payer work the same way. Every change is listed at the end of the page, with the name of the person who made it.
 
 A company that pays a percentage needs an agreement. See [Company memberships](../members/companies.md).

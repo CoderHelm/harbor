@@ -17,7 +17,13 @@ TEST = re.compile(r"^#\[(?:tokio::)?test(?:\([^\n]*\))?\]\n(?:#\[[^\n]*\]\n|///[
 
 # Files in tests/ that no job of the matrix tells yet, each with the reason. A name goes from here in the change that
 # brings its file into the matrix.
-NOT_YET = {}
+NOT_YET = {
+    "restored_list": "waits for the list of who was charged since the copy, and has to pass before the first release.",
+    "restored_refunds": "waits until Harbor finds what was given back since the copy, and has to pass before the first release.",
+    "unread": "waits until a notice that names no payment stops only the first press of a person.",
+    "day_by_hand": "waits until a person can give the last billed day.",
+    "provider_knows": "waits until Harbor asks the provider which payments it has.",
+}
 
 
 def meant_for(path, part, story):
@@ -26,7 +32,7 @@ def meant_for(path, part, story):
         return False
     if path == "aws":
         return part not in ("teams", "updated", "parts", "carried") and not any(word in story for word in ("power_was_cut", "the_preview_did_not_show", "at_stripe", "server_is_stopped", "on_a_disk"))
-    return part not in ("functions", "stopped", "rights")
+    return part not in ("functions", "stopped", "unread", "rights")
 
 
 def there_are():

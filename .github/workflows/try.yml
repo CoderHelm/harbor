@@ -1,8 +1,8 @@
-name: A file that is being written
+name: Files that change what is paid
 
 on:
   push:
-    branches: [try-first-settled-breaks]
+    branches: [try-stories]
 
 permissions:
   contents: read
@@ -11,8 +11,8 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  breaks:
-    name: breaks_again
+  breaks_two:
+    name: breaks_two
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -31,6 +31,9 @@ jobs:
           python3 -u crates/harbor-proof/breaks.py --on server "${only[@]}"
         env:
           BREAKS: |
-            a month before the one a person decided about is forgotten
-            the days of a bill by hand are kept without their tax
-          PROOF_PRODUCT: 964da4a078a04558fd62f80910fbeb96776e12b8
+            a price for a while counts for days that are billed
+            a yes to a price holds although another month was billed since
+            a run goes on while a load stands between a price and who pays it
+            a price from a file counts for days that are billed
+            a yes to a changed membership counts for nothing
+          PROOF_PRODUCT: dc77b4b2faf65b977ba76b7e18d6d54bd3b82e71

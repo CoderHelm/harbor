@@ -11,9 +11,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::fees::{self, KEY, Which};
-use super::harbor;
 use super::owed::{self, month_of};
 use super::payments::NOT_OURS;
+use super::{harbor, missed};
 use crate::app::App;
 use crate::change::event;
 use crate::db::{fixed, lock_key};
@@ -197,6 +197,8 @@ pub(super) struct StillOpen {
     pub runs: Vec<LeftOutOfRun>,
     /// Payers among them whom the newest run does not count, each once.
     pub older: i64,
+    /// Memberships from another system when nobody knows until when it billed them.
+    pub no_last_day: i64,
 }
 
 #[derive(FromRow)]
@@ -249,7 +251,11 @@ impl Reach {
 ///
 /// Each month of a membership is with the newest run that left it out. What it still owes is worked out the way a run does it.
 pub(super) async fn still_open(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<HashMap<Uuid, StillOpen>> {
-    look(db, clubs, true).await
+    let mut out = look(db, clubs, true).await?;
+    for (club, many) in Box::pin(missed::no_last_day(db, clubs)).await? {
+        out.entry(club).or_default().no_last_day = many;
+    }
+    Ok(out)
 }
 
 /// `passed_over` also finds the days that are kept until a person decides.
@@ -320,11 +326,6 @@ async fn look(db: &mut PgConnection, clubs: Option<&[Uuid]>, passed_over: bool) 
     }
     out.values_mut().for_each(|o| o.runs.sort_by_key(|l| std::cmp::Reverse(l.month)));
     Ok(out)
-}
-
-/// The same for one club.
-pub(super) async fn left_out(db: &mut PgConnection, club: Uuid) -> Result<Vec<LeftOutOfRun>> {
-    Ok(still_open(db, Some(&[club])).await?.remove(&club).unwrap_or_default().runs)
 }
 
 /// Whether a run for a month would still bill somebody whom one left out.

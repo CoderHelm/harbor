@@ -149,7 +149,7 @@ const REASON: Holds = Holds::Says(&[
     ("booked", "Booked for a class"),
     ("photo", "Photo needed"),
     ("not_read", ""),
-    ("owes", "Overdue"),
+    ("owes", "Payment overdue"),
     ("unsigned", "Not signed"),
     ("frozen", "Membership frozen"),
     ("ended", "Membership ended"),

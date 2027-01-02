@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { useSearchParams } from "react-router";
 import { count } from "../format";
 import { type Question, useList } from "../lists";
 import { Button } from "./button";
@@ -7,7 +6,7 @@ import { Icon } from "./icon";
 import { useKeys } from "./keys";
 import { State } from "./states";
 import { type Col, ColumnsButton, heights, Table, useLayout, usePhone } from "./table";
-import { useTyped } from "./typed";
+import { useAsked, useTyped } from "./typed";
 
 const SHOWN = 25;
 
@@ -17,7 +16,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
   first: { name: string; width: number; cell: (row: T) => string; sort?: string };
   columns: Col<T>[]; /** Conditions that always hold. */ always?: string[]; sort: string; to: (row: T) => string; /** What the search field looks in. No field without it. */ hint?: string; scope?: string;
 }) {
-  const [params, setParams] = useSearchParams(), layout = useLayout(`${name}-part`, columns), phone = usePhone();
+  const [params, setParams] = useAsked(), layout = useLayout(`${name}-part`, columns), phone = usePhone();
   const search = params.get("search") ?? "", sort = params.get("sort") ?? usual, page = Math.max(0, Number(params.get("page") ?? 1) - 1 || 0);
   const set = (key: string, value: string) => setParams((p) => { if (value) p.set(key, value); else p.delete(key); if (key !== "page") p.delete("page"); return p; }, { replace: true });
   const [typed, setTyped] = useTyped(search, (text) => set("search", text));
@@ -34,7 +33,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
         <span className="how-many" role="status">{list.ready ? `${count(all)} ${all === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span>
         {(layout.layout.away.length > 0 || layout.changed) && <span className="right-tools"><span className="wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span></span>}
       </div>
-      {list.error ? <State error={list.error} again={list.again} /> : list.ready && !all ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set("search", ""); }}>Clear search</Button>} /> : (
+      {list.error ? <State error={list.error} again={list.again} /> : list.ready && !all ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => { setTyped(""); set("search", ""); }}>Clear search</Button>} /> : (
         <div className="table-box" style={{ height: (list.ready ? here : SHOWN) * (phone ? 60 : heights[layout.layout.density]) + (phone ? 2 : 34) }}>
           <Table label={title} list={part} first={first} columns={layout.shown} layout={layout.layout} onLayout={layout.set} sort={sort} onSort={(s) => set("sort", s === usual ? "" : s)} to={to} />
         </div>

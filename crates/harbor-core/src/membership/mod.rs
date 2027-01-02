@@ -16,6 +16,9 @@ pub use due::{Billed, Item, Line, Owed, due, next_charge, once, owed, period, un
 
 pub type Day = NaiveDate;
 
+/// The reason of a price that days were billed at, before a file brought another one.
+pub const KEPT: &str = "Billed before the price changed";
+
 pub(crate) fn before(day: Day) -> Day {
     day.pred_opt().unwrap_or(day)
 }
@@ -193,12 +196,12 @@ pub struct Life {
     pub free: Vec<Free>,
 }
 
-/// Whether a day falls in a range that may have no end.
 /// How many months a freeze lasts, with a begun one in full. Without a last day it counts as a year.
 pub fn months_frozen(from: Day, to: Option<Day>) -> i64 {
     to.map_or(12, |to| ((to - from).num_days() + 30) / 30).max(1)
 }
 
+/// Whether a day falls in a range that may have no end.
 pub fn within(from: Day, to: Option<Day>, day: Day) -> bool {
     from <= day && to.is_none_or(|t| day <= t)
 }
@@ -286,15 +289,20 @@ impl Life {
     }
 
     /// Adds prices that were set before it was moved in, as whole amounts. One without a last day
-    /// is the usual price from then on, and one with a last day is for a while.
+    /// is the usual price from then on, and one with a last day is for a while. One that is kept for
+    /// billed days was the usual price on them.
     pub fn with_dated_prices(mut self, mut dated: Vec<Price>) -> Life {
         dated.sort_by_key(|p| p.from);
+        let (kept, dated): (Vec<Price>, Vec<Price>) = dated.into_iter().partition(|p| p.reason == KEPT);
         let (usual, whiles): (Vec<Price>, Vec<Price>) = dated.into_iter().partition(|p| p.to.is_none());
         for p in usual {
             let from = p.from.max(self.starts_on);
             self.prices.retain(|x| x.from < from);
             self.prices.iter_mut().filter(|x| within(x.from, x.to, from)).for_each(|x| x.to = Some(before(from)));
             self.prices.push(Price { from, ..p });
+        }
+        for p in kept {
+            self.keep_price(p);
         }
         for p in whiles {
             let Some(last) = p.to else { continue };
@@ -308,6 +316,23 @@ impl Life {
         }
         self.extras.sort_by_key(|p| p.from);
         self
+    }
+
+    /// Sets the usual price of some days, in place of the ones it had on them.
+    fn keep_price(&mut self, p: Price) {
+        let Some(last) = p.to else { return };
+        let mut prices = Vec::new();
+        for x in self.prices.drain(..) {
+            if x.from < p.from {
+                prices.push(Price { to: Some(x.to.map_or(before(p.from), |t| t.min(before(p.from)))), ..x.clone() });
+            }
+            if x.to.is_none_or(|t| t > last) {
+                prices.push(Price { from: x.from.max(after(last)), ..x });
+            }
+        }
+        prices.push(Price { reason: "imported".into(), ..p });
+        prices.sort_by_key(|x| x.from);
+        self.prices = prices;
     }
 
     /// Every day on which something about it is different from the day before.

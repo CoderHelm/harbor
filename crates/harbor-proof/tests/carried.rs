@@ -13,6 +13,7 @@ async fn everybody_is_raised_once_when_the_power_was_cut_in_the_middle() -> Resu
     let mut w = four_members().await?;
     let way = w.stands_at_the_second_member().await?;
     let increase = w.raises_everybody().await?;
+    w.is_in_the_middle_of(&increase).await?;
     w.is_cut_off_there().await?;
     way.goes().await?;
     w.start().await?;

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import type { Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, dayIn, dayOf, money, soon } from "../../format";
+import { dayAt, useClub } from "../../club";
+import { date, money, soon } from "../../format";
 import { type Col, type FilterField, ListPage, type View } from "../../ui";
 import { club, options, useColumns, useCurrency } from "../lists/shared";
 import { PaymentPanel } from "./payment";
@@ -18,7 +18,7 @@ const Standing = ({ row: p }: { row: Payment }) => <span className={p.standing =
 /** What happened in a few words. The panel has the whole sentence. */
 const Short = ({ row: p }: { row: Payment }) => <span className={p.look && p.standing === "paid" ? "stands" : undefined} title={p.look ?? p.decline_text ?? undefined}>{p.in_short}</span>;
 function columnsOf(clubs: Clubs, view: string | null): Col<Payment>[] {
-  const its = (id: string) => clubs.find((c) => c.id === id), day = (p: Payment) => { const zone = its(p.club_id)?.time_zone; return zone ? dayIn(p.created_at, zone) : dayOf(p.created_at); };
+  const its = (id: string) => clubs.find((c) => c.id === id), day = (p: Payment) => dayAt(p.created_at, clubs, its(p.club_id));
   // A phone has the reason where it counts, and no status where it is the same in every row.
   const why = view === "look" || view === "declined";
   return [

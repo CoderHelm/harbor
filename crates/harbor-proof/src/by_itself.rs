@@ -11,6 +11,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::bank::State;
 use crate::plain;
+use crate::restored::Beside;
 use crate::stopped::Saving;
 use crate::world::{FINANCE, Member, PRICE, Reply, World, causes, list, number, string};
 
@@ -30,6 +31,8 @@ pub const LISTS: &str = "the lists kept something else about this invoice";
 
 /// The copy of the database.
 const COPY: &str = "proof_copy";
+/// The copy of a server's files.
+const OLD_FILES: &str = "files-of-the-copy";
 
 impl World {
     fn by_itself_path(&self) -> String {
@@ -42,7 +45,11 @@ impl World {
 
     /// Somebody bills March, and says that Harbor does it by itself from now on.
     pub async fn that_bills_by_itself(members: usize) -> Result<Self> {
-        let mut w = World::open(vec![Member::card(); members]).await?;
+        World::open(vec![Member::card(); members]).await?.bills_by_itself_from_now().await
+    }
+
+    pub async fn bills_by_itself_from_now(mut self) -> Result<Self> {
+        let w = &mut self;
         // Whichever program of Harbor's comes to it first says what waits for a person. The story counts it all the same.
         (w.begins_by_itself, w.grumbles) = (true, &["harbor::billing::by_itself", "harbor::watch", "this story refuses it", LISTS]);
         w.bill().await?;
@@ -50,7 +57,7 @@ impl World {
         ensure!(on["month"] == APRIL && on["not_yet"].is_null(), "April is next, and Harbor says something else: {on}");
         let next: DateTime<Utc> = string(&on, "/next_at").parse()?;
         ensure!(next == APRIL_AT_SIX.parse::<DateTime<Utc>>()?, "it is to be billed at six in the morning of the first, and Harbor says {next}");
-        Ok(w)
+        Ok(self)
     }
 
     pub async fn decides_by_itself(&self, who: usize, what: Value) -> Result<Reply> {
@@ -131,7 +138,12 @@ impl World {
 
     /// The clock goes on to so many minutes after the hour of April, and nothing else happens.
     pub async fn is_after_the_hour_by(&self, minutes: i64) -> Result<()> {
-        let hour: DateTime<Utc> = APRIL_AT_SIX.parse()?;
+        self.is_after_the_hour_of(APRIL, minutes).await
+    }
+
+    /// The same for another month in which the club has summer time.
+    pub async fn is_after_the_hour_of(&self, month: &str, minutes: i64) -> Result<()> {
+        let hour: DateTime<Utc> = APRIL_AT_SIX.replace(APRIL, month).parse()?;
         let to_go = (hour - self.clock.now()?).num_seconds() + minutes * 60;
         ensure!(to_go > 0, "it is later than that already, so this story shows nothing");
         self.minutes((to_go + 59) / 60)?;
@@ -268,6 +280,13 @@ impl World {
         Ok(())
     }
 
+    /// Somebody lets it go on again.
+    pub async fn goes_on_by_itself(&self) -> Result<()> {
+        let now = self.at_the_desk(&self.by_itself_path(), json!({ "action": "go_on" })).await?.done()?;
+        ensure!(now["paused_at"].is_null(), "it was to go on, and Harbor says {now}");
+        Ok(())
+    }
+
     /// Nothing was started for April, however often Harbor looks.
     pub async fn nothing_starts(&self) -> Result<()> {
         for _ in 0..2 {
@@ -394,6 +413,7 @@ impl World {
     /// Harbor stops for a moment, its database is copied, and it goes on.
     pub async fn is_copied(&mut self) -> Result<()> {
         self.power_cut().await?;
+        self.files_are_copied().await?;
         let (admin, name) = self.admin().await?;
         sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1").bind(&name).execute(&admin).await?;
         sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE {COPY} TEMPLATE {name}"))).execute(&admin).await.context("copying the database")?;
@@ -407,16 +427,82 @@ impl World {
         self.start().await
     }
 
+    async fn files_are_copied(&self) -> Result<()> {
+        // A bucket is never put back to an earlier day.
+        if self.cloud().is_some() { Ok(()) } else { self.takes_the_place("files", OLD_FILES).await }
+    }
+
+    async fn files_become(&mut self, files: Beside) -> Result<()> {
+        match (files, self.cloud()) {
+            (Beside::SinceThen, _) => Ok(()),
+            (Beside::AsOld, None) => self.takes_the_place(OLD_FILES, "files").await,
+            (Beside::AsOld, Some(_)) => bail!("only a server keeps its files on a disk"),
+            (Beside::New, Some(cloud)) => {
+                cloud.has_a_new_bucket();
+                Ok(())
+            }
+            (Beside::New, None) => {
+                self.installs = self.installs.map(|n| n + 1);
+                self.is_gone("files").await
+            }
+        }
+    }
+
+    async fn is_gone(&self, folder: &str) -> Result<()> {
+        match tokio::fs::remove_dir_all(self.files.path().join(folder)).await {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e).with_context(|| format!("removing {folder}")),
+            _ => Ok(()),
+        }
+    }
+
+    /// One folder beside the database is copied over another.
+    async fn takes_the_place(&self, from: &str, to: &str) -> Result<()> {
+        self.is_gone(to).await?;
+        let (from, to) = (self.files.path().join(from), self.files.path().join(to));
+        if !from.exists() {
+            return Ok(());
+        }
+        let done = tokio::process::Command::new("cp").arg("-pR").args([&from, &to]).status().await?;
+        ensure!(done.success(), "{} could not be copied", from.display());
+        Ok(())
+    }
+
     /// The copy takes the place of the database. Files and the provider know what happened since.
     pub async fn is_put_back(&mut self) -> Result<()> {
+        self.is_put_back_beside(Beside::SinceThen).await
+    }
+
+    /// Whoever runs the server gives each install a name, as the documentation tells them how. On AWS each has one.
+    pub async fn its_install_has_a_name(&mut self) -> Result<()> {
+        self.installs = Some(0);
         self.power_cut().await?;
+        self.start().await
+    }
+
+    /// The same beside these files. The provider knows what happened since in any case.
+    pub async fn is_put_back_beside(&mut self, files: Beside) -> Result<()> {
+        self.is_put_back_and_off(files).await?;
+        self.start().await
+    }
+
+    /// The same, and Harbor is not started yet.
+    pub async fn is_put_back_and_off(&mut self, files: Beside) -> Result<()> {
+        self.power_cut().await?;
+        let new = matches!(files, Beside::New);
+        self.files_become(files).await?;
         let (admin, name) = self.admin().await?;
         sqlx::raw_sql(AssertSqlSafe(format!("DROP DATABASE {name} WITH (FORCE)"))).execute(&admin).await?;
         sqlx::raw_sql(AssertSqlSafe(format!("ALTER DATABASE {COPY} RENAME TO {name}"))).execute(&admin).await.context("putting the copy back")?;
         admin.close().await;
         // It does not know who signed in since.
         *self.sessions.lock().await = Default::default();
-        self.start().await
+        if new {
+            // Copies of these seals lie only where Harbor ran before.
+            let sql = "SELECT count(*) FROM platform.audit_seal WHERE stored_at IS NOT NULL AND broken_at IS NULL";
+            let seals: i64 = sqlx::query_scalar(sql).fetch_one(&self.pool).await?;
+            causes("the audit log no longer fits its seal", seals.try_into()?)?;
+        }
+        Ok(())
     }
 
     /// Harbor has begun a month by itself, and it goes on without anybody since one member could not be billed yet.

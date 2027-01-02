@@ -128,7 +128,7 @@ jobs:
       max-parallel: 4
       matrix:
         path: [server, aws]
-        name: [payments, readers, waiting, beside, companies, letting_go, settlement, one_bill, billed_again, places, unheard, refused, files, unbilled, open_again, dispute_ends]
+        name: [payments, readers, waiting, beside, companies, letting_go, settlement, one_bill, billed_again, unheard, refused, file_parts, unbilled, dispute_ends]
         include:
           - name: payments
             parts: functions stories teams
@@ -139,26 +139,82 @@ jobs:
           - name: beside
             parts: beside
           - name: companies
-            parts: companies_beside
+            parts: companies_beside last_there
           - name: letting_go
             parts: letting_go left_out changed
           - name: settlement
             parts: settlement
-          - name: places
-            parts: places slow
           - name: unheard
-            parts: unheard disk
+            parts: unheard disk slow
           - name: refused
             parts: refused
-          - name: files
-            parts: files
+          - name: file_parts
+            parts: file_parts
           - name: unbilled
             parts: unbilled
-          - name: open_again
-            parts: open_again
           - name: dispute_ends
             parts: dispute_ends
-          # These take too long at once on a server.
+          # These take too long at once.
+          - path: server
+            name: places_1
+            parts: places
+            share: 1/2
+          - path: server
+            name: places_2
+            parts: places
+            share: 2/2
+          - path: aws
+            name: places_1
+            parts: places
+            share: 1/2
+          - path: aws
+            name: places_2
+            parts: places
+            share: 2/2
+          - path: server
+            name: files_1
+            parts: files
+            share: 1/2
+          - path: server
+            name: files_2
+            parts: files
+            share: 2/2
+          - path: aws
+            name: files
+            parts: files
+          - path: server
+            name: file_prices_1
+            parts: file_prices
+            share: 1/2
+          - path: server
+            name: file_prices_2
+            parts: file_prices
+            share: 2/2
+          - path: aws
+            name: file_prices
+            parts: file_prices
+          - path: server
+            name: programs_1
+            parts: programs
+            share: 1/2
+          - path: server
+            name: programs_2
+            parts: programs
+            share: 2/2
+          - path: aws
+            name: programs
+            parts: programs
+          - path: server
+            name: open_again_1
+            parts: open_again
+            share: 1/2
+          - path: server
+            name: open_again_2
+            parts: open_again
+            share: 2/2
+          - path: aws
+            name: open_again
+            parts: open_again
           - path: server
             name: parts
             parts: parts
@@ -176,6 +232,22 @@ jobs:
           - path: aws
             name: while_asked
             parts: while_asked
+          - path: server
+            name: months_missed_1
+            parts: months_missed
+            share: 1/2
+          - path: server
+            name: months_missed_2
+            parts: months_missed
+            share: 2/2
+          - path: aws
+            name: months_missed_1
+            parts: months_missed
+            share: 1/2
+          - path: aws
+            name: months_missed_2
+            parts: months_missed
+            share: 2/2
           - path: server
             name: settled_days_1
             parts: settled_days
@@ -237,6 +309,8 @@ jobs:
           - path: server
             name: by_itself_mended
             parts: by_itself_mended
+          - name: restored
+            parts: restored
           - path: aws
             name: by_itself
             parts: by_itself by_itself_stopped by_itself_waits by_itself_mended

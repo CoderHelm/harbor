@@ -18,6 +18,8 @@ const WITHOUT = [
   // Sets something to what it is already, or takes away what is gone.
   "POST /v1/schedule/sessions/{id}/attendance", "PUT /v1/imports/{id}/mapping", "POST /v1/content/{id}/draft", "POST /v1/content/{id}/call-off", "POST /v1/content/{id}/restore", "POST /v1/content/images/{id}/finish", "POST /v1/imports/{id}/arrivals",
   "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock", "POST /v1/sign-in/emergency/read",
+  // A question to the browser is answered once, and a passkey is added or taken away once.
+  "POST /v1/session/passkeys/ask", "POST /v1/session/passkeys", "POST /v1/session/passkeys/prove", "DELETE /v1/session/passkeys/{id}",
   // Asks AWS to look, which the server passes on once a minute however often it is sent.
   "POST /v1/setup/look",
   "POST /v1/desk/waiting/take", "POST /v1/desk/waiting/leave", "POST /v1/unsubscribe/{code}",
@@ -31,7 +33,7 @@ const WITHOUT = [
 ];
 
 /** These send to routes that are not in the published API, or a file to storage, with a fetch of their own. */
-const FETCHES = ["pages/content/images.tsx", "pages/demo.tsx", "pages/front.tsx", "pages/schedule/coach.tsx", "pages/send.ts", "pages/team.tsx"];
+const FETCHES = ["pages/content/images.tsx", "pages/demo.tsx", "pages/front.tsx", "pages/member/data.ts", "pages/schedule/coach.tsx", "pages/send.ts", "pages/team.tsx"];
 
 /** What sends a change without its key, in one file of the web app. */
 function wrongIn(name, text, used = new Set()) {

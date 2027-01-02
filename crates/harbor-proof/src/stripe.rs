@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-use crate::bank::{Back, Bank, Charge, FRAUD, GONE, Notice, Said, State, debit, number_in, text};
+use crate::bank::{Back, Bank, Charge, FRAUD, GONE, Notice, Refund, Said, State, debit, number_in, text};
 use crate::page::PAGE;
 use crate::world::MERCHANT;
 
@@ -25,6 +25,23 @@ fn of(form: &Form, name: &str) -> String {
 
 fn no(status: u16, code: &str, message: &str) -> (u16, Value) {
     (status, json!({ "error": { "type": "invalid_request_error", "code": code, "message": message } }))
+}
+
+/// One page of a list, ten things long when nobody says otherwise. The next one begins after the last of this one.
+fn one_page(all: Vec<Value>, asked: &Form) -> (u16, Value) {
+    let Ok(limit) = asked.get("limit").map_or(Ok(10), |l| l.parse::<usize>()) else { return no(400, "parameter_invalid_integer", "A page holds 1 to 100") };
+    if !(1..=100).contains(&limit) {
+        return no(400, "parameter_invalid_integer", "A page holds 1 to 100");
+    }
+    let from = match asked.get("starting_after") {
+        None => 0,
+        Some(id) => match all.iter().position(|v| text(v, "/id") == *id) {
+            Some(n) => n + 1,
+            None => return no(400, "resource_missing", "No such thing in this list"),
+        },
+    };
+    let more = all.len() > from + limit;
+    (200, json!({ "object": "list", "data": all.into_iter().skip(from).take(limit).collect::<Vec<_>>(), "has_more": more }))
 }
 
 /// A no of the bank as this provider says it. Anything it does not say in another way is a bad request.
@@ -116,7 +133,7 @@ impl Bank {
         let (since, customer) = (of(asked, "created[gte]").parse::<i64>().unwrap_or(0), asked.get("customer"));
         let theirs = |c: &&Charge| c.at.timestamp() >= since && customer.is_none_or(|x| *x == c.shopper);
         let data: Vec<Value> = self.book.charges.iter().rev().filter(theirs).filter(|c| self.in_own_book(c)).map(|c| self.intent(c)).collect();
-        Some((200, json!({ "object": "list", "data": data, "has_more": false })))
+        Some(one_page(data, asked))
     }
 
     /// `POST /refunds`.
@@ -140,15 +157,21 @@ impl Bank {
     fn refund_as_said(&self, psp: &str) -> Value {
         let Some(r) = self.book.refunds.iter().find(|r| r.psp == psp) else { return Value::Null };
         let status = if matches!(r.state, Back::Returned | Back::Refused) { "failed" } else { "succeeded" };
-        json!({ "id": r.psp, "object": "refund", "status": status, "amount": r.amount, "payment_intent": r.payment, "metadata": { "harbor_refund": r.reference } })
+        json!({ "id": r.psp, "object": "refund", "created": r.at.timestamp(), "status": status, "amount": r.amount, "payment_intent": r.payment, "metadata": { "harbor_refund": r.reference } })
     }
 
-    /// `GET /refunds` of one payment.
+    /// `GET /refunds`, of one payment or of all, the newest first.
     pub fn stripe_refunds(&self, asked: &Form) -> (u16, Value) {
-        let payment = of(asked, "payment_intent");
-        let known = self.book.charges.iter().any(|c| c.psp == payment && self.in_own_book(c));
-        let data: Vec<Value> = self.book.refunds.iter().rev().filter(|r| known && r.payment == payment).map(|r| self.refund_as_said(&r.psp)).collect();
-        (200, json!({ "object": "list", "data": data, "has_more": false }))
+        if let Some(refused_keys) = self.refuses_keys() {
+            return refused(refused_keys);
+        }
+        let (since, payment) = (of(asked, "created[gte]").parse::<i64>().unwrap_or(0), asked.get("payment_intent"));
+        if payment.is_none() && self.refunds_unread {
+            return no(500, "api_error", "The list cannot be read now");
+        }
+        let known = |r: &&Refund| self.book.charges.iter().any(|c| c.psp == r.payment && self.in_own_book(c));
+        let theirs = |r: &&Refund| r.at.timestamp() >= since && payment.is_none_or(|p| *p == r.payment);
+        one_page(self.book.refunds.iter().rev().filter(theirs).filter(known).map(|r| self.refund_as_said(&r.psp)).collect(), asked)
     }
 
     /// `POST /checkout/sessions`: a page on which something is stored, or a bill is paid.
@@ -372,6 +395,46 @@ mod tests {
         assert!(b.book.misuse.is_empty(), "{:?}", b.book.misuse);
         let found = b.stripe_charges(&form(&[("customer", "S1"), ("created[gte]", "0")])).unwrap().1;
         assert_eq!(text(&found, "/data/0/metadata/harbor_payment"), "pay1");
+    }
+
+    #[test]
+    fn a_list_of_payments_is_read_page_after_page() {
+        let (mut b, now) = (bank("visa"), Utc::now());
+        for n in 0..130 {
+            b.stripe_charge("key", &n.to_string(), &charge("card"), now).unwrap();
+        }
+        assert_eq!(b.stripe_charges(&Form::new()).unwrap().1["data"].as_array().unwrap().len(), 10);
+        let (mut names, mut after) = (std::collections::BTreeSet::new(), None::<String>);
+        for (many, more) in [(100, true), (30, false)] {
+            let mut asked = form(&[("limit", "100")]);
+            asked.extend(after.take().map(|a| ("starting_after".to_string(), a)));
+            let (status, body) = b.stripe_charges(&asked).unwrap();
+            let page = body["data"].as_array().unwrap();
+            assert_eq!((status, page.len(), &body["has_more"]), (200, many, &json!(more)));
+            names.extend(page.iter().map(|v| text(v, "/id")));
+            after = page.last().map(|v| text(v, "/id"));
+        }
+        assert_eq!(names.len(), 130);
+        assert_eq!(b.stripe_charges(&form(&[("starting_after", "nobody")])).unwrap().0, 400);
+        assert_eq!(b.stripe_charges(&form(&[("limit", "101")])).unwrap().0, 400);
+    }
+
+    #[test]
+    fn all_refunds_are_listed_unless_that_list_cannot_be_read() {
+        let (mut b, now) = (bank("visa"), Utc::now());
+        b.stripe_charge("key", "one", &charge("card"), now).unwrap();
+        let payment = b.book.charges[0].psp.clone();
+        let back = form(&[("payment_intent", &payment), ("amount", "4000"), ("metadata[harbor_refund]", "back1")]);
+        assert_eq!(b.stripe_refund("r", &back, now).0, 200);
+        let all = b.stripe_refunds(&Form::new()).1;
+        assert_eq!((text(&all, "/data/0/metadata/harbor_refund").as_str(), all["data"][0]["amount"].as_i64()), ("back1", Some(4_000)));
+        let later = (now + TimeDelta::hours(1)).timestamp().to_string();
+        assert!(b.stripe_refunds(&form(&[("created[gte]", &later)])).1["data"].as_array().unwrap().is_empty());
+        b.happen(Event::RefundsUnread(true), now).unwrap();
+        assert_eq!(b.stripe_refunds(&Form::new()).0, 500);
+        assert_eq!(b.stripe_refunds(&form(&[("payment_intent", &payment)])).0, 200);
+        b.happen(Event::RefundsUnread(false), now).unwrap();
+        assert_eq!(b.stripe_refunds(&Form::new()).0, 200);
     }
 
     #[test]

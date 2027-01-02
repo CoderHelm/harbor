@@ -16,7 +16,7 @@ use super::corrections::{self, Unsettled, first_day};
 use super::elsewhere::{self, OtherPayer, Waiting};
 use super::fees::{self, BookingFee, Which};
 use super::ledger::PAYER;
-use super::owed::{AT_CLUB, billed_once, once_key};
+use super::owed::{self, AT_CLUB, billed_once, once_key};
 use super::runs::Tally;
 use super::settings;
 use crate::app::App;
@@ -24,6 +24,8 @@ use crate::auth::Caller;
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::memberships::known;
+
+const NO_LAST_DAY: &str = "no_last_day";
 
 #[derive(Serialize, ToSchema)]
 pub struct RunCheck {
@@ -59,7 +61,8 @@ pub struct LeftOver {
     pub person_id: Option<Uuid>,
     pub payer: Option<String>,
     pub plan: String,
-    /// `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
+    /// `not_billed`, `no_last_day` when nobody knows until when another system billed the membership, so no run bills it yet,
+    /// `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
     /// `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a
     /// fixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something
     /// else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
@@ -82,14 +85,19 @@ pub struct LeftOver {
 }
 
 impl RunCheck {
+    /// Those without a last billed day are counted by themselves, over all months.
+    fn to_look_at(&self) -> impl Iterator<Item = &LeftOver> {
+        self.listed.iter().filter(|l| l.reason != NO_LAST_DAY)
+    }
+
     /// How many somebody has to look at.
     pub fn left_over(&self) -> usize {
-        self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
+        self.to_look_at().count() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
     }
 
     /// Who they are: payers, memberships and bookings.
     pub fn left_who(&self) -> Vec<Uuid> {
-        let rows = self.listed.iter().chain(&self.credit_left).chain(&self.old_days).flat_map(|l| [l.account_id, l.membership_id]);
+        let rows = self.to_look_at().chain(&self.credit_left).chain(&self.old_days).flat_map(|l| [l.account_id, l.membership_id]);
         rows.chain(self.booking_fees.iter().map(|f| f.booking_id)).collect::<HashSet<_>>().into_iter().collect()
     }
 }
@@ -192,6 +200,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         let unsettled: HashMap<Uuid, Unsettled> = pending.unsettled.into_iter().map(|u| (u.membership_id, u)).collect();
         let first_days = first_day(db, some).await?;
         let above = above_fixed(db, &all, last).await?;
+        let no_last_day: HashSet<Uuid> = owed::nobody_said(db, some).await?.into_iter().collect();
         let changed = changed_since(db, some, first - Months::new(1)).await?;
         let endless: HashSet<Uuid> = sqlx::query_scalar("SELECT membership_id FROM memberships.endless_freeze WHERE membership_id = ANY($1)")
             .bind(some)
@@ -210,6 +219,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
                 life: &k.life,
                 days: &days,
                 billed_through: k.billed_through,
+                no_last_day: no_last_day.contains(&k.membership_id),
                 harbor_from,
                 fees: sum(&paid),
                 open_fees: sum(&open),
@@ -312,7 +322,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         }
     }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
-    // A whole club may wait for its move, and must not hide whoever was really missed.
+    // A whole club may wait for its move or for its last billed days, and must not hide whoever was really missed.
     let planned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move WHERE club_id = $1 AND state IN ('preparing', 'switched'))")
         .bind(club)
         .fetch_one(&mut *db)
@@ -322,7 +332,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             l.note = Some("No move is planned here, so Harbor charges nothing until somebody switches.".into());
         }
     }
-    out.listed.sort_by_key(|l| planned && l.reason == "other_system");
+    out.listed.sort_by_key(|l| l.reason == NO_LAST_DAY || planned && l.reason == "other_system");
     out.billed = listed(billed);
     out.excused = listed(excused);
     Ok(out)
@@ -347,7 +357,8 @@ async fn credit_left(db: &mut PgConnection, club: Uuid, last: NaiveDate) -> Resu
          JOIN billing.account a ON a.id = x.account_id JOIN memberships.membership m ON m.id = x.membership_id JOIN catalog.plan p ON p.id = m.plan_id
          WHERE x.credit > 0
            AND NOT EXISTS (SELECT 1 FROM memberships.membership o WHERE o.account_id = a.id AND o.state <> 'ended' AND (o.ends_on IS NULL OR o.ends_on > $2))
-           AND NOT EXISTS (SELECT 1 FROM billing.split s WHERE s.account_id = a.id AND (s.ends_on IS NULL OR s.ends_on > $2))
+           AND NOT EXISTS (SELECT 1 FROM billing.split s JOIN billing.account o ON o.id = s.account_id JOIN memberships.membership p ON p.id = s.membership_id
+             WHERE (o.id = a.id OR o.person_id = a.person_id OR o.company_id = a.company_id) AND p.club_id = a.club_id AND (s.ends_on IS NULL OR s.ends_on > $2))
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_share s WHERE s.company_id = a.company_id AND (s.ends_on IS NULL OR s.ends_on > $2))
          ORDER BY payer, a.id"
     );
@@ -398,26 +409,30 @@ async fn above_fixed(db: &mut PgConnection, all: &[crate::memberships::Known], d
     }
     let sql = format!(
         "WITH days AS (
-           SELECT w.membership_id, w.first_day AS begins, s.account_id, s.amount_minor AS fixed, d.id, d.prices_include_tax
+           SELECT w.membership_id, w.first_day AS begins, coalesce(o.person_id, o.company_id, o.id) AS payer, s.amount_minor AS fixed, d.id, d.prices_include_tax
            FROM unnest($1::uuid[], $2::date[], $3::date[]) w (membership_id, first_day, last_day)
            JOIN memberships.membership m ON m.id = w.membership_id
            JOIN billing.billed_days d ON d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor' AND d.first_day BETWEEN w.first_day AND w.last_day
            JOIN billing.split s ON s.membership_id = m.id AND s.amount_minor IS NOT NULL AND d.first_day BETWEEN s.starts_on AND coalesce(s.ends_on, 'infinity')
-           WHERE s.account_id <> m.account_id OR EXISTS (SELECT 1 FROM billing.split r WHERE r.membership_id = m.id AND r.rest AND d.first_day BETWEEN r.starts_on AND coalesce(r.ends_on, 'infinity'))
+           JOIN billing.account o ON o.id = s.account_id JOIN billing.account own ON own.id = m.account_id
+           WHERE coalesce(o.person_id, o.company_id, o.id) <> coalesce(own.person_id, own.company_id, own.id) OR EXISTS (SELECT 1 FROM billing.split r WHERE r.membership_id = m.id AND r.rest AND d.first_day BETWEEN r.starts_on AND coalesce(r.ends_on, 'infinity'))
          ), parts AS (
-           SELECT y.membership_id, y.account_id, y.begins, y.fixed, l.invoice_id, l.net_minor + CASE WHEN y.prices_include_tax THEN l.tax_minor ELSE 0 END AS minor
-           FROM days y JOIN billing.invoice_line l ON l.billed_days_id = y.id AND coalesce(l.once_key, '') NOT LIKE 'once:%' JOIN billing.invoice i ON i.id = l.invoice_id AND i.account_id = y.account_id
+           SELECT y.membership_id, y.payer, a.id AS account_id, y.begins, y.fixed, l.invoice_id, l.net_minor + CASE WHEN y.prices_include_tax THEN l.tax_minor ELSE 0 END AS minor
+           FROM days y JOIN billing.invoice_line l ON l.billed_days_id = y.id AND coalesce(l.once_key, '') NOT LIKE 'once:%' JOIN billing.invoice i ON i.id = l.invoice_id
+             JOIN billing.account a ON a.id = i.account_id AND coalesce(a.person_id, a.company_id, a.id) = y.payer
            UNION ALL
-           SELECT y.membership_id, y.account_id, y.begins, y.fixed, NULL, c.net_minor + CASE WHEN y.prices_include_tax THEN c.tax_minor ELSE 0 END
-           FROM days y JOIN billing.correction c ON c.billed_days_id = y.id AND c.account_id = y.account_id AND c.given_id IS NULL
+           SELECT y.membership_id, y.payer, a.id, y.begins, y.fixed, NULL, c.net_minor + CASE WHEN y.prices_include_tax THEN c.tax_minor ELSE 0 END
+           FROM days y JOIN billing.correction c ON c.billed_days_id = y.id AND c.given_id IS NULL
+             JOIN billing.account a ON a.id = c.account_id AND coalesce(a.person_id, a.company_id, a.id) = y.payer
          ), sums AS (
-           SELECT membership_id, account_id, begins, max(fixed) AS fixed, sum(minor) AS minor, array_agg(DISTINCT invoice_id) AS invoices FROM parts GROUP BY 1, 2, 3
+           SELECT membership_id, max(account_id::text)::uuid AS account_id, array_agg(DISTINCT account_id) AS accounts, begins, max(fixed) AS fixed, sum(minor) AS minor, array_agg(DISTINCT invoice_id) AS invoices
+           FROM parts GROUP BY membership_id, payer, begins
          ), left_of AS (
            SELECT s.membership_id, s.account_id, s.fixed, (s.minor
              - coalesce((SELECT sum(l.net_minor + CASE WHEN n.prices_include_tax THEN l.tax_minor ELSE 0 END) FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id
                  LEFT JOIN billing.club_settings n ON n.club_id = i.club_id WHERE i.credits_id = ANY(s.invoices) AND l.membership_id = s.membership_id AND coalesce(l.once_key, '') NOT LIKE 'once:%'), 0)
              + coalesce((SELECT sum(e.amount_minor) FROM billing.credit_about b JOIN billing.ledger_txn t ON t.source_id = b.credit_id AND t.kind = 'credit_given'
-                 JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.account_id = s.account_id WHERE b.membership_id = s.membership_id AND e.entry_date >= s.begins), 0))::bigint AS taken
+                 JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.account_id = ANY(s.accounts) WHERE b.membership_id = s.membership_id AND e.entry_date >= s.begins), 0))::bigint AS taken
            FROM sums s
          )
          SELECT DISTINCT ON (x.membership_id) x.membership_id, x.account_id, a.person_id, {PAYER} AS payer, x.fixed, x.taken
@@ -494,6 +509,8 @@ struct Member<'a> {
     /// The days of the month it runs at this club.
     days: &'a [NaiveDate],
     billed_through: Option<NaiveDate>,
+    /// Nobody knows until when another system billed it, so no run bills its own days.
+    no_last_day: bool,
     /// Extras and what is owed once were the other system's before this day.
     harbor_from: NaiveDate,
     /// What was billed of what is owed once this month, and what was not.
@@ -549,11 +566,13 @@ struct Covered<'a> {
     known: &'a [Stretch],
     /// The first day on record.
     begins: Option<NaiveDate>,
+    /// Looks at extras alone.
+    extras_only: bool,
 }
 
 impl<'a> Covered<'a> {
     fn new(m: &'a Member<'a>, known: &'a [Stretch]) -> Self {
-        Self { m, known, begins: known.iter().filter(|s| s.once_key.is_none() && s.addon_id.is_none()).map(|s| s.first_day).min() }
+        Self { m, known, begins: known.iter().filter(|s| s.once_key.is_none() && s.addon_id.is_none()).map(|s| s.first_day).min(), extras_only: false }
     }
 
     fn on_record(&self, addon: Option<Uuid>, day: NaiveDate) -> bool {
@@ -567,7 +586,7 @@ impl<'a> Covered<'a> {
         let day = if once { m.life.cadence_began(day) } else { day };
         // Days before the first stretch on record are covered only as far as the membership is said to be paid.
         let ahead = m.billed_through.is_some_and(|b| day <= b) && self.begins.is_none_or(|b| day < b);
-        (once && day < m.harbor_from) || self.on_record(None, day) || ahead
+        self.extras_only || (once && day < m.harbor_from) || self.on_record(None, day) || ahead
     }
 
     /// Extras that run on a day and are not on record for it.
@@ -658,7 +677,8 @@ fn still_open(m: &Member, known: &[Stretch], club: Uuid, (first, last): (NaiveDa
 
 /// `off` is how much more the billed days cost now. None when there is nothing to say: it ran on no day here and was billed for none.
 fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (first, last): (NaiveDate, NaiveDate), off: i64) -> Option<Place> {
-    let covered = Covered::new(m, known);
+    // What an extra costs is billed while the days of the membership wait.
+    let covered = Covered { extras_only: m.no_last_day, ..Covered::new(m, known) };
     let missing = m.days.iter().filter(|d| !covered.plan(**d) || !covered.extras(**d).is_empty()).count() as i64;
     if missing > 0 || m.open_fees > 0 {
         return Some(Place::Listed(if m.harbor_from > last { "other_system" } else { "not_billed" }, missing, m.open_fees + covered.open_minor()));
@@ -694,6 +714,12 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     }
     if off != 0 && !m.corrected_next {
         return Some(Place::Listed("cost_changed", 0, off));
+    }
+    let unsaid = Covered::new(m, known);
+    let wait = if m.no_last_day { m.days.iter().filter(|d| !unsaid.plan(**d)).count() as i64 } else { 0 };
+    let unpaid = bills.iter().any(|b| b.open_minor != 0 && !b.later && !b.moving);
+    if wait > 0 && !unpaid {
+        return Some(Place::Listed(NO_LAST_DAY, wait, unsaid.open_minor()));
     }
     // A bill by hand charges nobody, so whoever got one is not among those a run could not charge.
     let by_hand = |s: &Stretch| here.iter().any(|h| h.billed_by == "by_hand" && (h.addon_id, h.first_day) == (s.addon_id, s.first_day));

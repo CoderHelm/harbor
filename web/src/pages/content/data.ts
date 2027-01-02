@@ -29,12 +29,12 @@ export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: (
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
-/** Finds records of a kind for a picker, however many there are, also those that are not published yet. */
-export const records = (kind: string): Find => ({
-  key: ["find", `content-${kind}`],
+/** Finds records of some kinds for a picker, however many there are, also those that are not published yet. */
+export const records = (...kinds: string[]): Find => ({
+  key: ["find", "content", ...kinds],
   get: async ({ search, ids }) => {
-    const its = await read<{ rows: { id: string; name: string; where: string }[]; next: string | null }>("/v1/content/page", { where: ids ? [`id:any:${ids.join(",")}`] : [`kind:any:${kind}`, "state:none:gone"], search: ids ? undefined : search, sort: "name", limit: 50 });
-    return { rows: its.rows.map((r) => ({ id: r.id, name: r.name, detail: kind === "plan" ? r.where : undefined })), more: its.next !== null };
+    const its = await read<{ rows: { id: string; name: string; where: string }[]; next: string | null }>("/v1/content/page", { where: ids ? [`id:any:${ids.join(",")}`] : [`kind:any:${kinds.join(",")}`, "state:none:gone"], search: ids ? undefined : search, sort: "name", limit: 50 });
+    return { rows: its.rows.map((r) => ({ id: r.id, name: r.name, detail: kinds.includes("plan") ? r.where : undefined })), more: its.next !== null };
   },
 });
 
@@ -109,6 +109,29 @@ export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (
 
 export const price = (m: Money) => money(m.amount_minor, m.currency);
 export const plain = (spans: Span[]) => spans.map((s) => s.text).join("");
+
+/** The currency of the chosen clubs. Without any it is that of all clubs, and unknown where they have several. */
+export const currencyOf = (clubs: { id: string; currency: string }[], chosen: unknown) => {
+  const ids = Array.isArray(chosen) ? chosen : [], all = new Set((ids.length ? clubs.filter((c) => ids.includes(c.id)) : clubs).map((c) => c.currency));
+  return all.size === 1 ? [...all][0] : undefined;
+};
+
+/** What to say at an amount that is in another currency than the clubs it is for. `path` is where it stands in the record. */
+export function otherCurrency(clubs: { id: string; currency: string }[], values: Values, path: string) {
+  const [first, n, inner] = path.split(".") as [string, string?, string?], lines = (values[first] ?? []) as Values[];
+  const row = inner ? lines[Number(n)] : values, field = inner ?? first, sum = row?.[field] as Money | undefined;
+  if (!sum || typeof sum !== "object" || !("amount_minor" in sum)) return undefined;
+  const chosen = ((inner ? row!.clubs : values.clubs) as string[] | undefined) ?? [];
+  if (inner && !chosen.length) return undefined;
+  // A plan may write the same amount again for some of its clubs.
+  const own = inner ? [] : ((values.at_clubs ?? []) as Values[]).filter((l) => l[field]).flatMap((l) => (l.clubs ?? []) as string[]);
+  const others = new Set(clubs.filter((c) => (!chosen.length || chosen.includes(c.id)) && !own.includes(c.id)).map((c) => c.currency));
+  if (![...others].some((c) => c !== sum.currency)) return undefined;
+  if (others.size === 1) return `This amount is in ${sum.currency}, and the clubs chosen use ${[...others][0]}. Write the amount again.`;
+  others.delete(sum.currency);
+  const left = [...others].sort().join(" and ");
+  return field === "joining_fee" && !inner ? `Some clubs use ${left}. Write their amount under Other terms at some clubs.` : `Some of the clubs use ${left}. Make one for each currency.`;
+}
 
 /** Lowest to highest, when a thing does not cost the same at every club. */
 export function range(prices: Schemas["ContentAmountAt"][]) {

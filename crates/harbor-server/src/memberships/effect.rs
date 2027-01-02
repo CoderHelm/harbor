@@ -65,6 +65,9 @@ pub struct Outlook {
     pub commitment_ends_on: Option<NaiveDate>,
     /// What the next bill takes for this membership, by the run that will take it. Other memberships of the same payer come on top.
     pub next_payment: Option<ExpectedPayment>,
+    /// It came from another system and nobody has said until when that system billed it. Harbor bills nothing for its days until
+    /// somebody does, so `next_payment` has at most what Harbor sold on top.
+    pub no_last_day: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -105,6 +108,10 @@ pub struct Effect {
     pub set_aside: Vec<Set>,
     /// The published price it takes, when it takes one. Send it back as `shown` to save.
     pub plan_price: Option<PlanPrice>,
+    /// Who pays for it and has no way to pay at the club it moves to, and that their bill waits.
+    pub no_way_to_pay: Option<String>,
+    /// Tell the member this first. The club's current system decides, and may charge for it.
+    pub current_system: Option<String>,
 }
 
 fn moment(life: &Life, on: NaiveDate) -> Moment {
@@ -120,7 +127,7 @@ fn moment(life: &Life, on: NaiveDate) -> Moment {
     Moment { on, state: state.text().into(), plan: term.plan.clone(), pays_minor, cadence: cadence.text().into(), free: free && state == State::Active }
 }
 
-pub(super) fn outlook(life: &Life, today: NaiveDate, next_payment: Option<ExpectedPayment>) -> Outlook {
+pub(super) fn outlook(life: &Life, today: NaiveDate, ahead: Ahead) -> Outlook {
     let mut moments = vec![moment(life, today)];
     for on in life.turns().into_iter().filter(|d| *d > today) {
         let m = moment(life, on);
@@ -132,7 +139,7 @@ pub(super) fn outlook(life: &Life, today: NaiveDate, next_payment: Option<Expect
             break;
         }
     }
-    Outlook { moments, ends_on: life.ends_on, commitment_ends_on: life.commitment(), next_payment }
+    Outlook { moments, ends_on: life.ends_on, commitment_ends_on: life.commitment(), next_payment: ahead.next, no_last_day: ahead.no_last_day }
 }
 
 fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, names: &Names) -> Vec<String> {
@@ -186,6 +193,7 @@ pub(super) fn of(
     (was, is): (Ahead, Ahead),
 ) -> Effect {
     let (title, text) = describe(what, r, names);
+    let paid_ahead_minor = was.corrected_minor - is.corrected_minor;
     let paid_elsewhere_minor = match (before, is.billed_elsewhere) {
         (Some(b), Some(billed)) => {
             let cost = |life: &Life| due(life, life.starts_on, billed, 1).iter().map(|l| l.amount_minor).sum::<i64>();
@@ -210,16 +218,18 @@ pub(super) fn of(
         title,
         text,
         currency: r.row.currency.clone(),
-        before: before.map(|b| outlook(&b.life, r.today, was.next)),
-        after: outlook(&after.life, r.today, is.next),
+        before: before.map(|b| outlook(&b.life, r.today, was)),
+        after: outlook(&after.life, r.today, is),
         lost: before.map(|b| lost(&b.life, &after.life, what, on, r, names)).unwrap_or_default(),
         needs_waiver: terms.iter().any(|t| !t.ok),
         second_person: None,
         terms,
-        paid_ahead_minor: was.corrected_minor - is.corrected_minor,
+        paid_ahead_minor,
         paid_elsewhere_minor,
         fee_minor: fees(&after.life) - before.map_or(0, |b| fees(&b.life)),
         set_aside,
         plan_price: None,
+        no_way_to_pay: None,
+        current_system: None,
     }
 }

@@ -45,7 +45,7 @@ export function useLine(line: RefObject<HTMLElement | null>) {
       el.toggleAttribute("data-after", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
     };
     const show = () => {
-      const tab = el.querySelector("[aria-current]")?.getBoundingClientRect(), box = el.getBoundingClientRect(), room = 32;
+      const tab = el.querySelector("[aria-current], .here")?.getBoundingClientRect(), box = el.getBoundingClientRect(), room = 32;
       if (tab && el.scrollWidth > el.clientWidth) el.scrollLeft += Math.max(0, tab.right + room - box.right) || Math.min(0, tab.left - room - box.left);
       edges();
     };
@@ -123,11 +123,13 @@ export const Empty = ({ title, children, action }: { title: string; children?: R
 /** What went wrong and what to do now, where it happened. A page somebody may not see is no error, and is not tried again. */
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
+  // Nobody knows yet is not a failure, and doing it again may do it twice.
+  const calm = refused || (error instanceof Failure && ["still_checking", "done_there"].includes(error.kind ?? ""));
   const said = error instanceof Failure ? error.message : "Something went wrong. Try again.";
   return (
     <div className="failed" role="alert">
-      <p className={refused && again ? undefined : "problem"}>{again ? said.replace(/ Try again\.$/, "") : said}</p>
-      {again && !refused && <Button small onClick={again}>Try again</Button>}
+      <p className={calm && (again || !refused) ? undefined : "problem"}>{again && !calm ? said.replace(/ Try again\.$/, "") : said}</p>
+      {again && !calm && <Button small onClick={again}>Try again</Button>}
     </div>
   );
 }
@@ -152,5 +154,5 @@ export function Offline() {
     window.addEventListener("online", on);
     return () => { window.removeEventListener("offline", off); window.removeEventListener("online", on); };
   }, []);
-  return <div role="status">{since && <p className="offline">No connection. This is from {clock(since)} or earlier.</p>}</div>;
+  return <div role="status">{since && <p className="offline">No connection. Last updated at {clock(since)} or earlier.</p>}</div>;
 }

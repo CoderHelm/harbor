@@ -143,7 +143,7 @@ async function install(io, o) {
   const at = await where(io, o);
   io.say(`  Signed in to account ${at.account} as ${at.arn}`);
   const there = await stackOf(io, at.name, at.region).catch((e) => { if (missing(e)) return undefined; throw e; });
-  if (there?.StackStatus === "ROLLBACK_COMPLETE") throw new Error(`An earlier try left an empty stack ${at.name}. Delete it with \`uninstall\`, then install again.`);
+  if (/^ROLLBACK_(COMPLETE|FAILED)$/.test(there?.StackStatus)) throw new Error(`An earlier try left an empty stack ${at.name}. Delete it with \`uninstall\`, then install again.`);
   if (there) throw new Error(`${at.name} is already installed in ${at.region}. Use \`status\` or \`update\`, or choose another name.`);
 
   io.say("\nStep 2 of 3: you and your club");
@@ -267,6 +267,11 @@ async function uninstall(io, o) {
   // A deleted stack is found only by its full id.
   const after = await settle(io, stack.StackId, at.region);
   if (after.StackStatus !== "DELETE_COMPLETE") throw new Error(`Some of it could not be deleted. Run this again, or look at the stack in the AWS console.\n${await why(io, stack.StackId, at.region)}`);
+  // The firewall of an install in another region is made by a function, and AWS may not let go of it in time.
+  if (at.region !== "us-east-1") {
+    const walls = await io.aws(["wafv2", "list-web-acls", "--scope", "CLOUDFRONT"], { region: "us-east-1" }).catch(() => ({}));
+    if (walls.WebACLs?.some((w) => w.Name === at.name)) io.say(`  The firewall ${at.name} is left over, and AWS charges for it. Delete it in the AWS WAF console, under Global (CloudFront).`);
+  }
   const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", database ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
   const last = (kept.DBClusterSnapshots ?? []).toSorted((a, b) => String(a.SnapshotCreateTime).localeCompare(String(b.SnapshotCreateTime))).at(-1)?.DBClusterSnapshotIdentifier;
   io.say(last ? `Deleted. Your database is kept as ${last}.\nTo start again from it: npx -y github:CoderHelm/harbor install --name ${at.stage} --region ${at.region} --restore ${last}`

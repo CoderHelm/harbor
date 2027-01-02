@@ -289,6 +289,8 @@ def show(folder):
     target = pathlib.Path(os.environ.get("PROOF_TARGET", ROOT / "target")) / "broken"
     copy = pathlib.Path(tempfile.mkdtemp(prefix="harbor-broken-"))
     try:
+        # What is taken away can be a right in the template.
+        os.environ["PROOF_TEMPLATE"] = str(copy)
         shutil.copytree(ROOT, copy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("target", "node_modules", ".git"))
         whole = build(copy, target, given.on)
         if whole is None:

@@ -48,6 +48,7 @@ fn by(cause: &str, how: &str) -> String {
         ("link", _) => "a page".into(),
         ("desk", _) => "a card reader".into(),
         ("staff", "card" | "bank") => "the desk, on file".into(),
+        ("member", "card" | "bank") => "the member, on file".into(),
         (cause, how) => format!("{cause}, {how}"),
     }
 }

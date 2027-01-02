@@ -1,6 +1,6 @@
 //! What must hold, whatever happened. The provider's book is believed, and Harbor's is not.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, NaiveDate, Utc};
 
@@ -181,6 +181,8 @@ pub struct Books {
     pub refunds: Vec<GivenBack>,
     pub shown: Vec<Shown>,
     pub bars: Vec<Bar>,
+    /// Days on which a person started two runs, and each of them had a bill of this shopper.
+    pub two_runs: Vec<(String, NaiveDate)>,
     pub unpaid: Vec<Unpaid>,
 }
 
@@ -404,7 +406,15 @@ impl Books {
         for c in self.provider.charges.iter().filter(a_try) {
             *tries.entry((&c.shopper, &c.token, c.at.date_naive())).or_default() += 1;
         }
-        for ((shopper, token, day), times) in tries.into_iter().filter(|(_, times)| *times > 1) {
+        // Two runs that people started on one day may take a bill each, as long as the card was good for both.
+        let a_bill_each = |shopper: &str, token: &str, day: NaiveDate| {
+            let of = |c: &Charge| self.payments.iter().find(|p| p.id == c.reference).and_then(|p| p.for_bill.as_ref());
+            let that_day = |c: &&Charge| c.shopper == shopper && c.token == token && c.at.date_naive() == day;
+            let all: Vec<&Charge> = self.provider.charges.iter().filter(a_try).filter(that_day).collect();
+            let bills: BTreeSet<&String> = all.iter().filter(|c| c.state == State::Taken).filter_map(|c| of(c)).collect();
+            self.two_runs.iter().any(|(s, d)| s == shopper && *d == day) && all.len() == 2 && bills.len() == 2
+        };
+        for ((shopper, token, day), times) in tries.into_iter().filter(|((shopper, token, day), times)| *times > 1 && !a_bill_each(shopper, token, *day)) {
             say(5, format!("{shopper} was charged {times} times on {token} on {day} without anybody asking for it"));
         }
         self.same_books(&mut say);
@@ -818,6 +828,27 @@ mod tests {
         b.payments[0].note = "It was taken once more, as PSP2.".into();
         b.provider.charges.push(Charge { reference: "pay1".into(), ..charge(3, 12_900) });
         assert!(rules(&b).contains(&5), "Harbor asked again besides");
+    }
+
+    #[test]
+    fn two_runs_of_one_day_take_a_bill_each_and_only_when_the_story_says_so() {
+        let mut b = good();
+        b.provider.charges.push(charge(2, 12_900));
+        b.payments.push(paid(2, 12_900));
+        b.payers[0].owed += 12_900;
+        b.payers[0].bills.push((DateTime::UNIX_EPOCH, 12_900));
+        b.shown.push(Shown { payment: "pay2".into(), ..b.shown[0].clone() });
+        for (n, p) in b.payments.iter_mut().enumerate() {
+            (p.by_itself, p.for_bill) = (true, Some(format!("bill{n}")));
+        }
+        assert!(rules(&b).contains(&5), "nobody said that two runs were started");
+        b.two_runs = vec![("S1".into(), b.provider.charges[0].at.date_naive())];
+        assert!(!rules(&b).contains(&5), "{:?}", b.broken());
+        b.provider.charges[0].state = State::Refused;
+        assert!(rules(&b).contains(&5), "the first try was refused");
+        b.provider.charges[0].state = State::Taken;
+        b.payments[1].for_bill = b.payments[0].for_bill.clone();
+        assert!(rules(&b).contains(&5), "both are for one bill");
     }
 
     #[test]

@@ -338,7 +338,11 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await page.goto("/price-increases");
   await page.getByRole("button", { name: "Add a price increase" }).click();
   const box = page.getByRole("dialog");
-  await box.getByLabel("Plan").selectOption({ index: 1 });
+  const plan = box.getByLabel("Plan", { exact: true });
+  // It is not known yet whether the plans are few or many.
+  await expect(plan).toBeEnabled();
+  if (await plan.evaluate((e) => e.tagName === "SELECT")) await plan.selectOption({ index: 1 });
+  else { await plan.click(); await page.getByRole("listbox").getByRole("option").first().click(); }
   await box.getByLabel("How").selectOption("percent");
   await box.getByLabel("Percent").fill("5");
   await box.getByRole("button", { name: /20\d\d/ }).last().click();

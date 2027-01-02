@@ -48,6 +48,9 @@ pub struct Arrival {
     pub other_starts_on: Option<NaiveDate>,
     /// The other one, when it is in Harbor already.
     pub membership_id: Option<Uuid>,
+    /// One of those it covers, to open their page. Missing for a key, and for a new one.
+    #[serde(default)]
+    pub member_id: Option<Uuid>,
     /// Who pays. Empty for a key, which has the number in `numbers`.
     #[serde(default)]
     pub payer: String,
@@ -58,6 +61,9 @@ pub struct Arrival {
     pub later_prices: Vec<LaterPrice>,
     #[serde(default)]
     pub numbers: ArrivalNumbers,
+    /// Who else pays for it after a yes, in the order in which they pay. Whoever pays the rest is the payer.
+    #[serde(default)]
+    pub shared: Vec<PaidPart>,
     /// What is no longer as it was when somebody answered. An answer holds only for what it was given for.
     #[serde(default)]
     pub changed: Vec<ArrivalChange>,
@@ -67,6 +73,33 @@ pub struct Arrival {
     /// What Harbor charges for it now. Missing for a new one.
     #[serde(default)]
     pub was: Option<ArrivalPrice>,
+    /// What the files have otherwise and a yes does not change: who pays a part, once Harbor billed it or somebody changed that in Harbor.
+    #[serde(default)]
+    pub stays: Vec<ArrivalChange>,
+    /// What each payer pays of the usual price before tax, for the first day that is not billed. Empty when nobody shares it.
+    #[serde(default)]
+    pub pays: Vec<ArrivalPayer>,
+    /// The first day of the new price, when Harbor billed days before it. Those keep the price they were billed at.
+    #[serde(default)]
+    pub price_from: Option<NaiveDate>,
+    /// The last day that Harbor billed, when a freeze loses some of those days. The next bill has them.
+    #[serde(default)]
+    pub corrects_to: Option<NaiveDate>,
+    /// Why nobody can say yes to it, and what to do first.
+    #[serde(default)]
+    pub cannot: Option<String>,
+}
+
+/// What one payer pays, now and after the change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct ArrivalPayer {
+    /// A person or a company. Empty for a key.
+    pub name: String,
+    /// The number in the files. Empty for somebody who is only in Harbor.
+    pub number: String,
+    /// In the currency of `was`.
+    pub before_minor: i64,
+    pub now_minor: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -77,11 +110,60 @@ pub struct ArrivalPrice {
     pub cadence: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, ToSchema)]
 pub struct LaterPrice {
     pub starts_on: NaiveDate,
     pub ends_on: Option<NaiveDate>,
     pub amount_minor: i64,
+}
+
+/// What somebody else pays of a membership.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct PaidPart {
+    /// A person or a company. Empty for a key.
+    pub name: String,
+    /// The number of the payer in the files. Empty for somebody who is only in Harbor.
+    pub number: String,
+    /// For each month, or each year of a plan paid by the year.
+    pub amount_minor: Option<i64>,
+    pub currency: Option<String>,
+    /// Such as `33.3333`. Missing together with the amount when they pay the rest.
+    pub percent: Option<String>,
+    /// Empty when it is the first day of the membership.
+    pub starts_on: Option<NaiveDate>,
+    pub ends_on: Option<NaiveDate>,
+    /// By an agreement with the company, so its part is rounded down.
+    #[serde(default)]
+    pub agreed: bool,
+}
+
+impl PaidPart {
+    fn in_words(&self) -> String {
+        let pays = match (self.amount_minor, &self.percent) {
+            (Some(minor), _) => amount(minor, self.currency.as_deref().unwrap_or_default()),
+            (_, Some(percent)) => format!("{percent}%"),
+            _ => "the rest".into(),
+        };
+        let day = |word: &str, d: Option<NaiveDate>| d.map(|d| format!(" {word} {d}")).unwrap_or_default();
+        format!("{} {pays}{}{}", self.name, day("from", self.starts_on), day("to", self.ends_on)).trim_start().into()
+    }
+}
+
+/// Who shares a bill and what they pay, in words.
+pub(super) fn shared_in_words(parts: &[PaidPart]) -> String {
+    if parts.is_empty() { "nobody".into() } else { parts.iter().map(PaidPart::in_words).collect::<Vec<_>>().join(", ") }
+}
+
+/// Millionths as a percentage without zeros at the end.
+pub(super) fn percent(ppm: i64) -> String {
+    let (whole, rest) = (ppm / 10_000, format!("{:04}", ppm % 10_000));
+    let rest = rest.trim_end_matches('0');
+    if rest.is_empty() { whole.to_string() } else { format!("{whole}.{rest}") }
+}
+
+pub(super) fn ppm(percent: &str) -> i64 {
+    let (whole, rest) = percent.split_once('.').unwrap_or((percent, ""));
+    format!("{whole}{rest:0<4}").parse().unwrap_or_default()
 }
 
 /// Whom and what it is about, by the numbers of the files.
@@ -96,7 +178,7 @@ pub struct ArrivalNumbers {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct ArrivalChange {
-    /// `price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`.
+    /// `price`, `cadence`, `later_prices`, `plan`, `payer`, `shared`, `people`, `club`, `starts_on`, `ends_on`, `freezes` or `billed_through`.
     pub what: String,
     pub before: String,
     pub now: String,
@@ -106,11 +188,20 @@ impl Arrival {
     /// For a key: numbers, and nobody's name.
     pub(super) fn without_names(&mut self) {
         self.person.clear();
+        self.member_id = None;
         self.payer.clear();
         for c in self.changed.iter_mut().filter(|c| c.what == "payer") {
             for who in [&mut c.before, &mut c.now] {
                 *who = who.rsplit_once(" (").map(|(_, number)| number.trim_end_matches(')').to_string()).unwrap_or_default();
             }
+        }
+        self.shared.iter_mut().for_each(|p| p.name.clear());
+        self.pays.iter_mut().for_each(|p| p.name.clear());
+        self.stays.clear();
+        let now = shared_in_words(&self.shared);
+        for c in self.changed.iter_mut().chain(&mut self.differs).filter(|c| c.what == "shared") {
+            c.before.clear();
+            c.now.clone_from(&now);
         }
         // These hold a name alone, which may have brackets of its own.
         for c in self.differs.iter_mut().filter(|c| c.what == "payer") {
@@ -135,11 +226,14 @@ impl Arrival {
             ("later_prices", was.later_prices != self.later_prices, later(was), later(self)),
             ("plan", was.numbers.plan != self.numbers.plan, who(&was.plan, &was.numbers.plan), who(&self.plan, &self.numbers.plan)),
             ("payer", was.numbers.payer != self.numbers.payer, who(&was.payer, &was.numbers.payer), who(&self.payer, &self.numbers.payer)),
+            ("shared", was.shared != self.shared, shared_in_words(&was.shared), shared_in_words(&self.shared)),
             ("people", was.numbers.people != self.numbers.people, was.numbers.people.join(", "), self.numbers.people.join(", ")),
             ("club", was.numbers.club != self.numbers.club, was.numbers.club.clone(), self.numbers.club.clone()),
             ("starts_on", was.starts_on != self.starts_on, was.starts_on.to_string(), self.starts_on.to_string()),
             ("ends_on", was.ends_on != self.ends_on, day(was.ends_on), day(self.ends_on)),
             ("billed_through", was.billed_through != self.billed_through, day(was.billed_through), day(self.billed_through)),
+            // Once the price is written there is no day to say any more.
+            ("price_from", self.price_from.is_some() && was.price_from != self.price_from, day(was.price_from), day(self.price_from)),
         ];
         all.into_iter().filter(|c| c.1).map(|(what, _, before, now)| ArrivalChange { what: what.into(), before, now }).collect()
     }
@@ -151,11 +245,14 @@ pub(super) fn in_words(changed: &[ArrivalChange]) -> String {
         "cadence" => "how often it is paid",
         "later_prices" => "its later prices",
         "payer" => "who pays",
+        "shared" => "who pays a part",
+        "freezes" => "a freeze",
         "people" => "who is covered",
         "starts_on" => "the first day",
         "ends_on" => "the last day",
         "billed_through" => "the last billed day",
         "price" => "the price",
+        "price_from" => "the first day of the new price",
         "plan" => "the plan",
         _ => "the club",
     };
@@ -211,8 +308,20 @@ pub(super) struct Listed {
     /// Prices for a time by membership, each with the number of its row, and the rows that could not be read.
     pub later: HashMap<String, Vec<(String, LaterPrice)>>,
     pub unread: HashSet<String>,
+    /// Rows of freezes that could not be read.
+    pub(super) unread_freezes: HashSet<String>,
     /// Answers that no longer hold, because the files say something else now.
     lapsed: HashMap<String, Vec<ArrivalChange>>,
+    /// Who pays a part of each membership in the files.
+    pub(super) shared: HashMap<String, Vec<PaidPart>>,
+    /// Memberships in Harbor that other people share after these files.
+    pub(super) shared_anew: HashSet<Uuid>,
+    /// Memberships whose payers stay as Harbor has them, whatever the files say.
+    pub(super) shared_kept: HashSet<Uuid>,
+    /// Those of them where the files have others, by number.
+    pub(super) shared_stays: Vec<String>,
+    /// The days of each freeze in the files, by membership and row.
+    pub(super) freezes: HashMap<String, HashMap<String, (NaiveDate, Option<NaiveDate>)>>,
     /// Names of people and plans, by file and number.
     pub names: HashMap<(&'static str, String), String>,
 }
@@ -241,6 +350,53 @@ pub(super) struct Found {
     pub waiting: Vec<Arrival>,
     /// What a row changes where Harbor does not charge, and the same without names.
     pub told: HashMap<String, (String, Option<&'static str>)>,
+}
+
+/// Who pays a part of each membership, as the rows say it.
+async fn shared(
+    db: &mut PgConnection,
+    checked: &Checked,
+    rows: &HashMap<String, Brief>,
+    names: &HashMap<(&'static str, String), String>,
+) -> Result<HashMap<String, Vec<PaidPart>>> {
+    let parts = || checked.files.iter().filter(|f| f.spec.name == "membership_payers").flat_map(|f| &f.rows).filter(|r| !super::is_own(r));
+    let of = |r: &Row| {
+        let person = r.text("person_id").map(|p| ("people", p.to_string()));
+        person.or_else(|| r.text("company_id").map(|c| ("companies", c.to_string())))
+    };
+    let mut wanted: Vec<(&str, String)> = parts().filter_map(of).filter(|k| !names.contains_key(k)).collect();
+    wanted.sort();
+    wanted.dedup();
+    let (files, keys): (Vec<&str>, Vec<String>) = wanted.into_iter().unzip();
+    let here: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT r.file, r.source_key, coalesce((SELECT first_name || ' ' || last_name FROM people.person WHERE id = r.target_id), (SELECT name FROM people.company WHERE id = r.target_id))
+         FROM platform.import_record r JOIN unnest($2::text[], $3::text[]) k(file, key) ON k.file = r.file AND k.key = r.source_key
+         WHERE r.source = $1 AND (EXISTS (SELECT 1 FROM people.person WHERE id = r.target_id) OR EXISTS (SELECT 1 FROM people.company WHERE id = r.target_id))",
+    )
+    .bind(&checked.source)
+    .bind(files)
+    .bind(keys)
+    .fetch_all(db)
+    .await?;
+    let here: HashMap<(String, String), String> = here.into_iter().map(|(file, key, name)| ((file, key), name)).collect();
+    let mut out: HashMap<String, Vec<PaidPart>> = HashMap::new();
+    for r in parts() {
+        let (Some(membership), Some(who)) = (r.text("membership_id"), of(r)) else { continue };
+        let name = names.get(&who).or_else(|| here.get(&(who.0.to_string(), who.1.clone()))).cloned().unwrap_or_else(|| who.1.clone());
+        let number = |column: &str| r.values.get(column).and_then(Value::as_i64);
+        let begins = rows.get(membership).map(|m| m.starts);
+        out.entry(membership.into()).or_default().push(PaidPart {
+            name,
+            number: who.1,
+            amount_minor: number("amount"),
+            currency: number("amount").and_then(|_| r.text("currency").map(Into::into)),
+            percent: number("percent").map(percent),
+            starts_on: day(r, "starts_on").filter(|d| begins.is_none_or(|b| b != *d)),
+            ends_on: day(r, "ends_on"),
+            agreed: r.values.get("agreed") == Some(&Value::Bool(true)),
+        });
+    }
+    Ok(out)
 }
 
 fn day(row: &Row, column: &str) -> Option<NaiveDate> {
@@ -314,12 +470,14 @@ impl Listed {
             ("plans", "plans", ["name"].as_slice()),
             ("cadence", "plans", ["billing_cadence"].as_slice()),
             ("clubs", "clubs", ["name"].as_slice()),
+            ("companies", "companies", ["name"].as_slice()),
         ] {
             for r in file(from) {
                 names.insert((name, r.id.clone()), columns.iter().filter_map(|c| r.text(c)).collect::<Vec<_>>().join(" "));
             }
         }
-        let unread = checked.problems.iter().filter(|p| p.file == "price_changes").filter_map(|p| p.old_id.clone()).collect();
+        let unread = |file: &str| checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.clone()).collect();
+        let shared = shared(&mut *db, checked, &rows, &names).await?;
         let agreed: Vec<(String, Value)> = sqlx::query_as(
             "SELECT source_key, values FROM platform.incoming_change WHERE source = $1 AND file = 'memberships' AND fingerprint = $2 AND settled_at IS NOT NULL",
         )
@@ -327,6 +485,11 @@ impl Listed {
         .bind(AGREED)
         .fetch_all(db)
         .await?;
+        let mut freezes: HashMap<String, HashMap<String, _>> = HashMap::new();
+        for r in file("freezes") {
+            let Some(starts_on) = day(r, "starts_on") else { continue };
+            freezes.entry(text(r, "membership_id")).or_default().insert(r.id.clone(), (starts_on, day(r, "ends_on")));
+        }
         let agreed = agreed.into_iter().map(|(number, of)| Ok((number, serde_json::from_value(of)?))).collect::<Result<_>>()?;
         let mut out = Self {
             harbor: checked.source == HARBOR_SOURCE,
@@ -336,8 +499,14 @@ impl Listed {
             said: HashMap::new(),
             agreed,
             later: HashMap::new(),
-            unread,
+            unread: unread("price_changes"),
+            unread_freezes: unread("freezes"),
             lapsed: HashMap::new(),
+            shared,
+            shared_anew: HashSet::new(),
+            shared_kept: HashSet::new(),
+            shared_stays: Vec::new(),
+            freezes,
             names,
         };
         for (number, same, other, membership_id, of, loaded) in answers {
@@ -632,10 +801,10 @@ impl Listed {
             payer: self.name("people", &b.payer),
             ends_on: b.ends,
             later_prices: b.later.clone(),
+            shared: self.shared.get(number).cloned().unwrap_or_default(),
             numbers: ArrivalNumbers { club: b.club.clone(), payer: b.payer.clone(), plan: b.plan.clone(), people: b.people.clone() },
             changed: Vec::new(),
-            differs: Vec::new(),
-            was: None,
+            ..Arrival::default()
         }
     }
 
@@ -730,6 +899,9 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let Some(d) = asked.iter().find(|d| d.number == c.number && d.other == c.other) else {
             return Err(Error::invalid("choices", format!("{} is not waiting in this import.", c.number)));
         };
+        if let Some(why) = &d.cannot {
+            return Err(Error::conflict(format!("{}: {why}", c.number)));
+        }
         if c.same && c.other.is_none() {
             return Err(Error::invalid("choices", format!("There is no other membership that {} could be.", c.number)));
         }

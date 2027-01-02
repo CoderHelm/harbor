@@ -19,7 +19,7 @@ const LONG = 200;
  * Does one thing to all chosen rows. Before it starts it says how many, what happens, for whom it cannot be done and why, and who they are.
  * Every number and every line is the server's, and nothing is worked out here: what is shown is what will happen.
  */
-export function Many<T extends { id: string }>({ title, list, action, set = {}, what, noun, button, ready = true, done = "Started. It goes on under Running work at the top.", children, onClose }: {
+export function Many<T extends { id: string }>({ title, list, action, set = {}, what, noun, button, ready = true, done = "Started. You can follow it under Running work at the top.", children, onClose }: {
   title: string; list: string; /** The name of the action on the server. */ action: string; set?: Record<string, unknown>; what: Chosen<T>; noun: [string, string];
   /** The words on the button. Without a number while it is not known. */ button: (n?: number) => string; /** False until its fields are filled. */ ready?: boolean; done?: string; children?: ReactNode; onClose: () => void;
 }) {

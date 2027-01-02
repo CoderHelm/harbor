@@ -16,6 +16,11 @@ fn desk() -> Vec<Route> {
     let item = json!({ "club_id": NOBODY, "name": "x", "barcodes": [], "price_minor": 30, "tax_rate": 30, "counted": true });
     vec![
         ("scan", person(May("desk.use", Named)), json!({ "club_id": NOBODY, "text": "x" })),
+        ("scanAtScreen", person(May("desk.use", Named)), json!({ "club_id": NOBODY, "text": "x" })),
+        ("readScreen", May("desk.use", Named), at(NOBODY)),
+        ("readScreenLogo", May("desk.use", Named), at(NOBODY)),
+        ("readScreenEntry", May("desk.use", Its), none()),
+        ("readScreenPhoto", May("desk.use", Its), none()),
         ("findAtDesk", May("desk.use", Named), Value::from(format!("club_id={NOBODY}&text=x"))),
         ("readDeskCard", May("desk.use", Named), at(NOBODY)),
         ("listEntries", May("desk.use", Its), none()),
@@ -48,6 +53,9 @@ fn desk() -> Vec<Route> {
         ("addCard", person(May("desk.use", Its)), json!({ "value": "x" })),
         ("endCard", person(May("desk.use", Its)), json!({ "value": "x", "reason": "x" })),
         ("readEntryRules", May("access.manage", Named), at(NOBODY)),
+        ("readCheckInScreens", Any(&["settings.manage", "access.manage"]), at(NOBODY)),
+        ("saveCheckInScreens", person(Any(&["settings.manage", "access.manage"])), json!({ "club_id": NOBODY, "settings": {}, "version": 0 })),
+        ("followCheckInScreens", person(Any(&["settings.manage", "access.manage"])), json!({ "club_id": NOBODY, "version": 0 })),
         (
             "changeEntryRules",
             person(May("access.manage", Named)),

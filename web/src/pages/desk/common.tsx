@@ -1,18 +1,18 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef } from "react";
-import api, { ask, Failure, type Key } from "../../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { moment, momentIn } from "../../format";
+import { moment, momentIn, zoneName } from "../../format";
 import { useKept } from "../../kept";
 import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 /** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
-export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done }: { fresh?: string[]; done?: (answer: O, input: I) => void } = {}) {
+export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done, failed }: { fresh?: string[]; done?: (answer: O, input: I) => void; failed?: (e: Error) => void } = {}) {
   const client = useQueryClient();
   // Two presses can come before the page has drawn the first.
   const sending = useRef(false);
-  const change = useKept(send, (answer, input) => { sending.current = false; for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); }, () => { sending.current = false; });
+  const change = useKept(send, (answer, input) => { sending.current = false; for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); }, (e) => { sending.current = false; failed?.(e); });
   const wrong = (field: string) => (change.error instanceof Failure && change.error.field === field ? change.error.message : undefined);
   const go = (input: I) => { if (sending.current) return; sending.current = true; change.mutate(input); };
   return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };
@@ -29,10 +29,15 @@ export type Here = () => Promise<string | undefined>;
 export const pointsOf = (club?: string) => queryOptions({ queryKey: ["points", club], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
 export const usePoints = (club?: string) => useQuery({ ...pointsOf(club), enabled: Boolean(club) });
 
+/** Which desk of the club this computer stands at. */
+export const POINT = "harbor-desk-point";
+export const desksOf = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
+
 /** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
 export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
-  const look = large ? "face large" : "face";
-  return photo ? <img className={look} src={`/v1/people/${id}/photo?v=${photo}`} alt="" /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
+  const look = large ? "face large" : "face", src = photo ? `/v1/people/${id}/photo?v=${photo}` : undefined, [lost, setLost] = useState<string>();
+  // One that can't be loaded leaves the letters at its place, in the same size.
+  return src && src !== lost ? <img className={look} src={src} alt="" onError={() => setLost(src)} /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
 }
 
 const inZone = (zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) => new Intl.DateTimeFormat(language, { ...how, timeZone: zone });
@@ -43,12 +48,11 @@ export const clockThere = (text: string, zone?: string) => inZone(zone, { timeSt
 /** A time of today is a time, and any other has its day. */
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
 
-const zoneOf = (text: string, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
 /** Each club has its own clock. With clubs of more than one time zone in sight, a time says which one it is of. */
 export function useWhen() {
   const { clubs } = useScope();
-  const several = useMemo(() => { const now = new Date().toISOString(); return new Set([...new Set(clubs.map((c) => c.time_zone))].map((z) => zoneOf(now, z))).size > 1; }, [clubs]);
-  return useCallback((text: string, zone: string) => (several ? `${when(text, zone)} ${zoneOf(text, zone)}` : when(text, zone)), [several]);
+  const several = useMemo(() => { const now = new Date().toISOString(); return new Set([...new Set(clubs.map((c) => c.time_zone))].map((z) => zoneName(now, z))).size > 1; }, [clubs]);
+  return useCallback((text: string, zone: string) => (several ? `${when(text, zone)} ${zoneName(text, zone)}` : when(text, zone)), [several]);
 }
 type When = ReturnType<typeof useWhen>;
 /** Columns that show a time, made again only when it is said another way. */
@@ -75,4 +79,11 @@ export function save(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The time where the club is. */
+export function Clock({ zone }: { zone: string }) {
+  const [now, setNow] = useState(() => new Date().toISOString());
+  useEffect(() => { const t = setInterval(() => setNow(new Date().toISOString()), 5_000); return () => clearInterval(t); }, []);
+  return <time className="desk-clock">{clockThere(now, zone)}</time>;
 }

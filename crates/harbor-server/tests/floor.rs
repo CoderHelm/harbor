@@ -92,7 +92,7 @@ async fn two_desks_never_take_the_same_person(pool: PgPool) {
     // One that another desk has is refused by name, and taken only when that is meant.
     let no = next(second, json!({ "person_id": una })).await;
     assert_eq!(no.status, 409, "{}", no.body);
-    assert!(no.body["detail"].as_str().unwrap().starts_with("Una Moss is with "), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().starts_with("Una Moss is already being helped by "), "{}", no.body);
     let seen = floor(&p, &desks[second]).await;
     assert_eq!((&seen["waiting"][0]["mine"], &seen["waiting"][1]["mine"]), (&json!(false), &json!(true)));
     assert!(seen["waiting"][0]["taken_by"].is_string());
@@ -410,6 +410,13 @@ async fn whoever_comes_twice_is_in_the_list_once(pool: PgPool) {
     let now = floor(&p, &p.staff).await;
     let came = now["came_in"].as_array().unwrap();
     assert_eq!((came.len(), &came[0]["times"], &came[0]["entry_id"], &now["in_today"]), (1, &json!(2), &last["id"], &json!(1)));
+
+    // They are here without a photo, and nobody is asked who does not want one.
+    sqlx::query("DELETE FROM people.person_photo").execute(&p.app.pool).await.unwrap();
+    assert_eq!(floor(&p, &p.staff).await["came_in"][0]["photo_needed"], json!(true));
+    let choice = p.staff.send("PUT", &format!("/v1/people/{}/photo/choice", p.ada), Some(json!({ "declined": true }))).await;
+    assert_eq!(choice.status, 200, "{}", choice.body);
+    assert_eq!(floor(&p, &p.staff).await["came_in"][0]["photo_needed"], json!(false));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

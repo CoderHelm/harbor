@@ -32,7 +32,7 @@ export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club
     done: (b, { s }) => {
       setAsking(undefined);
       onFresh();
-      toast(`${b.first_name} is ${b.state === "waiting" ? "on the wait list of" : "booked into"} ${s.name}, ${clockOf(s.starts_local)}.`, async () => { await ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: b.id } }, headers: onceFor(b.id, 1), body: { waive: null } })); onFresh(); });
+      toast(`${b.first_name} is ${b.state === "waiting" ? "on the wait list for" : "booked for"} ${s.name}, ${clockOf(s.starts_local)}.`, async () => { await ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: b.id } }, headers: onceFor(b.id, 1), body: { waive: null } })); onFresh(); });
     },
   });
   const check = useChange((s: Session) => ask(api.GET("/v1/bookings/check", { params: { query: { session_id: s.id, person_id: card!.person_id } } })), {
@@ -68,7 +68,7 @@ export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club
         </Dialog>
       ) : (
         <Reasons
-          title={`Book ${asking.s.name} anyway?`} does="Book anyway" choices={["Agreed with the coach", "The coach asked for it", "Trial class"]} busy={book.busy} error={book.error}
+          title={`Book ${asking.s.name} anyway?`} does="Book anyway" choices={["Agreed with the coach", "Requested by the coach", "Trial class"]} busy={book.busy} error={book.error}
           onClose={() => { setAsking(undefined); book.clear(); }} onDo={(reason) => book.go({ s: asking.s, reason, wait: asking.standing.places_left <= 0 })}
         >{asking.standing.refusals.map((r) => <p key={r.code}>{inWords(r.text)}</p>)}</Reasons>
       ))}

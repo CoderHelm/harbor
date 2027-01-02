@@ -38,6 +38,16 @@ impl Press {
         Self { version: Some(version), ..Self::new(path, body) }
     }
 
+    /// Pressed once more, with a yes to what was asked. One without a request has it in its address.
+    pub fn with_yes(&self, field: &str) -> Self {
+        let mut again = Self::new(self.path.clone(), self.body.clone());
+        match again.body.as_object_mut() {
+            Some(body) => drop(body.insert(field.into(), true.into())),
+            None => again.path += &format!("?{field}=true"),
+        }
+        again
+    }
+
     pub fn refund(payment: &str) -> Self {
         Self::new(format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Asked at the desk", "owes_less": false }))
     }

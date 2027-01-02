@@ -41,12 +41,13 @@ use crate::schedule::outside::Ref;
 
 mod changed;
 mod currency;
+pub(crate) mod prices;
 pub(crate) mod program;
 pub mod twice;
 mod whose;
 
 pub use currency::OtherCurrency;
-use twice::{Listed, Refusal};
+use twice::{Arrival, Listed, Refusal};
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
@@ -280,6 +281,41 @@ struct Here {
     gone: bool,
     /// Harbor holds more about it now than a file can say, so a file never replaces it.
     settled: bool,
+    /// Harbor had it changed in the other system after these files were taken from it, so they are older.
+    older: bool,
+    /// Of a membership with changes of its own, how far its plan is billed.
+    billed: Option<BilledTo>,
+}
+
+/// How far the plan of a membership is billed that was changed in Harbor.
+#[derive(Clone, Copy)]
+enum BilledTo {
+    /// Harbor has billed no day of it. This is what a file said last.
+    There(Option<NaiveDate>),
+    /// Harbor bills it, so far up to the first of these days, and began after the other one.
+    Here(NaiveDate, Option<NaiveDate>),
+}
+
+impl Here {
+    /// The last billed day a file gives although all else stays as Harbor has it. What else was sold or changed here bills no day of
+    /// the plan, so until Harbor does, only the other system knows that day.
+    fn last_day(&self, file: &str, row: &Row) -> Option<NaiveDate> {
+        let Some(BilledTo::There(known)) = self.billed.filter(|_| file == "memberships") else { return None };
+        billed_day(row).filter(|day| known.is_none_or(|known| *day > known))
+    }
+
+    /// Why another last billed day in a file is not followed.
+    fn not_followed(&self, file: &str, row: &Row) -> Option<String> {
+        let Some(BilledTo::Here(last, before)) = self.billed.filter(|_| file == "memberships") else { return None };
+        let day = billed_day(row).filter(|day| *day != last && Some(*day) != before)?;
+        Some(format!(
+            "Harbor billed this membership up to {last}, so the last billed day in this row, {day}, isn't followed. If the same days were billed twice, give the member a credit in Harbor."
+        ))
+    }
+}
+
+fn billed_day(row: &Row) -> Option<NaiveDate> {
+    row.text("billed_through").and_then(|d| d.parse().ok())
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -309,8 +345,15 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here =
-                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
+            let here = Here {
+                target: r.get("id"),
+                fingerprint: r.get("fingerprint"),
+                edited: loaded != Some(r.get("version")),
+                gone: r.get("gone"),
+                settled: false,
+                older: false,
+                billed: None,
+            };
             (r.get("key"), here)
         })
         .collect();
@@ -327,7 +370,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .fetch_all(db)
         .await?;
         for (key, target, fingerprint) in away {
-            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, older: false, billed: None });
         }
     }
     Ok(found)
@@ -343,10 +386,11 @@ enum Fate {
 }
 
 fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwrite: bool) -> Fate {
-    let class = source != HARBOR_SOURCE && classes::kind(file).is_some();
+    let class = source != HARBOR_SOURCE && (classes::kind(file).is_some() || file == "old_ids");
     match here {
         None => Fate::New,
         Some(_) if classes::once(file) => Fate::Same,
+        Some(h) if h.older => Fate::Same,
         // It was taken back when it went missing, and here it is again.
         Some(h) if class && h.gone => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
@@ -378,7 +422,7 @@ pub struct Counts {
     /// New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.
     /// One can stand in more than one file, and one answer counts for all of them.
     #[serde(default)]
-    pub waiting: Vec<twice::Arrival>,
+    pub waiting: Vec<Arrival>,
     /// Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them.
     #[serde(default)]
     pub needs_person: BTreeSet<String>,
@@ -396,6 +440,36 @@ impl Counts {
             Fate::Kept => self.kept += 1,
         }
     }
+}
+
+/// What Harbor had changed in the other system after these files were taken from it.
+async fn mark_older(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>, taken: DateTime<Utc>) -> Result<()> {
+    let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
+    let later: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.target_id FROM platform.import_record r JOIN platform.command c ON c.id = r.command_id WHERE r.file = $1 AND r.target_id = ANY($2) AND c.decided_at > $3",
+    )
+    .bind(file)
+    .bind(ids)
+    .bind(taken)
+    .fetch_all(db)
+    .await?;
+    let later: HashSet<Uuid> = later.into_iter().collect();
+    here.values_mut().for_each(|h| h.older = later.contains(&h.target));
+    Ok(())
+}
+
+/// Notes what a change that Harbor passed on became here, so that the next import knows it again and an older one
+/// leaves it alone.
+pub(crate) async fn made_there(db: &mut PgConnection, source: &str, file: &str, key: &str, id: Uuid, command: Uuid) -> Result<()> {
+    let sql = format!(
+        "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, command_id)
+         SELECT $1, $2, $3, '', t.id, t.version, $5 FROM {} t WHERE t.id = $4
+         ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = '', target_id = excluded.target_id, target_version = excluded.target_version,
+           command_id = excluded.command_id, gone_at = NULL, updated_at = now()",
+        table(file)
+    );
+    sqlx::query(fixed(sql)).bind(source).bind(file).bind(key).bind(id).bind(command).execute(db).await?;
+    Ok(())
 }
 
 /// People who were made one from two records, ways to pay that were removed, and memberships with
@@ -423,9 +497,23 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
         _ => return Ok(()),
     };
     let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
-    let settled: Vec<(Uuid,)> = sqlx::query_as(sql).bind(ids).fetch_all(db).await?;
+    let settled: Vec<(Uuid,)> = sqlx::query_as(sql).bind(ids).fetch_all(&mut *db).await?;
     let settled: HashSet<Uuid> = settled.into_iter().map(|s| s.0).collect();
     here.values_mut().for_each(|h| h.settled = settled.contains(&h.target));
+    if file == "memberships" && !settled.is_empty() {
+        let billed: Vec<(Uuid, Option<NaiveDate>, Option<NaiveDate>, Option<NaiveDate>)> = sqlx::query_as(
+            "SELECT m.id, m.billed_through, d.last, d.before FROM memberships.membership m JOIN memberships.membership_start s ON s.membership_id = m.id
+             CROSS JOIN LATERAL (SELECT max(b.last_day) AS last, max(b.there_until) AS before FROM billing.days_to_settle t JOIN billing.billed_days b ON b.id = t.id
+               WHERE t.membership_id = m.id AND t.addon_id IS NULL) d
+             WHERE m.id = ANY($1)",
+        )
+        .bind(settled.iter().copied().collect::<Vec<_>>())
+        .fetch_all(db)
+        .await?;
+        let billed: HashMap<Uuid, BilledTo> =
+            billed.into_iter().map(|(id, there, last, before)| (id, last.map_or(BilledTo::There(there), |last| BilledTo::Here(last, before)))).collect();
+        here.values_mut().for_each(|h| h.billed = billed.get(&h.target).copied());
+    }
     Ok(())
 }
 
@@ -434,7 +522,36 @@ struct Around {
     stands: Stands,
     open: Open,
     whole: bool,
+    /// When these files were taken from the other system.
+    taken: DateTime<Utc>,
     listed: Listed,
+    parts: NewParts,
+}
+
+/// Memberships whose shared bill is written anew by the files, by their numbers.
+struct NewParts {
+    /// The files have a list of who shares, and it is the whole one.
+    all: bool,
+    shared: HashSet<String>,
+    /// With a fixed amount in a currency that the row names.
+    named: HashSet<(String, String)>,
+}
+
+impl NewParts {
+    fn read(checked: &Checked, whole: bool) -> Self {
+        let rows = rows_of(checked, "membership_payers");
+        let of = |r: &Row| r.text("membership_id").map(str::to_string);
+        Self {
+            all: whole && checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0),
+            shared: rows.iter().filter_map(of).collect(),
+            named: rows.iter().filter_map(|r| Some((of(r)?, r.text("currency")?.to_string()))).collect(),
+        }
+    }
+
+    /// Whether what Harbor holds of a membership in another currency goes away with this load.
+    fn replace(&self, membership: &str, currency: &str) -> bool {
+        if self.shared.contains(membership) { self.named.contains(&(membership.into(), currency.into())) } else { self.all }
+    }
 }
 
 /// What a load has to leave alone. The parts of a bill go with their membership, and what belongs to a
@@ -531,14 +648,35 @@ fn rows_of<'a>(checked: &'a Checked, file: &str) -> &'a [Row] {
 }
 
 /// Files whose rows can change what Harbor charges for a membership.
-const ASKED: [&str; 3] = ["plans", "memberships", "price_changes"];
+const ASKED: [&str; 5] = ["plans", "memberships", "membership_people", "freezes", "price_changes"];
 
-/// About prices for a time that the files no longer have, so there is no line to name.
-fn gone_prices(severity: &str, all: impl IntoIterator<Item = (String, String, Option<&'static str>)>) -> Vec<Value> {
+/// Files whose rows wait together with the membership they belong to.
+const OF_A_MEMBERSHIP: [&str; 3] = ["membership_payers", "membership_people", "freezes"];
+
+/// The changes of memberships that nobody has said yes to, by number.
+type Waits = HashMap<String, Arrival>;
+
+/// Found in the files so far. A new membership that waits is not in Harbor, so nothing can be written beside it.
+fn waits(all: &[Counts]) -> Waits {
+    all.iter().flat_map(|c| &c.waiting).filter(|d| !d.differs.is_empty()).map(|d| (d.number.clone(), d.clone())).collect()
+}
+
+/// Says why others pay a part as before, for those memberships that have no row in the file to say it for.
+fn parts_wait(checked: &Checked, asked: &[Arrival]) -> Vec<Value> {
+    let named: HashSet<&str> = rows_of(checked, "membership_payers").iter().filter_map(|r| r.text("membership_id")).collect();
+    let gone = asked.iter().filter(|d| !named.contains(d.number.as_str()));
+    gone.map(
+        |d| json!({ "severity": "refused", "file": "memberships", "old_id": d.number, "message": changed::why(d), "kind": changed::kind(d), "value": d.number }),
+    )
+    .collect()
+}
+
+/// About prices for a time and freezes that the files no longer have, so there is no line to name.
+fn gone_rows(file: &str, severity: &str, all: impl IntoIterator<Item = (String, String, Option<&'static str>)>) -> Vec<Value> {
     let mut all: Vec<_> = all.into_iter().collect();
     all.sort();
     all.into_iter()
-        .map(|(id, message, kind)| json!({ "severity": severity, "file": "price_changes", "old_id": id, "message": message, "kind": kind, "value": kind.map(|_| &id) }))
+        .map(|(id, message, kind)| json!({ "severity": severity, "file": file, "old_id": id, "message": message, "kind": kind, "value": kind.map(|_| &id) }))
         .collect()
 }
 
@@ -548,22 +686,40 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
     let (mut refused, mut told) = (Vec::new(), Vec::new());
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
+        let mut waiting = waits(&out);
+        if file.spec.name == "membership_payers" {
+            let asked = around.listed.shares_that_wait(db, &checked.source, None, links).await?;
+            refused.append(&mut parts_wait(checked, &asked));
+            told.append(&mut parts_stay(&around.listed.shared_stays));
+            waiting.extend(asked.iter().map(|d| (d.number.clone(), d.clone())));
+            counts.waiting.extend(asked);
+        }
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
+            mark_older(db, file.spec.name, &mut here, around.taken).await?;
             let mut written = Vec::new();
             let mut touched = Vec::new();
             for row in chunk {
-                let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
+                let found = here.get(&row.id);
+                let mut what = fate(&checked.source, file.spec.name, found, &row.fingerprint(), overwrite);
                 let stand = around.stands.of(file.spec.name, row);
+                if what == Fate::Kept && found.is_some_and(|h| h.last_day(file.spec.name, row).is_some()) {
+                    what = Fate::Changed;
+                }
+                if let Some(message) = found.filter(|_| what == Fate::Kept && stand == Stand::Take).and_then(|h| h.not_followed(file.spec.name, row)) {
+                    told.push(json!({ "severity": "warning", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": "billed_through", "message": message, "kind": null }));
+                }
                 if stand == Stand::Take && matches!(what, Fate::New | Fate::Changed) {
                     touched.push((row, here.get(&row.id).map(|h| h.target)));
                 }
                 match stand {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
-                    _ if ASKED.contains(&file.spec.name) && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
+                    _ if (ASKED.contains(&file.spec.name) || file.spec.name == "membership_payers") && matches!(what, Fate::New | Fate::Changed) => {
+                        written.push((row, what))
+                    }
                     _ => counts.add(what),
                 }
             }
@@ -572,6 +728,11 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                 let rows: Vec<_> = written.iter().map(|(r, _)| (*r, here.get(&r.id).map(|h| h.target))).collect();
                 let mut found = around.listed.look_at(db, &checked.source, None, links, file.spec.name, &rows).await?;
                 counts.waiting.append(&mut found.waiting);
+                for (row, _) in written.iter().filter(|_| OF_A_MEMBERSHIP.contains(&file.spec.name)) {
+                    if let Some(d) = row.text("membership_id").and_then(|m| waiting.get(m)) {
+                        found.refused.insert(row.id.clone(), Refusal { column: "membership_id", message: changed::why(d), kind: changed::kind(d) });
+                    }
+                }
                 for (row, what) in written {
                     if let Some((message, kind)) = found.told.remove(&row.id) {
                         told.push(
@@ -589,13 +750,13 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             }
         }
         if around.whole {
-            counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+            counts.missing = missing(db, checked, file.spec.name, &file.rows, around.taken).await?;
             program::gone(db, checked, file.spec.name).await?.count(&mut counts);
-            if file.spec.name == "price_changes" {
-                let (_, mut found) = around.listed.look_at_gone(db, checked, None, links).await?;
+            if ["freezes", "price_changes"].contains(&file.spec.name) {
+                let (_, mut found) = around.listed.look_at_gone(db, checked, None, links, file.spec.name).await?;
                 counts.waiting.append(&mut found.waiting);
-                refused.extend(gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind)))));
-                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
+                refused.extend(gone_rows(file.spec.name, "refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind)))));
+                told.extend(gone_rows(file.spec.name, "warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
             }
         }
         out.push(counts);
@@ -606,24 +767,26 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
 }
 
 /// Rows loaded before that this file no longer has. A refused row still counts as gone from what was accepted.
-async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<i64> {
+async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], taken: DateTime<Utc>) -> Result<i64> {
     let refused: Vec<&str> =
         checked.problems.iter().filter(|p| p.file == file && p.severity == Severity::Refused).filter_map(|p| p.old_id.as_deref()).collect();
     let keys: Vec<&str> = rows.iter().map(|r| r.id.as_str()).chain(refused).collect();
     let (n,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM platform.import_record r WHERE source = $1 AND file = $2
-         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)",
+         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)
+         AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
     )
     .bind(&checked.source)
     .bind(file)
     .bind(keys)
+    .bind(taken)
     .fetch_one(db)
     .await?;
     Ok(n)
 }
 
 /// Marks what a complete export no longer has, and what is in it again. The records stay as they are.
-async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], stay: &BTreeSet<String>) -> Result<()> {
+async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], taken: DateTime<Utc>, stay: &BTreeSet<String>) -> Result<()> {
     let keys: Vec<&str> = rows
         .iter()
         .map(|r| r.id.as_str())
@@ -633,14 +796,43 @@ async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &
     sqlx::query(
         "UPDATE platform.import_record r SET gone_at = CASE WHEN k.key IS NULL THEN now() END
          FROM platform.import_record x LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS key) k ON k.key = x.source_key
-         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)",
+         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
     )
     .bind(&checked.source)
     .bind(file)
     .bind(keys)
+    .bind(taken)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Marks the bookings that are missing from classes of which an update has every booking. A refused row is still a booking.
+async fn gone_from_classes(db: &mut PgConnection, checked: &Checked, taken: DateTime<Utc>) -> Result<bool> {
+    let read: Vec<&str> =
+        rows_of(checked, "class_sessions").iter().filter(|r| r.values.get("all_bookings") == Some(&json!(true))).map(|r| r.id.as_str()).collect();
+    let refused: Vec<Option<&str>> =
+        checked.problems.iter().filter(|p| p.file == "class_bookings" && p.severity == Severity::Refused).map(|p| p.old_id.as_deref()).collect();
+    // A booking that came without its number can be any of them.
+    if read.is_empty() || refused.contains(&None) {
+        return Ok(false);
+    }
+    let there: Vec<&str> = rows_of(checked, "class_bookings").iter().map(|r| r.id.as_str()).chain(refused.into_iter().flatten()).collect();
+    let gone = sqlx::query(
+        "UPDATE platform.import_record r SET gone_at = now() FROM bookings.booking b JOIN platform.import_record s ON s.target_id = b.session_id AND s.file = 'class_sessions'
+         WHERE r.source = $1 AND r.file = 'class_bookings' AND r.target_id = b.id AND r.gone_at IS NULL AND s.source = $1 AND s.source_key = ANY($2)
+           AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)
+           AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
+    )
+    .bind(&checked.source)
+    .bind(read)
+    .bind(there)
+    .bind(taken)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(gone > 0)
 }
 
 // -------------------------------------------------------------------- writing
@@ -896,6 +1088,7 @@ impl Writing<'_> {
             return Ok(());
         }
         let data = Value::Array(rows.iter().map(|r| r.values.clone()).collect());
+        prices::before(db, self.spec.name, &data).await?;
         let all = statements(self.spec.name);
         let (last, before) = all.split_last().ok_or(sqlx::Error::RowNotFound)?;
         for sql in before {
@@ -928,7 +1121,9 @@ impl Writing<'_> {
             "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
              SELECT $1, $2, k, f, t, v, $3 FROM unnest($4::text[], $5::text[], $6::uuid[], $7::int[]) x(k, f, t, v)
              ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = excluded.fingerprint, target_id = excluded.target_id,
-               target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now()",
+               target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now(),
+               -- a card that is there again is good again, and a booking that is there again can be cancelled again
+               gone_at = CASE WHEN excluded.file NOT IN ('old_ids', 'class_bookings') THEN import_record.gone_at END",
         )
         .bind(self.source)
         .bind(self.spec.name)
@@ -998,6 +1193,7 @@ struct Refused {
 }
 
 /// Loads one chunk in one transaction, together with the count of what was done.
+#[allow(clippy::too_many_arguments)]
 async fn load_chunk(
     db: &mut PgConnection,
     w: &Writing<'_>,
@@ -1006,11 +1202,13 @@ async fn load_chunk(
     counts: &mut Counts,
     overwrite: bool,
     around: &Around,
+    waits: &Waits,
 ) -> Result<(Vec<Refused>, Vec<Told>)> {
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;
+    mark_older(db, w.spec.name, &mut here, around.taken).await?;
     // A part that was taken away to be written anew is still known by what it was.
     let before = if w.spec.name == "membership_payers" { remembered(db, w.source, w.spec.name, &keys).await? } else { HashMap::new() };
     let mut refused = Vec::new();
@@ -1018,6 +1216,7 @@ async fn load_chunk(
     let mut ready = Vec::new();
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
+    let mut only_days: HashSet<Uuid> = HashSet::new();
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
         .map(|row| match around.open.merge(w.spec.name, row)? {
@@ -1075,7 +1274,15 @@ async fn load_chunk(
             }
             _ => row,
         };
+        if let Some((h, day)) = found.filter(|_| what == Fate::Kept).and_then(|h| Some((h, h.last_day(w.spec.name, row)?))) {
+            only_days.insert(h.target);
+            ready.push((Fate::Changed, Ready { row, target: h.target, fingerprint, values: json!({ "billed_through": day }) }));
+            continue;
+        }
         if matches!(what, Fate::Same | Fate::Kept) {
+            if let Some(message) = found.filter(|_| what == Fate::Kept).and_then(|h| h.not_followed(w.spec.name, row)) {
+                told.push(Told { line: row.line, id: row.id.clone(), message, kind: None });
+            }
             counts.add(what);
             continue;
         }
@@ -1108,6 +1315,14 @@ async fn load_chunk(
         }
         !ask
     });
+    if OF_A_MEMBERSHIP.contains(&w.spec.name) {
+        ready.retain(|(_, r)| {
+            let Some(d) = r.row.text("membership_id").and_then(|m| waits.get(m)) else { return true };
+            let (column, message, kind) = (Some("membership_id"), changed::why(d), Some(changed::kind(d)));
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column, message, kind });
+            false
+        });
+    }
     if w.spec.name == "membership_payers" {
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
         let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
@@ -1157,6 +1372,42 @@ async fn load_chunk(
             true
         });
     }
+    if !only_days.is_empty() {
+        let (days, rest): (Vec<_>, Vec<_>) = ready.into_iter().partition(|(_, r)| only_days.contains(&r.target));
+        ready = rest;
+        let days: Vec<Ready> = days.into_iter().map(|d| d.1).collect();
+        last_days(db, &days).await?;
+        open_days(db, w.spec.name, &days).await?;
+        days.iter().for_each(|_| counts.add(Fate::Changed));
+    }
+    if w.spec.name == "memberships" {
+        // A fixed amount is in the currency it was agreed on in, and is never read as the same number in another.
+        let there: Vec<Uuid> = ready.iter().filter(|(what, _)| !matches!(what, Fate::New)).map(|r| r.1.target).collect();
+        let fixed: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT s.membership_id, a.currency::text FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN memberships.membership m ON m.id = s.membership_id
+             WHERE s.membership_id = ANY($1) AND s.amount_minor IS NOT NULL AND (s.ends_on IS NULL OR s.ends_on >= platform.today(m.club_id))",
+        )
+        .bind(there)
+        .fetch_all(&mut *db)
+        .await?;
+        let theirs = |r: &Ready| fixed.iter().find(|(m, currency)| *m == r.target && Some(currency.as_str()) != r.values["currency"].as_str());
+        let other: Vec<Uuid> = ready.iter().filter(|(_, r)| theirs(r).is_some()).map(|(_, r)| r.target).collect();
+        let stay = if other.is_empty() { HashSet::new() } else { touched(db, w.source, &other, overwrite).await? };
+        ready.retain(|(_, r)| {
+            let Some((_, agreed)) = theirs(r) else { return true };
+            let says = r.values["currency"].as_str().unwrap_or_default();
+            if around.parts.replace(&r.row.id, says) && !stay.contains(&r.target) {
+                return true;
+            }
+            let message = if stay.contains(&r.target) {
+                format!("Someone pays a fixed amount in {agreed} for this membership, and this row is in {says}. End their part in Harbor first.")
+            } else {
+                format!("Someone pays a fixed amount in {agreed} for this membership, and this row is in {says}. Send their part too, with its amount in {says} and the currency beside it.")
+            };
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message, kind: None });
+            false
+        });
+    }
     if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
@@ -1192,6 +1443,16 @@ async fn load_chunk(
             }
             same
         });
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let billed = prices::billed_to(db, &ids).await?;
+        for (_, r) in &mut ready {
+            let Some(last) = of(r).and_then(|m| billed.get(&m)).copied() else { continue };
+            let day = |name: &str| r.row.text(name).and_then(|d| d.parse::<NaiveDate>().ok());
+            let (Some(from), Some(to)) = (day("starts_on"), day("ends_on")) else { continue };
+            if from <= last && to > last {
+                r.values["starts_on"] = json!(last.succ_opt());
+            }
+        }
     }
     let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
     if classes::kind(w.spec.name).is_some() {
@@ -1238,6 +1499,20 @@ async fn load_chunk(
     keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
     entered(db, &arrived).await?;
     Ok((refused, told))
+}
+
+/// Writes only the last billed day of memberships that were changed in Harbor. Their rows are not remembered as loaded, since nothing
+/// else in them was.
+async fn last_days(db: &mut PgConnection, rows: &[Ready<'_>]) -> Result<()> {
+    let days: Vec<Value> = rows.iter().map(|r| json!({ "id": r.target, "day": r.values["billed_through"] })).collect();
+    sqlx::query(
+        "UPDATE memberships.membership m SET billed_through = r.day, version = m.version + 1, updated_at = now()
+         FROM jsonb_to_recordset($1) r(id uuid, day date) WHERE m.id = r.id AND (m.billed_through IS NULL OR m.billed_through < r.day)",
+    )
+    .bind(json!(days))
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Days these rows leave open in months whose run is over are listed at once.
@@ -1290,9 +1565,45 @@ async fn touched(db: &mut PgConnection, source: &str, memberships: &[Uuid], over
 /// Takes away the parts of every membership whose payers are not what they were in the last import, before the
 /// new ones are written. All of them go together, because the order in which they pay counts, and because days
 /// that move from one to another would meet. What Harbor changed itself or billed stays, and those memberships
-/// are given back by their old ids.
-async fn clear_parts(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<Vec<String>> {
+/// are given back by their old ids. What waits for a person stays too.
+async fn clear_parts(
+    db: &mut PgConnection,
+    checked: &Checked,
+    stands: &Stands,
+    links: &Links,
+    whole: bool,
+    overwrite: bool,
+    waits: &Waits,
+) -> Result<Vec<String>> {
     let Some(here) = links.0.get("memberships") else { return Ok(Vec::new()) };
+    let (kept, mut differ) = parts_differ(db, checked, stands, links, whole, overwrite).await?;
+    let waiting: HashSet<Uuid> = waits.keys().filter_map(|number| here.get(number)).copied().collect();
+    differ.retain(|m| !waiting.contains(m));
+    for sql in ["DELETE FROM billing.split WHERE membership_id = ANY($1)", "DELETE FROM memberships.membership_share WHERE membership_id = ANY($1)"] {
+        sqlx::query(sql).bind(&differ).execute(&mut *db).await?;
+    }
+    Ok(kept.by_number(here))
+}
+
+/// Memberships whose payers stay as Harbor has them.
+#[derive(Default)]
+struct Kept {
+    all: HashSet<Uuid>,
+    /// Those where the files have other ones than in the last import.
+    differ: Vec<Uuid>,
+}
+
+impl Kept {
+    fn by_number(&self, here: &HashMap<String, Uuid>) -> Vec<String> {
+        let mut numbers: Vec<String> = here.iter().filter(|(_, id)| self.differ.contains(id)).map(|(key, _)| key.clone()).collect();
+        numbers.sort();
+        numbers
+    }
+}
+
+/// Memberships whose payers are not what they were in the last import: those that Harbor keeps as they are, and the others.
+async fn parts_differ(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<(Kept, Vec<Uuid>)> {
+    let Some(here) = links.0.get("memberships") else { return Ok(Default::default()) };
     let file = "membership_payers";
     let (mut keys, mut of, mut prints, mut kinds) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut named: HashSet<Uuid> = HashSet::new();
@@ -1335,13 +1646,19 @@ async fn clear_parts(db: &mut PgConnection, checked: &Checked, stands: &Stands, 
     .bind(kinds)
     .fetch_all(&mut *db)
     .await?;
-    let (stay, differ): (Vec<Uuid>, Vec<Uuid>) = differ.into_iter().partition(|m| kept.contains(m));
-    for sql in ["DELETE FROM billing.split WHERE membership_id = ANY($1)", "DELETE FROM memberships.membership_share WHERE membership_id = ANY($1)"] {
-        sqlx::query(sql).bind(&differ).execute(&mut *db).await?;
+    let (stay, anew) = differ.into_iter().partition(|m| kept.contains(m));
+    Ok((Kept { all: kept, differ: stay }, anew))
+}
+
+/// Finds the memberships whose payers a load would change, and those that keep them. Files without a list of who shares say nothing about it.
+async fn who_shares(db: &mut PgConnection, listed: &mut Listed, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<()> {
+    if checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0) {
+        let (kept, anew) = parts_differ(db, checked, stands, links, whole, overwrite).await?;
+        listed.shared_anew = anew.into_iter().collect();
+        listed.shared_stays = links.0.get("memberships").map(|here| kept.by_number(here)).unwrap_or_default();
+        listed.shared_kept = kept.all;
     }
-    let mut stay: Vec<String> = here.iter().filter(|(_, id)| stay.contains(id)).map(|(key, _)| key.clone()).collect();
-    stay.sort();
-    Ok(stay)
+    Ok(())
 }
 
 /// Says for which memberships the files name other payers than Harbor keeps.
@@ -1568,7 +1885,21 @@ impl Origin {
 
 async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
-    let mut folder = stored_folder(app, batch).await?;
+    crate::connected::clubs::take_over(&app.pool, batch).await?;
+    let folder = stored_folder(app, batch).await?;
+    let (mut folder, bank) = tokio::task::spawn_blocking(move || {
+        let bank = bring::bank_numbers(&folder);
+        (folder, bank)
+    })
+    .await
+    .map_err(|e| Error::Broken(e.into()))?;
+    if let Some(why) = bank {
+        let keys: Vec<String> = sqlx::query_scalar("SELECT object_key FROM platform.import_file WHERE batch_id = $1").bind(batch).fetch_all(&app.pool).await?;
+        for key in keys {
+            app.files.remove(&key).await?;
+        }
+        return Err(Error::invalid("files", why));
+    }
     let mut origin = Origin::default();
     let mut sum = program::sum(&folder, None);
     if !folder.contains_key(format::MANIFEST) {
@@ -1677,16 +2008,20 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
 }
 
 async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &mut Links) -> Result<Around> {
-    let (whole, last_for, chosen): (bool, Option<Uuid>, Option<Value>) =
-        sqlx::query_as("SELECT whole, last_for, chosen FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
+    let (whole, last_for, chosen, overwrite, taken): (bool, Option<Uuid>, Option<Value>, bool, DateTime<Utc>) =
+        sqlx::query_as("SELECT whole, last_for, chosen, overwrite, coalesce(taken_at, created_at) FROM platform.import_batch WHERE id = $1")
+            .bind(batch)
+            .fetch_one(&mut *db)
+            .await?;
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
-    let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
+    let whole = whole && chosen.as_ref().is_none_or(|c| c.is_empty() || c.is_by_club());
     let mut stands = Stands::read(db, checked, Some(batch), last_for, chosen.as_ref()).await?;
     let mut listed = Listed::read(db, checked).await?;
     listed.whole = whole;
     listed.leave_out(checked, &mut stands.reach, links);
-    Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, listed })
+    who_shares(db, &mut listed, checked, &stands, links, whole, overwrite).await?;
+    Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, taken, listed, parts: NewParts::read(checked, whole) })
 }
 
 /// Every load takes this to write, and a preview of the month waits for it.
@@ -1829,10 +2164,14 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             }
             // With the first rows and never again, or it would take away what these rows made.
             if from == 0 && file.spec.name == "membership_payers" {
-                let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite).await?;
+                let asked = around.listed.shares_that_wait(&mut tx, source, Some(batch), &links).await?;
+                save_problems(&mut tx, batch, &parts_wait(&checked, &asked)).await?;
+                all[at].waiting.extend(asked);
+                let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite, &waits(&all)).await?;
                 save_problems(&mut tx, batch, &parts_stay(&stay)).await?;
             }
-            let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
+            let waits = waits(&all);
+            let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around, &waits)).await?;
             let told = told
                 .into_iter()
                 .map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message, "kind": t.kind }));
@@ -1855,6 +2194,15 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             tx.commit().await?;
         }
         start = end;
+        // Before the bookings, so that whoever moved up finds the place free. A turn that goes on does it once more, which changes nothing.
+        if file.spec.name == "class_sessions" {
+            let mut tx = app.pool.begin().await?;
+            follow(&mut tx).await?;
+            if gone_from_classes(&mut tx, &checked, around.taken).await? {
+                classes::gone(&mut tx, &classes::quiet(&actor), "class_bookings", source).await?;
+            }
+            tx.commit().await?;
+        }
     }
     if !crate::moving_payments::settling::settle(app, source, deadline, lock).await? || !lock.still().await {
         return Ok(false);
@@ -1864,7 +2212,12 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     // A file whose rows were all refused had no first row above.
     if checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0 && f.rows.is_empty()) {
         follow(&mut tx).await?;
-        let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite).await?;
+        let asked = around.listed.shares_that_wait(&mut tx, source, Some(batch), &links).await?;
+        save_problems(&mut tx, batch, &parts_wait(&checked, &asked)).await?;
+        if let Some(c) = all.iter_mut().find(|c| c.file == "membership_payers") {
+            c.waiting.extend(asked);
+        }
+        let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite, &waits(&all)).await?;
         save_problems(&mut tx, batch, &parts_stay(&stay)).await?;
     }
     company_terms(&mut tx, &checked, &around.stands, &links).await?;
@@ -1877,19 +2230,19 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             if !clubs.is_empty() {
                 return Err(program::needs_person(&clubs));
             }
-            let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            let n = missing(&mut tx, &checked, file.spec.name, &file.rows, around.taken).await?;
             let mut stay = BTreeSet::new();
-            if file.spec.name == "price_changes" {
-                let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links).await?;
+            if ["freezes", "price_changes"].contains(&file.spec.name) {
+                let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links, file.spec.name).await?;
                 stay = keys;
-                let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind))));
-                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
+                let mut told = gone_rows(file.spec.name, "refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind))));
+                told.extend(gone_rows(file.spec.name, "warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
                 save_problems(&mut tx, batch, &told).await?;
                 if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
                     c.waiting.append(&mut found.waiting);
                 }
             }
-            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, &stay).await?;
+            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, around.taken, &stay).await?;
             // An empty file says nothing about what is still on.
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
@@ -1938,6 +2291,8 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees, "prices_to_look_at": prices,
     });
     moves::loaded(&mut tx, batch, source).await?;
+    let brought: Vec<&str> = checked.files.iter().map(|f| f.spec.name).collect();
+    crate::connected::apply::arrived(&mut tx, source, &brought, around.taken).await?;
     let mut said = told.clone();
     said["part_of"] = json!(batch);
     said["count"] = json!(prices);
@@ -2624,7 +2979,9 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let mut listed = Listed::read(&mut db, &checked).await?;
     listed.whole = true;
     listed.leave_out(&checked, &mut stands.reach, &mut links);
-    let around = Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, listed };
+    who_shares(&mut db, &mut listed, &checked, &stands, &links, true, overwrite).await?;
+    let around =
+        Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, taken: Utc::now(), listed, parts: NewParts::read(&checked, true) };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
     Ok((checked, counts))
 }
@@ -2875,7 +3232,7 @@ impl Import {
     /// Whoever moves the data in decides about people by name. A key gets their numbers.
     pub(crate) fn shown_to(mut self, caller: &Caller) -> Self {
         if caller.is_key() {
-            self.preview.iter_mut().flatten().chain(&mut self.counts).flat_map(|c| &mut c.waiting).for_each(twice::Arrival::without_names);
+            self.preview.iter_mut().flatten().chain(&mut self.counts).flat_map(|c| &mut c.waiting).for_each(Arrival::without_names);
             self.never_billed.iter_mut().for_each(|n| n.payer.clear());
         }
         self

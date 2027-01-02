@@ -16,7 +16,9 @@ use super::me::{acts_for, back_to, begun, may};
 use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
 use super::public::club_today;
 use crate::app::App;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin};
+use crate::connected::mine::{self as asked, MyRequest};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::{self, Known};
 
@@ -45,6 +47,16 @@ pub struct MyMembership {
     /// Only for the member who pays.
     pub commitment_ends_on: Option<NaiveDate>,
     pub notice_days: Option<i32>,
+    /// The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come, where another system bills it, and while nobody has said until when one did.
+    pub next_payment: Option<NextPayment>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NextPayment {
+    /// The first day it is for, at the club. A card can be charged on another day.
+    pub on: NaiveDate,
+    /// With tax, and with credit taken off.
+    pub amount: Money,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -64,6 +76,7 @@ struct Row {
     starts_on: NaiveDate,
     ends_on: Option<NaiveDate>,
     pays: bool,
+    billed_here: bool,
     amount_minor: i64,
     currency: String,
     billing_cadence: String,
@@ -77,7 +90,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "view").await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, a.currency::text AS currency, pl.billing_cadence,
+        "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, platform.billed_by_harbor(m.club_id, a.person_id) AS billed_here, a.currency::text AS currency, pl.billing_cadence,
            coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) AS amount_minor, m.commitment_ends_on
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
          WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
@@ -108,6 +121,11 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
         .bind(today)
         .fetch_all(&mut *db)
         .await?;
+        let next_payment = match known.get(&r.id).filter(|_| r.state != "ended" && r.billed_here) {
+            Some(k) => ahead::of(&mut db, k).await?.next.filter(|p| p.amount_minor > 0),
+            None => None,
+        }
+        .map(|p| NextPayment { on: p.on, amount: Money { amount_minor: p.amount_minor, currency: r.currency.clone() } });
         all.push(MyMembership {
             id: r.id,
             plan: r.plan,
@@ -123,6 +141,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             billing_cadence: r.billing_cadence,
             commitment_ends_on: r.commitment_ends_on.filter(|_| r.pays),
             notice_days: known.get(&r.id).map(|k| k.life.term_on(today).notice_days as i32).filter(|n| *n > 0),
+            next_payment,
         });
     }
     Ok(Json(all))
@@ -153,6 +172,7 @@ pub struct NewJoin {
 }
 
 async fn may_join(db: &mut PgConnection, me: &Member, ask: &JoinAsk) -> Result<()> {
+    asked::sold_here(db, ask.club_id, me.id).await?;
     if !me.site.may_join {
         return Err(refuse(403, "join_closed", "People cannot join through this app."));
     }
@@ -183,6 +203,7 @@ pub async fn quote(State(app): State<App>, Extension(parts): Extension<Shared>, 
 pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, headers: HeaderMap, Json(body): Json<NewJoin>) -> Result<Answer> {
     me.asks("membership")?;
     back_to(&me, &body.return_url)?;
+    me.sure(&app).await?;
     may_join(&mut *app.pool.acquire().await?, &me, &body.ask).await?;
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/memberships");
     let tx = &mut change.tx;
@@ -199,9 +220,81 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
     responses((status = 200, body = ChangeOptions), (status = 404, body = Problem)))]
 pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Json<ChangeOptions>> {
     me.asks("membership")?;
-    let mut db = app.pool.acquire().await?;
-    mine(&mut db, &me, id).await?;
-    Ok(Json(parts.options(&mut db, id).await?))
+    let mut tx = app.pool.begin().await?;
+    mine(&mut tx, &me, id).await?;
+    let plan = parts.options(&mut tx, id).await?;
+    Ok(Json(asked::options(&mut tx, me.id, id, plan).await?))
+}
+
+/// `Ada`, `Ada and Ben`, or `Ada, Ben and Kai`.
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [all @ .., last] => format!("{} and {last}", all.join(", ")),
+    }
+}
+
+/// Who else a change is for. And for a freeze, what becomes of the classes that are booked in that time: the booking stays, and the
+/// door does not open for it. The classes of another adult are theirs to know, so those are not counted or named.
+async fn also(db: &mut PgConnection, me: &Member, id: Uuid, ask: &ChangeAsk, effect: &mut ChangeEffect) -> Result<()> {
+    let (from, until) = match ask {
+        ChangeAsk::Freeze { from, until } => (*from, *until),
+        ChangeAsk::Cancel { .. } => (effect.from, effect.from),
+    };
+    let on_it: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.first_name FROM memberships.membership_person mp JOIN people.person p ON p.id = mp.person_id
+         WHERE mp.membership_id = $1 AND mp.starts_on <= $3 AND (mp.ends_on IS NULL OR mp.ends_on >= $2) GROUP BY p.id ORDER BY p.id <> $4, p.birth_date NULLS LAST, p.id",
+    )
+    .bind(id)
+    .bind(from)
+    .bind(until)
+    .bind(me.id)
+    .fetch_all(&mut *db)
+    .await?;
+    if on_it.len() > 1 {
+        let names: Vec<String> = on_it.iter().map(|p| p.1.clone()).collect();
+        effect.says.insert(1.min(effect.says.len()), format!("This is for everyone on the membership: {}.", listed(&names)));
+    }
+    if matches!(ask, ChangeAsk::Cancel { .. }) {
+        return Ok(());
+    }
+    let own = acts_for(db, me, "book_for").await?;
+    let theirs: Vec<Uuid> = on_it.iter().map(|p| p.0).filter(|p| own.contains(p)).collect();
+    // A pack, or another membership that is good on the day, still covers the class.
+    let booked: Vec<(String, Uuid, String, NaiveDate)> = sqlx::query_as(
+        "SELECT coalesce(s.title, a.name), p.id, p.first_name, s.on_date FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
+           JOIN bookings.activity a ON a.id = s.activity_id JOIN people.person p ON p.id = b.person_id
+         WHERE b.person_id = ANY($2) AND b.state = 'booked' AND b.covered_by = 'membership' AND s.state = 'published' AND s.ends_at > now() AND s.on_date BETWEEN $3 AND $4
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+             WHERE mp.person_id = b.person_id AND m.id <> $1 AND m.state IN ('active', 'pending', 'frozen') AND greatest(m.starts_on, mp.starts_on) <= s.on_date
+               AND coalesce(least(m.ends_on, mp.ends_on), s.on_date) >= s.on_date
+               AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= s.on_date AND coalesce(f.ends_on, s.on_date) >= s.on_date))
+         ORDER BY s.starts_at, b.id",
+    )
+    .bind(id)
+    .bind(&theirs)
+    .bind(from)
+    .bind(until)
+    .fetch_all(&mut *db)
+    .await?;
+    let named: Vec<String> = booked
+        .iter()
+        .map(|(class, person, name, on)| if *person == me.id { format!("{class} on {on}") } else { format!("{class} for {name} on {on}") })
+        .collect();
+    const STAYS: &str = "stays booked, but the membership does not open the door for it. To give the place to somebody else, cancel it.";
+    const STAY: &str = "They stay booked, but the membership does not open the door for them. To give the places to others, cancel them.";
+    match named.len() {
+        0 => {}
+        1 => effect.says.push(format!("{} {STAYS}", named[0])),
+        n @ 2..=3 => effect.says.push(format!("{n} booked classes are in this time: {}. {STAY}", listed(&named))),
+        n => effect.says.push(format!("{n} booked classes are in this time. {STAY}")),
+    }
+    let others: Vec<String> = on_it.into_iter().filter(|p| !own.contains(&p.0)).map(|p| p.1).collect();
+    if !others.is_empty() {
+        effect.says.push(format!("A class that {} booked for this time stays booked, but the membership does not open the door for it.", listed(&others)));
+    }
+    Ok(())
 }
 
 /// See what a freeze or a cancellation does. Nothing is saved.
@@ -217,12 +310,14 @@ pub async fn preview(
     me.asks("membership")?;
     let mut tx = app.pool.begin().await?;
     mine(&mut tx, &me, id).await?;
-    Ok(Json(parts.preview_change(&mut tx, id, &body).await?))
+    let mut here = parts.preview_change(&mut tx, id, &body).await?;
+    also(&mut tx, &me, id, &body, &mut here).await?;
+    Ok(Json(asked::effect(&mut tx, me.id, id, &body, here).await?))
 }
 
 /// Freeze or cancel, where the plan allows it.
 #[utoipa::path(post, path = "/v1/me/memberships/{id}/changes", operation_id = "changeMyMembership", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
-    responses((status = 201, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = ChangeEffect), (status = 202, description = "The club was asked. `state` says whether it is done", body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -232,10 +327,21 @@ pub async fn change(
     Json(body): Json<ChangeAsk>,
 ) -> Result<Answer> {
     me.asks("membership")?;
-    let mut change = begun!(app, me, headers, &body, &format!("POST /v1/me/memberships/{id}/changes"));
+    me.sure(&app).await?;
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, &format!("POST /v1/me/memberships/{id}/changes")).await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return asked::again(&app, &parts, answer).await,
+    };
     let tx = &mut change.tx;
     mine(tx, &me, id).await?;
     let actor = me.actor();
-    let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
+    // The plan's own rules hold here too, so a member cannot ask the club's system for more than Harbor offers.
+    let here = parts.preview_change(tx, id, &body).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    if let Some(sent) = asked::change(tx, &by, id, &body, here.from).await? {
+        return asked::finish(&app, &parts, change, sent).await;
+    }
+    let mut effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
+    also(tx, &me, id, &body, &mut effect).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &effect)?).await
 }

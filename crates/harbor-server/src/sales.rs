@@ -97,7 +97,7 @@ pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: Hea
     let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     if !body.methods.iter().all(|m| tender::known(m)) {
-        return Err(Error::invalid("methods", "That is not a way to pay."));
+        return Err(Error::invalid("methods", "That is not a payment method."));
     }
     let mut change = begin_change!(app, caller, headers, body, "PUT /v1/desk/pay-methods");
     let tx = &mut change.tx;
@@ -386,7 +386,7 @@ async fn enough_credit(tx: &mut PgConnection, club: &Club, payments: &[PayWith],
         let there = invoices::credit_to_spend(tx, account).await?;
         if amount > there {
             let left = harbor_core::money::format(there, &club.currency);
-            return Err(Error::conflict(format!("Only {left} {} of this credit can be spent now. Look at the member again.", club.currency)));
+            return Err(Error::conflict(format!("Only {left} {} of this credit can be used now. Reload the member's page.", club.currency)));
         }
     }
     Ok(())
@@ -404,7 +404,7 @@ async fn settle(
     let total: i64 = payments.iter().map(|p| p.amount_minor).sum();
     if payments.iter().any(|p| p.amount_minor <= 0) || total != sale.net + sale.tax {
         let due = harbor_core::money::format(sale.net + sale.tax, &sale.club.currency);
-        return Err(Error::invalid("payments", format!("The payments must come to {due} {}.", sale.club.currency)));
+        return Err(Error::invalid("payments", format!("The payments must add up to {due} {}.", sale.club.currency)));
     }
     let on: Vec<String> = methods_at(tx, sale.club.id).await?.into_iter().filter(|m| m.switched_on).map(|m| m.code).collect();
     let mut out = Vec::new();
@@ -423,16 +423,16 @@ async fn settle(
         // What was paid with goes back with it, also when the club has stopped taking it or they no longer pay for them.
         let known = came.is_some_and(|c| c.iter().any(|c| c.method == p.method && c.source() == source_of(p)));
         if !known && !on.contains(&p.method) {
-            return Err(Error::invalid("method", "This club does not accept that way to pay."));
+            return Err(Error::invalid("method", "This club does not accept that payment method."));
         }
         // The code of a gift card is as good as money, so none of it is written down with the sale.
         let reference = p.reference.as_deref().map(str::trim).filter(|r| !r.is_empty() && p.method != "gift_card");
         if reference.is_some_and(harbor_core::check::holds_card_number) {
-            return Err(Error::invalid("reference", "This looks like a payment card number. Never write one down."));
+            return Err(Error::invalid("reference", "This looks like a payment card number. Never enter one here."));
         }
         let drawer = if p.method == "cash" { open_drawer(tx, sale.point).await? } else { None };
         if p.method == "credit" && came.is_some_and(|c| !fits(c, payments, p)) {
-            return Err(Error::invalid("method", "Only what was paid with credit goes back as credit."));
+            return Err(Error::invalid("method", "Only the part paid with credit can be refunded as credit."));
         }
         let account = payer_of(p).and_then(|payer| accounts.get(&payer)).copied();
         // The very check they gave, unless it went to the bank or only part of it goes back.
@@ -484,11 +484,11 @@ async fn settle(
 async fn use_card(tx: &mut PgConnection, sale: &NewSaleRow<'_>, p: &PayWith, all: &[PayWith], came: Option<&[SalePayment]>, actor: &Value) -> Result<Uuid> {
     if let Some(came) = came {
         let card = p.gift_card_id.filter(|_| fits(came, all, p));
-        let card = card.ok_or_else(|| Error::invalid("method", "Only what was paid with a gift card goes back to it."))?;
+        let card = card.ok_or_else(|| Error::invalid("method", "Only the part paid with a gift card can be refunded to it."))?;
         return accounts::move_card(tx, card, p.amount_minor, "given_back", None, actor).await;
     }
     let code = p.code.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    let code = code.ok_or_else(|| Error::invalid("code", "Write the code of the gift card."))?;
+    let code = code.ok_or_else(|| Error::invalid("code", "Enter the gift card code."))?;
     let card = accounts::card_to_use(tx, sale.club.id, &sale.club.currency, code).await?;
     if p.amount_minor > card.left_minor {
         let left = harbor_core::money::format(card.left_minor, &card.currency);
@@ -527,7 +527,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     if let Some(person) = body.person_id
         && let Some((_, why)) = blocked(tx, club.id, &[person], "buy", club.today()).await?.into_iter().next()
     {
-        return Err(Error::conflict(format!("Blocked from buying. {why}")));
+        return Err(Error::conflict(format!("There is a restriction on this account. {why}")));
     }
     let member_of = match body.person_id {
         Some(person) => member_of(tx, person, &club).await?,
@@ -653,7 +653,7 @@ pub async fn ended(State(app): State<App>, caller: Caller, headers: HeaderMap, b
     let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if person != body.sent_by {
-        return Err(Error::conflict("Somebody else sent this sale."));
+        return Err(Error::conflict("This sale was made by someone else."));
     }
     let sale = change::ended(&app, &caller, &headers).await?;
     if sale.as_ref().is_some_and(|s| s["club_id"] != json!(body.club_id)) {
@@ -797,6 +797,32 @@ async fn close_page(app: &App, caller: &Caller, body: &NewDeskPayment) -> Result
     }
 }
 
+/// The bill that money pays while another system bills this payer too. Without one it would go to what is owed there
+/// first, and Harbor's own bill would stay open. None where nobody else bills them, and for what was put on their
+/// account at the desk, which has no bill.
+pub(crate) async fn bill_here(tx: &mut PgConnection, account: Uuid, amount: i64, currency: &str) -> Result<Option<Uuid>> {
+    let Some(most): Option<i64> = sqlx::query_scalar("SELECT platform.owes_here($1)").bind(account).fetch_one(&mut *tx).await? else { return Ok(None) };
+    let bills: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT id, open_minor FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number")
+            .bind(account)
+            .fetch_all(&mut *tx)
+            .await?;
+    if let Some((bill, _)) = bills.iter().find(|b| b.1 >= amount) {
+        return Ok(Some(*bill));
+    }
+    let without = most - bills.iter().map(|b| b.1).sum::<i64>();
+    if amount > without {
+        let bills = bills.iter().map(|b| b.1).chain((without > 0).then_some(without));
+        let parts: Vec<String> = bills.map(|b| harbor_core::money::format(b, currency)).collect();
+        return Err(Error::conflict(format!(
+            "Their current system bills them too, so take this as one payment for each debt here: {} {currency}.",
+            parts.join(", ")
+        )));
+    }
+    sqlx::query("SELECT set_config('harbor.at_desk', 'on', true)").execute(tx).await?;
+    Ok(None)
+}
+
 /// Take money toward what someone owes. Never more than they owe. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/payments", operation_id = "takeDeskPayment", tag = "Desk sales", request_body = NewDeskPayment,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -806,7 +832,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if body.payments.iter().any(|p| matches!(p.method.as_str(), "on_account" | "credit")) {
-        return Err(Error::invalid("method", "A balance is not paid from the same account."));
+        return Err(Error::invalid("method", "A balance can't be paid from the same account."));
     }
     let amount: i64 = body.payments.iter().map(|p| p.amount_minor).sum();
     if amount <= 0 {
@@ -842,11 +868,12 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
             .fetch_all(&mut **tx)
             .await?;
     for (part, how, amount, reference, card_move) in parts {
+        let invoice = bill_here(tx, account, amount, &club.currency).await?;
         if let Some(moved) = card_move {
-            accounts::card_paid(tx, &billing, &payer, moved, amount, &actor).await?;
+            accounts::card_paid(tx, &billing, &payer, (moved, amount), invoice, &actor).await?;
             continue;
         }
-        let h = ByHand { how: &how, amount, invoice: None, reference: reference.as_deref(), received_on: None, cause: "staff" };
+        let h = ByHand { how: &how, amount, invoice, reference: reference.as_deref(), received_on: None, cause: "staff" };
         let payment = by_hand(tx, &billing, &payer, &h, &actor).await?;
         sqlx::query("INSERT INTO desk.balance_payment (sale_payment_id, payment_id) VALUES ($1, $2)").bind(part).bind(payment).execute(&mut **tx).await?;
     }
@@ -1070,7 +1097,11 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
         .fetch_optional(&mut **tx)
         .await?;
     if let Some(name) = by.filter(|n| !n.is_empty()) {
-        return Err(Error::because(409, "drawer_open", format!("{name} opened this drawer. {name} or a manager counts it before it is opened again.")));
+        return Err(Error::because(
+            409,
+            "drawer_open",
+            format!("{name} opened this drawer. {name} or a manager has to count it before it can be opened again."),
+        ));
     }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     sqlx::query("INSERT INTO desk.drawer (id, club_id, point_id, currency, float_minor, opened_by) VALUES ($1, $2, $3, $4, $5, $6)")
@@ -1128,7 +1159,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (club, counted, opener) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
     caller.need_of("desk.use", club, "drawer")?;
     if opener != Some(caller.id().to_string()) && caller.need_at("billing.read", club).is_err() {
-        return Err(Error::forbidden("Somebody else opened this drawer. They count it, or a manager does."));
+        return Err(Error::forbidden("Someone else opened this drawer. They or a manager have to count it."));
     }
     if counted {
         return Err(Error::conflict("This drawer has already been counted."));
@@ -1142,7 +1173,10 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let difference = body.counted_minor - expected;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if difference != 0 && note.is_none() {
-        return Err(Error::invalid("note", "This is not what should be in the drawer. Count it once more. If it stays the same, write what happened."));
+        return Err(Error::invalid(
+            "note",
+            "This doesn't match what should be in the drawer. Count it again. If you get the same total, write down what happened.",
+        ));
     }
     let actor = caller.actor();
     sqlx::query(

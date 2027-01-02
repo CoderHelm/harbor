@@ -9,6 +9,8 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { queries } from "./api";
 import { App } from "./app";
+import { DEMO } from "./pages/demo";
+import { Phone } from "./pages/member/phone";
 import { applyTheme } from "./theme";
 
 applyTheme();
@@ -16,6 +18,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
       <BrowserRouter><App /></BrowserRouter>
+      {DEMO && <Phone />}
     </QueryClientProvider>
   </StrictMode>,
 );

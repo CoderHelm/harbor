@@ -183,17 +183,13 @@ pub enum Caller {
         name: String,
         email: String,
         session: Uuid,
-        proved_at: DateTime<Utc>,
+        /// When they last showed who they are. None when the way they came in did not say.
+        proved_at: Option<DateTime<Utc>>,
         came: Came,
         access: Arc<Access>,
     },
     /// `made_by` is the person who made the key.
-    Key {
-        id: Uuid,
-        name: String,
-        made_by: Option<Value>,
-        access: Arc<Access>,
-    },
+    Key { id: Uuid, name: String, made_by: Option<Value>, access: Arc<Access> },
 }
 
 impl Caller {
@@ -353,7 +349,7 @@ impl Caller {
     /// never do it, ask `proved_person`.
     pub fn just_proved(&self) -> Result<()> {
         match self {
-            Caller::Staff { proved_at, .. } if *proved_at < Utc::now() - PROOF_LASTS => {
+            Caller::Staff { proved_at, .. } if proved_at.is_none_or(|at| at < Utc::now() - PROOF_LASTS) => {
                 Err(Error::because(403, "prove_again", "Sign in once more to do this. It keeps someone at an open screen from doing it in your name."))
             }
             _ => Ok(()),
@@ -538,7 +534,7 @@ pub async fn away(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>) ->
     let Some((name, email, directory)) = known else { return Ok(None) };
     let came = if directory { Came::Directory } else { Came::Otherwise };
     let access = access_of(db, staff, identity, came).await?;
-    Ok(Some(Caller::Staff { id: staff, name, email, session: Uuid::nil(), proved_at: DateTime::UNIX_EPOCH, came, access: access.into() }))
+    Ok(Some(Caller::Staff { id: staff, name, email, session: Uuid::nil(), proved_at: None, came, access: access.into() }))
 }
 
 /// Anyone who signed in, also without a role. Only for what is about themselves.
@@ -715,7 +711,7 @@ mod tests {
             name: String::new(),
             email: String::new(),
             session: Uuid::nil(),
-            proved_at: Utc::now(),
+            proved_at: Some(Utc::now()),
             came: Came::Otherwise,
             access: access.into(),
         }

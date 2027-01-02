@@ -8,12 +8,25 @@ use anyhow::{Context, Result, ensure};
 use harbor_proof::asks::Asks;
 use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::cloud::{Cloud, Post};
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::many::{MANY, ONE_PART};
+use harbor_proof::page::{Habits, OnPage};
+use harbor_proof::unbilled::{Decides, Unbilled};
+use harbor_proof::world::{FINANCE, Member, PRICE, World};
 use serde_json::json;
 
-async fn club(n: usize) -> Result<Option<(World, Arc<Cloud>)>> {
-    if std::env::var("PROOF_PATH").is_err() {
+/// What a locker costs.
+const LOCKER: i64 = 2_500;
+
+fn on_aws() -> bool {
+    let there = std::env::var("PROOF_PATH").is_ok();
+    if !there {
         eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
+    }
+    there
+}
+
+async fn club(n: usize) -> Result<Option<(World, Arc<Cloud>)>> {
+    if !on_aws() {
         return Ok(None);
     }
     let w = World::open(vec![Member::card(); n]).await?;
@@ -61,6 +74,26 @@ async fn the_function_that_charges_is_stopped_anywhere() -> Result<()> {
         w.proven().await.with_context(|| format!("stopped after {after} ms"))?;
     }
     Ok(())
+}
+
+/// What a run leaves behind in the files is another function's. Whoever takes money there later may not need more of it than
+/// the template allows.
+#[tokio::test]
+async fn staff_and_a_payer_can_pay_where_a_run_has_started() -> Result<()> {
+    let Some((mut w, _)) = club(2).await? else { return Ok(()) };
+    w.next(1, vec![Next::Refuse("12".into())]).await?;
+    w.bill().await?;
+    w.deliver().await?;
+    ensure!(taken(&w).await? == 1, "the run was to take one payment of two, so this story shows nothing");
+    let locker = w.rents_a_locker(0, LOCKER).await?;
+    ensure!(w.charge(0, LOCKER, Some(&locker)).await?.went()?, "THE DESK CANNOT CHARGE A CARD");
+    let link = w.link_to_pay(1, "card", Habits { shows_begun: true, remembers_begun: true }).await?;
+    let page = w.page_behind(&link).await.context("A PAYER CANNOT OPEN THE PAGE TO PAY ON")?;
+    ensure!(w.on_page(&page, OnPage::Pays).await?, "the page takes no card");
+    w.comes_back(&link).await?;
+    w.deliver().await?;
+    w.days(2).await?;
+    w.proven().await
 }
 
 /// A charge that was saved right before a stop is asked for by the regular work once it is ten minutes old, and then the
@@ -450,4 +483,49 @@ async fn a_question_that_comes_after_two_rounds_is_paid_once_or_owed_once() -> R
 #[tokio::test]
 async fn a_question_that_comes_days_later_is_paid_once_or_owed_once() -> Result<()> {
     a_question_comes_late(2, 3).await
+}
+
+/// March of more members than one part has is open, and a person has looked at it.
+async fn march_of_many() -> Result<Option<(World, Arc<Cloud>, Vec<Unbilled>)>> {
+    if !on_aws() {
+        return Ok(None);
+    }
+    let (w, all) = World::with_march_of_many_open().await?;
+    let cloud = w.cloud().context("the functions were not started")?;
+    Ok(Some((w, cloud, all)))
+}
+
+/// A person bills them all in one press. The function has saved the first hundred and is stopped in the middle of the next ones.
+/// Its message comes again, and comes once more after that. Nobody is billed twice, and the regular work does the rest.
+#[tokio::test]
+async fn the_function_that_bills_many_is_stopped_in_the_middle() -> Result<()> {
+    let Some((w, cloud, all)) = march_of_many().await? else { return Ok(()) };
+    let look = w.looks_at_many(FINANCE, Decides::ToBill, &all).await?;
+    let in_the_way = w.stands_at(&all[usize::try_from(ONE_PART)? + 20]).await?;
+    cloud.post("jobs", &[Post::Repeated; 4]);
+    let said = w.decides_for_many(FINANCE, Decides::ToBill, &all, &look).await?;
+    w.who_is_held_up().await?;
+    let done = w.many_done_so_far(&said).await?;
+    ensure!(done == ONE_PART, "it was to stand in the middle of the second part, and {done} are done, so this story shows nothing");
+    cloud.stops_now("worker");
+    in_the_way.goes().await?;
+    w.quiet().await?;
+    eprintln!("the message came again, and {} are done", w.many_done_so_far(&said).await?);
+    ensure!(w.the_newest_work_goes_on().await? == (MANY as i64, 0), "the rest was to be billed by the regular work");
+    w.march_of_many_was_billed_once(&all).await
+}
+
+/// The function has time for one part only. It hands the rest to the next one by itself, and nobody waits for the regular work.
+#[tokio::test]
+async fn the_function_that_bills_many_hands_on_what_it_has_no_time_for() -> Result<()> {
+    let Some((w, cloud, all)) = march_of_many().await? else { return Ok(()) };
+    let look = w.looks_at_many(FINANCE, Decides::ToBill, &all).await?;
+    // It keeps a minute and a half for itself, and begins no part in the last minute before that.
+    cloud.has_only("worker", Some(Duration::from_secs(140)));
+    let said = w.decides_for_many(FINANCE, Decides::ToBill, &all, &look).await?;
+    ensure!(w.many_are_done(FINANCE, &said).await? == (MANY as i64, 0), "all of them were to be billed");
+    let times = cloud.jobs_about(said.body["job_id"].as_str().context("the work has no number")?);
+    ensure!(times >= 2, "the work was handed on {times} times and not twice, so this story shows nothing");
+    cloud.has_only("worker", None);
+    w.march_of_many_was_billed_once(&all).await
 }

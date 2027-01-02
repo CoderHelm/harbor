@@ -45,7 +45,7 @@ export function PersonField({ label, hint, error, optional, value, onChange, fir
               else if (!showing) { if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } } else o.press(e);
             }}
           />
-          {value && <IconButton icon="close" label={`Take out ${value.name}`} size={16} onClick={() => { onChange(null); wrap.current?.querySelector("input")?.focus(); }} />}
+          {value && <IconButton icon="close" label={`Remove ${value.name}`} size={16} onClick={() => { onChange(null); wrap.current?.querySelector("input")?.focus(); }} />}
           {showing && (
             // Pressing in the list must not take focus from the field.
             <Pop at={wrap} onClose={() => setOpen(false)} className="options people-found" onMouseDown={(e) => e.preventDefault()}>
@@ -53,7 +53,7 @@ export function PersonField({ label, hint, error, optional, value, onChange, fir
                 {shown.map((p, n) => <li key={p.id} id={`${list}-${n}`} role="option" aria-selected={n === o.hand} onMouseMove={() => o.setAt(n)} onClick={() => choose(n)}><span className="name">{p.name}{p.note && <small>{p.note}</small>}</span>{p.state && <span className="note">{stateWord(p.state)}</span>}</li>)}
                 {adds > 0 && <li id={`${list}-${shown.length}`} role="option" aria-selected={o.hand === shown.length} onMouseMove={() => o.setAt(shown.length)} onClick={() => choose(shown.length)}><span className="name">Add {text.trim()}</span></li>}
               </ul>
-              {!shown.length && !adds && <p className="none" role="status">{people.isFetching ? "Looking..." : "Nobody matches."}</p>}
+              {!shown.length && !adds && <p className="none" role="status">{people.isFetching ? "Looking..." : "No matches."}</p>}
             </Pop>
           )}
         </span>

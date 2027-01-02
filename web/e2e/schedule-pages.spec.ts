@@ -42,6 +42,7 @@ const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule programs": ["/programs"],
   "schedule program": [(get, club) => program(get, club, (o) => !o.team_size)],
   "schedule enrolling": [(get, club) => program(get, club, (o) => !o.team_size), press("Enroll someone")],
+  "schedule cancelling a program": [(get, club) => program(get, club, (o) => !o.team_size), async (page) => { await press(/^More for/)(page); await page.getByRole("menuitem", { name: "Cancel program" }).click(); }],
   "schedule league": [(get, club) => program(get, club, (o) => Boolean(o.team_size))],
   "schedule rooms": [`/rooms?day=${day(1)}`],
   "schedule coaches": ["/coaches"],

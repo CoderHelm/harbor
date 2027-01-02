@@ -12,7 +12,7 @@ use sqlx::{Postgres, Transaction};
 
 use crate::bank::{Back, State};
 use crate::relay::Cut;
-use crate::world::{FINANCE, Member, PRICE, World, list, shopper, string};
+use crate::world::{FINANCE, Member, PRICE, World, causes, list, shopper, string};
 
 /// A membership the files have and Harbor has not. One of the club's payers pays for it, with the card they have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,10 +163,25 @@ impl World {
         bail!("the import did not become {states:?}: {now}")
     }
 
-    /// The memberships that wait for a person, as the check of an import lists them.
+    /// The memberships that wait for a person, as the check of an import lists them. One can stand beside several files,
+    /// and it is asked about once.
     pub async fn waits_in(&self, path: &str) -> Result<Vec<Value>> {
-        let import = self.get(path).await?;
-        Ok(list(&import["preview"]).iter().filter(|c| c["file"] == "memberships").flat_map(|c| list(&c["waiting"]).to_vec()).collect())
+        self.waits_at(path, "preview").await
+    }
+
+    /// The same as the import says it, in `preview` after a check or in `counts` after a load.
+    pub async fn waits_at(&self, path: &str, at: &str) -> Result<Vec<Value>> {
+        // A key reads the same question without any name.
+        let import = self.send(FINANCE, "GET", path, &[], None).await?.done()?;
+        let mut all: Vec<Value> = Vec::new();
+        let files = list(&import[at]);
+        let first = files.iter().filter(|c| c["file"] == "memberships").chain(files.iter().filter(|c| c["file"] != "memberships"));
+        for waits in first.flat_map(|c| list(&c["waiting"])) {
+            if all.iter().all(|a| a["number"] != waits["number"]) {
+                all.push(waits.clone());
+            }
+        }
+        Ok(all)
     }
 
     /// Somebody who has just signed in says that Harbor charges for everything that waits.
@@ -196,7 +211,12 @@ impl World {
 
     /// The same, and the file wins over what was changed in Harbor since.
     pub async fn presses_load_over(&self, who: usize, path: &str) -> Result<bool> {
-        self.presses_load_and(who, path, json!({ "overwrite": true })).await
+        self.presses_load_and(who, path, json!({ "overwrite": true, "currencies_right": true })).await
+    }
+
+    /// The same, and somebody says that another currency than the one of the club is right.
+    pub async fn presses_load_with_its_currencies(&self, who: usize, path: &str) -> Result<bool> {
+        self.presses_load_and(who, path, json!({ "currencies_right": true })).await
     }
 
     async fn presses_load_and(&self, who: usize, path: &str, choice: Value) -> Result<bool> {
@@ -301,6 +321,7 @@ impl World {
             );
             sqlx::raw_sql(sqlx::AssertSqlSafe(no_room)).execute(&mut *standing.0).await?;
             standing.0.commit().await?;
+            causes("this story has no room for it", 1)?;
             self.start().await?;
             self.import_becomes(path, &["failed"]).await?;
         }
@@ -397,6 +418,13 @@ impl World {
             (t.monthly, t.owed_besides) = (LATER, t.owed_besides + march - LATER);
         }
         self.proven().await
+    }
+
+    /// A person starts a second run today, and it has another bill of this payer.
+    pub fn two_runs_take_a_bill_each_today(&mut self, n: usize) -> Result<()> {
+        let today = (self.shopper(n), self.clock.now()?.date_naive());
+        self.two_runs.push(today);
+        Ok(())
     }
 
     /// The story knows of something that this payer owes besides the months.

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::invoices::{Fixed, Line, hold};
 use super::owed::{self, Owed};
-use super::runs::{Before, Ways, books, dues, payers};
+use super::runs::{Before, Ways, books, dues, payers, payers_of};
 use super::settings::{Club, Rates};
 use super::stops;
 use crate::app::App;
@@ -193,6 +193,35 @@ struct Sum {
     tax: i64,
 }
 
+/// What a payer was billed for is put right on the account that has the bill, also when they have another one by now.
+async fn on_their_account(
+    db: &mut PgConnection,
+    billed: &HashMap<Uuid, BTreeMap<Key, Sum>>,
+    costs: &mut HashMap<Uuid, BTreeMap<Key, (i64, Uuid)>>,
+) -> Result<()> {
+    let has = |days: &Uuid, account: Uuid| billed.get(days).is_some_and(|was| has_key(was, account));
+    let away: Vec<Uuid> = costs.iter().filter(|(d, all)| all.keys().any(|k| !has(d, k.0))).map(|(d, _)| *d).collect();
+    if away.is_empty() {
+        return Ok(());
+    }
+    let accounts: Vec<Uuid> =
+        away.iter().flat_map(|d| costs[d].keys().map(|k| k.0).chain(billed.get(d).into_iter().flat_map(|was| was.keys().map(|k| k.0)))).collect();
+    let payers = payers_of(db, &accounts).await?;
+    for d in away {
+        let Some(was) = billed.get(&d) else { continue };
+        for (key, (cost, plan)) in costs.remove(&d).unwrap_or_default() {
+            let theirs = was.keys().map(|k| k.0).find(|a| payers.contains_key(a) && payers.get(a) == payers.get(&key.0));
+            let account = if has_key(was, key.0) { key.0 } else { theirs.unwrap_or(key.0) };
+            costs.entry(d).or_default().entry((account, key.1, key.2)).or_insert((0, plan)).0 += cost;
+        }
+    }
+    Ok(())
+}
+
+fn has_key(was: &BTreeMap<Key, Sum>, account: Uuid) -> bool {
+    was.keys().any(|k| k.0 == account)
+}
+
 /// The same for memberships as they are given, so that a change can be looked at before it is made.
 pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Corrections> {
     let mut out = Corrections::default();
@@ -230,6 +259,7 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
             costs.entry(d.id).or_default().entry(key.clone()).or_insert((0, *plan)).0 += sum.net + if d.prices_include_tax { sum.tax } else { 0 };
         }
     }
+    on_their_account(db, &billed.sums, &mut costs).await?;
     let mut found: Vec<(Fix, DateTime<Utc>)> = Vec::new();
     for (d, o) in days.iter().zip(&now) {
         let empty = BTreeMap::new();

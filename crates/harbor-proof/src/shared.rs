@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::plain;
-use crate::world::{FINANCE, PRICE, World, list, number};
+use crate::unbilled::Unbilled;
+use crate::world::{FINANCE, PRICE, Reply, World, list, number, string};
 
 impl World {
-    async fn membership_of(&self, n: usize) -> Result<String> {
+    pub(crate) async fn membership_of(&self, n: usize) -> Result<String> {
         let sql = "SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid";
         Ok(sqlx::query_scalar(sql).bind(self.account(n)).fetch_one(&self.pool).await?)
     }
@@ -112,4 +113,83 @@ impl World {
         ensure!(astray == 0, "{astray} bills are from one club and stand on an account of another");
         Ok(())
     }
+
+    /// Harbor asks how much of the amount of another payer was billed elsewhere, and names what the files say of it.
+    pub async fn asks_what_was_billed(&self, about: &Unbilled, other: usize, of: i64, in_files: Option<i64>) -> Result<()> {
+        let said = self.get(&format!("/v1/billing/unbilled?club_id={}", self.club)).await?;
+        let [row] = list(&said["in_part"]) else { anyhow::bail!("one month was billed in part, and Harbor asks about {}", said["in_part"]) };
+        ensure!(
+            (string(row, "/membership_id"), string(row, "/month"), number(row, "/amount_minor"))
+                == (about.membership.clone(), about.month.clone(), about.amount),
+            "Harbor asks about another month than {about:?}: {row}"
+        );
+        ensure!(row["cannot_bill"].is_null(), "nothing keeps anybody from answering, and Harbor says {row}");
+        let [part] = list(&row["parts"]) else { anyhow::bail!("one other pays an amount, and Harbor asks about {}", row["parts"]) };
+        ensure!(part["account_id"] == self.account(other) && number(part, "/of_minor") == of, "Ada{other} pays {of}, and Harbor asks about {part}");
+        ensure!(part["in_files_minor"].as_i64() == in_files, "the files say {in_files:?} of it, and Harbor shows {part}");
+        Ok(())
+    }
+
+    /// What a person, or a key, sends about it. Without an amount the field was left empty.
+    fn of_the_other(&self, about: &Unbilled, other: usize, of: i64, there: Option<i64>) -> (String, Value) {
+        let mut part = json!({ "account_id": self.account(other), "of_minor": of });
+        if let Some(there) = there {
+            part["billed_minor"] = there.into();
+        }
+        let body = json!({ "amount_minor": about.amount, "parts": [part], "reason": "The report of its last run" });
+        (format!("/v1/billing/unbilled/{}/{}/rest", about.membership, about.month), body)
+    }
+
+    /// Somebody at the desk says how much of it was billed elsewhere.
+    pub async fn says_what_was_billed(&self, about: &Unbilled, other: usize, of: i64, there: Option<i64>) -> Result<Reply> {
+        let (path, body) = self.of_the_other(about, other, of, there);
+        self.send(FINANCE, "POST", &path, &[Self::fresh_key()], Some(body)).await
+    }
+
+    /// The same by a key, which has no say in this.
+    pub async fn a_key_may_not_say_what_was_billed(&self, about: &Unbilled, other: usize, of: i64) -> Result<()> {
+        let (path, body) = self.of_the_other(about, other, of, Some(0));
+        let said = self.send(0, "POST", &path, &[Self::fresh_key()], Some(body)).await?;
+        ensure!(said.status == 403, "a key was not refused: {} {}", said.status, said.body);
+        Ok(())
+    }
+
+    /// What each of the two would be billed after that answer, before anybody gives it.
+    pub async fn would_be_billed(&self, about: &Unbilled, (member, other): (usize, usize), of: i64, there: i64) -> Result<[i64; 2]> {
+        let (path, mut body) = self.of_the_other(about, other, of, Some(there));
+        body.as_object_mut().context("no body")?.remove("reason");
+        let said = self.post_as(FINANCE, &format!("{path}/preview"), body).await?.done()?;
+        let of = |n: usize| list(&said["payers"]).iter().filter(|p| p["account_id"] == self.account(n)).map(|p| number(p, "/amount_minor")).sum();
+        Ok([of(member), of(other)])
+    }
+
+    /// The membership of a new member is paid by two, and the other system billed some days of March to both of them.
+    pub(crate) fn shared_there(&self, n: usize) -> Option<Shared> {
+        let (payer, there) = self.members[n].half_there?;
+        let days = "2031-03-01,2031-03-10";
+        let written = |minor: i64| format!("{}.{:02}", minor / 100, minor % 100);
+        let bill = |minor, open| format!("I{n},P{payer},C1,M{n},2031-03-01,{days},{},{},USD\n", written(minor), written(open));
+        let payment = |minor| format!("H{n},P{payer},C1,M{n},I{n},2031-03-01,{days},card,recurring,paid,{},USD\n", written(minor));
+        let (bill, payment) = match there {
+            There::Paid(minor) => (Some(bill(minor, 0)), Some(payment(minor))),
+            There::Open(minor) => (Some(bill(minor, minor)), None),
+            There::Unsaid => (None, None),
+        };
+        Some(Shared { part: format!("S{n},M{n},P{payer},amount,50.00,USD\nR{n},M{n},P{n},rest,,\n"), bill, payment })
+    }
+}
+
+/// What the files of the other system say of its bill to the other payer, for the days that it billed.
+#[derive(Clone, Copy, Debug)]
+pub enum There {
+    Paid(i64),
+    Open(i64),
+    Unsaid,
+}
+
+/// The lines of the files about it.
+pub(crate) struct Shared {
+    pub part: String,
+    pub bill: Option<String>,
+    pub payment: Option<String>,
 }

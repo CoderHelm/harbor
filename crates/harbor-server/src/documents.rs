@@ -249,7 +249,7 @@ pub async fn add_template(State(app): State<App>, caller: Caller, headers: Heade
     caller.need("documents.write")?;
     let Json(body) = body?;
     if body.name.trim().is_empty() {
-        return Err(Error::invalid("name", "Give it a name staff will know."));
+        return Err(Error::invalid("name", "Enter a name your staff will recognize."));
     }
     check(&body.kind, &body.text)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/document-templates");
@@ -560,6 +560,42 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
     Ok(out)
 }
 
+/// A class somebody has a booking for, that asks for a paper.
+#[derive(Clone, FromRow)]
+pub(crate) struct ForClass {
+    person_id: Uuid,
+    #[sqlx(rename = "activity")]
+    asks: String,
+    pub name: String,
+    pub starts_at: DateTime<Utc>,
+    pub time_zone: String,
+}
+
+/// What these people still have to sign for the classes they booked at a club, each with the first class that asks for it.
+pub(crate) async fn needed_for_classes(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate) -> Result<Vec<(Needed, ForClass)>> {
+    let mut classes: Vec<ForClass> = sqlx::query_as(
+        "SELECT DISTINCT ON (b.person_id, lower(a.name)) b.person_id, a.name AS activity, coalesce(s.title, a.name) AS name, s.starts_at, c.time_zone
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id
+         WHERE b.person_id = ANY($1) AND s.club_id = $2 AND b.state IN ('booked', 'waiting') AND s.state = 'published' AND s.starts_at > now()
+           AND EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND lower(r.activity) = lower(a.name))
+         ORDER BY b.person_id, lower(a.name), s.starts_at",
+    )
+    .bind(people)
+    .bind(club.id)
+    .fetch_all(&mut *db)
+    .await?;
+    classes.sort_by_key(|c| c.starts_at);
+    let mut out: Vec<(Needed, ForClass)> = Vec::new();
+    for class in classes {
+        for n in needed(&mut *db, club, &[class.person_id], Some(&class.asks), today).await?.remove(&class.person_id).unwrap_or_default() {
+            if !out.iter().any(|(o, _)| o.person_id == n.person_id && o.template_version_id == n.template_version_id) {
+                out.push((n, class.clone()));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// What these people have signed and has to be signed again on `day` or before it, and not yet today.
 pub(crate) async fn running_out(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate, day: NaiveDate) -> Result<HashMap<Uuid, Vec<Needed>>> {
     let now = needed(&mut *db, club, people, None, today).await?;
@@ -620,6 +656,8 @@ pub struct DocumentRow {
     pub id: Uuid,
     pub kind: String,
     pub title: String,
+    /// Empty when it is for every club.
+    pub club_id: Option<Uuid>,
     pub club: Option<String>,
     /// The name as it was typed or drawn.
     pub signed_name: Option<String>,
@@ -652,7 +690,7 @@ pub struct DocumentRow {
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, d.recorded_by->>'kind' AS recorded_through, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, d.club_id, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, d.recorded_by->>'kind' AS recorded_through, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
   FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id
   LEFT JOIN documents.withdrawal w ON w.document_id = d.id LEFT JOIN people.person s ON s.id = d.signer_person_id";
@@ -794,7 +832,7 @@ async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
     let bytes = stored(app, id, key).await?.ok_or_else(|| Error::not_found("file"))?;
     if hex::encode(Sha256::digest(&bytes)) != print {
         tracing::error!(file = %id, "a file does not match its fingerprint");
-        return Err(Error::conflict("This file is not the one that was filed. Tell the person who manages Harbor before anyone relies on it."));
+        return Err(Error::conflict("This file is not the original one. Tell the person who manages Harbor before anyone relies on it."));
     }
     Ok(bytes)
 }

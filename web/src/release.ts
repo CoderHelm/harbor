@@ -3,6 +3,9 @@ const own = document.documentElement.dataset.version;
 const LOADED = "harbor-loaded";
 let other = false, sending = 0;
 
+/** Whoever wants to know that something was changed, and at which address. */
+export const changed = new Set<(address: string) => void>();
+
 /** Every request goes through here, so it is known whether a change is on its way and which release answers. */
 export const fetch: typeof window.fetch = async (what, more) => {
   const method = more?.method ?? (what instanceof Request ? what.method : "GET"), changes = method !== "GET" && method !== "HEAD";
@@ -10,6 +13,7 @@ export const fetch: typeof window.fetch = async (what, more) => {
   try {
     const answer = await window.fetch(what, more), says = answer.headers.get("x-harbor-version");
     if (own && says) other = says !== own;
+    if (changes && answer.ok) for (const tell of changed) tell(what instanceof Request ? what.url : String(what));
     return answer;
   } finally {
     if (changes) sending--;

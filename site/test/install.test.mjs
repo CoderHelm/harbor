@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../../infra/build.mjs";
 import { ADDRESS, BUCKET, REGION } from "../../infra/lib/releases.mjs";
-import { costs, launchLink, newest, parameters, PRICE, wrong } from "../client/install.js";
+import { launchLink, newest, parameters, summary, wrong } from "../client/install.js";
 import { install, REGIONS } from "../pages/install.mjs";
 
 const page = install({ asset: (n) => `/assets/${n}`, code: (text) => `<pre><code>${text}</code></pre>` });
@@ -51,18 +51,21 @@ test("an answer that would stop the install is refused before AWS sees it", () =
   assert.deepEqual(Object.keys(wrong({ ...zone, host: "https://harbor.example.com/" })), ["host"]);
   assert.deepEqual(Object.keys(wrong({ ...certificate, certificate: certificate.certificate.replace("us-east-1", "eu-west-1") })), ["certificate"]);
   assert.deepEqual(Object.keys(wrong({ ...usual, stage: "Prod 1" })), ["stage"]);
-  assert.equal(parameters({ ...usual, region: "eu-west-1" }).Firewall, "off");
+  assert.equal(parameters({ ...usual, region: "eu-west-1" }).Firewall, "on");
   // What was typed for another answer does not go along.
   assert.deepEqual([parameters({ ...zone, address: "aws" }).Hostname, parameters({ ...zone, address: "certificate" }).HostedZone], ["", ""]);
 });
 
-test("the cost is the one the docs work out", () => {
-  const docs = readFileSync(new URL("../../docs/costs.md", import.meta.url), "utf8");
-  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $8,", "so $0.80", "so $4.10", "about **$57 a month**"]) assert.ok(docs.includes(said), said);
-  assert.equal(costs(usual).total.toFixed(2), "56.70");
-  assert.ok(page.includes('<span id="total">$56.70</span>'), "what is shown without a script");
-  assert.equal(costs({ ...usual, size: "1", standby: "on" }).total.toFixed(2), "188.10");
-  assert.equal(costs({ ...usual, region: "eu-west-1" }).total.toFixed(2), "48.70");
+test("the panel says what was chosen, and the page names no price", () => {
+  const says = (a) => Object.fromEntries(summary(a, "Europe, Ireland"));
+  assert.deepEqual(says(usual), { Region: "Europe, Ireland", Address: "From AWS", Size: "One club, or a few", "Standby copy": "No", Updates: "When you press Update", Name: "prod" });
+  assert.deepEqual(says({ ...zone, size: "1", standby: "on", updates: "on", stage: "club" }), { Region: "Europe, Ireland", Address: "harbor.example.com", Size: "Many clubs", "Standby copy": "Yes", Updates: "Sunday at 03:00", Name: "club" });
+  assert.equal(says({ ...zone, host: "" }).Address, "Not entered yet");
+  for (const day of template.UpdateDay.AllowedValues) assert.match(says({ ...usual, updates: "on", day }).Updates, /^[A-Z][a-z ]+ at 03:00$/, day);
+  // What is shown without a script is what is checked on the page.
+  const shown = [...page.match(/<dl id="chosen">(.*?)<\/dl>/)[1].matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m.slice(1));
+  assert.deepEqual(shown, summary(Object.fromEntries([...page.matchAll(/name="(\w+)" value="([^"]+)" checked/g)].map((m) => m.slice(1)).concat([["host", ""], ["stage", "prod"]])), REGIONS[0][1]));
+  assert.doesNotMatch(page, /\$\d/);
 });
 
 test("only a version is taken from the list of releases, and nothing when it does not look like one", async () => {

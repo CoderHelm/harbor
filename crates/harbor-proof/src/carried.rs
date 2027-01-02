@@ -21,16 +21,22 @@ const STILL: i64 = 6;
 pub struct InTheWay(Transaction<'static, Postgres>);
 
 impl InTheWay {
+    pub(crate) fn new(held: Transaction<'static, Postgres>) -> Self {
+        Self(held)
+    }
+
     pub async fn goes(self) -> Result<()> {
         Ok(self.0.rollback().await?)
     }
 }
 
 impl World {
-    /// Whoever raises the prices waits at the second member.
+    /// Whoever raises the prices waits at the second member. Writing something that only points at the member goes on.
     pub async fn stands_at_the_second_member(&self) -> Result<InTheWay> {
         let mut tx = self.pool.begin().await?;
-        let held = sqlx::query("SELECT 1 FROM memberships.membership ORDER BY id OFFSET 1 LIMIT 1 FOR UPDATE").execute(&mut *tx).await?;
+        // A row that is skipped would be held as well, so the second one is looked up first.
+        let sql = "SELECT 1 FROM memberships.membership WHERE id = (SELECT id FROM memberships.membership ORDER BY id OFFSET 1 LIMIT 1) FOR NO KEY UPDATE";
+        let held = sqlx::query(sql).execute(&mut *tx).await?;
         ensure!(held.rows_affected() == 1, "there is no second member");
         Ok(InTheWay(tx))
     }
@@ -53,6 +59,14 @@ impl World {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         bail!("nobody came to where they would be held up")
+    }
+
+    /// Somebody waits at the second member, and only the first one has the new price.
+    pub async fn is_in_the_middle_of(&self, increase: &str) -> Result<()> {
+        let waits = self.who_is_held_up().await?;
+        let now = self.increase(increase).await?;
+        ensure!(waits.len() == 1 && now["done"] == 1, "one is to be done while one waits at the second, and {} wait: {now}", waits.len());
+        Ok(())
     }
 
     /// The power goes while somebody is held up, and the database finds that out before anything runs again.

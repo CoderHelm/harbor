@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::Datelike;
 use harbor_proof::bank::Next;
 use harbor_proof::places::{Club, Places};
+use harbor_proof::shared::There;
 use harbor_proof::stopped::Saving;
 use harbor_proof::unbilled::Decides;
 use harbor_proof::world::{FINANCE, Member, PRICE, World, YEAR};
@@ -505,6 +506,69 @@ async fn a_joining_fee_that_a_person_bills_is_no_part_of_the_amount() -> Result<
     let march = PRICE + FROM_THE_THIRD - PART + FEE;
     w.are_billed("After March", &[(1, march), (company, PART)]).await?;
     after_april(w, &[(1, march + 2 * PRICE - PART), (company, 2 * PART)]).await
+}
+
+/// The other system billed the first ten days. Harbor bills nothing more of that month for this membership until a person has said
+/// how much of the amount was billed there, and shows it on the list meanwhile. The rest of the club is billed. After the answer
+/// each pays what is left for them, once, and April costs what it always does.
+async fn a_person_has_to_say_what_was_billed_there(the_files: There, the_answer: i64) -> Result<()> {
+    let in_files = match the_files {
+        There::Paid(minor) | There::Open(minor) => Some(minor),
+        There::Unsaid => None,
+    };
+    let mut members = vec![Member::card(); 3];
+    members[1].half_there = Some((0, the_files));
+    let mut w = World::open(members).await?;
+    w.bill().await?;
+    ensure!(w.billed_in_all(w.account(1)).await? == 0, "nobody has said what was billed there, and the member was billed");
+    ensure!(w.billed_in_all(w.account(0)).await? == PRICE, "one membership waits, and its other payer was not billed for their own");
+    ensure!(w.billed_in_all(w.account(2)).await? == PRICE, "one membership waits, and somebody else was not billed");
+    let march = w.only_this_waits(1, MARCH, THE_REST).await?;
+    w.asks_what_was_billed(&march, 0, PART, in_files).await?;
+
+    let said = w.decides(FINANCE, Decides::ToBill, &march).await?;
+    ensure!(said.status == 409, "nobody has answered, and the month could be billed: {} {}", said.status, said.body);
+    for (there, why) in [(None, "an empty field"), (Some(PART + 1), "more than the whole amount"), (Some(-1), "less than nothing")] {
+        let said = w.says_what_was_billed(&march, 0, PART, there).await?;
+        ensure!(said.status == 422, "{why} was taken for an answer: {} {}", said.status, said.body);
+    }
+    w.a_key_may_not_say_what_was_billed(&march, 0, PART).await?;
+    let left = PART - the_answer;
+    let shown = w.would_be_billed(&march, (1, 0), PART, the_answer).await?;
+    ensure!(shown == [THE_REST - left, left], "{the_answer} was billed there, so {left} is left of the amount, and Harbor shows {shown:?}");
+    w.are_billed("Before the answer", &[(1, 0), (0, PRICE)]).await?;
+
+    w.says_what_was_billed(&march, 0, PART, Some(the_answer)).await?.done()?;
+    w.are_billed("After the answer", &[(1, THE_REST - left), (0, PRICE + left)]).await?;
+    let said = w.says_what_was_billed(&march, 0, PART, Some(the_answer)).await?;
+    ensure!(said.status == 409, "somebody has answered, and a second answer was taken: {} {}", said.status, said.body);
+    for n in [0, 1] {
+        w.pays_what_is_open(n).await?;
+    }
+    after_april(w, &[(1, THE_REST - left + PRICE - PART), (0, 2 * PRICE + left + PART)]).await
+}
+
+#[tokio::test]
+async fn a_month_half_billed_there_waits_until_a_person_confirms_what_the_files_say() -> Result<()> {
+    a_person_has_to_say_what_was_billed_there(There::Paid(TEN_DAYS), TEN_DAYS).await
+}
+
+/// Whoever is asked for a bill there and did not pay it yet is not asked for the same part here.
+#[tokio::test]
+async fn a_month_half_billed_there_waits_also_when_that_bill_is_still_open() -> Result<()> {
+    a_person_has_to_say_what_was_billed_there(There::Open(TEN_DAYS), TEN_DAYS).await
+}
+
+/// The old system billed the other payer nothing of the ten days, so the whole amount is left.
+#[tokio::test]
+async fn a_month_half_billed_there_waits_until_a_person_says_what_was_billed() -> Result<()> {
+    a_person_has_to_say_what_was_billed_there(There::Unsaid, 0).await
+}
+
+/// The old system billed the whole amount with the ten days, so the member pays all that is left.
+#[tokio::test]
+async fn nothing_is_left_when_the_old_system_billed_the_whole_amount() -> Result<()> {
+    a_person_has_to_say_what_was_billed_there(There::Unsaid, PART).await
 }
 
 /// From the fifteenth on the member belongs to another club. Each club bills its own days, and the amount counts once for both.

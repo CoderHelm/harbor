@@ -29,7 +29,7 @@ pub enum Decides {
 }
 
 impl Decides {
-    fn asks(self, about: &Unbilled) -> (String, Value) {
+    pub(crate) fn asks(self, about: &Unbilled) -> (String, Value) {
         let path = format!("/v1/billing/unbilled/{}/{}", about.membership, about.month);
         let (path, mut body) = match self {
             Decides::ToBill => (format!("{path}/bill"), json!({ "amount_minor": about.amount })),
@@ -81,6 +81,103 @@ impl World {
             })
         };
         rows.iter().map(one).collect()
+    }
+
+    /// The members whom the page of these months names without an amount, since nobody knows until when they were billed before.
+    pub async fn nobody_knows_about(&self) -> Result<Vec<usize>> {
+        let said = self.get(&format!("/v1/billing/unbilled?club_id={}", self.club)).await?;
+        let one = |l: &Value| {
+            ensure!(l.get("amount_minor").is_none(), "nobody knows what they owe, and the page names an amount: {l}");
+            self.told.iter().position(|t| l["person_id"] == t.person.as_str()).with_context(|| format!("nobody here is this person: {l}"))
+        };
+        list(&said["not_known"]).iter().map(one).collect()
+    }
+
+    /// What the page says that the month of the newest run would cost one of them.
+    pub async fn a_month_would_cost(&self, n: usize) -> Result<Option<i64>> {
+        let said = self.get(&format!("/v1/billing/unbilled?club_id={}", self.club)).await?;
+        let row = list(&said["not_known"]).iter().find(|l| l["person_id"] == self.told[n].person.as_str());
+        Ok(row.with_context(|| format!("the page does not name Ada{n}: {said}"))?["month_minor"].as_i64())
+    }
+
+    /// An import of an earlier release took this member in without their last billed day. Today's refuses such a row.
+    pub async fn came_without_a_last_billed_day(&self, n: usize) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("ALTER TABLE memberships.membership DISABLE TRIGGER keep_billed").execute(&mut *tx).await?;
+        let done =
+            sqlx::query("UPDATE memberships.membership SET billed_through = NULL WHERE account_id = $1::uuid").bind(self.account(n)).execute(&mut *tx).await?;
+        ensure!(done.rows_affected() == 1, "one membership was to lose its last billed day, and it was {}", done.rows_affected());
+        // The row of that import had no such day either, so the file that names it is not the same again.
+        let sql = "UPDATE platform.import_record SET fingerprint = 'without a last billed day' WHERE file = 'memberships'
+             AND target_id = (SELECT id FROM memberships.membership WHERE account_id = $1::uuid)";
+        let known = sqlx::query(sql).bind(self.account(n)).execute(&mut *tx).await?;
+        ensure!(known.rows_affected() == 1, "one row of an import was to be without that day, and it was {}", known.rows_affected());
+        sqlx::query("ALTER TABLE memberships.membership ENABLE TRIGGER keep_billed").execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
+    }
+
+    /// Somebody sends the files again, which now name this day as the last one the old system billed, and says yes to what waits.
+    pub async fn a_file_says_billed_until(&mut self, n: usize, day: &'static str) -> Result<()> {
+        self.members[n].billed_through = day;
+        let path = self.sends_files(FINANCE, self.own_files()).await?;
+        self.answers(FINANCE, &path, false).await?;
+        ensure!(self.presses_load(FINANCE, &path).await?, "the load did not begin");
+        self.is_loaded(FINANCE, &path).await
+    }
+
+    /// Somebody at the desk says until when the old system billed a member.
+    pub async fn a_person_says_billed_until(&self, n: usize, day: &str) -> Result<Reply> {
+        let path = self.where_the_day_is_said(n).await?;
+        self.post_as(FINANCE, &path, json!({ "through": day, "reason": "It is on their last bill" })).await
+    }
+
+    /// A key is refused because it is a key, also when nothing else about it is right.
+    pub async fn a_key_may_not_say_billed_until(&self, n: usize, day: &str) -> Result<()> {
+        let path = self.where_the_day_is_said(n).await?;
+        for body in [json!({ "through": day, "reason": "It is on their last bill" }), json!({})] {
+            let said = self.send(0, "POST", &path, &[Self::fresh_key()], Some(body.clone())).await?;
+            ensure!(said.status == 403, "a key was not refused: {} with {body} was answered {}: {}", said.to, said.status, said.body);
+        }
+        Ok(())
+    }
+
+    /// How often Harbor has kept that somebody gave the last billed day of this member.
+    pub async fn times_a_day_was_said(&self, n: usize) -> Result<i64> {
+        let sql = "SELECT count(*) FROM memberships.billed_through_said WHERE membership_id = $1::uuid AND said_by IS NOT NULL";
+        Ok(sqlx::query_scalar(sql).bind(self.membership_of(n).await?).fetch_one(&self.pool).await?)
+    }
+
+    async fn where_the_day_is_said(&self, n: usize) -> Result<String> {
+        Ok(format!("/v1/billing/unbilled/{}/billed-through", self.membership_of(n).await?))
+    }
+
+    /// The club has a second plan that is paid by the month, and sells it.
+    pub async fn has_a_second_plan(&self) -> Result<()> {
+        const THE_SAME: &str = "\nM1,L1,";
+        let path = self.sends_files(FINANCE, self.own_files_with(THE_SAME, THE_SAME)?).await?;
+        ensure!(self.presses_load(FINANCE, &path).await?, "the load did not begin");
+        self.is_loaded(FINANCE, &path).await?;
+        self.sells(self.second_plan().await?, &self.club, "USD").await
+    }
+
+    async fn second_plan(&self) -> Result<uuid::Uuid> {
+        Ok(sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = 'All Clubs'").fetch_one(&self.pool).await?)
+    }
+
+    /// A member goes over to the second plan at this price.
+    pub async fn takes_the_second_plan(&self, n: usize, price: i64, on: &str) -> Result<()> {
+        let plan = self.second_plan().await?;
+        self.changes(n, json!({ "kind": "change_plan", "plan_id": plan, "price_minor": price, "price_reason": "staff_override", "on": on })).await
+    }
+
+    /// A file names another last billed day, and somebody lets the files win. Gives whether a person is told about this member.
+    pub async fn a_file_names_another_day(&mut self, n: usize, day: &'static str) -> Result<bool> {
+        self.members[n].billed_through = day;
+        let (path, asked) = self.files_win_as_they_are(self.own_files()).await?;
+        let problems = self.get(&format!("{path}/problems?file=memberships")).await?;
+        let number = format!("M{n}");
+        eprintln!("the file names {day}: {asked:?} {problems}");
+        Ok(asked.iter().any(|a| a["number"] == number.as_str()) || list(&problems).iter().any(|p| p["old_id"] == number.as_str()))
     }
 
     /// There is one month on the list, and it is this one.

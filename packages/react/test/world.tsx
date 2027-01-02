@@ -25,6 +25,8 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
     bookings: [] as Record<string, unknown>[],
     household: options.children ? [{ id: "ben", first_name: "Ben", last_name: "Moss", birth_date: "2020-05-06" as string | null, rights: ["view", "book_for", "pay_for", "sign_for"] }] : [],
     owes: 28900,
+    /** What the club's current system has not answered yet: a booking then comes back as a request. */
+    slow: undefined as undefined | Record<string, unknown>,
     fail: {} as Record<string, unknown>,
     seen: [] as { route: string; body: Record<string, unknown> | null }[],
   };
@@ -39,7 +41,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       case "GET /v1/me/household": return [state.household];
       case "GET /v1/me/bookings": return [{ bookings: state.bookings, next: null }];
       case "GET /v1/me/documents": return [[{ id: "d1", title: "Liability waiver", person_id: "ada" }]];
-      case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, owes_minor: state.owes, currency: "USD", pays_with: "Visa ending 4242", pays_with_expires_on: "2031-08-31" }]];
+      case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, kept_elsewhere: false, owes_minor: state.owes, currency: "USD", pays_with: "Visa ending 4242", pays_with_expires_on: "2031-08-31" }]];
       case "GET /v1/me/receipts": return [{ receipts: [{ id: "r1", number: "S3001", date: "2030-01-01", club_id: "club-1", what: "Family, January", total: usd(28900), state: "paid" }], next: null }];
       case "GET /v1/me/memberships":
         return [[{ id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30 }]];
@@ -54,10 +56,14 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       case "POST /v1/me/bookings": {
         const c = state.classes.find((one) => one.id === body?.class_id);
         const made = { id: `b${state.bookings.length + 1}`, person_id: body?.person_id ?? "ada", class_id: c?.id, name: c?.name, club_id: "club-1", time_zone: CLUB.time_zone, starts_at: c?.starts_at, ends_at: c?.ends_at, coach: c?.coach, room: c?.room, state: c?.state === "open" ? "booked" : "waiting", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true };
+        if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "book", state: "checking", person_id: made.person_id, class_id: made.class_id, result_id: made.id, asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
         state.bookings.push(made);
         return [made, 201];
       }
+      case "GET /v1/me/requests": return [state.slow?.state === "checking" ? [state.slow] : []];
+      case "GET /v1/me/requests/q1": return [state.slow];
       case "DELETE /v1/me/bookings/ID": {
+        if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "cancel_booking", state: "checking", person_id: "ada", class_id: state.bookings.find((b) => path.endsWith(String(b.id)))?.class_id, result_id: path.split("/").pop(), asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
         const [gone] = state.bookings.splice(state.bookings.findIndex((b) => path.endsWith(String(b.id))), 1);
         return [{ ...gone, state: "cancelled" }];
       }

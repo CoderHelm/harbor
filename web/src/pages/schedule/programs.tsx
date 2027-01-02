@@ -63,10 +63,10 @@ function opening(s: Season, zone: string) {
 }
 
 /** A date and time field pair as one moment. Openings are thought of in days, so nine in the morning is filled in. */
-function Opens({ label, zone, value, onChange }: { label: string; zone: string; value: string | null; onChange: (at: string | null) => void }) {
+function Opens({ label, hint, zone, value, onChange }: { label: string; hint?: string; zone: string; value: string | null; onChange: (at: string | null) => void }) {
   const at = value ? clubLocal(value, zone) : null;
   const set = (d: string | null, t: string) => onChange(d ? momentOf(`${d}T${t}`, zone) : null);
-  return <div className="two"><DateField label={label} optional value={at?.slice(0, 10) ?? null} onChange={(d) => set(d, at?.slice(11, 16) ?? "09:00")} /><Field label="At" type="time" step={900} disabled={!at} value={at?.slice(11, 16) ?? "09:00"} onChange={(e) => e.target.value && set(at!.slice(0, 10), e.target.value)} /></div>;
+  return <div className="two"><DateField label={label} hint={hint} optional value={at?.slice(0, 10) ?? null} onChange={(d) => set(d, at?.slice(11, 16) ?? "09:00")} /><Field label="At" type="time" step={900} disabled={!at} value={at?.slice(11, 16) ?? "09:00"} onChange={(e) => e.target.value && set(at!.slice(0, 10), e.target.value)} /></div>;
 }
 
 function SeasonForm({ club, s, onClose }: { club: Schemas["Club"]; s?: Season; onClose: () => void }) {
@@ -85,7 +85,7 @@ function SeasonForm({ club, s, onClose }: { club: Schemas["Club"]; s?: Season; o
           <DateField label="Last day" value={form.ends_on || null} min={form.starts_on || undefined} error={wrong(save.error, "ends_on")} onChange={(d) => set({ ends_on: d ?? "" })} />
         </div>
         {form.follows_id && <Opens zone={zone} label="Opens for people from the previous season" value={form.returning_opens_at ?? null} onChange={(at) => set({ returning_opens_at: at })} />}
-        <Opens zone={zone} label="Opens for members" value={form.members_open_at ?? null} onChange={(at) => set({ members_open_at: at })} />
+        <Opens zone={zone} label="Opens for members" hint="Anyone whose active membership is good at this club." value={form.members_open_at ?? null} onChange={(at) => set({ members_open_at: at })} />
         <Opens zone={zone} label="Opens for everyone" value={form.everyone_opens_at ?? null} onChange={(at) => set({ everyone_opens_at: at })} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!form.name.trim() || !form.starts_on || !form.ends_on}>{s ? "Save changes" : "Add season"}</Button></footer>
       </form>

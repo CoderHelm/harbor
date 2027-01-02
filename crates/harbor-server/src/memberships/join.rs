@@ -22,7 +22,9 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{Answer, audit, event};
+use crate::connected::command::{Command, SentRequest};
+use crate::connected::{self, reply};
 use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -76,7 +78,7 @@ impl JoiningFee {
             Some(_) => ("price_changed", 409, format!("The joining fee is not the one that was shown any more. It is {now} now. Nothing was saved.")),
             None => ("invalid", 422, format!("There is a joining fee of {now}. Look at it first, and send back what the preview gives.")),
         };
-        Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown_joining_fee".into()) })))
+        Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown_joining_fee".into()), blocked_by: None })))
     }
 }
 
@@ -261,7 +263,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
     let rules = super::rules::Rules::load(db, ask.plan_id, ask.club_id, &terms.currency, today, today).await?;
-    let next = ahead::of(db, &Known { membership_id: id, version: 1, billed_through: None, life: life.clone() }).await?.next;
+    let next = ahead::of(db, &Known { membership_id: id, version: 1, billed_through: None, life: life.clone() }).await?;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),
@@ -283,6 +285,12 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
     Ok(Ready { life, account_id, today, quote })
 }
 
+/// Asks the club's current system for it, when that one still decides.
+async fn pass_on(tx: &mut PgConnection, caller: &Caller, ask: &NewMembership, q: &Quote) -> Result<Option<Command>> {
+    let Some(link) = connected::members::passed_on(tx, ask.club_id, Some(ask.payer_id)).await? else { return Ok(None) };
+    connected::members::join(tx, &link, ask, q.price_minor, q.starts_on, &q.currency, &caller.actor()).await.map(Some)
+}
+
 /// See what a membership would cost and mean. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -291,7 +299,9 @@ pub async fn preview(State(app): State<App>, caller: Caller, body: Sent<NewMembe
     let Json(body) = body?;
     caller.need_at("memberships.read", body.club_id)?;
     let mut tx = app.pool.begin().await?;
-    Ok(Json(prepare(&mut tx, &caller, "memberships.read", &body, NOT_SOLD).await?.quote))
+    let ready = prepare(&mut tx, &caller, "memberships.read", &body, NOT_SOLD).await?;
+    pass_on(&mut tx, &caller, &body, &ready.quote).await?;
+    Ok(Json(ready.quote))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -304,17 +314,15 @@ pub struct Joined {
 
 /// Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
-    responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Joined), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest),
+        (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMembership>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&[SELL])?;
     let Json(mut body) = body?;
     caller.need_at(SELL, body.club_id)?;
     body.reason = reason(&body.reason)?;
-    let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    let mut change = reply::begin!(&app, &caller, &headers, &body, "POST /v1/memberships");
     let tx = &mut change.tx;
     let id = Uuid::now_v7();
     let ready = prepare(tx, &caller, SELL, &body, id).await?;
@@ -323,6 +331,9 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     }
     if body.price.is_none() {
         ready.quote.plan_price.was_shown(body.shown.as_ref())?;
+    }
+    if let Some(asked) = pass_on(tx, &caller, &body, &ready.quote).await? {
+        return reply::finish(&app, change, &[asked]).await;
     }
     if let Some(fee) = ready.quote.joining_fee.as_ref().filter(|f| !f.left_out) {
         fee.was_shown(body.shown_joining_fee)?;

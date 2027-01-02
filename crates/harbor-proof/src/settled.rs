@@ -101,7 +101,11 @@ impl World {
 
     /// A club sells the plan of the members at the same price. One person writes the price, and another approves and publishes it.
     pub(crate) async fn is_for_sale_at(&self, club: &str, currency: &str) -> Result<()> {
-        let plan = self.plan_by_the_month().await?;
+        self.sells(self.plan_by_the_month().await?, club, currency).await
+    }
+
+    /// The plan has a price at this club.
+    pub(crate) async fn sells(&self, plan: uuid::Uuid, club: &str, currency: &str) -> Result<()> {
         let values = json!({ "product": plan, "amount": { "amount_minor": PRICE, "currency": currency }, "clubs": [club] });
         let made = self.at_the_desk("/v1/content", json!({ "kind": "price", "values": values })).await?.done()?;
         let price = format!("/v1/content/{}", string(&made, "/id"));

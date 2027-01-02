@@ -2,7 +2,9 @@
 //! that tells queues of new files, a secret, and the gateway in front. The functions are the real
 //! program, started the way Lambda starts it. Nothing here knows what a file is about.
 //!
-//! What it cannot show: permissions, the network, and how long a queue really waits.
+//! Each function may do with files only what the template of a release allows it.
+//!
+//! What it cannot show: the network, other permissions, and how long a queue really waits.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -25,7 +27,8 @@ use serde_json::{Value, json};
 use tokio::process::Child;
 use tokio::sync::{Mutex as Turn, Notify, Semaphore, mpsc, oneshot, watch};
 
-use crate::world::{Clock, listens, program, setting};
+use crate::allowed::Allowed;
+use crate::world::{Clock, NOTICE_KEY, listens, program, setting};
 
 const BUCKET: &str = "files";
 /// Where the storage itself refuses to change or delete anything.
@@ -84,6 +87,8 @@ struct Function {
     idle: Mutex<Vec<Running>>,
     /// The next ones are stopped after this long, wherever they are.
     stops: Mutex<VecDeque<Duration>>,
+    /// A story gives it less time than it has on AWS.
+    shorter: Mutex<Option<Duration>>,
     env: Vec<(&'static str, String)>,
 }
 
@@ -108,7 +113,14 @@ pub struct Cloud {
     /// The bucket stores files whose names begin like this, and answers that something went wrong.
     unclear: Mutex<&'static str>,
     courier: Mutex<Courier>,
+    allowed: Allowed,
+    /// What a function wanted to do with a file and may not do on AWS.
+    refused: Mutex<Vec<String>>,
     secret: Mutex<String>,
+    /// How often Harbor was installed anew around a copy of the database.
+    installs: AtomicUsize,
+    /// The key for notices that is in the secret now.
+    notice_key: Mutex<String>,
     /// The functions that are still of the release from before.
     of_before: Mutex<&'static [&'static str]>,
     /// The only way out to Stripe, which leads to the stand-in.
@@ -120,6 +132,8 @@ pub struct Cloud {
     /// Where files are that the next functions do not save, because they stop right there, and how many more of them.
     falls: Mutex<(&'static str, usize)>,
     fell: AtomicUsize,
+    /// What each job was that the bucket was given.
+    asked: Mutex<Vec<String>>,
     /// How often the messages that were kept until then were handed over.
     arrives: watch::Sender<u32>,
     /// Messages a function failed on are not handed over again for now.
@@ -155,6 +169,21 @@ fn queue(key: &str) -> Option<(&'static str, usize, &'static str)> {
 fn not_there() -> Response {
     let said = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>";
     (StatusCode::NOT_FOUND, [("content-type", "application/xml")], said).into_response()
+}
+
+fn not_allowed(method: &Method) -> Response {
+    let said = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
+    if method == Method::HEAD {
+        StatusCode::FORBIDDEN.into_response()
+    } else {
+        (StatusCode::FORBIDDEN, [("content-type", "application/xml")], said).into_response()
+    }
+}
+
+/// The name a function signs its requests with, which begins with its role.
+fn signed_by(headers: &HeaderMap) -> &str {
+    let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
+    signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default()
 }
 
 fn there_already() -> Response {
@@ -237,6 +266,10 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
         return ([("content-type", "application/x-amz-json-1.1")], said.to_string()).into_response();
     }
     let path = uri.path().trim_start_matches('/');
+    let role = asks(&uri, &headers);
+    if !cloud.may(&role, &method, path, &headers) {
+        return not_allowed(&method);
+    }
     let (bucket, key) = path.split_once('/').unwrap_or((path, ""));
     let key = match bucket {
         BUCKET => key.to_string(),
@@ -270,7 +303,13 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
     if !key.is_empty() {
         let file = hold(&cloud.files).get(&key).map(|f| (f.bytes.clone(), f.at));
         // Nothing is said beside a no to somebody who only asks whether a file is there.
-        let Some((bytes, at)) = file else { return if method == Method::HEAD { StatusCode::NOT_FOUND.into_response() } else { not_there() } };
+        let Some((bytes, at)) = file else {
+            // Whoever may not list the bucket is not told that a file is not there.
+            if !cloud.allowed.may(&role, "s3:ListBucket", bucket) {
+                return not_allowed(&method);
+            }
+            return if method == Method::HEAD { StatusCode::NOT_FOUND.into_response() } else { not_there() };
+        };
         let since = [("etag", "\"0\"".to_string()), ("last-modified", at.format("%a, %d %b %Y %H:%M:%S GMT").to_string())];
         return if method == Method::HEAD { since.into_response() } else { (since, bytes).into_response() };
     }
@@ -283,6 +322,16 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult><Name>{BUCKET}</Name><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>{found}</ListBucketResult>"
     );
     ([("content-type", "application/xml")], said).into_response()
+}
+
+fn role_of(name: &str) -> &str {
+    name.rsplit_once('-').map_or(name, |(role, _)| role)
+}
+
+/// The role whose rights count. An address to send a file to carries the signature of whoever made it, and a browser uses it.
+fn asks(uri: &Uri, headers: &HeaderMap) -> String {
+    let made_by = uri.query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("X-Amz-Credential="))).and_then(|c| c.split("%2F").next());
+    role_of(made_by.unwrap_or_else(|| signed_by(headers))).to_string()
 }
 
 /// Turns a request into the event the gateway makes of it, and the function's answer back.
@@ -354,6 +403,7 @@ impl Cloud {
             seats: Semaphore::new(seats),
             idle: Mutex::default(),
             stops: Mutex::default(),
+            shorter: Mutex::default(),
             env,
         };
         let functions = HashMap::from([
@@ -371,6 +421,8 @@ impl Cloud {
             clock: Clock::open()?,
             files: Mutex::default(),
             secret: Mutex::new(keys.to_string()),
+            installs: AtomicUsize::new(0),
+            notice_key: Mutex::new(NOTICE_KEY.into()),
             of_before: Mutex::default(),
             proxy: Mutex::default(),
             functions,
@@ -378,9 +430,12 @@ impl Cloud {
             fallible: Mutex::default(),
             falls: Mutex::default(),
             fell: AtomicUsize::new(0),
+            asked: Mutex::default(),
             broken: Mutex::default(),
             unclear: Mutex::default(),
             courier: Mutex::default(),
+            allowed: Allowed::read()?,
+            refused: Mutex::default(),
             arrives: watch::Sender::new(0),
             kept_away: watch::Sender::new(false),
             away: AtomicUsize::new(0),
@@ -415,6 +470,32 @@ impl Cloud {
         format!("00000000-0000-4000-8000-{:012}", self.made.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// Whether this role may do it on AWS. `path` begins with the bucket.
+    fn may(&self, role: &str, method: &Method, path: &str, headers: &HeaderMap) -> bool {
+        let path = path.trim_end_matches('/');
+        let mut actions = match *method {
+            Method::PUT => vec!["s3:PutObject"],
+            Method::DELETE => vec!["s3:DeleteObject"],
+            _ if path.contains('/') => vec!["s3:GetObject"],
+            _ => vec!["s3:ListBucket"],
+        };
+        if headers.contains_key("x-amz-object-lock-mode") {
+            actions.push("s3:PutObjectRetention");
+        }
+        let refused: Vec<String> = actions.iter().filter(|a| !self.allowed.may(role, a, path)).map(|a| format!("{role} may not {a} on {path}")).collect();
+        for no in &refused {
+            eprintln!("AWS would refuse this: {no}");
+        }
+        let may = refused.is_empty();
+        hold(&self.refused).extend(refused);
+        may
+    }
+
+    /// What the functions wanted to do with files and may not do on AWS. Harbor can go on after it, and it is a fault all the same.
+    pub fn refused(&self) -> Vec<String> {
+        hold(&self.refused).clone()
+    }
+
     /// Every request to a service carries the time its function believes it is.
     fn look_at_the_clock(&self, headers: &HeaderMap) {
         let said = headers.get("x-amz-date").and_then(|d| d.to_str().ok()).and_then(|d| NaiveDateTime::parse_from_str(d, "%Y%m%dT%H%M%SZ").ok());
@@ -426,6 +507,7 @@ impl Cloud {
     /// Stores a file and tells its queue. One that may only be new is left alone when there is one already.
     fn put(self: &Arc<Self>, key: String, file: Bytes, only_new: bool) -> bool {
         let Ok(at) = self.clock.now() else { return false };
+        let what = String::from_utf8_lossy(&file).into_owned();
         if !stored(&mut hold(&self.files), &key, file, at, only_new) {
             return false;
         }
@@ -438,6 +520,9 @@ impl Cloud {
             return true;
         }
         if let Some((name, tries, role)) = queue(&key) {
+            if name == "jobs" {
+                hold(&self.asked).push(what);
+            }
             let how = hold(&self.post).get_mut(name).and_then(VecDeque::pop_front);
             if how == Some(Post::Lost) {
                 eprintln!("nobody was told of {key}");
@@ -531,6 +616,10 @@ impl Cloud {
             .env("HARBOR_BUCKET", BUCKET)
             .env("HARBOR_KEPT", KEPT)
             .stdout(Stdio::null());
+        // As the template sets them.
+        let installs = self.installs.load(Ordering::SeqCst);
+        c.env("HARBOR_INSTALL_ID", format!("install-{installs}"));
+        c.env("HARBOR_FROM_SNAPSHOT", if installs == 0 { String::new() } else { format!("snapshot-{installs}") });
         for (name, value) in &self.functions[role].env {
             c.env(name, value);
         }
@@ -545,6 +634,7 @@ impl Cloud {
     pub async fn invoke(&self, role: &'static str, event: &Value) -> Result<Bytes> {
         let f = &self.functions[role];
         let _seat = f.seats.acquire().await?;
+        let limit = hold(&f.shorter).unwrap_or(f.limit);
         let mut on = self.on.subscribe();
         wait(&mut on, true).await;
         let idle = hold(&f.idle).pop();
@@ -553,7 +643,7 @@ impl Cloud {
             None => self.begin(role).await?,
         };
         let (said, waits) = oneshot::channel();
-        let sent = running.events.send(Event { id: self.number(), payload: serde_json::to_vec(event)?, limit: f.limit, said }).await;
+        let sent = running.events.send(Event { id: self.number(), payload: serde_json::to_vec(event)?, limit, said }).await;
         ensure!(sent.is_ok(), "the function {role} was gone");
         let stop = hold(&f.stops).pop_front();
         let ended = tokio::select! {
@@ -561,7 +651,7 @@ impl Cloud {
             () = wait(&mut on, false) => None,
             () = running.falls.notified() => None,
             _ = running.child.wait() => None,
-            () = tokio::time::sleep(stop.unwrap_or(f.limit)) => None,
+            () = tokio::time::sleep(stop.unwrap_or(limit)) => None,
         };
         match ended {
             Some(Ok(said)) => {
@@ -580,6 +670,26 @@ impl Cloud {
         if let Some(f) = self.functions.get(role) {
             hold(&f.stops).push_back(after);
         }
+    }
+
+    /// Stops whatever works as this function right now. Each message it was at comes again.
+    pub fn stops_now(&self, role: &str) {
+        for (_, falls) in hold(&self.fallible).iter().filter(|(name, _)| name.rsplit_once('-').is_some_and(|(r, _)| r == role)) {
+            // Nobody listens for it at one that waits for its next event.
+            falls.notify_waiters();
+        }
+    }
+
+    /// From now on this function has only so long, and with nothing as long as on AWS.
+    pub fn has_only(&self, role: &str, time: Option<Duration>) {
+        if let Some(f) = self.functions.get(role) {
+            *hold(&f.shorter) = time;
+        }
+    }
+
+    /// How many jobs the bucket was given that are about this.
+    pub fn jobs_about(&self, what: &str) -> usize {
+        hold(&self.asked).iter().filter(|job| job.contains(what)).count()
     }
 
     /// Stops the function when it wants to save what the provider answered, for so many of the next answers.
@@ -662,6 +772,18 @@ impl Cloud {
         hold(&self.files).keys().filter(|k| k.starts_with(names)).cloned().collect()
     }
 
+    /// Harbor is installed anew, and nothing is in its bucket yet.
+    pub(crate) fn has_a_new_bucket(&self) {
+        hold(&self.files).clear();
+        self.installs.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Somebody puts this in the secret as the key for the provider's notices. Functions that start from now on read it.
+    pub fn notices_need(&self, key: &str) {
+        let mut secret = hold(&self.secret);
+        *secret = secret.replace(&std::mem::replace(&mut *hold(&self.notice_key), key.into()), key);
+    }
+
     /// Files whose names begin like this get a later time. Gives how many they are.
     pub(crate) fn date_later(&self, names: &str, by: TimeDelta) -> usize {
         let mut files = hold(&self.files);
@@ -684,9 +806,7 @@ impl Cloud {
         if method != if place == MARKS { Method::GET } else { Method::PUT } {
             return false;
         }
-        let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
-        let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
-        let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
+        let Some(falls) = hold(&self.fallible).get(signed_by(headers)).cloned() else { return false };
         {
             let mut left = hold(&self.falls);
             if left.1 == 0 || !path.contains(left.0) {
@@ -759,6 +879,17 @@ mod tests {
         headers.insert("content-encoding", "aws-chunked".parse().unwrap());
         let cut = Bytes::from_static(b"3;chunk-signature=x\r\nabc\r\n2\r\nde\r\n0\r\nx-amz-checksum-crc32:AA==\r\n\r\n");
         assert_eq!(whole(&headers, cut), "abcde");
+    }
+
+    #[test]
+    fn a_browser_has_the_rights_of_whoever_made_the_address() {
+        let mut headers = HeaderMap::new();
+        let made: Uri = "/files/imports/1/0?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=api-3%2F20310303%2Fus-east-1%2Fs3%2Faws4_request&x-id=PutObject"
+            .parse()
+            .unwrap();
+        assert_eq!(asks(&made, &headers), "api");
+        headers.insert("authorization", "AWS4-HMAC-SHA256 Credential=worker-12/20310303/us-east-1/s3/aws4_request, SignedHeaders=host".parse().unwrap());
+        assert_eq!(asks(&"/files/jobs/1.json".parse().unwrap(), &headers), "worker");
     }
 
     #[test]

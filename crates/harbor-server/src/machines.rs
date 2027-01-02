@@ -6,7 +6,8 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use harbor_core::access::{
-    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, Place, SignedList,
+    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, Phone, Place,
+    SignedList,
 };
 use ring::signature::KeyPair;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ use crate::access::{Club, Found, MaybeClub, facts, may_enter, places, read, rule
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event};
+use crate::connected::command;
+use crate::connected::door::{self, Visit};
+use crate::connected::pass;
 use crate::error::{Error, Problem, Result, Sent};
 
 /// A machine that has not been heard from for this long is not connected.
@@ -45,6 +49,10 @@ pub struct Machine {
     pub devices: Vec<Device>,
     pub paired_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
+    /// When it last took the list of who may come in. Without a connection it goes by that list.
+    pub list_at: Option<DateTime<Utc>>,
+    /// After this it opens for nobody until it has a new list.
+    pub list_until: Option<DateTime<Utc>>,
     /// `waiting` to be paired, `connected`, `quiet` or `off`.
     #[sqlx(default)]
     pub state: String,
@@ -54,7 +62,7 @@ pub struct Machine {
     pub pair_until: Option<DateTime<Utc>>,
 }
 const MACHINE: &str = "SELECT m.id, m.club_id, c.name AS club, m.point_id, p.name AS point, m.name, m.kind, k.name AS kind_name, m.program_version, m.platform, m.devices, m.paired_at,
-    m.last_seen_at, m.switched_off_at, m.switched_off_why, CASE WHEN m.pair_expires_at > now() THEN m.pair_expires_at END AS pair_until
+    m.last_seen_at, m.list_at, m.list_until, m.switched_off_at, m.switched_off_why, CASE WHEN m.pair_expires_at > now() THEN m.pair_expires_at END AS pair_until
   FROM access.machine m JOIN platform.club c ON c.id = m.club_id JOIN access.point p ON p.id = m.point_id JOIN access.machine_kind k ON k.code = m.kind";
 
 impl Machine {
@@ -162,13 +170,13 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, bod
     caller.person()?;
     let Json(body) = body?;
     if body.name.trim().is_empty() {
-        return Err(Error::invalid("name", "Give it a name staff will know."));
+        return Err(Error::invalid("name", "Enter a name your staff will recognize."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/access/machines");
     let tx = &mut change.tx;
     let point: Option<(Uuid,)> =
         sqlx::query_as("SELECT club_id FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE").bind(body.point_id).fetch_optional(&mut **tx).await?;
-    let no_point = || Error::invalid("point_id", "Choose the desk or door it stands at.");
+    let no_point = || Error::invalid("point_id", "Choose the desk or door it is connected to.");
     let (club,) = point.ok_or_else(no_point)?;
     caller.need_at("access.manage", club).map_err(|_| no_point())?;
     let kind: Option<(String,)> = sqlx::query_as("SELECT code FROM access.machine_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
@@ -253,8 +261,9 @@ fn switched_off() -> Error {
     Error::Told(Box::new(Problem {
         kind: "switched_off".into(),
         status: 401,
-        detail: "Harbor does not know this machine, or it was switched off. Pair it again.".into(),
+        detail: "Harbor doesn't recognize this machine, or it was switched off. Pair it again.".into(),
         field: None,
+        blocked_by: None,
     }))
 }
 
@@ -264,6 +273,7 @@ fn code_used() -> Error {
         status: 401,
         detail: "This code has already been used or has expired. Create a new one in Harbor.".into(),
         field: None,
+        blocked_by: None,
     }))
 }
 
@@ -273,21 +283,23 @@ pub struct AtMachine {
     name: String,
     club: Club,
     point: Uuid,
+    place: String,
 }
 
 impl FromRequestParts<App> for AtMachine {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
         let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(switched_off)?;
-        let row: Option<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
-            "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id",
+        let row: Option<(Uuid, String, Uuid, Uuid, String)> = sqlx::query_as(
+            "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id,
+               (SELECT coalesce(p.id_there, '') FROM access.point p WHERE p.id = point_id)",
         )
         .bind(auth::hash(key))
         .fetch_optional(&app.pool)
         .await?;
-        let (id, name, club, point) = row.ok_or_else(switched_off)?;
+        let (id, name, club, point, place) = row.ok_or_else(switched_off)?;
         let club = Club::read(&mut *app.pool.acquire().await?, club).await?;
-        Ok(Self { id, name, club, point })
+        Ok(Self { id, name, club, point, place })
     }
 }
 
@@ -313,7 +325,7 @@ pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
     let key = format!("hbm_{}", auth::secret());
     let mut tx = app.pool.begin().await?;
     let row: Option<(Uuid, String, Uuid, i64)> = sqlx::query_as(
-        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
+        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, list_at = NULL, list_until = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
          WHERE pair_hash = $1 AND pair_expires_at > now() AND switched_off_at IS NULL RETURNING id, name, club_id, last_sequence",
     )
     .bind(&code.0)
@@ -335,21 +347,36 @@ pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
 #[utoipa::path(post, path = "/v1/machine/check", operation_id = "machineCheck", tag = "Machines", params(("X-Harbor-Machine" = String, Header)), request_body = MachineCheck,
     responses((status = 200, body = MachineAnswer), (status = 401, body = Problem)))]
 pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<MachineCheck>) -> Result<Json<MachineAnswer>> {
-    let (mut db, now) = (app.pool.acquire().await?, Utc::now());
     if body.text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
+    let mut asked = door::scan(&app, &at.club, door::At { reader: at.point, place: &at.place, gate: true }, &body.text).await?;
+    let (mut db, now) = (app.pool.acquire().await?, Utc::now());
+    let first = match asked.found.take() {
+        Some(found) => Some(found),
+        None => who(&mut db, &body.text, at.club.id, Some(at.point), now).await?,
+    };
     // The reader of a door sends a number whole or not at all, so a number that is somebody's card is that card.
-    let found = match who(&mut db, &body.text, at.club.id, now).await? {
+    let found = match first {
         Some(found) => found,
         None => {
             // Only a club that said how long its cards are can know that one was cut short.
             let sure = rule(&mut db, at.club.id).await?.card_lengths.is_empty();
-            read(&mut db, &body.text, at.club.id, now, sure).await?
+            read(&mut db, None, &body.text, at.club.id, sure).await?
         }
     };
     let mut answer = match found {
-        Found::Person(person, _) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
+        Found::Person(person, _) => {
+            let own = may_enter(&mut db, person, at.club.id, now).await?;
+            let words = own.words.clone();
+            let mut decision = asked.or(own);
+            // The reason tells the entry log how they came in. Whoever stands at the door reads their plan, as always.
+            if decision.reason == door::WITHOUT_ANSWER {
+                decision.words = words;
+            }
+            MachineAnswer { person_id: Some(person), decision }
+        }
+        Found::No(None, decision) => MachineAnswer { person_id: None, decision: asked.or_nobody(decision) },
         Found::No(person_id, decision) => MachineAnswer { person_id, decision },
         Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests, please check in at the front desk.") },
     };
@@ -357,8 +384,8 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     if answer.person_id.is_none() && ["unknown", "not_read"].contains(&answer.decision.reason.as_str()) {
         answer.decision.words = "Please scan your card again, or go to the front desk.".into();
     }
-    // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
-    if answer.decision.reason == "blocked" {
+    // Anybody near a door can read what it shows, so the reason for a block and the words of another system stay with the staff.
+    if matches!(answer.decision.reason.as_str(), "blocked" | "refused_there" | "ask_desk" | "copy_old" | "not_here_yet" | "two_people") {
         answer.decision.words = "Please see the front desk.".into();
     }
     Ok(Json(answer))
@@ -374,8 +401,8 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
     let mut tx = app.pool.begin().await?;
     // The lock makes two copies of one batch wait for each other.
     let (mut last,): (i64,) = sqlx::query_as("SELECT last_sequence FROM access.machine WHERE id = $1 FOR UPDATE").bind(at.id).fetch_one(&mut *tx).await?;
-    let actor = json!({ "kind": "machine", "id": at.id, "name": at.name });
-    for e in body {
+    let (actor, mut visits) = (json!({ "kind": "machine", "id": at.id, "name": at.name }), Vec::new());
+    for mut e in body {
         if e.sequence <= last {
             continue;
         }
@@ -383,6 +410,17 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
             return Err(Error::conflict(format!("Entry {} is missing. Send from there.", last + 1)));
         }
         let how = if e.how == "code" { "code" } else { "card" };
+        // A door without its link goes by its list, and that is Harbor's data too.
+        let mut by_data = None;
+        if let Some(person) = e.person_id.filter(|_| e.let_in && (e.offline || e.reason == door::WITHOUT_ANSWER))
+            && let Ok(person) = crate::people::now(&mut tx, person).await
+            && let Some((as_of, words)) =
+                door::let_in_by_data(&mut tx, door::AtGate { club: &at.club, person, place: &at.place, at: e.happened_at.min(Utc::now()), offline: e.offline })
+                    .await?
+        {
+            (e.reason, e.words) = (door::WITHOUT_ANSWER.into(), words);
+            by_data = Some((person, as_of));
+        }
         sqlx::query(
             "INSERT INTO access.entry (id, club_id, point_id, machine_id, sequence, person_id, let_in, how, reason, words, offline, actor, happened_at)
              VALUES ($1, $2, $3, $4, $5, (SELECT id FROM people.person WHERE id = $6), $7, $8, $9, $10, $11, $12, least($13, now()))",
@@ -402,13 +440,27 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
         .bind(e.happened_at)
         .execute(&mut *tx)
         .await?;
+        if let Some((person, as_of)) = by_data {
+            door::note_without_answer(&mut tx, &actor, e.id, at.club.id, Some(person), as_of).await?;
+        }
         let kind = if e.let_in { "entry.let_in" } else { "entry.refused" };
         event(&mut tx, &actor, kind, ("entry", e.id), 1, json!({ "club_id": at.club.id, "person_id": e.person_id, "reason": e.reason })).await?;
+        // A machine may name somebody who is no longer here.
+        if let Some(person) = e.person_id.filter(|_| e.let_in)
+            && let Ok(person) = crate::people::now(&mut tx, person).await
+        {
+            let visit = Visit { entry: e.id, club: at.club.id, person, place: &at.place, at: e.happened_at.min(Utc::now()) };
+            visits.extend(door::came_in(&mut tx, &actor, visit).await?);
+        }
         last = e.sequence;
     }
     sqlx::query("UPDATE access.machine SET last_sequence = $2 WHERE id = $1").bind(at.id).bind(last).execute(&mut *tx).await?;
     tx.commit().await?;
     app.publish().await;
+    // After a long time without a link there are many. The rest goes one after the other.
+    for id in visits.into_iter().take(5) {
+        command::soon(&app, id).await?;
+    }
     Ok(Json(EntriesTaken { sequence: last }))
 }
 
@@ -419,7 +471,11 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let mut db = app.pool.acquire().await?;
     let now = Utc::now();
     let rule = rule(&mut db, at.club.id).await?;
-    let good_until = now + Duration::hours(rule.allow_list_hours.into());
+    // Where another system decides, the list is a copy, and good for no longer than a copy is.
+    let mut good_until = now + Duration::hours(rule.list_hours().into());
+    if let Some(end) = door::copy_ends(&mut db, at.club.id, &at.place).await? {
+        good_until = good_until.min(end);
+    }
     let mut classes: std::collections::HashMap<Uuid, Vec<Place>> = Default::default();
     for (person, place) in places(&mut db, &at.club, None, now, good_until + Duration::minutes(Place::EARLY_MINUTES)).await? {
         classes.entry(person).or_default().push(place);
@@ -437,7 +493,7 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let cards: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT person_id, value FROM access.entry_credential WHERE ended_at IS NULL AND person_id = ANY($1)
          UNION SELECT r.person_id, r.value FROM people.person_external_ref r WHERE r.person_id = ANY($1) AND r.system IN (SELECT system FROM access.card_system)
-           AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))",
+           AND access.ended_there(r.id, r.person_id) IS NULL AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))",
     )
     .bind(&people)
     .fetch_all(&mut *db)
@@ -447,6 +503,10 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     for (person, value) in cards {
         prints.entry(person).or_default().push(rules::card_print(&salt, &value));
     }
+    let mut phones: std::collections::HashMap<Uuid, Vec<Phone>> = Default::default();
+    for (person, phone) in pass::phones(&mut db, at.club.id, &people, good_until).await? {
+        phones.entry(person).or_default().push(phone);
+    }
     // Someone who must first speak to the desk is left off. So a door without its link sends them there.
     let mut listed: Vec<Listed> = facts
         .into_iter()
@@ -454,14 +514,24 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
         .map(|(id, f)| Listed {
             id,
             cards: prints.remove(&id).unwrap_or_default(),
+            phones: phones.remove(&id).unwrap_or_default(),
             holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect(),
             places: classes.remove(&id).unwrap_or_default(),
         })
         .filter(|l| !l.holds.is_empty() || !l.places.is_empty())
         .collect();
     listed.sort_by_key(|l| l.id);
-    let list =
-        AllowList { club: at.club.id, time_zone: at.club.time_zone, issued_at: now, good_until, code_seconds: rule.code_seconds.into(), salt, people: listed };
+    sqlx::query("UPDATE access.machine SET list_at = $2, list_until = $3 WHERE id = $1").bind(at.id).bind(now).bind(good_until).execute(&mut *db).await?;
+    let list = AllowList {
+        club: at.club.id,
+        time_zone: at.club.time_zone,
+        issued_at: now,
+        good_until,
+        code_seconds: rule.code_seconds.into(),
+        wait_ms: door::may_take(&mut db, at.club.id).await?,
+        salt,
+        people: listed,
+    };
     Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))
 }
 
