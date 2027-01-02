@@ -20,7 +20,7 @@ use super::door::{Site, refuse};
 use super::limits::{self, count};
 use super::passwords::{self, Mode, Old};
 use super::proof::{self, Own, Proof};
-use super::{mail, my_sign_in, own_sign_in, page, passkeys};
+use super::{handed_over, mail, my_sign_in, own_sign_in, page, passkeys};
 use crate::address::Address;
 use crate::app::{App, Job};
 use crate::auth::{hash, secret};
@@ -561,7 +561,7 @@ fn sign_in() -> Value {
 }
 
 /// Writes down that somebody tried to sign in as this person and was refused.
-async fn refused(tx: &mut PgConnection, actor: &Value, attempt: Uuid, person: Uuid, site: Option<&Site>, why: &str) -> Result<()> {
+pub(super) async fn refused(tx: &mut PgConnection, actor: &Value, attempt: Uuid, person: Uuid, site: Option<&Site>, why: &str) -> Result<()> {
     let after = json!({ "app": site.map_or("Harbor", |s| &s.name), "reason": why, "with_id": site.map(|s| s.id) });
     audit(tx, actor, "member.sign_in_refused", ("member_attempt", attempt), Some(person), None, Some(after)).await
 }
@@ -801,7 +801,9 @@ pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
     .execute(&app.pool)
     .await?;
     if kept.rows_affected() == 1 {
-        mail::send_code(app, &mail::Code { attempt: id, email, person: known.first().map(|k| k.0), app: name, code }).await?;
+        let people: Vec<Uuid> = known.iter().map(|k| k.0).collect();
+        let other_phone = handed_over::since(&mut *app.pool.acquire().await?, &people).await?;
+        mail::send_code(app, &mail::Code { attempt: id, email, person: people.first().copied(), app: name, code, other_phone }).await?;
     }
     Ok(())
 }
@@ -980,6 +982,14 @@ async fn finish(app: &App, tx: &mut PgConnection, a: &Attempt, email: &str, pers
         return Ok(over());
     };
     let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": a.app_id });
+    if !handed_over::settle(tx, person, email, &actor).await? {
+        let site = match a.app_id {
+            Some(site) => Site::with(tx, site).await?,
+            None => None,
+        };
+        refused(tx, &sign_in(), a.id, person, site.as_ref(), "a phone is signed in as them, and this email is newer").await?;
+        return Ok(page::sorry(403, "Please ask at the front desk", "The club has to check your email before you can sign in with it."));
+    }
     // A password from another system says nothing about the mailbox.
     if a.ways.iter().any(|w| w != "old_password") {
         sqlx::query("UPDATE members.email_change SET proved_at = now() WHERE person_id = $1 AND email = $2 AND proved_at IS NULL")
@@ -1112,10 +1122,14 @@ pub struct TokenAsk {
     pub code_verifier: Option<String>,
     /// For `refresh_token`: the newest one. It works once.
     pub refresh_token: Option<String>,
-    /// For token exchange: the token your own sign-in signed.
+    /// For token exchange: the token your own sign-in signed, or what the system the club still uses gave the app.
     pub subject_token: Option<String>,
-    /// For token exchange: always `urn:ietf:params:oauth:token-type:jwt`.
+    /// For token exchange: `urn:ietf:params:oauth:token-type:jwt` for your own sign-in, or `urn:harbor:token-type:current-system`.
     pub subject_token_type: Option<String>,
+    /// With `urn:harbor:token-type:current-system`: the name that came with that token.
+    pub subject_name: Option<String>,
+    /// With `urn:harbor:token-type:current-system`: the id of the connection, where it is on for several.
+    pub audience: Option<String>,
     /// For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for.
     pub scope: Option<String>,
     /// For an app with a server: its secret, unless it is sent with `Authorization: Basic`.
@@ -1206,6 +1220,9 @@ pub async fn token(State(app): State<App>, from: Address, headers: HeaderMap, fo
         Ok(proof) => match ask.grant_type.as_deref() {
             Some("authorization_code") => with_code(&app.pool, &site, &ask, proof).await,
             Some("refresh_token") => with_refresh(&app.pool, &site, &ask, proof).await,
+            Some(own_sign_in::EXCHANGE) if ask.subject_token_type.as_deref() == Some(handed_over::THEIRS) => {
+                handed_over::swap(&app, &site, &ask, proof, &headers, &from.0).await
+            }
             Some(own_sign_in::EXCHANGE) => with_own(&app, &site, &ask, proof, &headers).await,
             _ => return Ok(no(400, "unsupported_grant_type", "Use authorization_code, refresh_token or token exchange.")),
         },
@@ -1214,7 +1231,7 @@ pub async fn token(State(app): State<App>, from: Address, headers: HeaderMap, fo
     match made {
         Ok(Some(tokens)) => Ok(Json(tokens).into_response()),
         Ok(None) => Ok(no(400, "invalid_grant", "This has run out or was used before. Sign in again.")),
-        Err(Error::Told(p)) if p.status < 500 => Ok(no(400, &p.kind, &p.detail)),
+        Err(Error::Told(p)) if p.status < 500 && p.status != 429 => Ok(no(400, &p.kind, &p.detail)),
         Err(e) => Err(e),
     }
 }
@@ -1393,7 +1410,7 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
 }
 
 /// New tokens, and the hash of the refresh token.
-async fn issue(tx: &mut PgConnection, session: Uuid, scopes: &[String], tied: bool) -> Result<(Tokens, String)> {
+pub(super) async fn issue(tx: &mut PgConnection, session: Uuid, scopes: &[String], tied: bool) -> Result<(Tokens, String)> {
     let (access, refresh) = (format!("hbm_a_{}", secret()), format!("hbm_r_{}", secret()));
     let next = hash(&refresh);
     sqlx::query(
@@ -1446,6 +1463,15 @@ async fn end(tx: &mut PgConnection, session: Uuid, why: &str) -> Result<Option<E
     .bind(why)
     .fetch_optional(tx)
     .await?)
+}
+
+/// Ends the sign-in of a phone because of what somebody did elsewhere.
+pub(super) async fn end_by(tx: &mut PgConnection, session: Uuid, why: &str, actor: &Value) -> Result<()> {
+    if let Some(ended) = end(tx, session, why).await? {
+        let after = json!({ "app": ended.app, "device": ended.device, "with_id": ended.app_id });
+        audit(tx, actor, "member.signed_out", ("member_session", session), Some(ended.person_id), None, Some(after)).await?;
+    }
+    Ok(())
 }
 
 /// A member ends one of their sign-ins, from `from` when an app asked for it. False when it was over already.

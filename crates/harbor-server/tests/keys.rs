@@ -167,6 +167,7 @@ const FREE: &[&str] = &[
     "PUT /v1/apps/{id}/own-sign-in",
     "DELETE /v1/apps/{id}/own-sign-in",
     "PUT /v1/member-sign-in",
+    "PUT /v1/member-sign-in/hand-over/{connection}",
     "POST /v1/member-sign-in/providers",
     "DELETE /v1/member-sign-in/providers/{id}",
     "POST /v1/email-changes/{id}/settle",

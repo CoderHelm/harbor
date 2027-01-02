@@ -35,7 +35,7 @@ export type SignInOptions = {
   fetch?: typeof fetch;
 };
 
-type Tokens = { access: string; refresh: string; until: number; scopes: string[]; visit: string; tied?: boolean };
+type Tokens = { access: string; refresh: string; until: number; scopes: string[]; visit: string; tied?: boolean; cameOver?: number };
 type Attempt = { verifier: string; state: string; from: string; redirect: string };
 type Start = {
   redirect?: string;
@@ -88,6 +88,7 @@ export class SignIn {
   #device: Promise<DeviceKey | null> | null = null;
   #nonce: string | null = null;
   #refreshing: Promise<string | null> | null = null;
+  #coming: Promise<boolean> | null = null;
 
   constructor(options: SignInOptions) {
     this.#options = options;
@@ -204,6 +205,37 @@ export class SignIn {
     return attempt.from || here.href;
   }
 
+  /**
+   * For the club's own app while the club still uses another system. Give what that system gave the app when the member
+   * signed in there, each time the app is opened. The member types nothing, and the sign-in is good for entry and bookings.
+   * Answers whether somebody is signed in. When not, `start` lets them sign in with Harbor.
+   */
+  comeOver(theirs: { name: string; token: string; connection?: string }): Promise<boolean> {
+    return (this.#coming ??= this.#comeOver(theirs).finally(() => (this.#coming = null)));
+  }
+
+  async #comeOver(theirs: { name: string; token: string; connection?: string }): Promise<boolean> {
+    await this.ready();
+    const now = this.#read();
+    // Once a day is enough, and whoever signed in by themselves has more than this gives.
+    if (now && Date.now() - (now.cameOver ?? Infinity) < 86_400_000) return true;
+    const fields: Record<string, string> = {
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      subject_token_type: "urn:harbor:token-type:current-system",
+      subject_name: theirs.name,
+      subject_token: theirs.token,
+    };
+    if (theirs.connection) fields.audience = theirs.connection;
+    try {
+      const made = await this.#ask(fields, now?.visit ?? this.#random(), true);
+      await this.#keep({ ...made, cameOver: Date.now() });
+    } catch (error) {
+      if (!(error instanceof HarborError)) throw error;
+      // What they have goes on working until it ends.
+    }
+    return this.signedIn;
+  }
+
   /** An access token that still works, or null when nobody is signed in. `stale` is one that was just refused. */
   async token(stale?: string): Promise<string | null> {
     await this.ready();
@@ -249,7 +281,7 @@ export class SignIn {
       if (now.refresh !== refresh) return now.access;
       try {
         const made = await this.#ask({ grant_type: "refresh_token", refresh_token: refresh }, now.visit, now.tied === true);
-        await this.#keep(made);
+        await this.#keep(now.cameOver === undefined ? made : { ...made, cameOver: now.cameOver });
         return made.access;
       } catch (error) {
         if (error instanceof HarborError && (error.status === 400 || error.status === 401)) {

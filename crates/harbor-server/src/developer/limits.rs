@@ -41,6 +41,14 @@ pub const PASSWORDS: Limit = Limit { name: "passwords", most: 30, seconds: 3600 
 pub const PASSWORDS_HERE: Limit = Limit { name: "passwords-here", most: 5, seconds: 900 };
 pub const PASSWORDS_EMAIL: Limit = Limit { name: "passwords-email", most: 20, seconds: 3600 };
 
+/// Phones that show their sign-in in the system before: from one address, for one name there, and all of them for one
+/// connection. A club sends everybody on its wireless network through one address.
+pub const HAND_OVER_HERE: Limit = Limit { name: "hand-over-here", most: 600, seconds: 3600 };
+pub const HAND_OVER_NAME: Limit = Limit { name: "hand-over-name", most: 10, seconds: 3600 };
+pub const HAND_OVER_ALL: Limit = Limit { name: "hand-over-all", most: 300, seconds: 60 };
+/// Refusals that name nobody, written down for one app.
+pub const HAND_OVER_NOTED: Limit = Limit { name: "hand-over-noted", most: 60, seconds: 3600 };
+
 /// Where a caller stands.
 #[derive(Clone, Copy)]
 pub struct Standing {

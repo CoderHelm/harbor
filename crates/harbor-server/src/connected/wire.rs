@@ -7,7 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use harbor_core::acting::faults::{Fault, Faulty};
 use harbor_core::acting::pretend::{self, System};
-use harbor_core::acting::{Act, Ask, Call, Came, Ended, Lost, Place, Reply, Sight, Step, Word, talk};
+use harbor_core::acting::{Act, Ask, Call, Came, Ended, Lost, Place, Reply, Sight, SignedIn, Step, Word, talk, whose_sign_in};
 use sqlx::PgPool;
 use sqlx::types::Json;
 use tokio::time::Instant;
@@ -16,7 +16,8 @@ use uuid::Uuid;
 use super::Link;
 use crate::app::App;
 use crate::error::Result;
-use crate::reader::carry::{self, Brought, Errand, WHOLE, What};
+use crate::reader::carry::{self, Brought, Errand, MemberSignIn, WHOLE, What};
+use crate::reader::outside::seal_sign_in;
 
 /// The invented system with everything that is on its way to it.
 pub type Pretend = Faulty<System>;
@@ -44,16 +45,14 @@ pub fn may_leave_within(link: &Link) -> i64 {
 async fn run<T>(app: &App, link: &Link, mark: Uuid, next: impl Fn(Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
     let mark = mark.to_string();
     let place = Place { settings: &link.settings, mark: &mark, time_zone: &link.time_zone };
-    talk(
-        |heard| next(place, heard),
-        |call| async move {
-            answer(&app.pool, link.club, &call).await.map_err(|e| {
-                tracing::error!(error = %e, "the invented system could not answer");
-                Lost { left: true, words: "No answer came.".into() }
-            })?
-        },
-    )
-    .await
+    talk(|heard| next(place, heard), |call| invented_answer(app, link, call)).await
+}
+
+async fn invented_answer(app: &App, link: &Link, call: Call) -> Result<Reply, Lost> {
+    answer(&app.pool, link.club, &call).await.map_err(|e| {
+        tracing::error!(error = %e, "the invented system could not answer");
+        Lost { left: true, words: NONE.into() }
+    })?
 }
 
 /// A place among the calls to one connection. It is given back when the call has ended, also when nobody waits for it.
@@ -140,7 +139,7 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
     let (places, patience) = match what {
         What::Act(_) => ((CHANGES_AT_ONCE, WHOLE), TURN),
         What::Find(..) => ((AT_ONCE, within), TURN),
-        What::Ask(_) => ((AT_ONCE, within), TURN_TO_ASK.min(within)),
+        What::Ask(_) | What::SignIn(_) => ((AT_ONCE, within), TURN_TO_ASK.min(within)),
     };
     let began = Instant::now();
     let (its, connection) = (app.clone(), link.connection);
@@ -286,6 +285,35 @@ pub async fn ask(app: &App, link: &Link, ask: &Ask, within: Duration) -> Ended<W
         }
         match away(app, link, mark, What::Ask(ask.clone()), within).await {
             Ok(Brought::Ask(word)) => word,
+            Err(Silence::NotSent(why)) => Ended::NotReached(why.into()),
+            Ok(_) | Err(Silence::NoAnswer) => Ended::NotReached(NONE.into()),
+        }
+    };
+    tokio::time::timeout(within, asked).await.unwrap_or_else(|_| Ended::NotReached("No answer came in time.".into()))
+}
+
+/// Whose sign-in in the members' own app there this is. Two different systems have to agree, and no answer is nobody.
+pub async fn whose(app: &App, link: &Link, address: &str, name: &str, token: &str, within: Duration) -> Ended<SignedIn> {
+    let asked = async {
+        if is_invented(link) {
+            let place = Place { settings: &link.settings, mark: "", time_zone: &link.time_zone };
+            let member = |mut call: Call| {
+                call.headers.push(("authorization".into(), pretend::basic(name, token)));
+                invented_answer(app, link, call)
+            };
+            return whose_sign_in(&*link.connector, place, name, member, |call| invented_answer(app, link, call)).await;
+        }
+        let sealed = match seal_sign_in(&app.files, app.team_id(), link.connection, address, token).await {
+            Ok(Some(sealed)) => sealed,
+            Ok(None) => return Ended::NotReached("Harbor has no key to seal a sign-in with yet.".into()),
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "a sign-in could not be sealed");
+                return Ended::NotReached("Harbor could not send it.".into());
+            }
+        };
+        let theirs = MemberSignIn { address: address.into(), name: name.into(), sealed };
+        match away(app, link, Uuid::now_v7(), What::SignIn(theirs), within).await {
+            Ok(Brought::SignIn(said)) => said,
             Err(Silence::NotSent(why)) => Ended::NotReached(why.into()),
             Ok(_) | Err(Silence::NoAnswer) => Ended::NotReached(NONE.into()),
         }

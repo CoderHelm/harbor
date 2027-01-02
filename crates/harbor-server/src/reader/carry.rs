@@ -7,7 +7,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use harbor_core::acting::{self, About, Act, Ask, Call, Came, Ended, KeyIn, Kind, Lost, Place, Reply, Settings, Sight, Step, Word, talk};
+use harbor_core::acting::{
+    self, About, Act, Ask, Call, Came, Ended, KeyIn, Kind, Lost, Place, Reply, Settings, Sight, SignedIn, Step, Word, talk, whose_sign_in,
+};
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
@@ -47,6 +49,16 @@ pub enum What {
     Act(Act),
     Find(Act, DateTime<Utc>),
     Ask(Ask),
+    SignIn(MemberSignIn),
+}
+
+/// Whose sign-in in the members' own app there this is.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemberSignIn {
+    /// Where that app asks. It was sealed for this address, so it cannot be opened for another.
+    pub address: String,
+    pub name: String,
+    pub sealed: String,
 }
 
 /// One thing to do or to ask there. It names a connection and never holds its key.
@@ -75,13 +87,14 @@ pub enum Brought {
     Act(Ended<Came>),
     Find(Ended<Sight>),
     Ask(Ended<Word>),
+    SignIn(Ended<SignedIn>),
 }
 
 impl What {
     fn act(&self) -> Option<Kind> {
         match self {
             Self::Act(act) => Some(act.kind()),
-            Self::Find(..) | Self::Ask(_) => None,
+            Self::Find(..) | Self::Ask(_) | Self::SignIn(_) => None,
         }
     }
 
@@ -91,6 +104,7 @@ impl What {
             Self::Act(_) => Brought::Act(Ended::NotReached(why.into())),
             Self::Find(..) => Brought::Find(Ended::NotReached(why.into())),
             Self::Ask(_) => Brought::Ask(Ended::NotReached(why.into())),
+            Self::SignIn(_) => Brought::SignIn(Ended::NotReached(why.into())),
         }
     }
 }
@@ -133,6 +147,12 @@ fn not_sent(words: &str) -> Lost {
 
 fn may_be_there(words: &str) -> Lost {
     Lost { left: true, words: words.into() }
+}
+
+/// The name in an address that is `https`, a name and nothing more.
+pub fn member_host(address: &str) -> Option<String> {
+    let host = address.strip_prefix("https://")?;
+    (Url::parse(address).ok()?.domain() == Some(host) && host.contains('.')).then(|| host.to_string())
 }
 
 /// The public addresses behind a name. It is looked up once, and only these are called.
@@ -272,7 +292,22 @@ impl Outside {
             What::Act(act) => Brought::Act(line.talk(Some(act.kind()), of, |place, heard| it.act(place, act, heard)).await),
             What::Find(act, asked_at) => Brought::Find(line.talk(None, of, |place, heard| it.find(place, act, *asked_at, heard)).await),
             What::Ask(ask) => Brought::Ask(line.talk(None, of, |place, heard| it.ask(place, ask, heard)).await),
+            What::SignIn(theirs) => {
+                let place = Place { settings: &errand.settings, mark: of.0, time_zone: of.1 };
+                let member = |call| self.as_the_member(errand, &about, theirs, call);
+                Brought::SignIn(whose_sign_in(&*it, place, &theirs.name, member, |call| line.call(None, call)).await)
+            }
         }
+    }
+
+    /// Asks the members' address one thing as the member. Harbor's key never goes there, and the sign-in of a member goes
+    /// nowhere else.
+    async fn as_the_member(&self, errand: &Errand, about: &About, theirs: &MemberSignIn, call: Call) -> Result<Reply, Lost> {
+        let token = self.member_sign_in(errand.connection, &theirs.address, &theirs.sealed).await.map_err(|t| not_sent(&t.text))?;
+        let host = member_host(&theirs.address).ok_or_else(|| not_sent("That is not the address of a system."))?;
+        let about = About { key: KeyIn::Basic { user: "name" }, calls: about.members, ..about.clone() };
+        let settings = Settings::from([("name".to_string(), theirs.name.clone())]);
+        self.line(&about, &settings, host, &token, errand.until).await?.call(None, call).await
     }
 
     /// Which rights the key does not have, where the system can say it.

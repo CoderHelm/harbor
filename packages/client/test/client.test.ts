@@ -194,6 +194,31 @@ test("a Harbor without an address gives tokens that are tied to nothing", async 
   assert.deepEqual(seen.map((s) => [s.headers.has("dpop"), s.headers.get("authorization")]), [[true, null], [false, null], [false, "Bearer a1"]]);
 });
 
+test("a member of the system before comes over once a day, and keeps what they have when it says no", async () => {
+  const no = json({ type: "sign_in_needed", error: "sign_in_needed", status: 400, detail: "Let the member sign in once with a code by email." }, 400);
+  const over = json({ access_token: "a1", refresh_token: "r1", expires_in: 600, scope: "entry bookings", token_type: "DPoP" });
+  const { seen, fetch } = fake(no, over, no);
+  const store = memory();
+  const harbor = createHarbor({ url, key: "hbp_x", fetch, store, device: await phone() });
+  const theirs = { name: "P1", token: "green-lantern" };
+  assert.equal(await harbor.signIn.comeOver(theirs), false);
+  assert.deepEqual(await Promise.all([harbor.signIn.comeOver(theirs), harbor.signIn.comeOver(theirs)]), [true, true]);
+  assert.equal(await harbor.signIn.comeOver(theirs), true);
+  assert.equal(seen.length, 2, "asked once at a time, and once a day");
+  const sent = new URLSearchParams(seen[1]?.body);
+  assert.deepEqual([sent.get("subject_name"), sent.get("subject_token"), sent.get("subject_token_type")], ["P1", "green-lantern", "urn:harbor:token-type:current-system"]);
+  assert.ok(seen[1]?.headers.has("dpop") && !String(store.getItem("harbor.hbp_x")).includes("green-lantern"));
+
+  const kept = JSON.parse(String(store.getItem("harbor.hbp_x")));
+  store.setItem("harbor.hbp_x", JSON.stringify({ ...kept, cameOver: Date.now() - 86_400_001 }));
+  assert.equal(await harbor.signIn.comeOver(theirs), true, "the sign-in of yesterday still stands");
+  assert.equal(seen.length, 3);
+  // Somebody who signed in by themselves is not asked about again.
+  store.setItem("harbor.hbp_x", JSON.stringify({ ...kept, cameOver: undefined }));
+  assert.equal(await harbor.signIn.comeOver(theirs), true);
+  assert.equal(seen.length, 3);
+});
+
 test("signing out ends it here even when the network is gone", async () => {
   const store = memory();
   store.setItem("harbor.hbp_x", JSON.stringify({ access: "a0", refresh: "r0", until: Date.now() + 1e6, scopes: [], visit: "v" }));

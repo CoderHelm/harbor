@@ -1,0 +1,548 @@
+//! Members who come over with their sign-in of the system the club still uses, and everybody who tries to come as them.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::Request;
+use chrono::{DateTime, TimeDelta, Utc};
+use common::Browser;
+use common::far::{self, KEY};
+use common::front::{Front, followed_with};
+use common::members::{Device, HOME, Reply, World, text};
+use harbor::app::behind;
+use harbor::developer::sample::Sample;
+use harbor::reader::carry::{self, What};
+use harbor::reader::outside::Question;
+use harbor_core::acting::faults::Fault;
+use harbor_core::acting::pretend::{Person, System};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const THEIRS: &str = "urn:harbor:token-type:current-system";
+const ADDRESS: &str = "https://members.example.com";
+const ADAS: &str = "green-lantern-on-the-pier";
+const BENS: &str = "red-lantern-on-the-pier";
+const CLEOS: &str = "blue-lantern-on-the-pier";
+
+struct Club {
+    f: Front,
+    w: World,
+    staff: Browser,
+    connection: Uuid,
+    phone: Device,
+}
+
+fn system() -> System {
+    let mut system = System::default();
+    for (id, token) in [("P1", ADAS), ("P2", BENS), ("P3", CLEOS), ("P9", "nobody-knows-this-one")] {
+        system.people.insert(id.into(), Person { signed_in: Some(token.into()), ..Person::default() });
+    }
+    system
+}
+
+/// A club whose doors ask the other system. Ada and Cleo are adults, and Ben is Ada's child.
+async fn club(pool: PgPool) -> Club {
+    let files = [
+        ("people", "id,first_name,last_name,birth_date,home_club_id\nP1,Ada,Moss,1980-02-03,C1\nP2,Ben,Moss,2016-05-06,C1\nP3,Cleo,Hart,1985-02-03,C1\n"),
+        ("contacts", "id,person_id,kind,value,is_primary\nE1,P1,email,ada@example.com,true\nE3,P3,email,cleo@example.com,true\n"),
+    ];
+    let f = followed_with(pool, &files).await;
+    let saved = f.save(0, &["access", "classes"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    f.faults(system(), &[]).await;
+    sqlx::query("UPDATE members.setting SET address = $1").bind(HOME).execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT gen_random_uuid(), a.id, b.id, 'guardian', '{book_for,view}' FROM people.person a, people.person b WHERE a.first_name = 'Ada' AND b.first_name = 'Ben'")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let mut w = World { app: f.app.clone(), key: String::new(), id: Uuid::nil(), old: None };
+    (w.id, w.key) = w.site("Tidewater app").await;
+    let connection = sqlx::query_scalar("SELECT id FROM platform.app_connection").fetch_one(&f.pool).await.unwrap();
+    Club { staff: w.staff().await, f, w, connection, phone: Device::new() }
+}
+
+async fn switched_on(pool: PgPool) -> Club {
+    let c = club(pool).await;
+    let on = c.switch(0, ADDRESS, true).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    c
+}
+
+impl Club {
+    async fn switch(&self, version: i64, address: &str, on: bool) -> common::Reply {
+        let path = format!("/v1/member-sign-in/hand-over/{}", self.connection);
+        self.staff.send("PUT", &path, Some(version), Some(json!({ "address": address, "on": on }))).await
+    }
+    /// What the phone does when the app is opened.
+    async fn come(&self, phone: &Device, name: &str, token: &str) -> Reply {
+        self.ask(phone, &[("subject_name", name), ("subject_token", token)]).await
+    }
+    async fn ask(&self, phone: &Device, more: &[(&str, &str)]) -> Reply {
+        self.w.run("DELETE FROM members.rate").await;
+        let proof = self.w.fresh(phone).await;
+        let mut all = vec![("grant_type", EXCHANGE), ("subject_token_type", THEIRS)];
+        all.extend_from_slice(more);
+        self.w.token(&[("dpop", &proof)], &all).await
+    }
+    async fn ada(&self) -> String {
+        let came = self.come(&self.phone, "P1", ADAS).await;
+        assert_eq!(came.status, 200, "{}", came.text);
+        text(&came.body, "access_token").into()
+    }
+    async fn call(&self, token: &str, method: &str, path: &str, body: Option<Value>) -> Reply {
+        let proof = self.phone.for_token(method, path, token);
+        let r = Request::builder().method(method).uri(path).header("authorization", format!("DPoP {token}")).header("dpop", proof);
+        let r = match body {
+            Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
+            None => r.body(Body::empty()),
+        };
+        let (parts, body) = behind(self.f.app.clone(), Arc::new(Sample::default())).oneshot(r.unwrap()).await.unwrap().into_parts();
+        let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
+        Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
+    }
+    async fn cards(&self, token: &str) -> Reply {
+        self.call(token, "POST", "/v1/me/entry-cards", Some(json!({ "club_id": self.f.club }))).await
+    }
+    async fn why(&self) -> String {
+        sqlx::query_scalar("SELECT after ->> 'reason' FROM platform.audit_log WHERE action IN ('member.hand_over_refused', 'member.sign_in_refused') ORDER BY occurred_at DESC, id DESC LIMIT 1")
+            .fetch_one(&self.f.pool)
+            .await
+            .unwrap()
+    }
+    async fn ends_in(&self) -> TimeDelta {
+        let at: DateTime<Utc> = sqlx::query_scalar("SELECT expires_at FROM members.session WHERE 'handed_over' = ANY (ways) AND ended_at IS NULL")
+            .fetch_one(&self.f.pool)
+            .await
+            .unwrap();
+        at - Utc::now()
+    }
+    /// As if the last time the phone did it was this long ago.
+    async fn later(&self, days: i32) {
+        sqlx::query("UPDATE members.handed_over SET renewed_at = renewed_at - make_interval(days => $1)").bind(days).execute(&self.f.pool).await.unwrap();
+    }
+}
+
+fn about(time: TimeDelta, days: i64) -> bool {
+    time <= TimeDelta::days(days) && time > TimeDelta::days(days) - TimeDelta::minutes(5)
+}
+
+/// What was sent is in no table, whole or as the other system reads it.
+async fn is_nowhere(pool: &PgPool, secret: &str) {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT format('%I.%I', table_schema, table_name) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    for table in tables {
+        // The invented system keeps its own people there.
+        if table == "platform.connected" {
+            continue;
+        }
+        let sql = format!("SELECT count(*) FROM {table} t WHERE t::text LIKE '%{secret}%'");
+        let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(pool).await.unwrap();
+        assert_eq!(found, 0, "it is in {table}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_comes_over_without_typing_anything(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let came = c.come(&c.phone, "P1", ADAS).await;
+    assert_eq!((came.status, text(&came.body, "token_type"), text(&came.body, "scope")), (200, "DPoP", "entry bookings"), "{}", came.text);
+    let token = text(&came.body, "access_token");
+    let cards = c.cards(token).await;
+    let shown = cards.body["cards"].as_array().unwrap();
+    assert_eq!((cards.status, shown.len(), &shown[0]["person_id"]), (200, 1, &json!(c.f.ada)), "her own and not her child's: {}", cards.text);
+    assert!(shown[0]["code"]["text"].as_str().unwrap().ends_with(".P1"));
+    assert!(about(c.ends_in().await, 7));
+    for secret in [ADAS, "UDE6Z3JlZW4"] {
+        is_nowhere(&c.f.pool, secret).await;
+    }
+    let line: Value = sqlx::query_scalar("SELECT jsonb_build_object('actor', actor ->> 'kind', 'ways', after -> 'ways', 'person', person_id) FROM platform.audit_log WHERE action = 'member.signed_in'")
+        .fetch_one(&c.f.pool)
+        .await
+        .unwrap();
+    assert_eq!(line, json!({ "actor": "app", "ways": ["handed_over"], "person": c.f.ada }));
+
+    // The answer was lost, so the phone asks at once again. After that, once a day.
+    let again = c.come(&c.phone, "P1", ADAS).await;
+    assert_eq!((again.status, c.cards(token).await.status), (200, 401), "what was in the lost answer stops");
+    sqlx::query("UPDATE members.handed_over SET renewed_at = now() - interval '2 hours'").execute(&c.f.pool).await.unwrap();
+    assert_eq!(c.come(&c.phone, "P1", ADAS).await.error(), "not_yet");
+    c.later(1).await;
+    sqlx::query("UPDATE members.session SET expires_at = now() + interval '2 days' WHERE 'handed_over' = ANY (ways)").execute(&c.f.pool).await.unwrap();
+    assert_eq!(c.come(&c.phone, "P1", ADAS).await.status, 200);
+    assert!(about(c.ends_in().await, 7), "another week");
+    // Its own refresh token gives new tokens and no more time.
+    sqlx::query("UPDATE members.session SET expires_at = now() + interval '2 days' WHERE 'handed_over' = ANY (ways)").execute(&c.f.pool).await.unwrap();
+    let last = {
+        c.later(1).await;
+        c.come(&c.phone, "P1", ADAS).await.body
+    };
+    sqlx::query("UPDATE members.session SET expires_at = now() + interval '2 days' WHERE 'handed_over' = ANY (ways)").execute(&c.f.pool).await.unwrap();
+    let proof = c.w.fresh(&c.phone).await;
+    assert_eq!(c.w.refresh(&[("dpop", &proof)], &last).await.status, 200);
+    assert!(about(c.ends_in().await, 2));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_is_not_surely_this_member_stays_out(pool: PgPool) {
+    let c = club(pool).await;
+    assert_eq!(c.come(&c.phone, "P1", ADAS).await.error(), "invalid_target", "it is off until somebody switches it on");
+    assert_eq!(c.switch(0, ADDRESS, true).await.status, 200);
+
+    let no = async |what: &str, name: &str, token: &str, why: &str| {
+        let r = c.come(&c.phone, name, token).await;
+        assert_eq!((r.status, r.error()), (400, "sign_in_needed"), "{what}: {}", r.text);
+        assert_eq!(c.why().await, why, "{what}");
+    };
+    let unknown = "the other system does not know this sign-in";
+    no("a made up sign-in", "P1", "green-lantern", unknown).await;
+    no("somebody else's sign-in", "P1", CLEOS, unknown).await;
+    no("somebody else's name", "P3", ADAS, unknown).await;
+    no("nobody in the import", "P9", "nobody-knows-this-one", "the import has nobody for this sign-in, or more than one").await;
+    no("a child", "P2", BENS, "they are kept from signing in, or are a child").await;
+    for fault in [Fault::Down, Fault::AnswerLost, Fault::Nonsense, Fault::BadGateway, Fault::Slow(11)] {
+        c.f.next(&[fault]).await;
+        let why =
+            if matches!(fault, Fault::Nonsense | Fault::BadGateway) { "the other system did not answer clearly" } else { "the other system did not answer" };
+        no(&format!("{fault:?}"), "P1", ADAS, why).await;
+    }
+    for bad in [
+        vec![("subject_token", ADAS)],
+        vec![("subject_name", "P1")],
+        vec![("subject_name", "P1:x"), ("subject_token", ADAS)],
+        vec![("subject_name", "P1"), ("subject_token", "a b")],
+    ] {
+        assert_eq!(c.ask(&c.phone, &bad).await.error(), "invalid_request", "{bad:?}");
+    }
+    let more = [("subject_name", "P1"), ("subject_token", ADAS), ("scope", "entry profile")];
+    assert_eq!(c.ask(&c.phone, &more).await.error(), "invalid_scope");
+    let bare = c.w.token(&[], &[("grant_type", EXCHANGE), ("subject_token_type", THEIRS), ("subject_name", "P1"), ("subject_token", ADAS)]).await;
+    assert_eq!(bare.error(), "invalid_dpop_proof", "a phone without a key");
+
+    // Each of these is put back before the next.
+    for (what, sql, back, why) in [
+        (
+            "a closed record",
+            "UPDATE people.person SET status = 'closed' WHERE first_name = 'Ada'",
+            "UPDATE people.person SET status = 'active' WHERE first_name = 'Ada'",
+            "they are kept from signing in, or are a child",
+        ),
+        (
+            "two records from there",
+            "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id) SELECT source, file, 'P1b', fingerprint, target_id, target_version, batch_id FROM platform.import_record WHERE file = 'people' AND source_key = 'P1'",
+            "DELETE FROM platform.import_record WHERE source_key = 'P1b'",
+            "the import has nobody for this sign-in, or more than one",
+        ),
+        (
+            "no club of theirs",
+            "UPDATE people.person SET home_club_id = NULL WHERE first_name = 'Ada'",
+            "UPDATE people.person SET home_club_id = (SELECT club_id FROM platform.connected) WHERE first_name = 'Ada'",
+            "the other system does not decide about them",
+        ),
+        (
+            "Harbor decides",
+            "SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'access'",
+            "SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'there' WHERE area = 'access'",
+            "the other system does not decide about them",
+        ),
+        (
+            "nothing connected",
+            "UPDATE platform.connected SET areas = '{classes}'",
+            "UPDATE platform.connected SET areas = '{access,classes}'",
+            "no club uses the other system for entry any more",
+        ),
+    ] {
+        common::front::follows(&c.f, sql).await;
+        no(what, "P1", ADAS, why).await;
+        common::front::follows(&c.f, back).await;
+    }
+    sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), $1, $2, '{sign_in}', 'x', platform.today(NULL) - 1, '{}'")
+        .bind(c.f.ada)
+        .bind(c.f.club)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    no("a blocked member", "P1", ADAS, "they are kept from signing in, or are a child").await;
+    c.w.run("UPDATE people.block SET lifted_at = now(), lifted_by = '{}'").await;
+    let count = c.w.count("SELECT count(*) FROM members.session").await;
+    assert_eq!((count, c.come(&c.phone, "P1", ADAS).await.status), (0, 200), "and nothing of this was left behind");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn it_is_good_for_coming_in_and_bookings_and_for_no_other_route(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let token = c.ada().await;
+    let good: BTreeSet<&str> = [
+        "post /v1/me/entry-cards",
+        "get /v1/me/clubs",
+        "get /v1/me/clubs/{id}/today",
+        "get /v1/me/classes",
+        "get /v1/me/classes/{id}/cover",
+        "get /v1/me/usual-classes",
+        "get /v1/me/bookings",
+        "post /v1/me/bookings",
+        "delete /v1/me/bookings/{id}",
+        "get /v1/me/requests",
+        "get /v1/me/requests/{id}",
+    ]
+    .into();
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let (mut taken, mut refused) = (BTreeSet::new(), 0);
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        if path.starts_with("/v1/oauth/") {
+            continue;
+        }
+        let filled = path.split('/').map(|p| if p.starts_with('{') { Uuid::nil().to_string() } else { p.into() }).collect::<Vec<_>>().join("/");
+        for (method, about) in methods.as_object().unwrap().iter().filter(|m| ["get", "post", "put", "patch", "delete"].contains(&m.0.as_str())) {
+            // Open to anybody, so a sign-in changes nothing there.
+            if about["security"] == json!([]) {
+                continue;
+            }
+            c.w.run("DELETE FROM members.rate").await;
+            let r = c.call(&token, &method.to_uppercase(), &filled, (method != "get").then(|| json!({}))).await;
+            let name = format!("{method} {path}");
+            if path == "/v1/me" || path.starts_with("/v1/me/") {
+                if good.contains(name.as_str()) {
+                    assert!(r.status != 401 && r.error() != "sign_in_needed", "{name}: {}", r.text);
+                    taken.insert(name);
+                    continue;
+                }
+                assert_eq!((r.status, r.error()), (403, "sign_in_needed"), "{name}: {}", r.text);
+            } else {
+                assert!(r.status == 401, "{name}: {} {}", r.status, r.text);
+            }
+            refused += 1;
+        }
+    }
+    assert_eq!(taken.iter().map(String::as_str).collect::<BTreeSet<_>>(), good);
+    assert!(refused > 500, "{refused}");
+
+    // Ben is her child, and that is for a sign-in she made herself.
+    let ben: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ben'").fetch_one(&c.f.pool).await.unwrap();
+    let for_ben = c.call(&token, "POST", "/v1/me/bookings", Some(json!({ "class_id": Uuid::nil(), "person_id": ben }))).await;
+    assert_eq!((for_ben.status, for_ben.body["detail"].as_str().unwrap_or_default().contains("person")), (404, true), "{}", for_ben.text);
+    assert_eq!(c.call(&token, "GET", &format!("/v1/me/bookings?person_id={ben}"), None).await.status, 404);
+    // Without its key it is nothing.
+    assert_eq!(c.w.me("Bearer", &json!({ "access_token": token }), None).await.status, 401);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_phone_goes_by_email_and_the_first_one_goes_out(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let first = c.ada().await;
+    let other = Device::new();
+    let no = c.come(&other, "P1", ADAS).await;
+    assert_eq!((no.error(), c.why().await.as_str()), ("sign_in_needed", "they are signed in on another phone"), "{}", no.text);
+    assert_eq!(c.cards(&first).await.status, 200, "trying ends nothing");
+
+    let page = c.w.open(&[]).await;
+    page.post("/v1/oauth/email", &[("email", "ada@example.com"), ("by", "code")]).await;
+    let code = page.mailed().await.unwrap();
+    let mail = String::from_utf8(c.f.app.files.get(&format!("mail/{}.txt", page.attempt)).await.unwrap().unwrap()).unwrap();
+    let day: chrono::NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club").fetch_one(&c.f.pool).await.unwrap();
+    let day = day.format("since %B %-d, %Y.").to_string();
+    assert!(mail.contains(&day) && mail.contains("that phone is signed out"), "{mail}");
+    assert_eq!(c.cards(&first).await.status, 200, "asking for a code ends nothing");
+    page.post("/v1/oauth/code", &[("code", &code)]).await;
+    page.post("/v1/oauth/go-on", &[]).await;
+    assert_eq!(c.cards(&first).await.status, 401, "the first phone is out at once");
+
+    // It does not come back by itself, and neither does another.
+    c.later(2).await;
+    for phone in [&c.phone, &other] {
+        assert_eq!(c.come(phone, "P1", ADAS).await.error(), "sign_in_needed");
+    }
+    // Nobody is told of a phone that is not there.
+    let page = c.w.open(&[]).await;
+    page.post("/v1/oauth/email", &[("email", "ada@example.com"), ("by", "code")]).await;
+    page.mailed().await.unwrap();
+    let mail = String::from_utf8(c.f.app.files.get(&format!("mail/{}.txt", page.attempt)).await.unwrap().unwrap()).unwrap();
+    assert!(!mail.contains("that phone"), "{mail}");
+
+    // Somebody who signed in by email has their phone, so nothing comes over for them.
+    c.w.sign_in("cleo@example.com", None).await;
+    assert_eq!((c.come(&other, "P3", CLEOS).await.error(), c.why().await.as_str()), ("sign_in_needed", "they are signed in on another phone"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_email_does_not_take_the_place_of_a_phone(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let first = c.ada().await;
+    let tries = async |email: &str| {
+        let page = c.w.open(&[]).await;
+        let said = page.by_code(email).await;
+        if said.text.contains("data-passkey=\"new\"") { page.post("/v1/oauth/go-on", &[]).await } else { said }
+    };
+    // Somebody had the club write down another email, in Harbor or in the other system.
+    common::front::follows(
+        &c.f,
+        "INSERT INTO people.person_contact (id, person_id, kind, value) VALUES (gen_random_uuid(), '{ada}', 'email', 'new@example.com')",
+    )
+    .await;
+    for email in ["new@example.com", "ada@example.com"] {
+        let no = tries(email).await;
+        assert!(no.status == 403 && no.text.contains("front desk"), "{email}: {} {}", no.status, no.text);
+    }
+    assert_eq!((c.cards(&first).await.status, c.why().await.as_str()), (200, "a phone is signed in as them, and this email is newer"));
+    // Months later the new one is still newer than the phone, and the old one is good again.
+    c.w.run("UPDATE members.email_change SET made_at = now() - interval '31 days'").await;
+    c.w.run("UPDATE members.handed_over SET made_at = now() - interval '40 days'").await;
+    c.w.run("UPDATE people.person_contact SET created_at = now() - interval '50 days' WHERE value = 'ada@example.com'").await;
+    assert_eq!(tries("new@example.com").await.status, 403);
+    assert_eq!(c.cards(&first).await.status, 200);
+    assert_eq!(tries("ada@example.com").await.status, 303);
+    assert_eq!(c.cards(&first).await.status, 401);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_holds_the_end(pool: PgPool) {
+    let c = switched_on(pool).await;
+    c.ada().await;
+    for sql in [
+        "UPDATE members.session SET ways = '{handed_over,email}'",
+        "UPDATE members.session SET scopes = '{entry,billing}'",
+        "UPDATE members.session SET key_print = NULL, key_point = NULL",
+        "UPDATE members.session SET key_print = 'x'",
+        "INSERT INTO members.session (id, app_id, person_id, email, scopes, code_hash, code_expires_at, redirect, challenge, key_print, ways, expires_at) SELECT gen_random_uuid(), app_id, person_id, '', scopes, 'x', now(), '', '', key_print, ways, now() FROM members.session",
+    ] {
+        assert!(sqlx::query(sql).execute(&c.f.pool).await.is_err(), "{sql}");
+    }
+    sqlx::query("UPDATE members.session SET expires_at = now() + interval '10 years'").execute(&c.f.pool).await.unwrap();
+    assert!(about(c.ends_in().await, 7));
+
+    let turn = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, started_by) SELECT $1, id, 'club', 'x', '{}' FROM platform.move")
+        .bind(turn)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    let state = async |state: &str| {
+        sqlx::query("UPDATE platform.move_turn SET state = $1, switched_at = coalesce(switched_at, now()), snapshot_key = 'x' WHERE id = $2")
+            .bind(state)
+            .bind(turn)
+            .execute(&c.f.pool)
+            .await
+            .unwrap();
+    };
+    state("switched").await;
+    assert!(about(c.ends_in().await, 30), "from the switch");
+    sqlx::query("UPDATE platform.move_turn SET switched_at = now() - interval '20 days'").execute(&c.f.pool).await.unwrap();
+    c.w.run("UPDATE members.session SET expires_at = 'infinity'").await;
+    assert!(about(c.ends_in().await, 10), "counted from the switch, whatever is asked for later");
+    state("returning").await;
+    assert!(about(c.ends_in().await, 7), "the other system decides again");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_administrator_switches_it_on_and_off(pool: PgPool) {
+    let c = club(pool).await;
+    let list = || async { c.staff.get("/v1/member-sign-in/hand-over").await.body[0].clone() };
+    let at_first = list().await;
+    assert_eq!((&at_first["system"], &at_first["on_since"], &at_first["version"]), (&json!("Harbour Cloud"), &Value::Null, &json!(0)), "{at_first}");
+    for bad in [
+        "http://members.example.com",
+        "https://members.example.com/x",
+        "https://members.example.com:8443",
+        "https://a@members.example.com",
+        "https://127.0.0.1",
+        "https://localhost",
+        "https://[::1]",
+        "members.example.com",
+        "",
+    ] {
+        assert_eq!(c.switch(0, bad, true).await.status, 422, "{bad}");
+    }
+    let manager = Browser::staff(&c.f.app, "max@example.com", &[("Club manager", None)]).await;
+    let path = format!("/v1/member-sign-in/hand-over/{}", c.connection);
+    let body = || Some(json!({ "address": ADDRESS, "on": true }));
+    assert_eq!(manager.send("PUT", &path, Some(0), body()).await.status, 403);
+    c.w.run("UPDATE platform.staff_session SET proved_at = now() - interval '1 day'").await;
+    let old = c.switch(0, ADDRESS, true).await;
+    assert_eq!((old.status.as_u16(), old.body["type"].as_str()), (403, Some("prove_again")), "{}", old.body);
+    c.w.run("UPDATE platform.staff_session SET proved_at = now()").await;
+    assert_eq!(c.switch(3, ADDRESS, true).await.status, 412);
+    assert_eq!(c.switch(0, ADDRESS, true).await.status, 200);
+
+    let token = c.ada().await;
+    assert_eq!(list().await["signed_in"], 1);
+    assert_eq!(c.switch(1, ADDRESS, false).await.status, 200);
+    assert_eq!((c.cards(&token).await.status, c.come(&c.phone, "P1", ADAS).await.error()), (401, "invalid_target"));
+    let lines: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT action, after ->> 'address', actor ->> 'kind' = 'staff' FROM platform.audit_log WHERE action LIKE 'hand_over.%' ORDER BY occurred_at, id",
+    )
+    .fetch_all(&c.f.pool)
+    .await
+    .unwrap();
+    assert_eq!(lines, [("hand_over.switched_on".into(), ADDRESS.into(), true), ("hand_over.switched_off".into(), ADDRESS.into(), true)]);
+    // No club asks the other system at its doors, so there is nobody to ask.
+    c.w.run("UPDATE platform.connected SET areas = '{classes}'").await;
+    assert_eq!(c.switch(2, ADDRESS, true).await.status, 409);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn over_a_real_line_it_is_shown_to_one_address_only(pool: PgPool) {
+    let mut c = club(pool).await;
+    let far = far::stand(system()).await;
+    sqlx::query("UPDATE platform.app_connection SET connector = $1, settings = $2")
+        .bind(far::CODE)
+        .bind(json!(far::settings()))
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    let keys = tempfile::tempdir().unwrap().keep();
+    far::keep_key(&keys, c.connection, far::CODE);
+    c.f.app.reader = Some(Arc::new(far.carrier(&keys)));
+    c.w.app = c.f.app.clone();
+    c.f.app.read(Uuid::now_v7(), Question::Ready).await.unwrap();
+    let address = format!("https://{}", far::members_host(far::CODE));
+    assert_eq!(c.switch(0, &address, true).await.status, 200);
+
+    assert_eq!(c.come(&c.phone, "P1", CLEOS).await.error(), "sign_in_needed");
+    let came = c.come(&c.phone, "P1", ADAS).await;
+    assert_eq!(came.status, 200, "{}", came.text);
+    let heard = far.heard();
+    let (members, harbors): (Vec<_>, Vec<_>) = heard.iter().partition(|t| t.contains("host: members."));
+    assert!(members.len() == 2 && !harbors.is_empty());
+    assert!(members.iter().all(|t| t.starts_with("GET /my/code ") && t.contains("authorization: Basic ") && !t.contains(KEY)), "{members:?}");
+    assert!(harbors.iter().all(|t| t.contains(KEY) && !t.contains("Basic ") && !t.contains(ADAS)));
+
+    // Where another function calls out, what waits for it is sealed, and for this address alone.
+    c.f.app.reader = None;
+    c.w.app = c.f.app.clone();
+    c.later(2).await;
+    let files = c.f.app.files.clone();
+    let carried = async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let waiting = files.list("reading/to-deliver").await.unwrap().into_iter().find(|k| !k.contains("/."));
+            let Some(key) = waiting else { continue };
+            let file = files.get(&key).await.unwrap().unwrap();
+            let said = String::from_utf8(file.clone()).unwrap();
+            assert!(said.contains("sign_in") && !said.contains(ADAS), "{said}");
+            let mut moved: carry::Errand = serde_json::from_slice(&file).unwrap();
+            let What::SignIn(it) = &mut moved.what else { unreachable!() };
+            it.address = format!("https://{}", far::members_host(far::NAMED));
+            let before = far.heard().len();
+            let brought = format!("{:?}", far.carrier(&keys).carry(&moved).await);
+            assert!(brought.contains("NotReached") && far.heard().len() == before, "another address opens nothing: {brought}");
+            far.carrier(&keys).carry_file(&files, &key).await.unwrap();
+            break;
+        }
+    };
+    let (came, ()) = tokio::join!(c.come(&c.phone, "P1", ADAS), carried);
+    assert_eq!(came.status, 200, "{}", came.text);
+    for folder in ["reading/to-deliver", "reading/replies"] {
+        assert!(files.list(folder).await.unwrap().is_empty(), "nothing is left in {folder}");
+    }
+}

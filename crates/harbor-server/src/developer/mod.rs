@@ -8,6 +8,7 @@ pub mod demo;
 pub mod describe;
 pub mod door;
 pub mod elements;
+pub mod handed_over;
 pub mod limits;
 pub mod mail;
 pub mod me;
@@ -49,6 +50,8 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(settings::make_secret))
         .routes(routes!(own_sign_in::show, own_sign_in::save, own_sign_in::remove).layer(DefaultBodyLimit::max(own_sign_in::MOST_BYTES)))
         .routes(routes!(own_sign_in::link))
+        .routes(routes!(handed_over::list))
+        .routes(routes!(handed_over::save))
         .routes(routes!(provider::list, provider::add))
         .routes(routes!(provider::remove))
         .routes(routes!(settings::email_changes))

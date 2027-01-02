@@ -71,6 +71,22 @@ A code has eight digits, lasts ten minutes and allows five tries. Five codes can
 
 When a family shares one address, the page asks which adult it is, after the code is proven. Children do not sign in. The adults responsible for them act for them.
 
+### From the club's current system
+
+While a club is [connected](13-connected.md) to its current system, members who are signed in there in the club's own app can come over without typing anything. An administrator switches it on for one connection. It is off at first.
+
+1. Each time the app is opened, it sends the name and the token of that sign-in to `/v1/oauth/token`, with a proof of the phone's key. The client does this with `signIn.comeOver`.
+2. Harbor shows them once to the members' address of that system, which an administrator entered, and gets the entry code of whoever is signed in there.
+3. Harbor asks the same system over the club's own connection whose code that is.
+4. Both answers, the name and one imported record have to agree. Then the phone is signed in to Harbor.
+
+- The token is never stored or logged, and it is sent to no other address. The entry code is not kept, shown or used at a door.
+- **It is good for entry and the member's own bookings.** Every other route answers `sign_in_needed`, also for a child of the member. Signing in with a code by email opens the rest.
+- **It lasts 7 days,** and the app gets another 7 by showing the token again, a day later at the earliest. From the switch it lasts 30 days, and then the member signs in by email.
+- **One phone for each member.** A second phone goes by email. That email says since when another phone has been signed in, and using the code signs that one out. An email that is newer than the phone's sign-in, or that changed in the last 30 days, does not count. The front desk checks it first.
+- **Nobody is found by email here.** A child, somebody who is blocked, a closed record, no imported record or several, two answers that differ, and an answer that is late or unclear: each gets the same `sign_in_needed`, and staff read the reason in the activity.
+- Switching it off signs out every phone that came over.
+
 ### Who is an adult
 
 `people.is_adult` in the database decides, for signing in, for keeping a sign-in, for joining and for acting for a child. No route has a rule of its own.

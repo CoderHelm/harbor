@@ -308,6 +308,9 @@ pub struct About {
     pub needs_door: bool,
     /// It can say which code somebody shows.
     pub gives_codes: bool,
+    /// The one call of the members' own app that gives the code of whoever is signed in there. It goes to another address,
+    /// with the name and the sign-in of that member as `Authorization: Basic`. Empty when there is no such call.
+    pub members: &'static [May],
     /// It can say whether what somebody was charged has ended.
     pub knows_charges: bool,
     /// Whether asking if somebody may come in writes a visit there.
@@ -553,6 +556,63 @@ pub trait Connector: Send + Sync {
     /// Looks for what an act would have made. It never changes anything there.
     fn find(&self, place: Place<'_>, act: &Act, asked_at: DateTime<Utc>, heard: &[Reply]) -> Step<Sight>;
     fn ask(&self, place: Place<'_>, ask: &Ask, heard: &[Reply]) -> Step<Word>;
+    /// The code in the reply to the call in [`About::members`].
+    fn members_code(&self, _: &Reply) -> Option<String> {
+        None
+    }
+    /// Whether somebody who signs in there under this name is this person.
+    fn is_called(&self, _person: &str, _name: &str) -> bool {
+        false
+    }
+}
+
+/// Whose sign-in something is, as another system says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SignedIn {
+    /// Its id there.
+    As(String),
+    /// It is good for nobody, or not for the one who was named.
+    Nobody,
+    /// The answer does not say.
+    Unclear,
+}
+
+/// Asks the other system whose sign-in this is, in two steps that have to agree: the members' address gives the code of
+/// whoever is signed in, and the system itself says whose code that is. The name that came with it has to be that person's.
+/// The code goes no further than this.
+pub async fn whose_sign_in<M, A, S, R>(it: &dyn Connector, place: Place<'_>, name: &str, member: M, ask: S) -> Ended<SignedIn>
+where
+    M: FnOnce(Call) -> A,
+    A: Future<Output = Result<Reply, Lost>>,
+    S: FnMut(Call) -> R,
+    R: Future<Output = Result<Reply, Lost>>,
+{
+    let about = it.about();
+    // Only a code that ends by itself shows that somebody is signed in now.
+    let (Some(may), Some(begins)) = (about.members.first(), about.codes_begin) else { return Ended::Said(SignedIn::Nobody) };
+    let call = Call {
+        method: may.method.into(),
+        path: may.path.into(),
+        headers: vec![("accept".into(), "application/json".into())],
+        body: String::new(),
+        changes: false,
+    };
+    let reply = match member(call).await {
+        Ok(reply) => reply,
+        Err(lost) => return Ended::NotReached(lost.words),
+    };
+    if matches!(reply.status, 401 | 403) {
+        return Ended::Said(SignedIn::Nobody);
+    }
+    let code = it.members_code(&reply).filter(|code| reply.status == 200 && code.starts_with(begins) && code.len() <= 200);
+    let Some(text) = code else { return Ended::Said(SignedIn::Unclear) };
+    let question = Ask::WhoHas { text, had_by: None };
+    match talk(|heard| it.ask(place, &question, heard), ask).await {
+        Ended::Said(Word::Person(Some(person))) if it.is_called(&person, name) => Ended::Said(SignedIn::As(person)),
+        Ended::Said(Word::Person(_) | Word::Old) => Ended::Said(SignedIn::Nobody),
+        Ended::Said(_) => Ended::Said(SignedIn::Unclear),
+        Ended::NotReached(why) | Ended::NotKnown(why) => Ended::NotReached(why),
+    }
 }
 
 static ADDED: RwLock<Vec<Arc<dyn Connector>>> = RwLock::new(Vec::new());
