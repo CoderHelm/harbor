@@ -596,6 +596,37 @@ async fn whoever_signed_out_in_the_app_comes_over_again_with_that_phone(pool: Pg
     assert_eq!(c.come(phone, "P3", CLEOS).await.error(), "sign_in_needed");
 }
 
+/// On her own page a member ends the app, after her phone signed out of it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_app_the_member_ended_lets_no_phone_come_over_again(pool: PgPool) {
+    const MINE: &str = "/v1/oauth/my-sign-in";
+    let c = switched_on(pool).await;
+    c.w.run(
+        "INSERT INTO members.consent (person_id, app_id, scopes) SELECT p.id, a.id, '{entry}' FROM people.person p, members.app a WHERE p.first_name = 'Ada'",
+    )
+    .await;
+    c.room().await;
+    let page = c.w.page(MINE).await;
+    let mut came = page.by_code("ada@example.com").await;
+    if came.status == 200 {
+        came = page.post("/v1/oauth/go-on", &[]).await;
+    }
+    assert_eq!(came.status, 303, "{}", came.text);
+    let cookie = came.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap();
+
+    for _ in 0..2 {
+        let tokens = c.come(&c.phone, "P1", ADAS).await;
+        assert_eq!(tokens.status, 200, "signing out alone closes nothing: {}", tokens.text);
+        c.signs_out(&tokens.body).await;
+    }
+    let headers = [("cookie", cookie), ("origin", HOME), ("sec-fetch-site", "same-origin")];
+    let app = c.w.id.to_string();
+    let what: [(&str, &str); 2] = [("act", "app_end"), ("id", &app)];
+    let ended = c.w.call("POST", MINE, &headers, Some(&what)).await;
+    assert!(ended.status == 200 && ended.text.contains("That app can no longer see anything."), "{} {}", ended.status, ended.text);
+    assert_eq!((c.come(&c.phone, "P1", ADAS).await.error(), c.why().await.as_str()), ("sign_in_needed", "the sign-in that came over was ended"));
+}
+
 const COUNTED: &str = "SELECT refused::bigint FROM platform.hand_over";
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

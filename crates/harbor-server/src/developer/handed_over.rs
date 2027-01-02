@@ -2,7 +2,6 @@
 //! anything. Their phone shows that sign-in once, and the other system has to say twice that it is theirs. What they get
 //! is for coming in and for bookings, and it ends by itself. Nobody is ever found by an email here.
 
-use std::net::{IpAddr, Ipv6Addr};
 use std::time::Duration;
 
 use axum::Json;
@@ -20,6 +19,7 @@ use super::door::{Site, refuse};
 use super::limits::{self, count};
 use super::oauth::{self, TokenAsk, Tokens};
 use super::proof::{self, Proof};
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::{Caller, hash, secret};
 use crate::change::{Answer, audit, begin_change, expected_version};
@@ -107,7 +107,7 @@ struct Before {
 }
 
 /// Turns the sign-in of a member in the other system into one here.
-pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, headers: &HeaderMap, from: &str) -> Result<Option<Tokens>> {
+pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, headers: &HeaderMap, from: &Address) -> Result<Option<Tokens>> {
     if site.run_by.is_some() {
         return Err(refuse(400, "unauthorized_client", "Only the club's own app can do this."));
     }
@@ -127,7 +127,7 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     if scopes.is_empty() || !plain(name, 200) || name.contains(':') || !plain(token, 4000) {
         return Err(refuse(400, "invalid_request", "Send subject_name and subject_token as the other system gave them to the app."));
     }
-    count(&app.pool, None, &limits::HAND_OVER_HERE, from).await?;
+    count(&app.pool, None, &limits::HAND_OVER_HERE, &from.0).await?;
     let it = Asked { app, site, proof, scopes, device: oauth::device(headers) };
     let on: Vec<(Uuid, String, bool)> =
         sqlx::query_as("SELECT connection_id, address, coalesce(paused_until > now(), false) FROM platform.hand_over WHERE on_since IS NOT NULL AND ($1::uuid IS NULL OR connection_id = $1)")
@@ -142,7 +142,7 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     let Some(asks) = a_link(app, *connection).await? else {
         return Err(it.refused(None, "no club uses the other system for entry any more").await?);
     };
-    let here = format!("{connection} {}", network(from));
+    let here = format!("{connection} {}", from.network());
     if *paused || limits::is_full(&app.pool, &limits::HAND_OVER_WRONG, &here).await? {
         return Err(by_email());
     }
@@ -179,17 +179,6 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
         return Err(it.refused(None, "the import has nobody for this sign-in, or more than one").await?);
     };
     it.sign_in(*connection, *person).await.map(Some)
-}
-
-/// Who has one address of the newer kind has very many, and all of them begin the same.
-fn network(from: &str) -> String {
-    match from.parse() {
-        Ok(IpAddr::V6(ip)) => {
-            let [a, b, c, d, ..] = ip.segments();
-            Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).to_string()
-        }
-        _ => from.into(),
-    }
 }
 
 /// The other system knew somebody, so what was counted before begins again.

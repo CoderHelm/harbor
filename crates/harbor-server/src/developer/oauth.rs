@@ -1221,7 +1221,7 @@ pub async fn token(State(app): State<App>, from: Address, headers: HeaderMap, fo
             Some("authorization_code") => with_code(&app.pool, &site, &ask, proof).await,
             Some("refresh_token") => with_refresh(&app.pool, &site, &ask, proof).await,
             Some(own_sign_in::EXCHANGE) if ask.subject_token_type.as_deref() == Some(handed_over::THEIRS) => {
-                handed_over::swap(&app, &site, &ask, proof, &headers, &from.0).await
+                handed_over::swap(&app, &site, &ask, proof, &headers, &from).await
             }
             Some(own_sign_in::EXCHANGE) => with_own(&app, &site, &ask, proof, &headers).await,
             _ => return Ok(no(400, "unsupported_grant_type", "Use authorization_code, refresh_token or token exchange.")),
