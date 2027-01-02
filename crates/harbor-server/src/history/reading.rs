@@ -18,6 +18,7 @@ use crate::auth::{Caller, overlap};
 use crate::change::audit;
 use crate::error::{Error, Problem, Result};
 use crate::list_export::as_words;
+use crate::people_find::looked_after_by;
 use crate::schedule::time;
 
 /// Something a line names, so that a page can link to it.
@@ -121,8 +122,17 @@ impl Sight {
     /// Someone at some clubs sees what was done to people there, and the cash drawers there. The rest reaches every club.
     fn narrow(&self, sql: &mut QueryBuilder<Postgres>) {
         if let Some(clubs) = &self.clubs {
-            sql.push(" AND (people.at_clubs(a.person_id, ").push_bind(clubs.clone());
-            sql.push(") OR (a.subject_type = 'drawer' AND EXISTS (SELECT 1 FROM desk.drawer d WHERE d.id = a.subject_id AND (")
+            sql.push(" AND (EXISTS (SELECT 1 FROM people.listed r WHERE r.id = a.person_id AND ");
+            for (n, part) in looked_after_by!("{}").split("{}").enumerate() {
+                if n > 0 {
+                    sql.push_bind(clubs.clone());
+                }
+                sql.push(part);
+            }
+            // A record that was merged into another is in no list.
+            sql.push(") OR (a.person_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM people.listed r WHERE r.id = a.person_id) AND people.at_clubs(a.person_id, ");
+            sql.push_bind(clubs.clone());
+            sql.push(")) OR (a.subject_type = 'drawer' AND EXISTS (SELECT 1 FROM desk.drawer d WHERE d.id = a.subject_id AND (")
                 .push_bind(self.bills.clone())
                 .push("::uuid[] IS NULL OR d.club_id = ANY(")
                 .push_bind(self.bills.clone())

@@ -108,6 +108,10 @@ async fn step_by_step(changes: &Migrator, pool: &PgPool, users: &[(&str, String)
     }
     drop(db);
     crate::zones::settle(pool).await.context("the time zones could not be brought into the database")?;
+    // Without them the log is slower to search, and everything works.
+    if let Err(e) = crate::history::settle(pool).await {
+        tracing::error!(error = %e, "the indexes of the activity log could not be made");
+    }
     // The database charges none of them until they are read, and the daily work reads them as well.
     if let Err(e) = crate::billing::failures::read_earlier(pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");

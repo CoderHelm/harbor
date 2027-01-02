@@ -55,12 +55,6 @@ CREATE FUNCTION platform.in_another_line(action text, part_of text) RETURNS bool
     'cover.given', 'cover.asked', 'session.cancelled', 'content.published', 'content.taken_away')
 $$;
 
-CREATE INDEX audit_log_action ON platform.audit_log (action, occurred_at DESC, id DESC);
-CREATE INDEX audit_log_actor ON platform.audit_log (platform.as_id(actor->>'id'), occurred_at DESC, id DESC);
-CREATE INDEX audit_log_club_time ON platform.audit_log (club_id, occurred_at DESC, id DESC) WHERE club_id IS NOT NULL;
-CREATE INDEX audit_log_subject ON platform.audit_log (subject_id, occurred_at DESC, id DESC);
-CREATE INDEX audit_log_part ON platform.audit_log ((after->>'part_of'), occurred_at DESC, id DESC) WHERE after->>'part_of' IS NOT NULL;
-
 -- How often the same was refused to the same caller in an hour. The line is written the first time only.
 CREATE TABLE platform.refusal (
   caller_id  uuid NOT NULL,

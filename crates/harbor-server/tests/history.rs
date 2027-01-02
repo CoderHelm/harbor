@@ -260,3 +260,15 @@ async fn lines_that_were_there_before_still_read(pool: PgPool) {
     let there = h.admin.get(&format!("/v1/audit-log?club_id={}&what=setting", h.south)).await.body;
     assert_eq!(titles(&there), ["Changed the club Tidewater South"]);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_update_makes_the_indexes_and_mends_an_unfinished_one(pool: PgPool) {
+    let good = "SELECT array_agg(c.relname::text ORDER BY c.relname) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE i.indrelid = 'platform.audit_log'::regclass AND i.indisvalid AND c.relname = ANY('{audit_log_action,audit_log_actor,audit_log_club_time,audit_log_part,audit_log_subject}')";
+    let all = ["audit_log_action", "audit_log_actor", "audit_log_club_time", "audit_log_part", "audit_log_subject"].map(String::from).to_vec();
+    harbor::db::update(&harbor::db::MIGRATIONS, &pool).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, Option<Vec<String>>>(good).fetch_one(&pool).await.unwrap(), Some(all.clone()));
+    sqlx::query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'platform.audit_log_part'::regclass").execute(&pool).await.unwrap();
+    harbor::db::update(&harbor::db::MIGRATIONS, &pool).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, Option<Vec<String>>>(good).fetch_one(&pool).await.unwrap(), Some(all));
+}
