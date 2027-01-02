@@ -88,6 +88,8 @@ impl Parts for OnlyReads {
                 can_cancel: true,
                 moved_from: None,
                 cancelled_by_club: false,
+                coach_text: None,
+                coach_photo: None,
             })
         })
     }

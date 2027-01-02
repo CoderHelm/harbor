@@ -4995,6 +4995,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/instructors/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What members see of a coach. */
+        get: operations["readCoachCard"];
+        /** Change what members see of a coach. The words can be changed by the coach or by somebody who looks after the schedule. Only the coach can agree that members see them, and only with a sign-in of their own. */
+        put: operations["saveCoachCard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instructors/{id}/photo": {
         parameters: {
             query?: never;
@@ -5006,7 +5024,7 @@ export interface paths {
         get: operations["readInstructorPhoto"];
         /**
          * Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
-         *     only what it shows, not where or when it was taken.
+         *     only what it shows, not where or when it was taken. Instructors can set their own. Members don't see it until the instructor agrees to it.
          */
         put: operations["setInstructorPhoto"];
         post?: never;
@@ -5619,6 +5637,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/coach-photos/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The photo of a coach who agreed that members see it, at a club that shows it. The id is the one a class names, and another photo has another one. */
+        get: operations["readMyCoachPhoto"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/documents": {
         parameters: {
             query?: never;
@@ -5735,6 +5770,40 @@ export interface paths {
         put?: never;
         /** Link the member who is signed in to their account in the club's own sign-in, so that its tokens sign them in from now on. Needs a sign-in from the last ten minutes. */
         post: operations["linkMyAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/images/{id}/{width}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An image that the look of a club shows. Every other image of the library is not there. */
+        get: operations["readMyImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a club looks to its members. */
+        get: operations["readMyLook"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6074,6 +6143,58 @@ export interface paths {
         post?: never;
         /** Stop letting members sign in with a company. Their links to it are removed, and they sign in another way. */
         delete: operations["removeMemberProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a club looks to its members, or how all of them do. */
+        get: operations["readMembersLook"];
+        /** Change how a club looks to its members. Send the version you read. Only a person can do this. */
+        put: operations["saveMembersLook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/look/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the look a club has of its own, so that it follows that of all clubs again. Only a person can do this. */
+        post: operations["followMembersLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/look/shades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What Harbor would make of a color, before it is saved. */
+        get: operations["tryMembersColor"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10980,70 +11101,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/members/look": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["readMembersLook"];
-        put: operations["saveMembersLook"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/members/look/shades": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tryMembersColor"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/members/look/follow": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["followMembersLook"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/instructors/{id}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["readCoachCard"];
-        put: operations["saveCoachCard"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -12810,6 +12867,20 @@ export interface components {
             /** @default [] */
             plans: string[];
         };
+        /** @description What a club chooses. The shades are never sent, because Harbor works them out. */
+        ChosenLook: {
+            /** @description Members see the photo and the words of each coach who agreed. */
+            coaches?: boolean;
+            /**
+             * @description Left out for Harbor's own.
+             * @example #0b57a4
+             */
+            color?: string | null;
+            /** Format: uuid */
+            logo?: string | null;
+            /** Format: uuid */
+            picture?: string | null;
+        };
         ChosenPlace: {
             /** @description Empty takes it away again. */
             id_there?: string | null;
@@ -13475,6 +13546,39 @@ export interface components {
              */
             to_match: number;
         };
+        /** @description What members may see of a coach, and who said so. */
+        CoachCard: {
+            /** @description Whether somebody on the staff said that they are 18 or older. Empty while nobody did, and then members see the name only. */
+            adult?: boolean | null;
+            /**
+             * Format: date-time
+             * @description When the coach agreed to what stands here now. Empty without a yes, and as soon as somebody changes the photo or the words.
+             */
+            agreed_at?: string | null;
+            /** @description At least one of their clubs shows its members who the coach is. */
+            club_shows: boolean;
+            has_photo: boolean;
+            /** Format: uuid */
+            instructor_id: string;
+            /**
+             * @description The name as members read it.
+             * @example Ana B.
+             */
+            name: string;
+            /** @description The coach has a sign-in, without which nobody can agree. */
+            signs_in: boolean;
+            /**
+             * @description What the coach says about themself to members, at most 240 letters.
+             * @example I teach swimming, from the first strokes to the open water.
+             */
+            text?: string | null;
+            /** Format: int32 */
+            version: number;
+            /** @description The yes covers the photo. */
+            with_photo: boolean;
+            /** @description This is the one who signed in. */
+            yours: boolean;
+        };
         /** @description Something that was told to a coach and is still so. */
         CoachNews: {
             /** Format: uuid */
@@ -13982,6 +14086,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description The pages of the settings that show it as well. */
+            shown_by: string[];
             sizes: components["schemas"]["ContentSize"][];
             /**
              * Format: int64
@@ -13992,7 +14098,6 @@ export interface components {
             version: number;
             /** Format: int32 */
             width?: number | null;
-            shown_by: string[];
         };
         ContentInRelease: {
             /** Format: uuid */
@@ -15856,6 +15961,15 @@ export interface components {
             waiting: components["schemas"]["InLine"][];
         };
         FollowCheckInScreens: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int32
+             * @description The version you read.
+             */
+            version: number;
+        };
+        FollowMembersLook: {
             /** Format: uuid */
             club_id: string;
             /**
@@ -18083,6 +18197,13 @@ export interface components {
             /** Format: uuid */
             club_id: string;
             coach?: string | null;
+            /**
+             * Format: uuid
+             * @description The same for the photo, for `/v1/me/coach-photos/{id}`.
+             */
+            coach_photo?: string | null;
+            /** @description A few words of the coach, when the coach agreed and the club shows them. */
+            coach_text?: string | null;
             /** Format: date-time */
             ends_at: string;
             /**
@@ -18125,12 +18246,16 @@ export interface components {
              */
             state: string;
             time_zone: string;
-            coach_text?: string | null;
-            /** Format: uuid */
-            coach_photo?: string | null;
         };
         /** @description A class, with the ages it is for and what a place in it can cost. */
         MemberClass: components["schemas"]["Class"] & {
+            /**
+             * Format: uuid
+             * @description The same for the photo, for `/v1/me/coach-photos/{id}`.
+             */
+            coach_photo?: string | null;
+            /** @description A few words of the coach, when the coach agreed and the club shows them. */
+            coach_text?: string | null;
             /**
              * Format: date-time
              * @description Until when a place can be given up at no cost. Nothing when it never has one.
@@ -18142,9 +18267,6 @@ export interface components {
             /** Format: int32 */
             min_age?: number | null;
             missed_cost?: string | null;
-            coach_text?: string | null;
-            /** Format: uuid */
-            coach_photo?: string | null;
         };
         MemberClub: {
             /** Format: uuid */
@@ -18328,6 +18450,62 @@ export interface components {
             from: string;
             /** Format: date */
             to: string;
+        };
+        /** @description What members see. Everything that is empty is Harbor's own. */
+        MembersLook: {
+            /**
+             * @description Members see the photo and the words of each coach who agreed. Otherwise they see the name only.
+             * @default false
+             */
+            coaches: boolean;
+            /**
+             * @description The one color the club chose.
+             * @default null
+             * @example #0b57a4
+             */
+            color: string | null;
+            /**
+             * Format: uuid
+             * @description An image of the library, small beside the name of the club.
+             * @default null
+             */
+            logo: string | null;
+            /**
+             * Format: uuid
+             * @description An image of the library, on top of the first page. Without one that page begins with the name of the club.
+             * @default null
+             */
+            picture: string | null;
+            /** @default null */
+            shades: components["schemas"]["MembersShades"] | null;
+        };
+        MembersLookOf: {
+            look: components["schemas"]["MembersLook"];
+            /** @description This club has a look of its own. */
+            own: boolean;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description The color in light or in dark. */
+        MembersShade: {
+            /**
+             * @description A button, and a class that is booked. In light it is the color as the club chose it.
+             * @example #0b57a4
+             */
+            button: string;
+            /** @description The line around a button, which is darker where the button alone would not stand out from the page. */
+            edge: string;
+            /** @description What can be pressed without being a button, and the chosen tab. */
+            link: string;
+            /** @description The words on it: white where they can be read, and dark otherwise. */
+            on_button: string;
+            /** @description A button under the pointer. */
+            over: string;
+        };
+        /** @description What Harbor made of one color. It is kept with the color, and is never worked out again. */
+        MembersShades: {
+            dark: components["schemas"]["MembersShade"];
+            light: components["schemas"]["MembersShade"];
         };
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
@@ -19036,6 +19214,20 @@ export interface components {
             ends_on?: string | null;
             /** Format: date */
             starts_on: string;
+        };
+        /** @description How the pages of a member look. Everything that is empty is for the page to fill in. */
+        MyLook: {
+            /**
+             * Format: uuid
+             * @description An image for `/v1/me/images/{id}/{width}`.
+             */
+            logo?: string | null;
+            /**
+             * Format: uuid
+             * @description The same, for the first page.
+             */
+            picture?: string | null;
+            shades?: components["schemas"]["MembersShades"] | null;
         };
         /** @description A membership the member pays for, or that covers them or a child of theirs. */
         MyMembership: {
@@ -24252,6 +24444,37 @@ export interface components {
              */
             version: number;
         };
+        SaveCoachCard: {
+            /** @description Only for somebody else on the staff: whether the coach is 18 or older. */
+            adult?: boolean | null;
+            /** @description Whether members may see this. Only the coach can say yes, with a sign-in of their own. Whoever may change the words can also say no. */
+            agrees?: boolean | null;
+            /**
+             * @description At most 240 letters. Empty for none. Another text ends the yes of the coach, unless it comes with a new one.
+             * @example I teach swimming, from the first strokes to the open water.
+             */
+            text?: string | null;
+            /**
+             * Format: int32
+             * @description The version you read, so that nobody agrees to a photo or to words they have not seen.
+             */
+            version: number;
+            /** @description The yes covers the photo as well. */
+            with_photo?: boolean;
+        };
+        SaveMembersLook: {
+            /**
+             * Format: uuid
+             * @description Left out for the look of all clubs. A club that gets a look of its own no longer follows it, in nothing.
+             */
+            club_id?: string | null;
+            look: components["schemas"]["ChosenLook"];
+            /**
+             * Format: int32
+             * @description The version you read.
+             */
+            version: number;
+        };
         SaveMessageDraft: {
             /** Format: uuid */
             club_id?: string | null;
@@ -24602,7 +24825,7 @@ export interface components {
             emergency: boolean;
             /** Format: date-time */
             expires_at?: string | null;
-            /** @description What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views. */
+            /** @description What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views. `members` where members have pages. */
             has: string[];
             /** Format: uuid */
             id: string;
@@ -27137,85 +27360,6 @@ export interface components {
         WorksAgain: {
             /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
             runs?: string[];
-        };
-        /** @description The color in light or in dark. */
-        MembersShade: {
-            button: string;
-            on_button: string;
-            over: string;
-            edge: string;
-            link: string;
-        };
-        MembersShades: {
-            light: components["schemas"]["MembersShade"];
-            dark: components["schemas"]["MembersShade"];
-        };
-        MembersLook: {
-            color?: string | null;
-            shades?: null | components["schemas"]["MembersShades"];
-            /** Format: uuid */
-            logo?: string | null;
-            /** Format: uuid */
-            picture?: string | null;
-            coaches: boolean;
-        };
-        MyLook: {
-            shades?: null | components["schemas"]["MembersShades"];
-            /** Format: uuid */
-            logo?: string | null;
-            /** Format: uuid */
-            picture?: string | null;
-        };
-        MembersLookOf: {
-            own: boolean;
-            look: components["schemas"]["MembersLook"];
-            /** Format: int32 */
-            version: number;
-        };
-        ChosenLook: {
-            color?: string | null;
-            /** Format: uuid */
-            logo?: string | null;
-            /** Format: uuid */
-            picture?: string | null;
-            coaches?: boolean;
-        };
-        SaveMembersLook: {
-            /** Format: uuid */
-            club_id?: string | null;
-            look: components["schemas"]["ChosenLook"];
-            /** Format: int32 */
-            version: number;
-        };
-        FollowMembersLook: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: int32 */
-            version: number;
-        };
-        CoachCard: {
-            /** Format: uuid */
-            instructor_id: string;
-            name: string;
-            text?: string | null;
-            has_photo: boolean;
-            adult?: boolean | null;
-            /** Format: date-time */
-            agreed_at?: string | null;
-            with_photo: boolean;
-            signs_in: boolean;
-            yours: boolean;
-            club_shows: boolean;
-            /** Format: int32 */
-            version: number;
-        };
-        SaveCoachCard: {
-            text?: string | null;
-            agrees?: boolean | null;
-            with_photo?: boolean;
-            adult?: boolean | null;
-            /** Format: int32 */
-            version: number;
         };
     };
     responses: never;
@@ -45202,6 +45346,126 @@ export interface operations {
             };
         };
     };
+    readCoachCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachCard"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveCoachCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCoachCard"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachCard"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readInstructorPhoto: {
         parameters: {
             query?: never;
@@ -47471,6 +47735,64 @@ export interface operations {
             };
         };
     };
+    readMyCoachPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": number[];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listMyDocuments: {
         parameters: {
             query?: never;
@@ -47849,6 +48171,123 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                width: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyLook: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyLook"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -49133,6 +49572,217 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembersLook: {
+        parameters: {
+            query?: {
+                /** @description Left out for the look of all clubs. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersLookOf"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveMembersLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveMembersLook"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersLookOf"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    followMembersLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowMembersLook"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersLookOf"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    tryMembersColor: {
+        parameters: {
+            query: {
+                /** @example #0b57a4 */
+                color: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersShades"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -66793,140 +67443,6 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readMembersLook: {
-        parameters: {
-            query?: {
-                club_id?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MembersLookOf"];
-                };
-            };
-        };
-    };
-    saveMembersLook: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SaveMembersLook"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MembersLookOf"];
-                };
-            };
-        };
-    };
-    tryMembersColor: {
-        parameters: {
-            query: {
-                color: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MembersShades"];
-                };
-            };
-        };
-    };
-    followMembersLook: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FollowMembersLook"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MembersLookOf"];
-                };
-            };
-        };
-    };
-    readCoachCard: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoachCard"];
-                };
-            };
-        };
-    };
-    saveCoachCard: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SaveCoachCard"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoachCard"];
                 };
             };
         };
