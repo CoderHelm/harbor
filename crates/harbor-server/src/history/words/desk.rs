@@ -29,7 +29,7 @@ pub const ROWS: &[super::Row] = &[
     ("loan.given", "loan give", "Lent {item} to {person}", ""),
     ("loan.returned", "loan take", "{person} returned {item}", ""),
     ("item.added", "stock setting add", "Added {subject} to the shop", "[{price_minor|money}]"),
-    ("item.edited", "stock setting", "Changed {subject}", "[{*|changes}]"),
+    ("item.edited", "stock setting", "Changed the {*|fields} of {subject}", "[{*|changes}]"),
     ("item.price_set", "stock setting price", "Changed the price of {subject}", "[{was.price_minor|money}, now {price_minor|money}]"),
     ("item.member_price_set", "stock setting price", "Changed the member price of {subject}", ""),
     ("item.retired", "stock setting take", "Removed {subject} from the shop", ""),

@@ -258,6 +258,7 @@ fn value(name: &str, told: &Told) -> Option<String> {
         (_, "gained") => rights(&told.after[path], &told.before[path]),
         (_, "lost") => rights(&told.before[path], &told.after[path]),
         (_, "changes") => changes(told),
+        (_, "fields") => Some(fields(told)),
         (_, "a") => text(held).map(|t| format!("{} {t}", article(&t))),
         (_, f) => match (f.strip_prefix("n "), held.as_i64()) {
             (Some(_), Some(0)) => None,
@@ -341,7 +342,7 @@ fn text(v: &Value) -> Option<String> {
 }
 
 /// "Manager at Tidewater North".
-fn roles(v: &Value) -> Option<String> {
+pub(super) fn roles(v: &Value) -> Option<String> {
     let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>();
     let one = |g: &Value| {
         let at = if g["clubs"].is_null() { vec!["all clubs".into()] } else { [names(&g["clubs"]), names(&g["regions"])].concat() };
@@ -360,15 +361,23 @@ fn rights(these: &Value, those: &Value) -> Option<String> {
     (!all.is_empty()).then(|| all.join(", "))
 }
 
+/// Whether a value says something to whoever reads the line.
+fn shown(key: &str) -> bool {
+    !(key.ends_with("_id")
+        || key.ends_with("_ids")
+        || ["id", "version", "reason", "count", "part_of", "name_now", "taken", "waiting", "starts_at", "ends_at", "called", "was_on", "print"].contains(&key))
+}
+
+/// What a field is called where its own name says too little.
+const FIELDS: &[(&str, &str)] = &[("holds", "capacity"), ("kind", "type"), ("state", "status"), ("low_at", "low stock level"), ("rates", "member prices")];
+
+fn field(key: &str) -> String {
+    FIELDS.iter().find(|f| f.0 == key).map_or_else(|| key.trim_end_matches("_local").replace('_', " "), |f| f.1.into())
+}
+
 /// "Birth date: 1990-02-03, now 1990-03-02", for each field that is different.
 fn changes(told: &Told) -> Option<String> {
     let after = told.after.as_object()?;
-    let shown = |k: &str| {
-        !(k.ends_with("_id")
-            || k.ends_with("_ids")
-            || ["id", "version", "reason", "count", "part_of", "name_now", "taken", "waiting", "starts_at", "ends_at", "called", "was_on", "print"]
-                .contains(&k))
-    };
     let word = |v: &Value| match v {
         Value::Object(_) => None,
         Value::Array(a) if a.iter().any(|v| v.is_object() && v["name"].is_null()) => None,
@@ -376,11 +385,23 @@ fn changes(told: &Told) -> Option<String> {
     };
     let one = |(k, v): (&String, &Value)| {
         let (was, now) = (word(&told.before[k])?, word(v)?);
-        let name = k.trim_end_matches("_local").replace('_', " ");
+        let name = field(k);
         (was != now).then(|| format!("{}{}: {was}, now {now}", name[..1].to_uppercase(), &name[1..]))
     };
     let all: Vec<String> = after.iter().filter(|(k, _)| shown(k)).filter_map(one).collect();
     (!all.is_empty()).then(|| all.join(" | "))
+}
+
+/// "Name and roles" for the fields that are different, and "details" for more than three.
+fn fields(told: &Told) -> String {
+    let differs = |(k, v): &(&String, &Value)| shown(k) && told.before.get(k).is_some_and(|was| was != *v);
+    let all: Vec<String> = told.after.as_object().into_iter().flatten().filter(differs).map(|(k, _)| field(k)).collect();
+    match &all[..] {
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, three] => format!("{one}, {two} and {three}"),
+        _ => "details".into(),
+    }
 }
 
 #[cfg(test)]
@@ -408,7 +429,12 @@ mod tests {
         assert_eq!(told("drawer.opened", Value::Null, json!({ "amount_minor": 20_000, "currency": "EUR" })).title, "Opened a cash drawer with 200.00 EUR");
         let both = [json!({ "role": "Manager", "clubs": ["Tidewater North"], "regions": ["Coast"] }), json!({ "role": "Front desk", "clubs": null })];
         let said = told("staff.changed", json!({ "roles": [] }), json!({ "roles": both }));
+        assert_eq!(said.title, "Changed the roles of Priya Shah");
         assert_eq!(said.details, ["no role, now Manager at Tidewater North and Coast, Front desk at all clubs"]);
+        let room = |holds, setup| json!({ "name": "Big Pool", "holds": holds, "setup_minutes": setup, "version": holds });
+        assert_eq!(told("space.changed", room(20, 0), room(20, 10)).title, "Changed the setup minutes of Priya Shah");
+        assert_eq!(told("space.changed", room(20, 0), room(24, 10)).title, "Changed the capacity and setup minutes of Priya Shah");
+        assert_eq!(told("space.changed", room(20, 0), room(20, 0)).title, "Changed the details of Priya Shah");
         let said = told("region.changed", json!({ "clubs": ["A", "B"] }), json!({ "clubs": ["B", "C"] }));
         assert_eq!(said.details, ["Added: C", "Removed: A"]);
         assert_eq!(told("cancel_membership.asked", Value::Null, json!({})).title, "Asked the other system to cancel the membership of Wren Holt");

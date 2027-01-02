@@ -3,7 +3,7 @@
 #[rustfmt::skip]
 pub const ROWS: &[super::Row] = &[
     ("staff.invited", "access give staff invite", "Invited {subject}", "[{roles|roles}]"),
-    ("staff.changed", "access give take staff", "Changed {subject}", "[{was.roles|roles}, now {roles|roles}][ | Name: {was.name}, now {name}][ | Employee number: {was.number}, now {number}]"),
+    ("staff.changed", "access give take staff", "Changed the {*|fields} of {subject}", "[{was.roles|roles}, now {roles|roles}][ | Name: {was.name}, now {name}][ | Employee number: {was.number}, now {number}]"),
     ("staff.off", "access take staff", "Turned off access for {subject}", "[{was.roles|roles}, now {roles|roles}]"),
     ("staff.on", "access give staff", "Turned access back on for {subject}", "[{was.roles|roles}, now {roles|roles}]"),
     ("staff.gained_clubs", "access give staff", "Moved clubs, so {subject} has a role at more of them", "[{role} at {clubs}, through {region}]"),

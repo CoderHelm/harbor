@@ -90,7 +90,7 @@ function Answer({ got, choose }: { got: Schemas["AuditAnswer"]; choose: (to: Par
     <div className="log-answer" role="status" aria-label="Answer">
       {got.answer && <h2>{local(got.answer)}</h2>}
       {got.missed.length > 0 && <p className="quiet">Harbor didn't understand {got.missed.map((w) => `“${w}”`).join(", ")}, so it isn't part of the answer.</p>}
-      {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><div className="links">{u.choices.map((c) => <TextButton key={c.value} onClick={() => choose({ [c.field]: c.value })}>{c.label}</TextButton>)}</div></div>)}
+      {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><ul>{u.choices.map((c) => <li key={c.value}><TextButton onClick={() => choose({ [c.field]: c.value })}>{c.label}</TextButton> <span className="quiet">{c.about}</span></li>)}</ul></div>)}
     </div>
   );
 }

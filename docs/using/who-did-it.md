@@ -34,7 +34,7 @@ Harbor turns your question into the filters above the list. Change or remove any
 | What it says | What to do |
 | --- | --- |
 | Harbor didn't understand a word | That word isn't part of the answer. Say it another way, or add a filter. |
-| Who is “Holt”? | The name fits more than one person. Choose one of the names below it. |
+| Who is “Holt”? | The name fits more than one person. Each name below it says where they work or are a member, with a number or an email when that is the same too. Choose one. |
 
 ## Read a line
 

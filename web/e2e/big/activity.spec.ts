@@ -29,12 +29,14 @@ test("a question is answered, and what was understood stands in the filters", as
 
 test("a name that fits several is asked about, and words nobody understood are said", async ({ page }) => {
   await world(page, { role: "administrator" });
-  await page.goto("/activity?q=what+did+jo+do");
+  await page.goto("/activity?q=who+changed+Priya");
   const answer = page.getByRole("status", { name: "Answer" });
-  await expect(answer).toContainText("Who is “Jo”?");
+  await expect(answer).toContainText("Who is “Priya”?");
   await expect(rows(page)).toHaveCount(0);
+  await expect(answer.getByRole("listitem")).toHaveCount(5);
+  await expect(answer.getByRole("listitem").nth(1)).toHaveText("Priya Shah Front desk at Tidewater Harbour, pshah@tidewater.example.com");
   await answer.getByRole("button").first().click();
-  await expect(page).toHaveURL(/\/activity\?by=staff-/);
+  await expect(page).toHaveURL(/\/activity\?subject_id=staff-/);
   await expect(box(page)).toHaveValue("");
   await box(page).fill("flurble");
   await page.getByRole("button", { name: "Ask", exact: true }).click();

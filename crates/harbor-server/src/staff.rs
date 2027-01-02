@@ -199,6 +199,25 @@ fn within(clubs: &Option<Vec<Uuid>>, s: &StaffMember) -> bool {
     s.counts.is_empty() || s.counts.iter().any(|h| h.clubs.as_ref().is_some_and(|c| c.iter().any(|c| mine.contains(c))))
 }
 
+/// The roles somebody has now, each with its clubs or none for every club, and their email. None when this caller does not look after them.
+pub(crate) async fn known_as(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Option<(Vec<(String, Option<Vec<String>>)>, String)>> {
+    let Ok(clubs) = caller.clubs("staff.manage") else { return Ok(None) };
+    let s = match one(&mut *db, id, false).await {
+        Err(Error::Told(p)) if p.status == 404 => return Ok(None),
+        s => s?,
+    };
+    if !within(&clubs, &s) {
+        return Ok(None);
+    }
+    let sql = "SELECT (SELECT name FROM platform.role WHERE id = $1), (SELECT array_agg(name ORDER BY name) FROM platform.club WHERE id = ANY($2))";
+    let mut roles = Vec::new();
+    for c in &s.counts {
+        let (role, at): (String, Option<Vec<String>>) = sqlx::query_as(sql).bind(c.role_id).bind(&c.clubs).fetch_one(&mut *db).await?;
+        roles.push((role, c.clubs.is_some().then(|| at.unwrap_or_default())));
+    }
+    Ok(Some((roles, s.email)))
+}
+
 /// Reads what became of changes to password accounts, of these people or of everyone.
 pub(crate) async fn settle(app: &App, ids: Option<&[Uuid]>) -> Result<()> {
     let waiting: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(

@@ -62817,9 +62817,14 @@
         "required": [
           "field",
           "value",
-          "label"
+          "label",
+          "about"
         ],
         "properties": {
+          "about": {
+            "type": "string",
+            "description": "What tells two of one name apart, such as `Front desk at Tidewater North` or `Member at Tidewater North, number P-00504`."
+          },
           "field": {
             "type": "string",
             "description": "The filter to send it in: `person_id`, `subject_id` or `by`."

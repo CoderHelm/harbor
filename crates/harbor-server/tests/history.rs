@@ -105,6 +105,53 @@ async fn questions_are_answered_with_a_name_and_a_time(pool: PgPool) {
     assert_eq!((said["answer"].clone(), said["unsure"][0]["choices"].as_array().unwrap().len()), (Value::Null, 2), "{said}");
 }
 
+/// What is said about each choice of the first name that fits several, in order.
+fn told_apart(said: &Value) -> Vec<String> {
+    let mut all: Vec<String> = said["unsure"][0]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| format!("{}: {}", c["label"].as_str().unwrap(), c["about"].as_str().unwrap()))
+        .collect();
+    all.sort();
+    all
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_of_one_name_are_told_apart_by_what_the_caller_may_see(pool: PgPool) {
+    let h = house(pool).await;
+    let desk = role(&h.app, "Front desk").await;
+    for (name, email) in [("Jo Ek", "jo@example.com"), ("Jo Ek", "jo.ek@example.com"), ("Jo Sand", "sand@example.com")] {
+        h.invite(name, email, &desk).await;
+    }
+    for (last, number, club) in [("Ek", "P-7", h.north), ("Ek", "P-8", h.north), ("Lund", "P-9", h.south)] {
+        let person = json!({ "first_name": "Jo", "last_name": last, "home_club_id": club });
+        let made = h.admin.post("/v1/people", person).await;
+        sqlx::query("INSERT INTO people.person_external_ref (id, person_id, system, value) VALUES ($1, $2::text::uuid, 'card', $3)")
+            .bind(Uuid::now_v7())
+            .bind(made.body["id"].as_str().unwrap())
+            .bind(number)
+            .execute(&h.app.pool)
+            .await
+            .unwrap();
+    }
+    let all = [
+        "Jo Ek: Front desk at Tidewater North, jo.ek@example.com",
+        "Jo Ek: Front desk at Tidewater North, jo@example.com",
+        "Jo Ek: Member at Tidewater North, number P-7",
+        "Jo Ek: Member at Tidewater North, number P-8",
+        "Jo Lund: Member at Tidewater South",
+        "Jo Sand: Front desk at Tidewater North",
+    ];
+    assert_eq!(told_apart(&h.ask("who changed Jo").await), all);
+
+    // Without the right to look after staff, nobody reads a role or an email here.
+    let finance = Browser::staff(&h.app, "fin@example.com", &[("Finance", None)]).await;
+    let said = finance.get("/v1/audit-log/ask?q=who+changed+Jo").await.body;
+    assert_eq!(told_apart(&said)[..2], ["Jo Ek: Member at Tidewater North, number P-7", "Jo Ek: Member at Tidewater North, number P-8"]);
+    assert!(told_apart(&said).iter().filter(|t| !t.contains("Member")).all(|t| t.ends_with(": Staff")) && !said.to_string().contains('@'), "{said}");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn many_changes_at_once_are_one_line_that_opens(pool: PgPool) {
     let h = house(pool).await;

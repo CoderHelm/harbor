@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::reading::{self, AuditEntry, AuditFind, AuditPage, Sight};
-use super::words;
+use super::{apart, words};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
@@ -20,7 +20,7 @@ use crate::schedule::time;
 
 /// Someone or something a question can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Staff,
     Key,
     Member,
@@ -31,8 +31,6 @@ struct Name {
     kind: Kind,
     id: Uuid,
     text: String,
-    /// What tells two of one name apart.
-    more: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +54,11 @@ pub struct AuditChoiceOf {
     pub field: String,
     pub value: Uuid,
     pub label: String,
+    /// What tells two of one name apart, such as `Front desk at Tidewater North` or `Member at Tidewater North, number P-00504`.
+    pub about: String,
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub(super) kind: Kind,
 }
 
 /// A name that fits more than one.
@@ -533,8 +536,8 @@ fn read(question: &str, all: &[Name], today: NaiveDate, decimals: u32) -> Read {
             Kind::Staff | Kind::Key => "subject_id",
         };
         let [one] = who[..] else {
-            let label = |n: &Name| n.more.as_ref().map_or(n.text.clone(), |more| format!("{}, {more}", n.text));
-            let choices = who.iter().take(8).map(|n| AuditChoiceOf { field: field(n).into(), value: n.id, label: label(n) }).collect();
+            let one = |n: &&&Name| AuditChoiceOf { field: field(n).into(), value: n.id, label: n.text.clone(), about: String::new(), kind: n.kind };
+            let choices = who.iter().take(8).map(one).collect();
             r.unsure.push(AuditUnsure { word: typed, choices });
             continue;
         };
@@ -655,17 +658,16 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
     }
     let mut db = app.pool.acquire().await?;
     let doers = reading::doers(&mut db, clubs.as_deref()).await?;
-    let mut all: Vec<Name> =
-        doers.into_iter().map(|d| Name { kind: if d.key { Kind::Key } else { Kind::Staff }, id: d.id, text: d.name, more: None }).collect();
+    let mut all: Vec<Name> = doers.into_iter().map(|d| Name { kind: if d.key { Kind::Key } else { Kind::Staff }, id: d.id, text: d.name }).collect();
     let here: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT id, name FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)").bind(clubs).fetch_all(&mut *db).await?;
-    all.extend(here.into_iter().map(|(id, text)| Name { kind: Kind::Club, id, text, more: None }));
+    all.extend(here.into_iter().map(|(id, text)| Name { kind: Kind::Club, id, text }));
     if let Ok(known) = caller.clubs("people.read") {
         // Every word, and every two or three beside each other, could be a last name.
         let said: Vec<String> = Text::new(question).0.into_iter().map(|w| w.plain).collect();
         let runs: Vec<String> = (1..=3).flat_map(|n| said.windows(n).map(|w| w.join(" ")).collect::<Vec<_>>()).collect();
-        let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
-            "SELECT p.id, p.first_name || ' ' || p.last_name, c.name FROM people.listed l JOIN people.person p ON p.id = l.id LEFT JOIN platform.club c ON c.id = p.home_club_id
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.listed l JOIN people.person p ON p.id = l.id
              WHERE (l.last_name = ANY($1) OR l.first_name = ANY($1)) AND people.at_clubs(l.id, $2)
              ORDER BY (l.last_name = ANY($1) AND l.first_name = ANY($1)) DESC, l.state = 'active' DESC, l.id LIMIT 200",
         )
@@ -673,7 +675,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
         .bind(known)
         .fetch_all(&mut *db)
         .await?;
-        all.extend(rows.into_iter().map(|(id, text, more)| Name { kind: Kind::Member, id, text, more }));
+        all.extend(rows.into_iter().map(|(id, text)| Name { kind: Kind::Member, id, text }));
     }
     let home = reading::zone(&mut db, q.time_zone.as_deref(), None, clubs.as_deref()).await?;
     let currency: Option<String> = sqlx::query_scalar(
@@ -684,6 +686,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
     .await?;
     let decimals = harbor_core::money::decimals(currency.as_deref().unwrap_or("USD"));
     let mut r = read(question, &all, time::today(home), decimals);
+    apart::tell(&mut db, &caller, &mut r.unsure).await?;
     r.find.time_zone = q.time_zone;
     let page = reading::page(&mut db, &sight, r.find.clone(), 200).await?;
     // Nothing is answered while it is not known who was meant.
@@ -703,7 +706,7 @@ mod tests {
     const KIOSK: Uuid = Uuid::from_u128(9);
 
     fn of(question: &str) -> Read {
-        let name = |kind, id, text: &str| Name { kind, id, text: text.into(), more: None };
+        let name = |kind, id, text: &str| Name { kind, id, text: text.into() };
         let all = [
             name(Kind::Staff, GRACE, "Grace Lin"),
             name(Kind::Staff, PRIYA, "Priya Shah"),

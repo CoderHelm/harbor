@@ -1,5 +1,6 @@
 //! Who did what, to whom, when and why: every line as a sentence, found by asking.
 
+mod apart;
 pub mod ask;
 pub mod reading;
 pub mod refused;
