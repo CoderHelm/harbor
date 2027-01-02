@@ -219,7 +219,10 @@ test("a member of the system before comes over once a day, and keeps what they h
   assert.equal(seen.length, 3);
 });
 
-/** A Harbor that knows some names, and says yes or no to each. */
+/**
+ * A Harbor that knows some names, and says yes or no to each. Whoever signed out in the app may come over again, as
+ * `whoever_signed_out_in_the_app_comes_over_again_with_that_phone` in the server's tests shows with the same members.
+ */
 function knows(...names: string[]) {
   const ended: (string | null)[] = [];
   let busy: Promise<void> | undefined;
@@ -284,6 +287,153 @@ test("after a sign-in by email the same member stays, and another one does not",
   await harbor.signIn.start({ theirs: ada });
   assert.equal(await harbor.signIn.comeOver({ name: "cleo", token: "t" }), true);
   assert.equal(await harbor.signIn.token(), "a-cleo");
+});
+
+test("the client remembers whom it was asked about until they sign out", async () => {
+  const { fetch, asked, ended } = knows("by-email", "cleo");
+  const open = async (address: string, to: string) => `${to}?code=by-email&state=${new URL(address).searchParams.get("state")}`;
+  const store = memory();
+  const harbor = createHarbor({ url, key: "hbp_x", redirect, fetch, store, device: await phone(), open });
+  const ada = { name: "ada", token: "t", connection: "c1" };
+  assert.equal(await harbor.signIn.comeOver(ada), false);
+  assert.equal(await harbor.signIn.start(), true);
+  assert.deepEqual([await harbor.signIn.comeOver(ada), asked(), ended], [true, 2, []], "her own sign-in stays");
+  assert.equal(await harbor.signIn.comeOver({ name: "cleo", token: "t" }), true);
+  assert.equal(await harbor.signIn.start({ theirs: ada }), true, "what the app says itself comes first");
+  assert.equal(await harbor.signIn.comeOver(ada), true);
+  await harbor.signIn.signOut();
+  // Nobody knows who signs in now, so it is not taken for hers.
+  assert.equal(await harbor.signIn.start(), true);
+  assert.equal(JSON.parse(String(store.getItem("harbor.hbp_x"))).theirs, undefined);
+});
+
+test("signing out at any moment of coming over leaves nobody signed in", async () => {
+  const device = await phone();
+  const tick = () => new Promise<void>((done) => setImmediate(done));
+  const moments = [...Array(40).keys()].flatMap((n) => [{ n, step: () => Promise.resolve() }, { n, step: tick }]);
+  let between = 0;
+  for (const { n, step } of moments) {
+    const all = knows("ada", "cleo");
+    const kept = memory();
+    // A phone's store answers later, and so does the network.
+    const store = {
+      getItem: async (k: string) => { await tick(); return kept.getItem(k); },
+      setItem: async (k: string, v: string) => { await tick(); kept.setItem(k, v); },
+      removeItem: async (k: string) => { await tick(); kept.removeItem(k); },
+    };
+    const fetch: typeof globalThis.fetch = async (to, init) => { await tick(); return all.fetch(to, init); };
+    const before = createHarbor({ url, key: "hbp_x", fetch, store, device });
+    assert.equal(await before.signIn.comeOver({ name: "cleo", token: "t" }), true);
+    const harbor = createHarbor({ url, key: "hbp_x", fetch, store, device });
+    let done = false;
+    const coming = harbor.signIn.comeOver({ name: "ada", token: "t" }).finally(() => (done = true));
+    for (let i = 0; i < n; i++) await step();
+    if (!done) between++;
+    const early = !done;
+    await harbor.signIn.signOut();
+    const said = await coming;
+    await tick();
+    assert.deepEqual([harbor.signIn.signedIn, kept.getItem("harbor.hbp_x")], [false, null], `${n}`);
+    if (early) assert.equal(said, false, `${n}`);
+    // Every sign-in that was made is over at Harbor as well.
+    const made = all.seen.filter((s) => s.body.includes("subject_name=ada")).length;
+    assert.deepEqual([...new Set(all.ended)].sort(), made ? ["r-ada", "r-cleo"] : ["r-cleo"], `${n}`);
+    // And whoever signs in to the app again comes over again, also while the first try is on its way.
+    assert.equal(await harbor.signIn.comeOver({ name: "ada", token: "t" }), true);
+  }
+  assert.ok(between > 45, `${between}`);
+});
+
+test("somebody who signs out and in again at once is not given the answer to the first try", async () => {
+  const { fetch } = knows("ada");
+  const harbor = createHarbor({ url, key: "hbp_x", fetch, store: memory(), device: await phone() });
+  const ada = { name: "ada", token: "t" };
+  const first = harbor.signIn.comeOver(ada);
+  const out = harbor.signIn.signOut();
+  const second = harbor.signIn.comeOver(ada);
+  assert.deepEqual(await Promise.all([first, out, second]), [false, undefined, true]);
+  assert.equal(await harbor.signIn.token(), "a-ada");
+});
+
+/** Refresh tokens as Harbor has them, for a phone with a key: one that was used is good again while nobody used the next. */
+function renews() {
+  const tokens = new Map<string, { used: boolean; next?: string }>([["r0", { used: false }]]);
+  let [live, n, over] = ["a0", 0, false];
+  const ended: string[] = [];
+  const fetch = async (path: string, token: string): Promise<Response> => {
+    const no = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    if (path === "/v1/oauth/revoke") {
+      ended.push(token);
+      over = true;
+      return Response.json({});
+    }
+    const it = tokens.get(token);
+    if (!it || over) return no();
+    let beside: { used: boolean; next?: string } | undefined;
+    if (it.used) {
+      beside = it.next ? tokens.get(it.next) : undefined;
+      if (!beside || beside.used) {
+        over = true;
+        return no();
+      }
+      beside.used = true;
+    }
+    n++;
+    live = `a${n}`;
+    tokens.set(`r${n}`, { used: false });
+    it.used = true;
+    it.next = `r${n}`;
+    if (beside) beside.next = `r${n}`;
+    return Response.json({ access_token: live, refresh_token: `r${n}`, expires_in: 600, scope: "entry", token_type: "DPoP" });
+  };
+  return { fetch, ended, live: () => live };
+}
+
+test("two tabs that renew at once without locks both stay signed in", async () => {
+  const locks = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(navigator), "locks");
+  Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
+  try {
+    for (const order of ["first", "second"]) {
+      const server = renews();
+      const store = memory();
+      const device = await phone();
+      store.setItem("harbor.hbp_x", JSON.stringify({ access: "a0", refresh: "r0", until: 0, scopes: [], visit: "v", tied: true }));
+      let waiting: (() => void)[] = [];
+      const fetch: typeof globalThis.fetch = async (to, init) => {
+        const r = new Request(to, init);
+        const sent = new URLSearchParams(await r.text());
+        const answer = await server.fetch(new URL(r.url).pathname, sent.get("refresh_token") ?? sent.get("token") ?? "");
+        if (waiting.length < 2) await new Promise<void>((go) => waiting.push(go));
+        return answer;
+      };
+      const tabs = [1, 2].map(() => createHarbor({ url, key: "hbp_x", fetch, store, device }));
+      const both = tabs.map((tab) => tab.signIn.token());
+      while (waiting.length < 2) await new Promise((done) => setTimeout(done, 1));
+      const [a, b] = (order === "first" ? waiting : [...waiting].reverse()) as [() => void, () => void];
+      a();
+      await new Promise((done) => setTimeout(done, 5));
+      b();
+      const [one, two] = await Promise.all(both);
+      assert.ok(one && one === two, `${order}: ${one} ${two}`);
+      assert.deepEqual(server.ended, [], order);
+      // What is kept goes on working, whichever of the two it was.
+      const next = one === server.live() ? one : await tabs[0]!.signIn.token(one);
+      assert.equal(next, server.live(), order);
+      assert.equal(await tabs[1]!.signIn.token(next!), server.live(), order);
+      assert.ok(tabs.every((tab) => tab.signIn.signedIn), order);
+      // Another visit in the store is somebody else's, and nothing of it is given out.
+      waiting = [() => {}];
+      const last = tabs[0]!.signIn.token(server.live());
+      while (waiting.length < 2) await new Promise((done) => setTimeout(done, 1));
+      store.setItem("harbor.hbp_x", JSON.stringify({ access: "a-other", refresh: "r-other", until: Date.now() + 1e6, scopes: [], visit: "w", tied: true }));
+      waiting[1]!();
+      assert.equal(await last, null, order);
+      assert.equal(server.ended.length, 1, order);
+    }
+  } finally {
+    delete (navigator as { locks?: unknown }).locks;
+    assert.ok(!locks || navigator.locks);
+  }
 });
 
 test("what one member asked for is not sent as the next one", async () => {

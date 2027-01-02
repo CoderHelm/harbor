@@ -7,6 +7,7 @@ CREATE TABLE platform.hand_over (
   on_since       timestamptz,
   -- how many sign-ins in a row that system did not know, and until when nobody comes over after too many
   refused        int NOT NULL DEFAULT 0,
+  refused_since  timestamptz,
   paused_until   timestamptz,
   version        int NOT NULL DEFAULT 1,
   updated_at     timestamptz NOT NULL DEFAULT now()
@@ -88,14 +89,15 @@ CREATE TRIGGER hand_over_off BEFORE UPDATE OF on_since ON platform.hand_over
   FOR EACH ROW WHEN (OLD.on_since IS NOT NULL AND NEW.on_since IS NULL) EXECUTE FUNCTION members.hand_over_off();
 CREATE TRIGGER hand_over_gone BEFORE DELETE ON platform.hand_over FOR EACH ROW EXECUTE FUNCTION members.hand_over_off();
 
--- What the switch ended opens again with it. What a person ended does not, also when that was while it was off.
+-- What the switch ended opens again with it, and whoever signed out in the app can come over again with that phone. What the
+-- club or the member ended everywhere does not open again, also when nobody was signed in at that time.
 CREATE OR REPLACE FUNCTION members.end_sessions(who uuid, why text) RETURNS bigint LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
   n bigint;
 BEGIN
   UPDATE members.session SET ended_at = now(), ended_why = why WHERE person_id = who AND ended_at IS NULL;
   GET DIAGNOSTICS n = ROW_COUNT;
-  UPDATE members.session SET ended_why = why WHERE person_id = who AND ended_why = 'hand_over_off';
+  UPDATE members.session SET ended_why = why WHERE person_id = who AND ended_why IN ('hand_over_off', 'signed_out') AND 'handed_over' = ANY (ways);
   DELETE FROM members.visit WHERE person_id = who;
   -- What was set up by whoever should not have been in goes too.
   IF why IN ('email_objected', 'person_closed', 'person_merged', 'not_adult') THEN

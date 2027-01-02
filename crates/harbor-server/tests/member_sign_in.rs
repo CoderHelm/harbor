@@ -148,6 +148,27 @@ async fn a_refresh_token_needs_its_key_and_a_new_proof(pool: PgPool) {
     assert_eq!(w.count(LIVE).await, 0);
 }
 
+/// Two tabs of one browser renew at the same moment, and it is chance whose answer is kept.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_tabs_that_renew_at_once_can_keep_either_answer(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (mine, thief) = (Device::new(), Device::new());
+    let renew = async |tokens: &Value| w.refresh(&[("dpop", &w.fresh(&mine).await)], tokens).await;
+    for keeps in ["first", "second"] {
+        let begun = w.sign_in("ada@example.com", Some(&mine)).await;
+        let (one, two) = (renew(&begun).await.body, renew(&begun).await.body);
+        let (kept, other) = if keeps == "first" { (one, two) } else { (two, one) };
+        assert_eq!(w.refresh(&[("dpop", &w.fresh(&thief).await)], &kept).await.error(), "invalid_dpop_proof", "only with the key");
+        let next = renew(&kept).await;
+        assert_eq!(next.status, 200, "{keeps}: {}", next.text);
+        let proof = mine.for_token("GET", "/v1/me", text(&next.body, "access_token"));
+        assert_eq!(w.me("DPoP", &next.body, Some(&proof)).await.status, 200, "{keeps}");
+        // Once it goes on from there, whatever is older is reuse, and everything ends.
+        assert_eq!(renew(&next.body).await.status, 200, "{keeps}");
+        assert_eq!((renew(&other).await.error(), w.count(LIVE).await), ("invalid_grant", 0), "{keeps}");
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_lost_answer_does_not_sign_anybody_out(pool: PgPool) {
     let w = World::new(pool).await;

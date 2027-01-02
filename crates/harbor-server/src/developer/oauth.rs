@@ -1387,6 +1387,8 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
             Some(_) => {}
         }
     }
+    // What the lost answer held. It stops with this, and has the same way back: of two tabs that asked at once, either may keep it.
+    let mut beside = None;
     if it.used {
         // The answer to the first use can have been lost on the way. That is so when nobody has used what was in it.
         let lost = match &it.replaced_by {
@@ -1401,13 +1403,15 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
             reused(pool, "SELECT session_id FROM members.token WHERE hash = $1 AND used_at IS NOT NULL", &token).await?;
             return Ok(None);
         }
+        beside = it.replaced_by.filter(|_| it.key_print.is_some());
     }
     // The access token before this one stops too, so there is only ever one.
     sqlx::query("DELETE FROM members.token WHERE session_id = $1 AND kind IN ('access', 'over_access')").bind(it.session).execute(&mut *tx).await?;
     let (made, next) = issue(&mut tx, it.session, &it.scopes, it.key_print.is_some()).await?;
-    sqlx::query("UPDATE members.token SET used_at = coalesce(used_at, now()), replaced_by = $2 WHERE hash = $1")
+    sqlx::query("UPDATE members.token SET used_at = coalesce(used_at, now()), replaced_by = $2 WHERE hash IN ($1, $3)")
         .bind(&token)
         .bind(next)
+        .bind(beside)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -1461,8 +1465,12 @@ struct Ended {
 
 /// Ends a sign-in. Every token of it stops at once.
 async fn end(tx: &mut PgConnection, session: Uuid, why: &str) -> Result<Option<Ended>> {
-    // Ended by the switch already. Now somebody ended it, so switching on again does not open it.
-    sqlx::query("UPDATE members.session SET ended_why = $2 WHERE id = $1 AND ended_why = 'hand_over_off'").bind(session).bind(why).execute(&mut *tx).await?;
+    // Ended already in a way that leaves a phone its way back. Now somebody ended it, so what they did counts.
+    sqlx::query("UPDATE members.session SET ended_why = $2 WHERE id = $1 AND ended_why IN ('hand_over_off', 'signed_out') AND 'handed_over' = ANY (ways)")
+        .bind(session)
+        .bind(why)
+        .execute(&mut *tx)
+        .await?;
     Ok(sqlx::query_as(
         "UPDATE members.session s SET ended_at = now(), ended_why = $2 FROM members.app a WHERE s.id = $1 AND a.id = s.app_id AND s.ended_at IS NULL
          RETURNING s.person_id, s.app_id, a.name AS app, s.device",

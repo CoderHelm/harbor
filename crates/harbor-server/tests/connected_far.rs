@@ -667,7 +667,10 @@ async fn members_who_come_over_never_take_the_place_of_a_door(pool: PgPool) {
     let mut coming = tokio::task::JoinSet::new();
     for n in 0..14 {
         let (app, link, address) = (c.f.app.clone(), link.clone(), address.clone());
-        coming.spawn(async move { wire::whose(&app, &link, &address, &format!("X{n}"), "made-up", Duration::from_secs(3)).await });
+        coming.spawn(async move {
+            let began = Instant::now();
+            (wire::whose(&app, &link, &address, &format!("X{n}"), "made-up", Duration::from_secs(3)).await, began.elapsed())
+        });
     }
     tokio::time::sleep(Duration::from_millis(700)).await;
     c.far.next.lock().unwrap().clear();
@@ -679,7 +682,13 @@ async fn members_who_come_over_never_take_the_place_of_a_door(pool: PgPool) {
     let missed: i32 = sqlx::query_scalar("SELECT missed FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
     assert_eq!((missed, c.far.calls("/entry")), (0, 1), "the door had its answer from the other system, with {places:?} taken");
     assert_eq!(places, [13, 14, 15]);
+    let mut full = 0;
     while let Some(ended) = coming.join_next().await {
-        assert!(matches!(ended.unwrap(), Ended::NotReached(_)));
+        let (Ended::NotReached(why), took) = ended.unwrap() else { panic!("somebody is known") };
+        if why.starts_with("Too many requests") {
+            full += 1;
+            assert!(took < Duration::from_millis(1800), "a phone is not kept waiting for a place: {took:?}");
+        }
     }
+    assert_eq!(full, 11);
 }

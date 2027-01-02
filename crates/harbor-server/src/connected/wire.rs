@@ -33,11 +33,14 @@ const CHANGES_AT_ONCE: i32 = 8;
 /// takes none from a door.
 const COMING_OVER: RangeInclusive<i32> = 13..=15;
 /// What is said of a request that found no place.
-pub const BUSY: &str = "Too many requests were waiting for this system.";
+const BUSY: &str = "Too many requests were waiting for this system.";
 /// How long a change waits for its turn before it ends as not done.
 const TURN: Duration = Duration::from_secs(4);
 /// The same for a question. A crowd at the doors gets its turn in this time, and with a slow system nobody stands waiting.
 const TURN_TO_ASK: Duration = Duration::from_millis(300);
+
+/// The same for a member who comes over. The request of their phone is held open meanwhile, and email is always there.
+const TURN_TO_COME_OVER: Duration = Duration::from_secs(1);
 
 fn is_invented(link: &Link) -> bool {
     link.connector.about().code == pretend::CODE
@@ -147,7 +150,7 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
         What::Act(_) => ((1..=CHANGES_AT_ONCE, WHOLE), TURN),
         What::Find(..) => ((1..=AT_ONCE, within), TURN),
         What::Ask(_) => ((1..=AT_ONCE, within), TURN_TO_ASK.min(within)),
-        What::SignIn(_) => ((COMING_OVER, within), TURN.min(within)),
+        What::SignIn(_) => ((COMING_OVER, within), TURN_TO_COME_OVER.min(within)),
     };
     let began = Instant::now();
     let (its, connection) = (app.clone(), link.connection);

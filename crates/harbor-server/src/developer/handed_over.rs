@@ -2,6 +2,7 @@
 //! anything. Their phone shows that sign-in once, and the other system has to say twice that it is theirs. What they get
 //! is for coming in and for bookings, and it ends by itself. Nobody is ever found by an email here.
 
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::Duration;
 
 use axum::Json;
@@ -37,11 +38,14 @@ const WITHIN: Duration = Duration::from_secs(10);
 const AGAIN_AFTER: TimeDelta = TimeDelta::days(1);
 /// The same phone may ask at once again when the answer was lost.
 const LOST_WITHIN: TimeDelta = TimeDelta::minutes(1);
-/// After so many that the other system did not know, one after the other, nobody comes over for a while.
-const REFUSED_IN_A_ROW: i32 = 30;
+/// After so many that the other system did not know, one after the other and within the time of a pause, nobody comes over for
+/// a while. One address waits long before that, so that it never stops the others.
+const REFUSED_IN_A_ROW: i32 = 100;
 const PAUSE_MINUTES: i32 = 15;
 /// Why a sign-in ended that no person ended.
 const SWITCHED_OFF: &str = "hand_over_off";
+/// The member signed out in the app.
+const SIGNED_OUT: &str = "signed_out";
 
 /// The routes such a sign-in is good for. Every other one refuses it, also one that is added later.
 pub fn may_call(method: &Method, route: &str) -> bool {
@@ -138,17 +142,25 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     let Some(asks) = a_link(app, *connection).await? else {
         return Err(it.refused(None, "no club uses the other system for entry any more").await?);
     };
-    if *paused {
+    let here = format!("{connection} {}", network(from));
+    if *paused || limits::is_full(&app.pool, &limits::HAND_OVER_WRONG, &here).await? {
         return Err(by_email());
     }
     let said = wire::whose(app, &asks, address, name, token, WITHIN).await;
-    // Nobody was asked when there was no place, so that says nothing about the sign-ins.
-    if !matches!(&said, Ended::NotReached(why) if why == wire::BUSY) {
-        heard(app, &asks, matches!(said, Ended::Said(SignedIn::As(_)))).await?;
-    }
     let key = match said {
-        Ended::Said(SignedIn::As(key)) => key,
-        Ended::Said(SignedIn::Nobody) => return Err(it.refused(None, "the other system does not know this sign-in").await?),
+        Ended::Said(SignedIn::As(key)) => {
+            known(app, *connection, &here).await?;
+            key
+        }
+        Ended::Said(SignedIn::Nobody) => {
+            let why = if unknown(app, &asks, &here).await? {
+                "the other system did not know 10 sign-ins in a row from one address, which has to wait now"
+            } else {
+                "the other system does not know this sign-in"
+            };
+            return Err(it.refused(None, why).await?);
+        }
+        // No answer, or none that can be read, says nothing about the sign-in. It counts neither way.
         Ended::Said(SignedIn::Unclear) => return Err(it.refused(None, "the other system did not answer clearly").await?),
         Ended::NotReached(why) | Ended::NotKnown(why) => {
             tracing::warn!(connection = %connection, why, "the other system said nothing about a sign-in");
@@ -169,18 +181,41 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     it.sign_in(*connection, *person).await.map(Some)
 }
 
-/// Counts refusals in a row. Many of them stop this way of signing in for a while, and nothing else: doors have a count of
-/// their own. An administrator sees it in the activity and beside the switch.
-async fn heard(app: &App, asks: &Link, good: bool) -> Result<()> {
-    if good {
-        sqlx::query("UPDATE platform.hand_over SET refused = 0 WHERE connection_id = $1 AND refused > 0").bind(asks.connection).execute(&app.pool).await?;
-        return Ok(());
+/// Who has one address of the newer kind has very many, and all of them begin the same.
+fn network(from: &str) -> String {
+    match from.parse() {
+        Ok(IpAddr::V6(ip)) => {
+            let [a, b, c, d, ..] = ip.segments();
+            Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).to_string()
+        }
+        _ => from.into(),
+    }
+}
+
+/// The other system knew somebody, so what was counted before begins again.
+async fn known(app: &App, connection: Uuid, here: &str) -> Result<()> {
+    limits::clear(&app.pool, &limits::HAND_OVER_WRONG, here).await?;
+    sqlx::query("UPDATE platform.hand_over SET refused = 0 WHERE connection_id = $1 AND refused > 0").bind(connection).execute(&app.pool).await?;
+    Ok(())
+}
+
+/// Counts a sign-in that the other system did not know. Ten in a row stop the address they came from for a while, and that is
+/// true for the tenth. Very many from several addresses stop this way of signing in, and nothing else: doors have a count of
+/// their own. An administrator sees both in the activity, and the second beside the switch.
+async fn unknown(app: &App, asks: &Link, here: &str) -> Result<bool> {
+    let n = limits::another(&app.pool, &limits::HAND_OVER_WRONG, here).await?;
+    // Those that were on their way when the address had to wait say nothing more about anybody else.
+    if n > limits::HAND_OVER_WRONG.most {
+        return Ok(false);
     }
     let mut tx = app.pool.begin().await?;
     let stopped: Option<bool> = sqlx::query_scalar(
-        "UPDATE platform.hand_over SET refused = CASE WHEN refused + 1 >= $2 THEN 0 ELSE refused + 1 END,
-           paused_until = CASE WHEN refused + 1 >= $2 THEN now() + make_interval(mins => $3) END
-         WHERE connection_id = $1 AND on_since IS NOT NULL AND coalesce(paused_until <= now(), true) RETURNING paused_until IS NOT NULL",
+        "UPDATE platform.hand_over h SET refused = CASE WHEN w.n >= $2 THEN 0 ELSE w.n END,
+           refused_since = CASE WHEN w.n = 1 THEN now() ELSE h.refused_since END,
+           paused_until = CASE WHEN w.n >= $2 THEN now() + make_interval(mins => $3) END
+         FROM (SELECT connection_id, CASE WHEN refused > 0 AND refused_since > now() - make_interval(mins => $3) THEN refused + 1 ELSE 1 END AS n
+               FROM platform.hand_over WHERE connection_id = $1 FOR UPDATE) w
+         WHERE h.connection_id = w.connection_id AND h.on_since IS NOT NULL AND coalesce(h.paused_until <= now(), true) RETURNING h.paused_until IS NOT NULL",
     )
     .bind(asks.connection)
     .bind(REFUSED_IN_A_ROW)
@@ -192,7 +227,7 @@ async fn heard(app: &App, asks: &Link, good: bool) -> Result<()> {
         audit(&mut tx, &json!({ "kind": "harbor", "name": "Harbor" }), "hand_over.paused", ("connection", asks.connection), None, None, Some(after)).await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(n == limits::HAND_OVER_WRONG.most)
 }
 
 /// A club that asks the other system at its doors. Any of them will do, since they share the connection.
@@ -264,6 +299,10 @@ impl Asked<'_> {
             None => self.first(&mut tx, connection, person, club).await?,
             // Nobody ended it but the switch. Both answers were given anew, so this is a new one.
             Some(b) if b.ended_why.as_deref() == Some(SWITCHED_OFF) => self.first(&mut tx, connection, person, club).await?,
+            // They signed out themselves, and nobody has signed in by email since. The same phone in the same app may come again.
+            Some(b) if b.ended_why.as_deref() == Some(SIGNED_OUT) && b.key_print == self.proof.print && b.app_id == self.site.id => {
+                self.first(&mut tx, connection, person, club).await?
+            }
             Some(b) if b.ended_why.is_some() => {
                 drop(tx);
                 return no("the sign-in that came over was ended").await;
@@ -363,17 +402,17 @@ pub async fn since(db: &mut PgConnection, people: &[Uuid]) -> Result<Option<Naiv
 
 /// Somebody signs in by themselves while a phone that came over is signed in as them. That phone goes out. False when the
 /// email is newer than that phone, or changed a short time ago: then the desk has to look who it is. A phone whose time is over
-/// stands in nobody's way.
+/// stands in nobody's way, and it does not come back by itself either.
 pub async fn settle(tx: &mut PgConnection, person: Uuid, email: &str, actor: &Value) -> Result<bool> {
     let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
         "SELECT h.session_id, s.ended_at IS NOT NULL OR least(s.expires_at, s.idle_until) <= now(),
            EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = h.person_id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = $2 AND c.created_at < h.made_at)
            AND NOT EXISTS (SELECT 1 FROM members.email_change e WHERE e.person_id = h.person_id AND (e.made_at > now() - interval '30 days' OR (e.email = $2 AND e.made_at > h.made_at)))
-         FROM members.handed_over h JOIN members.session s ON s.id = h.session_id WHERE h.person_id = $1 AND (s.ended_at IS NULL OR s.ended_why = $3) FOR UPDATE OF h",
+         FROM members.handed_over h JOIN members.session s ON s.id = h.session_id WHERE h.person_id = $1 AND (s.ended_at IS NULL OR s.ended_why = ANY ($3)) FOR UPDATE OF h",
     )
     .bind(person)
     .bind(email)
-    .bind(SWITCHED_OFF)
+    .bind([SWITCHED_OFF, SIGNED_OUT].as_slice())
     .fetch_optional(&mut *tx)
     .await?;
     let Some((session, over, known)) = row else { return Ok(true) };

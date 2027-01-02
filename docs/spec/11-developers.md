@@ -85,21 +85,22 @@ While a club is [connected](13-connected.md) to its current system, members who 
 - **It lasts 7 days,** and the app gets another 7 by showing the token again, a day later at the earliest. From the switch it lasts 30 days, and then the member signs in by email.
 - **One phone for each member.** While it is signed in, a second phone goes by email. That email says since when another phone has been signed in, and using the code signs that one out. An email that is newer than the phone's sign-in, or that changed in the last 30 days, does not count. The front desk checks it first. It sees the phone on the member's page and can sign it out. A sign-in that ran out stands in nobody's way.
 - **Nobody is found by email here.** A child, somebody who is blocked, a closed record, no imported record or several, two answers that differ, and an answer that is late or unclear: each gets the same `sign_in_needed`, and staff read the reason in the activity.
-- **Doors come first.** Coming over has three places of its own among the calls to that system, and takes none from a door. After 30 sign-ins in a row that the system did not know, nobody comes over for 15 minutes, and members sign in by email. An administrator sees it in the activity and in `paused_until`.
-- Switching it off signs out every phone that came over. When it is switched on again, members come over anew, and the system is asked both questions again. Whoever was signed out by themselves or by the front desk signs in by email.
+- **Doors come first.** Coming over has three places of its own among the calls to that system, and takes none from a door. After 10 sign-ins in a row that the system did not know, the address they came from waits for up to 15 minutes. After 100 in a row from several addresses, within 15 minutes, nobody comes over for 15 minutes. Members sign in by email meanwhile. An administrator sees both in the activity, and the second in `paused_until`. An answer that is missing or unclear counts for neither.
+- Switching it off signs out every phone that came over. When it is switched on again, members come over anew, and the system is asked both questions again.
+- **Signing out.** Whoever signed out in the app can come over again with the same phone and the same app, and the system is asked both questions again. Whoever was signed out by the front desk, or signed in by email since, signs in by email.
 
 Several members can share one phone, so the app tells Harbor about a change of its own user:
 
 ```ts
 // Each time the app is opened, and after somebody signs in to it.
 const theirs = { name, token };
-if (!(await harbor.signIn.comeOver(theirs))) await harbor.signIn.start({ theirs });
+if (!(await harbor.signIn.comeOver(theirs))) await harbor.signIn.start();
 
 // When the app's own user signs out.
 await harbor.signIn.signOut();
 ```
 
-`comeOver` with another name than before signs out whoever was signed in, and only then asks. When Harbor refuses the new one, nobody is signed in. Give `start` the same `theirs`, so that the client knows a member who signed in by email again. It keeps a hash of the name and the connection, and not the name. After `signOut` that member signs in by email the next time.
+`comeOver` with another name than before signs out whoever was signed in, and only then asks. When Harbor refuses the new one, nobody is signed in. `start` remembers whom `comeOver` was last asked about, so the client knows a member who signed in by email again. With those tokens it keeps a hash of the name and the connection, and not the name. `signOut` forgets both, and it also stops a `comeOver` that is still on its way.
 
 ### Who is an adult
 

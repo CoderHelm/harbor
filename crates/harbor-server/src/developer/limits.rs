@@ -46,6 +46,8 @@ pub const PASSWORDS_EMAIL: Limit = Limit { name: "passwords-email", most: 20, se
 pub const HAND_OVER_HERE: Limit = Limit { name: "hand-over-here", most: 600, seconds: 3600 };
 pub const HAND_OVER_NAME: Limit = Limit { name: "hand-over-name", most: 10, seconds: 3600 };
 pub const HAND_OVER_ALL: Limit = Limit { name: "hand-over-all", most: 300, seconds: 60 };
+/// Sign-ins from one address that the other system did not know, one after the other. One that it knows clears them.
+pub const HAND_OVER_WRONG: Limit = Limit { name: "hand-over-wrong", most: 10, seconds: 900 };
 /// Refusals that name nobody, written down for one app.
 pub const HAND_OVER_NOTED: Limit = Limit { name: "hand-over-noted", most: 60, seconds: 3600 };
 
@@ -86,16 +88,40 @@ impl Slot {
     }
 }
 
+/// Counts one more, and gives how many there are now.
+pub async fn another(pool: &PgPool, limit: &Limit, who: &str) -> Result<i32> {
+    Ok(add(pool, limit, who).await?.0)
+}
+
+/// Whether no more fit, without counting one.
+pub async fn is_full(pool: &PgPool, limit: &Limit, who: &str) -> Result<bool> {
+    let n: Option<i32> =
+        sqlx::query_scalar("SELECT n FROM members.rate WHERE bucket = $1 AND starts_at = to_timestamp(floor(extract(epoch FROM now()) / $2) * $2)")
+            .bind(bucket(limit, who))
+            .bind(limit.seconds)
+            .fetch_optional(pool)
+            .await?;
+    Ok(n.unwrap_or_default() >= limit.most)
+}
+
+pub async fn clear(pool: &PgPool, limit: &Limit, who: &str) -> Result<()> {
+    sqlx::query("DELETE FROM members.rate WHERE bucket = $1").bind(bucket(limit, who)).execute(pool).await?;
+    Ok(())
+}
+
+/// Hashed, so no address or email is kept.
+fn bucket(limit: &Limit, who: &str) -> String {
+    format!("{}:{}", limit.name, auth::hash(who))
+}
+
 /// Counts one more. Gives how many there are now, and in how many seconds the count begins again.
 async fn add(db: impl PgExecutor<'_>, limit: &Limit, who: &str) -> Result<(i32, i32)> {
-    // Hashed, so no address or email is kept.
-    let bucket = format!("{}:{}", limit.name, auth::hash(who));
     Ok(sqlx::query_as(
         "INSERT INTO members.rate AS r (bucket, starts_at, n) VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / $2) * $2), 1)
          ON CONFLICT (bucket, starts_at) DO UPDATE SET n = r.n + 1
          RETURNING n, greatest(1, ceil(extract(epoch FROM r.starts_at) + $2 - extract(epoch FROM now())))::int",
     )
-    .bind(&bucket)
+    .bind(bucket(limit, who))
     .bind(limit.seconds)
     .fetch_one(db)
     .await?)

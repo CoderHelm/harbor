@@ -13,6 +13,7 @@ use common::Browser;
 use common::far::{self, KEY};
 use common::front::{Front, followed_with, follows};
 use common::members::{Device, HOME, Reply, World, text};
+use harbor::address::Address;
 use harbor::app::behind;
 use harbor::developer::sample::Sample;
 use harbor::reader::carry::{self, What};
@@ -83,11 +84,44 @@ impl Club {
         self.ask(phone, &[("subject_name", name), ("subject_token", token)]).await
     }
     async fn ask(&self, phone: &Device, more: &[(&str, &str)]) -> Reply {
-        self.w.run("DELETE FROM members.rate").await;
+        self.room().await;
         let proof = self.w.fresh(phone).await;
         let mut all = vec![("grant_type", EXCHANGE), ("subject_token_type", THEIRS)];
         all.extend_from_slice(more);
         self.w.token(&[("dpop", &proof)], &all).await
+    }
+    /// The general limits are for other tests. What an address sent that nobody knew stays counted.
+    async fn room(&self) {
+        self.w.run("DELETE FROM members.rate WHERE bucket NOT LIKE 'hand-over-wrong:%'").await;
+    }
+    /// The same from one address on the network.
+    async fn from(&self, address: &str, name: &str, token: &str) -> Reply {
+        self.room().await;
+        self.at_once_from(address, name, token).await
+    }
+    async fn at_once_from(&self, address: &str, name: &str, token: &str) -> Reply {
+        let proof = self.w.fresh(&self.phone).await;
+        let fields =
+            [("client_id", self.w.key.as_str()), ("grant_type", EXCHANGE), ("subject_token_type", THEIRS), ("subject_name", name), ("subject_token", token)];
+        let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
+        let r = Request::builder().method("POST").uri("/v1/oauth/token").header("content-type", "application/x-www-form-urlencoded").header("dpop", proof);
+        let mut r = r.body(Body::from(form)).unwrap();
+        r.extensions_mut().insert(Address::at(address.parse().unwrap()));
+        self.answer(r).await
+    }
+    async fn made_up(&self, address: &str, many: usize) {
+        for n in 0..many {
+            assert_eq!(self.from(address, &format!("X{n}"), "made-up").await.error(), "sign_in_needed");
+        }
+    }
+    async fn paused_until(&self) -> Value {
+        self.staff.get("/v1/member-sign-in/hand-over").await.body[0]["paused_until"].clone()
+    }
+    /// What the app does when its own user signs out.
+    async fn signs_out(&self, tokens: &Value) {
+        let form = [("client_id", self.w.key.as_str()), ("token", text(tokens, "refresh_token"))];
+        let gone = self.w.call("POST", "/v1/oauth/revoke", &[], Some(&form)).await;
+        assert_eq!(gone.status, 200, "{}", gone.text);
     }
     async fn ada(&self) -> String {
         let came = self.come(&self.phone, "P1", ADAS).await;
@@ -101,7 +135,10 @@ impl Club {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
             None => r.body(Body::empty()),
         };
-        let (parts, body) = behind(self.f.app.clone(), Arc::new(Sample::default())).oneshot(r.unwrap()).await.unwrap().into_parts();
+        self.answer(r.unwrap()).await
+    }
+    async fn answer(&self, r: Request<Body>) -> Reply {
+        let (parts, body) = behind(self.f.app.clone(), Arc::new(Sample::default())).oneshot(r).await.unwrap().into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
     }
@@ -476,7 +513,7 @@ async fn switched_on_again_they_come_over_anew_and_whoever_was_signed_out_does_n
     switch(true).await;
     assert_eq!((c.come(&c.phone, "P1", ADAS).await.error(), c.why().await.as_str()), ("sign_in_needed", "the sign-in that came over was ended"));
 
-    // The same when it was the desk, or she herself, while it was off.
+    // The same when it was the desk while it was off. Whoever signed out in the app comes over again, with that phone alone.
     let cleos = Device::new();
     for herself in [false, true] {
         c.w.run("DELETE FROM members.handed_over").await;
@@ -484,40 +521,155 @@ async fn switched_on_again_they_come_over_anew_and_whoever_was_signed_out_does_n
         assert_eq!(came.status, 200, "{}", came.text);
         switch(false).await;
         if herself {
-            let gone = c.w.call("POST", "/v1/oauth/revoke", &[], Some(&[("client_id", &c.w.key), ("token", text(&came.body, "refresh_token"))])).await;
-            assert_eq!(gone.status, 200, "{}", gone.text);
+            c.signs_out(&came.body).await;
         } else {
             let cleo: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Cleo'").fetch_one(&c.f.pool).await.unwrap();
             assert_eq!(c.staff.send("DELETE", &format!("/v1/people/{cleo}/sign-ins"), None, None).await.status, 204);
         }
         switch(true).await;
-        assert_eq!(c.come(&cleos, "P3", CLEOS).await.error(), "sign_in_needed", "herself: {herself}");
+        assert_eq!(c.come(&Device::new(), "P3", CLEOS).await.error(), "sign_in_needed", "herself: {herself}");
+        assert_eq!(c.come(&cleos, "P3", CLEOS).await.status, if herself { 200 } else { 400 }, "herself: {herself}");
     }
 }
 
+/// What the client's tests take for granted about Harbor, with the same members on one phone.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn many_refusals_in_a_row_stop_it_for_a_while_and_no_door(pool: PgPool) {
+async fn whoever_signed_out_in_the_app_comes_over_again_with_that_phone(pool: PgPool) {
     let c = switched_on(pool).await;
-    let made_up = async |from: i32, to: i32| {
-        for n in from..to {
-            assert_eq!(c.come(&c.phone, &format!("X{n}"), "made-up").await.error(), "sign_in_needed");
-        }
-    };
-    let state = || async { c.staff.get("/v1/member-sign-in/hand-over").await.body[0]["paused_until"].clone() };
-    made_up(0, 29).await;
+    let phone = &c.phone;
+    let first = c.come(phone, "P1", ADAS).await;
+    c.signs_out(&first.body).await;
+    let cleo = c.come(phone, "P3", CLEOS).await;
+    assert_eq!((first.status, cleo.status), (200, 200), "{}", cleo.text);
+    c.signs_out(&cleo.body).await;
+    // Both questions are asked again, so a name alone is not enough.
+    assert_eq!(c.come(phone, "P1", CLEOS).await.error(), "sign_in_needed");
+    let other = Device::new();
+    assert_eq!((c.come(&other, "P1", ADAS).await.error(), c.why().await.as_str()), ("sign_in_needed", "the sign-in that came over was ended"));
+    let again = c.come(phone, "P1", ADAS).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(c.cards(text(&again.body, "access_token")).await.status, 200);
+    assert_eq!(c.cards(text(&first.body, "access_token")).await.status, 401, "nothing from before is good again");
+    assert!(about(c.ends_in().await, 7));
+    assert_eq!(
+        c.w.count("SELECT count(*) FROM members.session WHERE person_id = (SELECT id FROM people.person WHERE first_name = 'Ada') AND ended_at IS NULL").await,
+        1
+    );
+
+    // Another app of the club is another place to sign out from.
+    c.signs_out(&again.body).await;
+    let mut there = World { app: c.f.app.clone(), key: String::new(), id: Uuid::nil(), old: None };
+    (there.id, there.key) = there.site("Another app").await;
+    c.room().await;
+    let proof = there.fresh(phone).await;
+    let fields = [("grant_type", EXCHANGE), ("subject_token_type", THEIRS), ("subject_name", "P1"), ("subject_token", ADAS)];
+    assert_eq!(there.token(&[("dpop", &proof)], &fields).await.error(), "sign_in_needed");
+
+    // Signed out as she is, the desk closes it, and then that phone stays out too.
+    let out = c.staff.send("DELETE", &format!("/v1/people/{}/sign-ins", c.f.ada), None, None).await;
+    assert_eq!(out.status, 204, "{}", out.body);
+    assert_eq!(c.come(phone, "P1", ADAS).await.error(), "sign_in_needed");
+
+    // So it does once she signed in by email. Whoever had the phone before her is not let in when she is gone again.
+    let second = c.come(phone, "P3", CLEOS).await;
+    c.signs_out(&second.body).await;
+    let own = c.w.sign_in("cleo@example.com", None).await;
+    assert_eq!(c.come(phone, "P3", CLEOS).await.error(), "sign_in_needed");
+    c.signs_out(&own).await;
+    assert_eq!((c.come(phone, "P3", CLEOS).await.error(), c.why().await.as_str()), ("sign_in_needed", "the sign-in that came over was ended"));
+
+    // A token that was used twice is no signing out.
+    c.w.run("DELETE FROM members.handed_over").await;
+    let tokens = c.come(phone, "P3", CLEOS).await.body;
+    let proof = || c.w.fresh(phone);
+    let next = c.w.refresh(&[("dpop", &proof().await)], &tokens).await.body;
+    assert_eq!(c.w.refresh(&[("dpop", &proof().await)], &next).await.status, 200);
+    assert_eq!(c.w.refresh(&[("dpop", &proof().await)], &tokens).await.status, 400);
+    c.signs_out(&next).await;
+    assert_eq!(c.come(phone, "P3", CLEOS).await.error(), "sign_in_needed");
+}
+
+const COUNTED: &str = "SELECT refused::bigint FROM platform.hand_over";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_address_that_sends_made_up_names_waits_alone(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let (theirs, ours) = ("203.0.113.9", "198.51.100.4");
+    // One that is known in between begins the count again.
+    c.made_up(theirs, 9).await;
+    assert_eq!(c.from(theirs, "P3", CLEOS).await.status, 200);
+    c.made_up(theirs, 9).await;
+    assert_eq!(c.why().await, "the other system does not know this sign-in");
+    c.made_up(theirs, 1).await;
+    assert_eq!(c.why().await, "the other system did not know 10 sign-ins in a row from one address, which has to wait now");
+    assert_eq!(c.from(theirs, "P1", ADAS).await.error(), "sign_in_needed", "nobody is asked about from there");
+    assert_eq!((c.from(ours, "P1", ADAS).await.status, c.paused_until().await), (200, Value::Null), "everybody else comes over");
+
+    // Many at the same moment count no further than that.
+    let all = futures_util::future::join_all((0..30).map(|n| {
+        let (c, name) = (&c, format!("Y{n}"));
+        async move { c.at_once_from("203.0.113.10", &name, "made-up").await.status }
+    }))
+    .await;
+    assert!(all.iter().all(|s| *s == 400), "{all:?}");
+    assert_eq!(c.w.count(COUNTED).await, 10);
+    // Nor does one that begins again each time it may, for hours.
+    for _ in 0..12 {
+        c.w.run("UPDATE members.rate SET starts_at = starts_at - interval '15 minutes'").await;
+        c.w.run("UPDATE platform.hand_over SET refused_since = refused_since - interval '15 minutes'").await;
+        c.made_up(theirs, 11).await;
+        assert_eq!(c.paused_until().await, Value::Null);
+    }
+    assert!(c.w.count(COUNTED).await <= 10);
+
+    // A home has very many addresses of the newer kind, and all of them are one.
+    c.made_up("2001:db8:1:2::1", 5).await;
+    c.made_up("2001:db8:1:2:ffff::7", 5).await;
+    c.later(2).await;
+    assert_eq!(c.from("2001:db8:1:2:8::8", "P1", ADAS).await.error(), "sign_in_needed");
+    assert_eq!(c.from("2001:db8:1:3::1", "P1", ADAS).await.status, 200);
+    let kept = c.w.count("SELECT count(*) FROM members.rate WHERE bucket LIKE '%203.0%' OR bucket LIKE '%2001:%'").await;
+    assert_eq!(kept, 0, "no address is written down");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_answer_says_nothing_about_a_sign_in(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let here = "203.0.113.9";
+    c.made_up(here, 9).await;
+    for fault in [Fault::Down, Fault::AnswerLost, Fault::Nonsense, Fault::BadGateway].into_iter().cycle().take(12) {
+        c.f.next(&[fault]).await;
+        assert_eq!(c.from(here, "P1", ADAS).await.error(), "sign_in_needed");
+    }
+    assert_eq!(c.w.count(COUNTED).await, 9);
+    assert_eq!(c.from(here, "P1", ADAS).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn very_many_refusals_from_several_addresses_stop_it_for_a_while_and_no_door(pool: PgPool) {
+    let c = switched_on(pool).await;
+    for n in 0..9 {
+        c.made_up(&format!("203.0.113.{n}"), 10).await;
+    }
     c.ada().await;
-    made_up(29, 58).await;
-    assert_eq!(state().await, Value::Null, "somebody came over in between");
-    made_up(58, 59).await;
-    assert!(state().await.is_string(), "an administrator sees until when");
+    assert_eq!(c.w.count(COUNTED).await, 0, "somebody came over in between");
+    for n in 20..29 {
+        c.made_up(&format!("203.0.113.{n}"), 10).await;
+    }
+    c.made_up("203.0.113.40", 9).await;
+    assert_eq!(c.paused_until().await, Value::Null);
+    c.made_up("203.0.113.41", 1).await;
+    assert!(c.paused_until().await.is_string(), "an administrator sees until when");
     c.later(2).await;
     assert_eq!(c.come(&c.phone, "P1", ADAS).await.error(), "sign_in_needed", "nobody is asked about now");
     let quiet: (i32, bool) = sqlx::query_as("SELECT missed, quiet_until IS NULL FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
     assert_eq!(quiet, (0, true), "the doors go on asking");
-    let lines = c.w.count("SELECT count(*) FROM platform.audit_log WHERE action = 'hand_over.paused' AND actor ->> 'kind' = 'harbor'").await;
+    let lines =
+        c.w.count("SELECT count(*) FROM platform.audit_log WHERE action = 'hand_over.paused' AND actor ->> 'kind' = 'harbor' AND after ->> 'refused' = '100'")
+            .await;
     assert_eq!(lines, 1);
     c.w.run("UPDATE platform.hand_over SET paused_until = now()").await;
-    assert_eq!((c.come(&c.phone, "P1", ADAS).await.status, state().await), (200, Value::Null));
+    assert_eq!((c.come(&c.phone, "P1", ADAS).await.status, c.paused_until().await), (200, Value::Null));
 }
 
 /// The release before this one asks for these kinds, and would give a sign-in of its own everything the app may do.
