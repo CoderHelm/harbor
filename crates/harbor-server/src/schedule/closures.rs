@@ -51,6 +51,9 @@ pub struct InTheWay {
     pub space: String,
     pub starts_local: String,
     pub minutes: i32,
+    /// Minutes the room is kept free before it, and after it.
+    pub setup_minutes: i32,
+    pub turnover_minutes: i32,
     /// People booked in it, or waiting.
     pub people: i64,
     /// Why it cannot be cancelled from here.
@@ -260,6 +263,8 @@ struct Found {
     space: String,
     starts: DateTime<Utc>,
     ends: DateTime<Utc>,
+    setup: i32,
+    turnover: i32,
     /// The booking, when a member booked it.
     booking: Option<Uuid>,
     people: Vec<Uuid>,
@@ -289,6 +294,8 @@ impl Found {
             space: self.space.clone(),
             starts_local: time::write(site.zone, self.starts),
             minutes: (self.ends - self.starts).num_minutes() as i32,
+            setup_minutes: self.setup,
+            turnover_minutes: self.turnover,
             people: self.people.len() as i64,
             cannot: self.cannot(may_book).map(str::to_string),
         }
@@ -315,7 +322,8 @@ async fn blockers(db: &mut PgConnection, wants: &[Want]) -> Result<Vec<Uuid>> {
 async fn found(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Found>> {
     let sql = format!(
         "SELECT u.source_id AS id, CASE WHEN s.id IS NULL THEN h.kind ELSE 'session' END AS kind, coalesce(s.title, o.name, a.name, h.title, '') AS name, sp.id AS space_id, sp.name AS space,
-           coalesce(s.starts_at, h.starts_at) AS starts, coalesce(s.ends_at, h.ends_at) AS ends, b.id AS booking,
+           coalesce(s.starts_at, h.starts_at) AS starts, coalesce(s.ends_at, h.ends_at) AS ends, coalesce(s.setup_minutes, h.setup_minutes) AS setup,
+           coalesce(s.turnover_minutes, h.turnover_minutes) AS turnover, b.id AS booking,
            CASE WHEN b.id IS NULL THEN ARRAY(SELECT person_id FROM bookings.booking WHERE session_id = s.id AND state IN ('booked', 'waiting')) ELSE ARRAY[b.person_id] END AS people,
            s.id IS NOT NULL AND {} AS theirs
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id LEFT JOIN bookings.session s ON s.id = u.source_id LEFT JOIN bookings.activity a ON a.id = s.activity_id
