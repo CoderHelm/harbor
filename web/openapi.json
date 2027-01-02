@@ -30521,6 +30521,125 @@
         ]
       }
     },
+    "/v1/me/classes/fits": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The classes of some days that are for one person: of their age, and covered by what they have. A class that is full, or cannot be\nbooked yet, is among them.",
+        "operationId": "listMyFittingClasses",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "The member, or a child they may book for. Leave out for the member.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Leave out for today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "At most 13 days later. Leave out for a week.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FittingClasses"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/classes/{id}/cover": {
       "get": {
         "tags": [
@@ -31033,15 +31152,27 @@
         "tags": [
           "Me"
         ],
-        "summary": "The member's own code for a door of Harbor. It is good for a short while, so the page asks again before it ends.",
+        "summary": "The code for a door of Harbor: the member's own, or that of a child of theirs. It is good for a short while, so the page asks again\nbefore it ends. A child is let in by the same rules as with a code of their own.",
         "operationId": "readMyEntryCode",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "A child under 18 the member may book for. Leave out for the member's own.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryCode"
+                  "$ref": "#/components/schemas/MyEntryCode"
                 }
               }
             }
@@ -31058,6 +31189,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -64473,8 +64614,8 @@
             },
             "description": "The effect in plain sentences.",
             "example": [
-              "Frozen from January 3 to January 31.",
-              "Your next payment is $145.00 on February 1."
+              "Frozen from 2030-01-03 to 2030-01-31.",
+              "Your next payment is $145.00 USD on 2030-02-01."
             ]
           }
         }
@@ -65000,6 +65141,21 @@
           },
           "covered": {
             "type": "boolean"
+          },
+          "late_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it costs this person to cancel late, by what the place goes on. Nothing when it costs them nothing.",
+            "example": "Cancelling late uses up a visit."
+          },
+          "missed_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same for not coming, where that is not said with it."
           },
           "person_id": {
             "type": "string",
@@ -73160,6 +73316,21 @@
           }
         }
       },
+      "FittingClasses": {
+        "type": "object",
+        "required": [
+          "class_ids"
+        ],
+        "properties": {
+          "class_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "Fix": {
         "type": "object",
         "required": [
@@ -79345,7 +79516,8 @@
           "first_name",
           "last_name",
           "version",
-          "scopes"
+          "scopes",
+          "not_yet"
         ],
         "properties": {
           "address": {
@@ -79381,6 +79553,10 @@
           },
           "last_name": {
             "type": "string"
+          },
+          "not_yet": {
+            "type": "boolean",
+            "description": "No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what\nthey use today."
           },
           "phone": {
             "type": [
@@ -82320,6 +82496,35 @@
           }
         }
       },
+      "MyEntryCode": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EntryCode"
+          },
+          {
+            "type": "object",
+            "required": [
+              "person_id",
+              "people"
+            ],
+            "properties": {
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Everybody whose code this member can show: the member first, then the children."
+              },
+              "person_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Who it lets in."
+              }
+            }
+          }
+        ]
+      },
       "MyFreeze": {
         "type": "object",
         "required": [
@@ -82494,6 +82699,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The class or the plan, as the member knows it.",
+            "example": "Morning Flow"
+          },
           "person_id": {
             "type": [
               "string",
@@ -82507,9 +82720,24 @@
             "format": "uuid",
             "description": "The booking or the membership it is about. A new booking has this id once it is done."
           },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that class starts, and the clock of its club."
+          },
           "state": {
             "type": "string",
             "description": "`checking`, then `done` or `refused`."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "America/New_York"
           },
           "url": {
             "type": "string",
@@ -87657,9 +87885,25 @@
         "required": [
           "id",
           "title",
-          "person_id"
+          "person_id",
+          "at_door"
         ],
         "properties": {
+          "at_door": {
+            "type": "boolean",
+            "description": "Whether the door stays closed for them until it is signed."
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaperFor",
+                "description": "The booked class that asks for it. Null when it is asked of them whatever they book."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -87760,6 +88004,27 @@
             "type": "integer",
             "description": "Its place in the list you sent, from 0.",
             "minimum": 0
+          }
+        }
+      },
+      "PaperFor": {
+        "type": "object",
+        "required": [
+          "name",
+          "starts_at",
+          "time_zone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Junior Sailing"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "time_zone": {
+            "type": "string"
           }
         }
       },
@@ -92757,7 +93022,8 @@
           "club_id",
           "what",
           "total",
-          "state"
+          "state",
+          "due_on"
         ],
         "properties": {
           "club_id": {
@@ -92768,12 +93034,24 @@
             "type": "string",
             "format": "date"
           },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "number": {
             "type": "string"
+          },
+          "paid_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day it was paid in full. Null while something is open."
           },
           "state": {
             "type": "string",
