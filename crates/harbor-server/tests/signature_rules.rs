@@ -34,10 +34,21 @@ async fn published(p: &Place, who: &Client, document: Uuid, more: Value) -> Valu
     live.body
 }
 
+/// Asks until everybody is counted. On a slow machine the first answer may say that it still goes on.
+async fn counted(who: &Client, path: &str, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..100 {
+        let r = who.get(path).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        if done(&r.body) {
+            return r.body;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("{path} is still not counted");
+}
+
 async fn one(who: &Client, rule: Uuid) -> Value {
-    let r = who.get(&format!("/v1/signature-rules/{rule}")).await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    r.body
+    counted(who, &format!("/v1/signature-rules/{rule}"), |r| r["counting"] == false).await
 }
 
 fn numbers(rule: &Value) -> (i64, i64, i64) {
@@ -48,10 +59,9 @@ fn numbers(rule: &Value) -> (i64, i64, i64) {
 
 /// The names behind a number, and that there are as many as it says.
 async fn names(who: &Client, rule: Uuid, which: &str) -> Vec<String> {
-    let r = who.get(&format!("/v1/signature-rules/{rule}/people?who={which}")).await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    let names: Vec<String> = r.body["rows"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().into()).collect();
-    assert_eq!(r.body["total"], json!({ "count": names.len(), "exact": true }), "{which}");
+    let body = counted(who, &format!("/v1/signature-rules/{rule}/people?who={which}"), |r| r["total"]["exact"] == true).await;
+    let names: Vec<String> = body["rows"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().into()).collect();
+    assert_eq!(body["total"], json!({ "count": names.len(), "exact": true }), "{which}");
     names
 }
 
