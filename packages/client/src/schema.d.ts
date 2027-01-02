@@ -11814,8 +11814,10 @@ export interface components {
             value: string;
         };
         AuditChoiceOf: {
-            /** @description What tells two of one name apart, such as `Front desk at Tidewater North` or `Member at Tidewater North, number P-00504`. */
+            /** @description Where they work or are a member, such as `Front desk at Tidewater North`. */
             about: string;
+            /** @description What else tells two apart who have the same name at the same place: an email, or a number. */
+            also?: string | null;
             /** @description The filter to send it in: `person_id`, `subject_id` or `by`. */
             field: string;
             label: string;
