@@ -36,6 +36,20 @@ const ZONE = "arn:${AWS::Partition}:route53:::hostedzone/${HostedZone}";
 /** What the updater needs to make a change set and to start it. Everything in it is done by CloudFormation. */
 const STARTS = ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"];
 
+/** For the updater of a club's own install: its domain in SES, and the three records for it in the install's own zone. It can add and never
+ * change or delete, and it cannot ask AWS for anything in the club's name. AWS narrows none of the questions. */
+export const setsUpEmail = () => [
+  allow(["ses:CreateEmailIdentity", "ses:TagResource"], arn("ses", "identity/*"), { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
+  allow("ses:GetEmailIdentity", arn("ses", "identity/*")),
+  allow("ses:GetAccount", "*"),
+].map((s) => when("IsForAClub", s)).concat([
+  allow("route53:GetHostedZone", ZONE),
+  allow("route53:ChangeResourceRecordSets", ZONE, { Condition: {
+    "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": "*._domainkey.*" },
+    "ForAllValues:StringEquals": { "route53:ChangeResourceRecordSetsRecordTypes": "CNAME", "route53:ChangeResourceRecordSetsActions": "CREATE" },
+  } }),
+].map((s) => when("IsForAClub", when("HasZone", s))));
+
 /** For the helper, which makes the firewall where CloudFormation cannot. AWS lets nobody narrow the list. */
 export const awayWall = () => [
   allow(["wafv2:CreateWebACL", "wafv2:UpdateWebACL", "wafv2:DeleteWebACL", "wafv2:TagResource"], WALL),
@@ -81,6 +95,7 @@ export function access() {
     ifMany(allow("s3:BypassGovernanceRetention", s3("kept", "/kept/*"), isKeeper)),
     ...makesPools().map(ifMany),
     ...awayWall().map((s) => when("AwayFromEdge", s)),
+    ...setsUpEmail(),
   );
 
   const deploy = policy(

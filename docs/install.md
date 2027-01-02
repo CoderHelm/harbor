@@ -54,7 +54,7 @@ Harbor uses three AWS services for email. The first two work without more setup 
 | Alarms | Amazon SNS | Follow the link in **AWS Notification - Subscription Confirmation** |
 | Messages to members | Amazon SES, from your own domain | [Set up email to members](messages/email.md). Begin early, because AWS has to approve it |
 
-Cognito sends [at most 50 emails a day for the whole AWS account](https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html), and counts again from 09:00 UTC. Codes for a forgotten password count too. If you have more staff than that, invite them over several days, or [connect your company directory](sign-in.md#connect-a-directory) first. People who sign in with the directory need no email from Cognito.
+Cognito sends [at most 50 emails a day for the whole AWS account](https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html), and counts again from 09:00 UTC. Codes for a forgotten password count too. If you have more staff than that, [set up your own domain](messages/email.md) first. The first invitation to each person then comes from there. Or [connect your company directory](sign-in.md#connect-a-directory) first. People who sign in with the directory need no email from Cognito.
 
 ## Check the signature
 

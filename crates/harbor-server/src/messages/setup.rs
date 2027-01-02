@@ -539,13 +539,19 @@ pub async fn read_check(State(app): State<App>, caller: Caller, Path(id): Path<U
     Ok(Json(row.ok_or_else(|| Error::not_found("check"))?))
 }
 
-/// The domain a way out sends from, and the name of its key.
-pub async fn sender(db: &mut PgConnection, id: Uuid) -> Result<(String, Option<String>, bool)> {
+/// The domain in a sender such as `Tidewater <hello@example.com>`.
+pub fn domain_in(from: &str) -> Option<String> {
+    from.rsplit_once('@').map(|(_, d)| d.trim_end_matches('>').trim().to_ascii_lowercase()).filter(|d| d.contains('.'))
+}
+
+/// The domain a way out sends from, the name of its key, whether Amazon SES sends it, and whether SES found its key.
+pub async fn sender(db: &mut PgConnection, id: Uuid) -> Result<(String, Option<String>, bool, Option<bool>)> {
     let row: Option<(Option<String>, Option<String>, String)> =
-        sqlx::query_as("SELECT settings->>'from', settings->>'dkim', kind FROM messages.adapter WHERE id = $1").bind(id).fetch_optional(db).await?;
+        sqlx::query_as("SELECT settings->>'from', settings->>'dkim', kind FROM messages.adapter WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let (from, dkim, kind) = row.ok_or_else(|| Error::not_found("way out"))?;
-    let domain = from.as_deref().and_then(|f| f.rsplit_once('@')).map(|(_, d)| d.trim_end_matches('>').trim().to_ascii_lowercase());
-    Ok((domain.filter(|d| d.contains('.')).ok_or_else(|| Error::conflict("This way out has no sender of its own to check."))?, dkim, kind == "ses"))
+    let domain = from.as_deref().and_then(domain_in).ok_or_else(|| Error::conflict("This way out has no sender of its own to check."))?;
+    let signs = if kind == "ses" { super::domains::signs(db, &domain).await? } else { None };
+    Ok((domain, dkim, kind == "ses", signs))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -572,7 +578,7 @@ pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .execute(&mut *db)
             .await?;
     }
-    let (_, _, ses) = sender(&mut db, id).await?;
+    let (_, _, ses, _) = sender(&mut db, id).await?;
     if ses && app.team.is_some() {
         return Err(Error::conflict("Harbor sends this from its own address, so there are no records to set up."));
     }
@@ -588,8 +594,8 @@ pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 }
 
 /// Looks the records of a domain up, from a place that can call out.
-pub async fn look_up(domain: String, dkim: Option<String>, ses: bool) -> Vec<SenderRecord> {
-    tokio::task::spawn_blocking(move || look(&domain, dkim.as_deref(), ses)).await.unwrap_or_default()
+pub async fn look_up(domain: String, dkim: Option<String>, ses: bool, signs: Option<bool>) -> Vec<SenderRecord> {
+    tokio::task::spawn_blocking(move || look(&domain, dkim.as_deref(), ses, signs)).await.unwrap_or_default()
 }
 
 pub async fn save_check(app: &App, id: Uuid, found: &[SenderRecord]) -> Result<()> {

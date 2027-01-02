@@ -8,7 +8,7 @@ import { where } from "../lib/where.mjs";
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
 const of = (type) => Object.entries(t.Resources).filter(([, r]) => r.Type === type);
 /** Everything a role may do in any kind of install. */
-const statements = (role) => ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, "IsDemo", kind).flatMap((p) => p.PolicyDocument.Statement));
+const statements = (role) => [["HoldsOne", "IsForAClub", "HasZone"], ["HoldsMany"]].flatMap((kind) => where(role.Properties.Policies, "IsDemo", ...kind).flatMap((p) => p.PolicyDocument.Statement));
 const text = (v) => (typeof v === "string" ? v : JSON.stringify(v));
 
 test("only the email has to be filled in", () => {
@@ -32,7 +32,7 @@ test("every role of a function carries the boundary, and every function keeps it
 });
 
 test("a role reaches everything only where AWS allows no narrower choice", () => {
-  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1, "cognito-idp:CreateUserPool": 1, "cognito-idp:ListUserPools": 1, "lambda:GetAccountSettings": 1 };
+  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1, "cognito-idp:CreateUserPool": 1, "cognito-idp:ListUserPools": 1, "lambda:GetAccountSettings": 1, "ses:GetAccount": 1 };
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const s of statements(role)) {
@@ -148,7 +148,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
     if (v["Fn::Sub"]) return [v["Fn::Sub"]].flat()[0].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "123456789012").replaceAll("${Stage}", "hosted").replaceAll(/\$\{[^}]+\}/g, "0a1b2c3d4e5f");
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, filled(x)]));
   };
-  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases", "AwayFromEdge"))).length;
+  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases", "AwayFromEdge", "HasZone", kind === "HoldsOne" && "IsForAClub"))).length;
   for (const kind of ["HoldsOne", "HoldsMany"]) {
     const boundary = long(t.Resources.Boundary.Properties.PolicyDocument, kind);
     assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
@@ -159,6 +159,23 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
 test("the web function can put a file in every folder it hands work over in", () => {
   const may = statements(t.Resources.ApiRole).filter((s) => [s.Action].flat().includes("s3:PutObject")).flatMap((s) => [s.Resource].flat()).map(text);
   for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
+});
+
+test("the domain for email: a club's own install may add to SES and to its own zone, and change or delete nothing", () => {
+  const all = (role, ...kind) => where(role.Properties.Policies, ...kind).flatMap((p) => p.PolicyDocument.Statement);
+  const about = (kind) => all(t.Resources.UpdaterRole, ...kind).flatMap((s) => [s.Action].flat().filter((a) => /^(ses|route53):/.test(a)).map((a) => [a, s]));
+  const found = about(["HoldsOne", "IsForAClub", "HasZone"]), rule = Object.fromEntries(found);
+  assert.deepEqual(found.map(([a]) => a).sort(), ["route53:ChangeResourceRecordSets", "route53:GetHostedZone", "ses:CreateEmailIdentity", "ses:GetAccount", "ses:GetEmailIdentity", "ses:TagResource"]);
+  assert.deepEqual(rule["route53:ChangeResourceRecordSets"].Condition, {
+    "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": "*._domainkey.*" },
+    "ForAllValues:StringEquals": { "route53:ChangeResourceRecordSetsRecordTypes": "CNAME", "route53:ChangeResourceRecordSetsActions": "CREATE" },
+  });
+  assert.ok(text(rule["route53:ChangeResourceRecordSets"].Resource).includes("hostedzone/${HostedZone}"));
+  assert.ok(rule["ses:CreateEmailIdentity"].Condition.StringEquals["aws:RequestTag/harbor:install"]);
+  assert.ok(about(["HoldsOne", "IsForAClub"]).every(([a]) => a.startsWith("ses:")), "without a zone nothing of Route 53");
+  for (const kind of [["HoldsMany", "HasZone"], ["HoldsOne", "IsDemo", "HasZone"]]) assert.deepEqual(about(kind), [], kind.join());
+  const sends = (...kind) => all(t.Resources.DirectoryRole, ...kind).some((s) => [s.Action].flat().includes("ses:SendEmail"));
+  assert.deepEqual([sends("HoldsOne", "IsForAClub"), sends("HoldsMany"), sends("HoldsOne", "IsDemo")], [true, false, false]);
 });
 
 test("the worker can send the payments of a monthly run and take in the answers", () => {
@@ -452,7 +469,7 @@ test("the limit lets a function look after its own list of staff on every kind o
 });
 
 test("whatever a role is given, the boundary allows", () => {
-  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany", "HoldsOne", "AwayFromEdge").Action].flat());
+  const limit = where(t.Resources.Boundary.Properties.PolicyDocument.Statement, "HoldsMany", "HoldsOne", "AwayFromEdge", "IsForAClub", "HasZone").flatMap((s) => [s.Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
@@ -618,10 +635,10 @@ test("the bucket of signed papers refuses to set a day aside, but for the progra
   for (const a of all.filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(!/^(\*|s3:(\*|Put\*|Delete\*|PutBucket.*|DeleteBucketPolicy|PutObject\*|Bypass\*))$/.test(a), a);
 });
 
-test("only the courier sends messages, and a signed copy cannot be deleted before its day", () => {
+test("only the courier sends messages to members, and a signed copy cannot be deleted before its day", () => {
   const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
-  // The mailer is only for the codes that somebody asks for at the front door of many teams.
-  for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:")), ["Courier", "Mailer"].includes(id), id);
+  // The mailer is only for the codes that somebody asks for at the front door of many teams, and the directory only for invitations to staff.
+  for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:Send")), ["Courier", "Mailer", "Directory"].includes(id), id);
   // The bucket of signed copies holds each until the day it was stored with, and no role may set that aside.
   const { Kept } = t.Resources;
   assert.equal(Kept.Properties.ObjectLockEnabled, true);

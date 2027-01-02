@@ -13,6 +13,8 @@ export function done(e: Entry): string | undefined {
   switch (e.action) {
     case "staff.invited": return `Invited ${name}`;
     case "staff.invited_again": return `Sent ${name} the invitation again`;
+    case "sending_domain.added": return `Set up ${after.domain} for email`;
+    case "sending_domain.records_added": return `Added the email records of ${after.domain} to ${after.zone}`;
     case "staff.changed": return "roles" in after ? `Changed what ${name} can do` : `Changed the name of ${name}`;
     case "staff.off": return `Turned off access for ${name}`;
     case "staff.on": return `Turned access back on for ${name}`;
