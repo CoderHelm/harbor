@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
-import api, { ask, type Schemas } from "./api";
+import api, { ask, type Schemas, unknown } from "./api";
 import { clockIn, date, dayIn, momentIn, todayIn } from "./format";
+import { know, wall } from "./zone";
 
 const KEY = "harbor-club";
 const LAST = "harbor-club-last";
@@ -44,7 +45,14 @@ export function useShown() {
   return { clubs, one: one !== "", club: clubs.find((c) => c.id === one) ?? club, id: one || id, choose: one ? turnTo : all };
 }
 
-export const useClubList = (asks = true) => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000, enabled: asks });
+async function readClocks() {
+  // During an update the server can still be the one that does not say them.
+  const all = await ask(api.GET("/v1/clubs/clocks")).catch((e: unknown) => { if (unknown(e)) return []; throw e; });
+  know(all);
+}
+
+/** The clubs, with the clocks they go by, so that no hour of one is written before its clock is known. */
+export const useClubList = (asks = true) => useQuery({ queryKey: ["clubs"], queryFn: async () => (await Promise.all([ask(api.GET("/v1/clubs")), readClocks()]))[0], staleTime: 300_000, enabled: asks });
 
 /** The clubs, for the pages inside. A page is not there before they are, since no day or hour of a club is known without its clock. */
 export const KnownClubs = createContext<Schemas["Club"][] | undefined>(undefined);
@@ -64,10 +72,9 @@ export function useClub(asks = true) {
   return { clubs: clubs.data ?? [], club, last, id: clubs.data && !club ? "" : kept, choose };
 }
 
-const wall = (moment: string, timeZone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone }).format(new Date(moment));
 /** The zone a moment is told in: that of the club, and never that of this device. Without a club it is the zone where the day begins last, as the server has it, and in a Harbor that has no club yet UTC. */
 const zoneAt = (moment: string, clubs: Schemas["Club"][], club?: Schemas["Club"]) =>
-  club?.time_zone ?? [...new Set(clubs.map((c) => c.time_zone))].map((zone) => ({ zone, wall: wall(moment, zone) })).toSorted((a, b) => a.wall.localeCompare(b.wall))[0]?.zone ?? "UTC";
+  club?.time_zone ?? [...new Set(clubs.map((c) => c.time_zone))].map((zone) => ({ zone, shows: wall(Date.parse(moment), zone).getTime() })).toSorted((a, b) => a.shows - b.shows)[0]?.zone ?? "UTC";
 /** The day a moment falls on at a club, or the earliest day at any of them. */
 export const dayAt = (moment: string, clubs: Schemas["Club"][], club?: Schemas["Club"]) => dayIn(moment, zoneAt(moment, clubs, club));
 /** The day it is at a club, or the earliest at any of them. */
