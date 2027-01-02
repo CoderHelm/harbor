@@ -1365,9 +1365,6 @@ pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask:
     // Several can be stored at the same moment, so there may be a few more than are kept.
     let mut unread = files.list_up_to(&format!("{UNREAD}/{}", ask.provider_account), 2 * KEEPS).await?;
     unread.sort_by_key(|file| super::waiting_work::made(file));
-    if unread.is_empty() && !changed {
-        return Ok(());
-    }
     for file in unread.iter().filter(|file| file.rsplit('/').next().is_some_and(|name| !name.starts_with(&now))) {
         let Some(bytes) = files.get(file).await? else { continue };
         let Ok(mut notice) = serde_json::from_slice::<Ask>(&bytes) else { continue };
