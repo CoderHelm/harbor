@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use billing_help::{EVERYTHING, World, club, membership, month, send, world};
-use chrono::{Days, NaiveDate, NaiveTime};
+use chrono::{Days, NaiveDate, NaiveTime, Utc};
 use common::{Client, Reply, actor, age_bills, app, charged_elsewhere, program as as_program, with_key, with_person};
 use harbor::billing::debts;
 use harbor::billing::places::Seller;
@@ -956,8 +956,11 @@ async fn a_member_of_a_real_club_cannot_buy_a_place_yet(pool: PgPool) {
         scopes: vec!["bookings".into(), "billing".into()],
         clubs: None,
         may_join: true,
+        run_by: None,
+        needs_key: false,
+        has_secret: false,
     };
-    let ada = Member { id: c.ada, name: "Ada".into(), session: Uuid::now_v7(), scopes: site.scopes.clone(), site };
+    let ada = Member { id: c.ada, name: "Ada".into(), session: Uuid::now_v7(), scopes: site.scopes.clone(), site, proved_at: Utc::now() };
     let program: Uuid = c.program.parse().unwrap();
     for price in [40_000, 0] {
         c.price(price).await;
