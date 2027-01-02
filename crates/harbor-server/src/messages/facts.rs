@@ -129,6 +129,7 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
         About::Guest => guest(db, e).await,
         About::Method => method(db, e).await,
         About::Staff | About::Day => staff(db, e).await,
+        About::Rental => rental(db, e).await,
         About::Paper => crate::signing::facts(db, e).await,
         About::Payment => match e.kind.split('.').next() {
             Some("debt") => debt(db, e).await,
@@ -260,6 +261,131 @@ async fn booking(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     if e.kind == "booking.promoted" && !f.values.contains_key("cancel_by") {
         // A late place can still be given up until the class begins.
         f.say("cancel_by", moment(&club, &r.country, r.starts_at));
+    }
+    Ok(Some(f))
+}
+
+/// Dates named one by one in a message. The rest is counted.
+const NAMED: usize = 12;
+
+/// One date of a rental on a line.
+fn rented(club: &Club, country: &str, starts: DateTime<Utc>, ends: DateTime<Utc>, space: &str) -> String {
+    format!("{} to {}, {}", moment(club, country, starts), club.clock(ends).format(written(country).1), tame(space))
+}
+
+/// The answer to a request for a space.
+async fn rental_answer(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let row: Option<(Uuid, String, Uuid, String, DateTime<Utc>, DateTime<Utc>, String, Option<String>)> = sqlx::query_as(
+        "SELECT s.club_id, c.country::text, r.person_id, r.purpose, r.starts_at, r.ends_at, s.name, r.answer
+         FROM bookings.rental_request r JOIN bookings.space s ON s.id = r.space_id JOIN platform.club c ON c.id = s.club_id WHERE r.id = $1 AND r.starts_at > now()",
+    )
+    .bind(e.subject_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((club_id, country, person, purpose, starts, ends, space, answer)) = row else { return Ok(None) };
+    let club = Club::read(db, club_id).await?;
+    let mut f = Facts::new(Some(club_id), To::Person(person), Some(person));
+    f.say("title", tame(&purpose));
+    f.say("count", "1 date".to_string());
+    f.say("dates", format!("- {}", rented(&club, &country, starts, ends, &space)));
+    f.say("reason", answer.map(|a| tame(&a)));
+    Ok(Some(f))
+}
+
+async fn rental(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    #[derive(FromRow)]
+    struct Row {
+        club_id: Uuid,
+        country: String,
+        title: String,
+        number: i32,
+        state: String,
+        held_until: Option<DateTime<Utc>>,
+        company: Option<String>,
+        reader: Option<Uuid>,
+    }
+    if e.subject_type == "rental_request" {
+        return rental_answer(db, e).await;
+    }
+    if e.subject_type != "rental_agreement" {
+        return Ok(None);
+    }
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT r.club_id, c.country::text AS country, r.title, r.number, r.state, r.held_until, co.name AS company,
+           CASE WHEN r.company_id IS NULL THEN r.person_id WHEN rentals.books_for(r.company_id, r.booked_by_id) THEN r.booked_by_id END AS reader
+         FROM rentals.agreement r JOIN platform.club c ON c.id = r.club_id LEFT JOIN people.company co ON co.id = r.company_id WHERE r.id = $1",
+    )
+    .bind(e.subject_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    let Some(reader) = r.reader else { return Ok(None) };
+    let wanted = match e.kind.as_str() {
+        "rental.held" | "rental.hold_ends_soon" => "held",
+        "rental.confirmed" => "confirmed",
+        _ => "",
+    };
+    // What came after it says it all.
+    if !wanted.is_empty() && r.state != wanted {
+        return Ok(None);
+    }
+    let club = Club::read(&mut *db, r.club_id).await?;
+    // The dates this is about: one, those that were given back, or all that are to come.
+    let one = e.id_in("date_id");
+    let gone: Option<Vec<Uuid>> = e.data["dates"].as_array().map(|a| a.iter().filter_map(|i| i.as_str()?.parse().ok()).collect());
+    let dates: Vec<(DateTime<Utc>, DateTime<Utc>, String)> = sqlx::query_as(
+        "SELECT d.starts_at, d.ends_at, s.name FROM rentals.date d JOIN bookings.space s ON s.id = d.space_id
+         WHERE d.agreement_id = $1 AND d.starts_at > now() AND CASE WHEN $2::uuid IS NOT NULL THEN d.id = $2 AND (d.state = 'kept' OR $4) WHEN $3::uuid[] IS NOT NULL THEN d.id = ANY($3) ELSE d.state = 'kept' END
+         ORDER BY d.starts_at, d.id",
+    )
+    .bind(e.subject_id)
+    .bind(one)
+    .bind(gone)
+    .bind(e.kind == "rental.date_cancelled")
+    .fetch_all(&mut *db)
+    .await?;
+    let day = written(&r.country).0;
+    let line = |starts, ends, space: &str| rented(&club, &r.country, starts, ends, space);
+    let Some(last) = dates.last() else { return Ok(None) };
+    let mut lines: Vec<String> = dates.iter().take(NAMED).map(|(a, b, s)| format!("- {}", line(*a, *b, s))).collect();
+    if dates.len() > NAMED {
+        lines.push(format!("- And {} more, the last one on {}", dates.len() - NAMED, club.clock(last.0).format(day)));
+    }
+    let mut f = Facts::new(Some(r.club_id), To::Person(reader), Some(reader));
+    f.say("title", tame(&r.title));
+    f.say("number", r.number.to_string());
+    f.say("renter", r.company.map(|n| tame(&n)));
+    f.say("count", format!("{} {}", dates.len(), if dates.len() == 1 { "date" } else { "dates" }));
+    f.say("dates", lines.join("\n"));
+    let (others,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM rentals.date WHERE agreement_id = $1 AND state = 'kept' AND starts_at > now() AND id IS DISTINCT FROM $2)",
+    )
+    .bind(e.subject_id)
+    .bind(one)
+    .fetch_one(&mut *db)
+    .await?;
+    f.say("others", others.then(|| "Your other dates stay as they are.".to_string()));
+    f.say("by_club", (e.data["by_club"] == true).then(|| "We had to cancel this and are sorry.".to_string()));
+    f.say(
+        "held_until",
+        r.held_until.map(|at| {
+            let local = club.clock(at);
+            // The end of a day is midnight of the next one.
+            if local.time() == chrono::NaiveTime::MIN {
+                format!("the end of {}", (local - chrono::Duration::minutes(1)).format(&format!("%A, {day}")))
+            } else {
+                moment(&club, &r.country, at)
+            }
+        }),
+    );
+    let was = &e.data["was"];
+    let at = |name: &str| was[name].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok());
+    if let (Some(a), Some(b), Some(space)) = (at("starts_at"), at("ends_at"), was["space_id"].as_str().and_then(|s| s.parse::<Uuid>().ok())) {
+        let space: Option<String> = sqlx::query_scalar("SELECT name FROM bookings.space WHERE id = $1").bind(space).fetch_optional(db).await?;
+        f.say("old_date", line(a, b, &space.unwrap_or_default()));
+    }
+    if e.kind == "rental.hold_ends_soon" {
+        f.holds = Some(json!({ "rental": e.subject_id, "held_until": r.held_until }));
     }
     Ok(Some(f))
 }

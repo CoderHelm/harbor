@@ -31,6 +31,7 @@ pub enum About {
     Cover,
     /// Several classes of one person that changed at once.
     Classes,
+    Rental,
 }
 
 pub struct Kind {
@@ -131,6 +132,7 @@ const MEMBERSHIP: &str = "Membership";
 const PAYMENTS: &str = "Payments";
 const BOOKINGS: &str = "Classes and bookings";
 const COURSES: &str = "Courses and camps";
+const RENTALS: &str = "Rentals";
 const PAPERS: &str = "Papers";
 const GUESTS: &str = "Guests";
 const STAFF: &str = "For staff";
@@ -266,6 +268,31 @@ pub static KINDS: &[Kind] = &[
         .needs(&["course", "starts_on"])
         .ahead(4),
     kind("course_cancelled", COURSES, "Enrollment cancelled", "When it is cancelled", "enrolment.cancelled", About::Course).needs(&["course"]),
+    // One that becomes a rental with dates hears of that instead.
+    kind("rental_approved", RENTALS, "Request approved", "When a request for a space is approved", "rental.approved", About::Rental)
+        .needs(&["title", "dates"])
+        .only(|d| d["agreement_id"].is_null()),
+    kind("rental_declined", RENTALS, "Request declined", "When a request for a space is declined", "rental.declined", About::Rental)
+        .needs(&["title", "dates", "reason"]),
+    kind("rental_held", RENTALS, "Dates held", "When dates are held for a renter, or held longer", "rental.held", About::Rental).needs(&[
+        "title",
+        "dates",
+        "held_until",
+    ]),
+    kind("rental_confirmed", RENTALS, "Rental confirmed", "When a rental is confirmed", "rental.confirmed", About::Rental).needs(&["title", "dates"]),
+    kind("rental_moved", RENTALS, "Date moved", "When one date of a rental gets another time or room", "rental.moved", About::Rental)
+        .needs(&["title", "dates", "old_date"])
+        .urgent(),
+    kind("rental_date_cancelled", RENTALS, "Date cancelled", "When one date of a rental is cancelled", "rental.date_cancelled", About::Rental)
+        .needs(&["title", "dates"])
+        .urgent(),
+    kind("rental_cancelled", RENTALS, "Rental cancelled", "When all dates of a rental are cancelled", "rental.cancelled", About::Rental)
+        .needs(&["title", "dates"])
+        .urgent(),
+    kind("rental_hold_ends", RENTALS, "Hold ends soon", "A day before a hold ends, once", "rental.hold_ends_soon", About::Rental)
+        .needs(&["title", "held_until"])
+        .urgent(),
+    kind("rental_hold_ended", RENTALS, "Hold ended", "When nobody confirmed a rental in time", "rental.hold_ended", About::Rental).needs(&["title", "dates"]),
     kind("course_balance", COURSES, "Remaining balance", "Before it is due", "enrolment.balance_due", About::Payment)
         .needs(&["amount", "pays_on"])
         .ahead(7)
@@ -369,6 +396,22 @@ const CLASSES: &[Word] = &[
     w("classes", "The classes as they are now", "- Junior swim, every Thursday at 4:30 PM from March 4, 6 classes, Pool, was at 3:30 PM"),
     w("reason", "Reason they were cancelled", "The pool is being repaired"),
 ];
+const RENTAL: &[Word] = &[
+    w("title", "Purpose of the rental", "Winter training"),
+    w("number", "Number of the rental", "12"),
+    w("renter", "Company, school or club that rents", "Saltmarsh School"),
+    w("count", "How many dates", "3 dates"),
+    w(
+        "dates",
+        "The dates",
+        "- Tuesday, March 9 at 5:00 PM to 6:30 PM, Sports Hall\n- Tuesday, March 16 at 5:00 PM to 6:30 PM, Sports Hall\n- Tuesday, March 23 at 5:00 PM to 6:30 PM, Sports Hall",
+    ),
+    w("old_date", "The date before it moved", "Monday, March 8 at 5:00 PM to 6:30 PM, Sports Hall"),
+    w("held_until", "When the hold ends", "the end of Friday, March 5"),
+    w("reason", "The club's answer to a request", "The hall is closed for repairs that week."),
+    w("others", "Said while other dates stay", "Your other dates stay as they are."),
+    w("by_club", "Said only when the club cancels", "We had to cancel this and are sorry."),
+];
 const COURSE: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
     w("course", "Course or camp", "Summer camp"),
@@ -443,6 +486,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Day => &[DAY],
         About::Cover => &[COVER],
         About::Classes => &[CLASSES],
+        About::Rental => &[RENTAL],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
 }
@@ -456,6 +500,7 @@ pub fn about(event: &str) -> About {
         "enrolment" => About::Course,
         "sale" => About::Sale,
         "guest" => About::Guest,
+        "rental" => About::Rental,
         _ => About::Person,
     }
 }

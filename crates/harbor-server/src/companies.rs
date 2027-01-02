@@ -22,6 +22,8 @@ pub struct CompanyRow {
     pub id: Uuid,
     pub version: i32,
     pub name: String,
+    /// `company`, `school`, `club`, `public` for a public body, or `other`.
+    pub sort: String,
     pub contact_name: Option<String>,
     pub contact_email: Option<String>,
     /// People on its list now.
@@ -40,7 +42,7 @@ pub(crate) const SEEN_BY: &[&str] = &["memberships.write", "billing.read"];
 /// `$1` holds the clubs whose people and memberships are counted. A company itself has no club: what it agreed holds until
 /// the last day is over at every club, while what it pays for a membership goes by the day at that club.
 const ROWS: &str = "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
-  SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
+  SELECT c.id, c.version, c.name, c.sort, c.contact_name, c.contact_email,
     (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND people.at_clubs(person_id, $1)) AS employees,
     (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND person_id IS NOT NULL AND people.at_clubs(person_id, $1)) AS members,
     (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.company_id = c.id AND m.state <> 'ended' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))
@@ -194,6 +196,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewCompany {
     pub name: String,
+    /// `company`, `school`, `club`, `public` for a public body, or `other`. A new one is a company when it is left out, and a change leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
     pub contact_name: Option<String>,
     pub contact_email: Option<String>,
 }
@@ -217,6 +222,9 @@ fn optional(text: &Option<String>) -> Option<String> {
 }
 
 fn checked(c: &NewCompany) -> Result<Checked> {
+    if c.sort.as_deref().is_some_and(|s| !["company", "school", "club", "public", "other"].contains(&s)) {
+        return Err(Error::invalid("sort", "Choose company, school, club, public body or other."));
+    }
     let contact_email = optional(&c.contact_email)
         .map(|e| harbor_core::check::email(&e).ok_or_else(|| Error::invalid("contact_email", "This is not an email address.")))
         .transpose()?;
@@ -257,11 +265,12 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     };
     let tx = &mut change.tx;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query("INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, $2, $3, $4)")
+    sqlx::query("INSERT INTO people.company (id, name, contact_name, contact_email, sort) VALUES ($1, $2, $3, $4, coalesce($5, 'company'))")
         .bind(id)
         .bind(&c.name)
         .bind(c.contact_name)
         .bind(c.contact_email)
+        .bind(&body.sort)
         .execute(&mut **tx)
         .await
         .map_err(taken)?;
@@ -296,11 +305,12 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     locked(tx, id, Some(expected)).await?;
-    sqlx::query("UPDATE people.company SET name = $2, contact_name = $3, contact_email = $4 WHERE id = $1")
+    sqlx::query("UPDATE people.company SET name = $2, contact_name = $3, contact_email = $4, sort = coalesce($5, sort) WHERE id = $1")
         .bind(id)
         .bind(&c.name)
         .bind(c.contact_name)
         .bind(c.contact_email)
+        .bind(&body.sort)
         .execute(&mut **tx)
         .await
         .map_err(taken)?;

@@ -13,6 +13,7 @@ use super::rentals::{self, NewRentalDate};
 use super::sessions::{self, Assign, Make};
 use super::{By, Site, programs, site, time};
 use crate::app::App;
+use crate::demo::DESK;
 use crate::error::Result;
 
 const GROUPS: &[&str] = &["Rowing", "Cycling", "Strength", "Yoga", "Swimming", "Pilates", "Boxing", "Courts and camps"];
@@ -996,11 +997,39 @@ async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     }
+    sqlx::query("UPDATE people.company SET sort = 'school' WHERE id = $1").bind(school).execute(&mut *tx).await?;
     let person: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM people.person WHERE home_club_id = $1 AND birth_date < '1985-01-01' ORDER BY md5(last_name || first_name) LIMIT 1")
             .bind(site.id)
             .fetch_optional(&mut *tx)
             .await?;
+    // Who books and signs for the school. Not a member, so nothing else is on their page.
+    let wren = Uuid::now_v7();
+    sqlx::query("INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) VALUES ($1, 'Wren', 'Adair', '1984-05-17', $2)")
+        .bind(wren)
+        .bind(site.id)
+        .execute(&mut *tx)
+        .await?;
+    // Says that this person is invented too.
+    sqlx::query(
+        "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+         SELECT $1, 'people', 'speaks for the school', '', $2, 1, id FROM platform.import_batch ORDER BY id LIMIT 1",
+    )
+    .bind(DESK)
+    .bind(wren)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'email', 'sport@saltmarsh.example.com', true)")
+        .bind(Uuid::now_v7())
+        .bind(wren)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO people.company_contact (id, company_id, person_id, roles) VALUES ($1, $2, $3, '{books,signs,bills}')")
+        .bind(Uuid::now_v7())
+        .bind(school)
+        .bind(wren)
+        .execute(&mut *tx)
+        .await?;
     let tuesday = (1..=7).map(|n| today + Days::new(n)).find(|d| d.weekday() == chrono::Weekday::Tue).unwrap_or(today);
     let evenings = (0..10).map(|week| (tuesday + Days::new(7 * week), clock(17, 0), 90)).collect();
     for (room, company, person, title, people, until, dates) in [
@@ -1024,7 +1053,16 @@ async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
             continue;
         }
         let until = until.map(|days| time::span(site.zone, today, today + Days::new(days)).1);
-        let agreed = rentals::Agreed { club: site.id, person, company, title: title.into(), people: Some(people), until, adult_said: false };
+        let agreed = rentals::Agreed {
+            club: site.id,
+            person,
+            company,
+            title: title.into(),
+            people: Some(people),
+            until,
+            adult_said: false,
+            booked_by: company.map(|_| wren),
+        };
         agreed.save(tx, &slots).await?;
     }
     Ok(())
@@ -1080,6 +1118,7 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
     let some: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT p.id FROM people.person p WHERE home_club_id = $1 AND birth_date < now() - interval '20 years'
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = p.id AND m.state = 'active')
+           AND NOT EXISTS (SELECT 1 FROM people.company_contact WHERE person_id = p.id)
          ORDER BY md5(first_name || last_name) LIMIT 6",
     )
     .bind(town.sites["Harbour"].id)
