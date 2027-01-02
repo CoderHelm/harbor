@@ -7679,6 +7679,205 @@
         ]
       }
     },
+    "/v1/billing/unbilled/{membership_id}/billed-through": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Works out what each payer is billed when the other system billed a membership up to this day. It saves nothing.",
+        "operationId": "seeBilledThrough",
+        "parameters": [
+          {
+            "name": "membership_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "description": "The last day the other system billed.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BilledThrough"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say until which day another system billed a membership, when its files don't. Harbor bills the days after it from then on, and\ncharges nobody now. It can be said as long as Harbor has billed no day of the plan, and only a later day can follow. Only a person can.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "sayBilledThrough",
+        "parameters": [
+          {
+            "name": "membership_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SayBilledThrough"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BilledThrough"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/unbilled/{membership_id}/{month}/bill": {
       "post": {
         "tags": [
@@ -64587,6 +64786,32 @@
           }
         }
       },
+      "BilledThrough": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "through",
+          "bills"
+        ],
+        "properties": {
+          "bills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DaysToBill"
+            },
+            "description": "What the plan costs each payer from the day after it to the end of this month. Empty when those days cost nothing. Extras are billed by Harbor whatever this day is, so they are not in it."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "through": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day the other system billed."
+          }
+        }
+      },
       "BilledUntilUnknown": {
         "type": "object",
         "description": "A membership from another system for which nobody knows until when it was billed there.",
@@ -64595,9 +64820,14 @@
           "club_id",
           "plan",
           "starts_on",
+          "billed_here",
           "currency"
         ],
         "properties": {
+          "billed_here": {
+            "type": "boolean",
+            "description": "Harbor has billed days of it since, so its last billed day cannot be said by hand any more."
+          },
           "club_id": {
             "type": "string",
             "format": "uuid"
@@ -71702,6 +71932,61 @@
             "type": "integer",
             "format": "int64",
             "description": "Staff who signed in at least once."
+          }
+        }
+      },
+      "DaysToBill": {
+        "type": "object",
+        "description": "What one payer is billed for a month after the last billed day.",
+        "required": [
+          "account_id",
+          "month",
+          "by_hand",
+          "from",
+          "to",
+          "amount_minor",
+          "before_tax",
+          "currency"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "By what is known now."
+          },
+          "before_tax": {
+            "type": "boolean",
+            "description": "The club adds tax to this amount on the bill."
+          },
+          "by_hand": {
+            "type": "boolean",
+            "description": "No billing run looks back that far. The days go to the months not billed, and a person bills them or decides not to. The next\nbilling run takes the others."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -99569,6 +99854,34 @@
           }
         }
       },
+      "SayBilledThrough": {
+        "type": "object",
+        "required": [
+          "through",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "How you know. It is kept in Activity with your name."
+          },
+          "shown": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ShownBill"
+            },
+            "description": "What `seeBilledThrough` said that each payer is billed. When it comes to something else by now, nothing is saved."
+          },
+          "through": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day the other system billed. The day before the membership began when it billed nothing."
+          }
+        }
+      },
       "SayNeverBilled": {
         "type": "object",
         "required": [
@@ -102472,6 +102785,29 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "ShownBill": {
+        "type": "object",
+        "description": "What somebody was shown for one payer and month.",
+        "required": [
+          "account_id",
+          "month",
+          "amount_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "month": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -106297,7 +106633,7 @@
             "items": {
               "$ref": "#/components/schemas/BilledUntilUnknown"
             },
-            "description": "Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which\ndays are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the\nlast billed day. The first 500."
+            "description": "Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which\ndays are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the\nlast billed day, or say it with `sayBilledThrough`. The first 500."
           }
         }
       },

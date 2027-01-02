@@ -1492,6 +1492,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/unbilled/{membership_id}/billed-through": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Works out what each payer is billed when the other system billed a membership up to this day. It saves nothing. */
+        get: operations["seeBilledThrough"];
+        put?: never;
+        /**
+         * Say until which day another system billed a membership, when its files don't. Harbor bills the days after it from then on, and
+         *     charges nobody now. It can be said as long as Harbor has billed no day of the plan, and only a later day can follow. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["sayBilledThrough"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/unbilled/{membership_id}/{month}/bill": {
         parameters: {
             query?: never;
@@ -12347,8 +12369,21 @@ export interface components {
              */
             waits_since?: string | null;
         };
+        BilledThrough: {
+            /** @description What the plan costs each payer from the day after it to the end of this month. Empty when those days cost nothing. Extras are billed by Harbor whatever this day is, so they are not in it. */
+            bills: components["schemas"]["DaysToBill"][];
+            /** Format: uuid */
+            membership_id: string;
+            /**
+             * Format: date
+             * @description The last day the other system billed.
+             */
+            through: string;
+        };
         /** @description A membership from another system for which nobody knows until when it was billed there. */
         BilledUntilUnknown: {
+            /** @description Harbor has billed days of it since, so its last billed day cannot be said by hand any more. */
+            billed_here: boolean;
             /** Format: uuid */
             club_id: string;
             currency: string;
@@ -14854,6 +14889,34 @@ export interface components {
              * @description Staff who signed in at least once.
              */
             staff: number;
+        };
+        /** @description What one payer is billed for a month after the last billed day. */
+        DaysToBill: {
+            /** Format: uuid */
+            account_id: string;
+            /**
+             * Format: int64
+             * @description By what is known now.
+             */
+            amount_minor: number;
+            /** @description The club adds tax to this amount on the bill. */
+            before_tax: boolean;
+            /**
+             * @description No billing run looks back that far. The days go to the months not billed, and a person bills them or decides not to. The next
+             *     billing run takes the others.
+             */
+            by_hand: boolean;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            payer?: string | null;
+            /** Format: date */
+            to: string;
         };
         Debt: {
             /** Format: uuid */
@@ -24986,6 +25049,17 @@ export interface components {
              */
             version: number;
         };
+        SayBilledThrough: {
+            /** @description How you know. It is kept in Activity with your name. */
+            reason: string;
+            /** @description What `seeBilledThrough` said that each payer is billed. When it comes to something else by now, nothing is saved. */
+            shown?: components["schemas"]["ShownBill"][] | null;
+            /**
+             * Format: date
+             * @description The last day the other system billed. The day before the membership began when it billed nothing.
+             */
+            through: string;
+        };
         SayNeverBilled: {
             /** @description The memberships it is about, by their numbers in the other system. */
             memberships: string[];
@@ -25933,6 +26007,15 @@ export interface components {
             tax_rate: number;
             /** Format: int32 */
             version: number;
+        };
+        /** @description What somebody was shown for one payer and month. */
+        ShownBill: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            month: string;
         };
         Side: {
             address?: string | null;
@@ -27285,7 +27368,7 @@ export interface components {
             /**
              * @description Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which
              *     days are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the
-             *     last billed day. The first 500.
+             *     last billed day, or say it with `sayBilledThrough`. The first 500.
              */
             not_known: components["schemas"]["BilledUntilUnknown"][];
         };
@@ -33090,6 +33173,147 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    seeBilledThrough: {
+        parameters: {
+            query: {
+                /** @description The last day the other system billed. */
+                through: string;
+            };
+            header?: never;
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledThrough"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayBilledThrough: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SayBilledThrough"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledThrough"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
