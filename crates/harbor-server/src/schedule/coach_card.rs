@@ -127,7 +127,7 @@ impl Kept {
 pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SaveCoachCard>) -> Result<Answer> {
     caller.need_any(&["schedule.own", "schedule.write"])?;
     let Json(body) = body?;
-    let text = optional(&body.text).map(str::to_string);
+    let text = optional(&body.text);
     if text.as_ref().is_some_and(|t| t.chars().count() > MOST) {
         return Err(Error::invalid("text", format!("Use at most {MOST} letters.")));
     }

@@ -167,7 +167,7 @@ impl ClassRow {
             () => "full",
         };
         let free_until = late_cost.is_some().then(|| s.terms.free_until(starts));
-        let (coach_text, coach_photo) = (s.coach_text, s.coach_photo);
+        let (coach_text, coach_photo) = (s.coach_text.clone(), s.coach_photo);
         let class = Class {
             id: self.id,
             group: self.group_name,
