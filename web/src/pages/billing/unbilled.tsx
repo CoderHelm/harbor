@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { count, date, many, money, month } from "../../format";
-import { Area, type Bulk, Button, type Chosen, ChosenBar, type Col, Dialog, Empty, Failed, howMany, Icon, Loading, Many, nobody, Page, Problem, Rows, type Selected, toast, ViewLine } from "../../ui";
+import { Area, type Bulk, Button, type Chosen, ChosenBar, type Col, Dialog, Empty, Failed, howMany, Icon, Loading, Many, nobody, Page, Problem, Rows, type Selected, TextButton, toast, ViewLine } from "../../ui";
 import { type ClubLine, OneClub, priceWords, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { LastDay } from "./last-day";
 
 type Month = Schemas["UnbilledMonth"];
 
@@ -19,15 +20,16 @@ const clubs = {
 /** The months nobody was billed for, until each is billed or somebody decides not to. */
 export const Unbilled = () => <OneClub title="Months not billed" every={clubs}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
-/** Members another system had, when nobody knows until when it billed them. There is nothing to decide here. */
-const NotKnown = ({ rows }: { rows: Schemas["BilledUntilUnknown"][] }) => (
+/** Members another system had, when nobody knows until when it billed them. */
+const NotKnown = ({ rows, onDay }: { rows: Schemas["BilledUntilUnknown"][]; onDay?: (row: Schemas["BilledUntilUnknown"]) => void }) => (
   <section className="unbilled-unknown">
     <h2>Not known until when the other system billed</h2>
-    <p className="quiet">These members came from another system without a last billed day, so Harbor can't tell which days are still to be billed. It bills none of those days until you add the last billed day to your memberships file and load it again. If none of it was billed there, enter the day before the membership began.</p>
+    <p className="quiet">These members came from another system without a last billed day, so Harbor can't tell which days are still to be billed. It bills none of those days until you add the last billed day, here or in your memberships file. If none of it was billed there, enter the day before the membership began.</p>
     <ul>
       {rows.map((m) => (
         <li key={m.membership_id}>
           {m.person_id ? <Link className="link" to={`/members/${m.person_id}/payments`}>{m.person}</Link> : m.payer ?? "Unknown"}, {m.plan}, since {date(m.starts_on)}{m.ends_on && `, left on ${date(m.ends_on)}`}{m.payer && m.payer !== m.person && m.person_id && `, paid by ${m.payer}`}{Boolean(m.month_minor) && `, ${money(m.month_minor!, m.currency)} for the month before tax`}
+          {onDay && !m.billed_here && <TextButton aria-label={`Add last billed day for ${m.person ?? m.payer ?? "this member"}`} onClick={() => onDay(m)}>Add last billed day</TextButton>}
         </li>
       ))}
     </ul>
@@ -57,7 +59,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const q = useQuery(read()), months = q.data?.in_months ?? none, its = months.find((m) => m.month === only), chosen = its?.month;
   // The oldest of all are here already. The whole of one month is asked for.
   const one = useQuery({ ...read(chosen), enabled: Boolean(chosen) }), shown = chosen ? one : q, left = Boolean(its?.ended) && params.get("who") === "left";
-  const [typed, setTyped] = useState(""), [selected, setSelected] = useState<Selected>(nobody), [doing, setDoing] = useState<{ what: Chosen<Line>; bill: boolean }>();
+  const [typed, setTyped] = useState(""), [selected, setSelected] = useState<Selected>(nobody), [doing, setDoing] = useState<{ what: Chosen<Line>; bill: boolean }>(), [unknown, setUnknown] = useState<Schemas["BilledUntilUnknown"]>();
   const rows = useMemo(() => {
     const asked = typed.toLowerCase().split(/\s+/).filter(Boolean);
     return shown.data?.months.map((m): Line => ({ ...m, id: `${m.membership_id} ${m.month}${m.joining_fee ? " fee" : ""}` })).filter((m) => (!left || m.ended_on) && asked.every((w) => words(m).toLowerCase().includes(w)));
@@ -93,7 +95,8 @@ function Those({ club }: { club: Schemas["Club"] }) {
           <WhoCan to="bill a month or decide not to" needs={["billing.write"]} club={club.id} />
         </>
       )}
-      {!chosen && q.data.not_known.length > 0 && <NotKnown rows={q.data.not_known} />}
+      {!chosen && q.data.not_known.length > 0 && <NotKnown rows={q.data.not_known} onDay={may ? setUnknown : undefined} />}
+      {unknown && <LastDay row={unknown} onClose={() => setUnknown(undefined)} />}
       {row && <Decide row={row} may={may} onClose={() => setParams((p) => { p.delete("open"); return p; }, { replace: true })} />}
       {doing && chosen && <Together {...doing} month={chosen} club={club.id} onClose={() => setDoing(undefined)} />}
     </Page>

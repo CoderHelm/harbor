@@ -15,6 +15,7 @@ pub mod failures;
 pub mod fees;
 pub mod invoice_find;
 pub mod invoices;
+pub mod last_day;
 pub mod ledger;
 pub mod matching;
 pub mod missed;

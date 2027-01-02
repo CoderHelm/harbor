@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use chrono::{Datelike, Months, NaiveDate};
 use harbor_core::check::{Checked, Row};
 use harbor_core::format::HARBOR_SOURCE;
+use harbor_core::shares::billed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -657,7 +658,25 @@ impl Listed {
         .bind(AGREED)
         .fetch_all(&mut *db)
         .await?;
+        // A person gave the day, and the file says nothing about it. What Harbor has stays.
+        let unsaid: Vec<Value> = rows
+            .iter()
+            .filter(|(number, _)| self.rows.contains_key(*number) && self.billed(number).0.is_none())
+            .filter_map(|(number, _)| Some(json!({ "number": number, "id": links.find(billed::SAID, number)? })))
+            .collect();
+        if !unsaid.is_empty() {
+            let days: Vec<(String, NaiveDate)> = sqlx::query_as(
+                "SELECT r.number, m.billed_through FROM jsonb_to_recordset($1) r(number text, id uuid) JOIN memberships.membership m ON m.id = r.id WHERE m.billed_through IS NOT NULL",
+            )
+            .bind(json!(unsaid))
+            .fetch_all(&mut *db)
+            .await?;
+            found.billed.extend(days);
+        }
         for (number, payer, known) in known {
+            if found.billed.contains_key(&number) {
+                continue;
+            }
             let (says, raised) = self.billed(&number);
             if says.is_some_and(|s| s >= known) {
                 found.billed.extend(says.filter(|_| raised).map(|s| (number, s)));

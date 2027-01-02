@@ -268,6 +268,8 @@ export const REFERENCE = [
       ["listUnbilledMonths", "List months nobody was billed for", "Lists the months of a club that no bill has, the oldest first, with what each comes to."],
       ["billUnbilledMonth", "Bill a month that was left out", "Bills one of these months, once. It makes an invoice for each payer and charges nobody. Only a person can."],
       ["letUnbilledMonthGo", "Do not bill a month", "Decides that nobody is billed for one of these months, with a reason. It cannot be taken back. Only a person can."],
+      ["seeBilledThrough", "See what a last billed day leaves to bill", "Works out what each payer is billed when another system billed a membership up to a day. It saves nothing."],
+      ["sayBilledThrough", "Say until when another system billed", "Gives the last billed day of a membership when its files don't. Harbor bills the days after it. Only a person can."],
       ["checkBillingRun", "Check a billing run", "Checks a run against every membership of the month: each was billed, had a reason not to be, or is listed."],
       ["listComparisons", "List comparisons", "Lists the comparisons made with a run, newest first."],
       ["compareBillingRun", "Compare a run with a file", "Compares a run with the file of another system."],

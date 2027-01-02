@@ -18,6 +18,8 @@ const MADE: &str = "the day of the files";
 pub const ANSWERED: &str = "memberships never billed";
 /// The key in `Known` for memberships of which some days were billed, by what Harbor has.
 pub const BILLED: &str = "memberships billed before";
+/// The key in `Known` for memberships whose last billed day a person gave in Harbor, and no file since.
+pub const SAID: &str = "memberships with a day a person gave";
 /// A new membership can wait this long for its first bill.
 const NEW: Days = Days::new(31);
 /// No bill reaches back further than last month and this one.
@@ -49,6 +51,7 @@ pub struct Never {
 pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> (Vec<Unsettled>, Vec<Never>) {
     let made: Option<NaiveDate> = known.get(MADE).and_then(|d| d.iter().next()).and_then(|d| d.parse().ok());
     let answered = known.get(ANSWERED);
+    let said = |r: &Row| known.get(SAID).is_some_and(|s| s.contains(&r.id));
     let (mut gone, mut asked, mut found) = (Vec::new(), Vec::new(), Vec::new());
     let mut ended: BTreeSet<String> = BTreeSet::new();
     {
@@ -87,6 +90,8 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, 
                     ("billed_through says never, and nobody has said that this is right.", message)
                 }
                 Some(_) => continue,
+                // The day is known without the file, also of one that has ended by now.
+                None if said(r) => continue,
                 None if r.text("state") == Some("ended") => {
                     ended.insert(r.id.clone());
                     continue;

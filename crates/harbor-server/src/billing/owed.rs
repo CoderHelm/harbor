@@ -279,6 +279,18 @@ async fn harbor_from(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Hash
     Ok(rows.into_iter().collect())
 }
 
+/// What a membership as it is given owes at a club for these days, all whole months, however long ago they are.
+pub(super) async fn between(db: &mut PgConnection, k: &Known, club: Uuid, days: (NaiveDate, NaiveDate)) -> Result<Vec<Owed>> {
+    let all = std::slice::from_ref(k);
+    let (billed, done) = behind(db, all, Since::LastBilled).await?;
+    let names = names(db, all).await?;
+    let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
+    let from_day = harbor_from(db, &[k.membership_id]).await?.remove(&k.membership_id);
+    let mut out = Vec::new();
+    of(k, club, days, Since::LastBilled, billed, from_day, &done, &names, &mut out);
+    Ok(out)
+}
+
 /// The first month from this one on for which a run at the club bills this membership something, by how it would stand then.
 pub(super) async fn next(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Option<(NaiveDate, Vec<Owed>)>> {
     Ok(coming(db, k, club, Since::LastBilled, 1).await?.pop())
@@ -385,7 +397,8 @@ async fn behind(db: &mut PgConnection, all: &[Known], since: Since) -> Result<(H
     }
     // An extra was sold by Harbor, so it is billed all the same.
     if since == Since::LastBilled {
-        for id in nobody_said(db, &ids).await? {
+        let without: Vec<Uuid> = all.iter().filter(|k| k.billed_through.is_none()).map(|k| k.membership_id).collect();
+        for id in nobody_said(db, &without).await? {
             days.entry(id).or_default().push(Billed { addon_id: None, from: NaiveDate::MIN, to: NaiveDate::MAX });
         }
     }

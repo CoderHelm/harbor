@@ -74,6 +74,15 @@ pub async fn look_after(app: &App, run: Uuid) {
     }
 }
 
+/// Lists the days of one membership that no run looks at any more, for whoever just made them open and holds it.
+pub(super) async fn list_what_is_open(tx: &mut PgConnection, club: Uuid, membership: Uuid) -> Result<()> {
+    let listed = on_the_list(tx, None, Some(membership)).await?;
+    for o in owed::overlooked(tx, club, Whose::Known(Some(membership)), &listed).await? {
+        o.keep(tx).await?;
+    }
+    Ok(())
+}
+
 /// Lists each day that is neither billed, nor decided, nor listed, whatever way it came to be so. Whoever makes a day open lists it at
 /// once, so this finds nothing as long as they all do. It bills nobody.
 /// Says how many rows it added.
@@ -196,7 +205,8 @@ async fn not_known(db: &mut PgConnection, club: Uuid, listed: &HashMap<Uuid, Vec
         *costs.entry(o.membership_id).or_default() += o.amount();
     }
     let sql = format!(
-        "SELECT m.id AS membership_id, m.club_id, {PAYER} AS payer, h.id AS person_id, h.first_name || ' ' || h.last_name AS person, p.name AS plan, m.starts_on, m.ends_on, a.currency::text AS currency
+        "SELECT m.id AS membership_id, m.club_id, {PAYER} AS payer, h.id AS person_id, h.first_name || ' ' || h.last_name AS person, p.name AS plan, m.starts_on, m.ends_on, a.currency::text AS currency,
+           EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL) AS billed_here
          FROM unnest($1::uuid[], $2::uuid[]) x(id, account_id) JOIN memberships.membership m ON m.id = x.id JOIN billing.account a ON a.id = x.account_id JOIN catalog.plan p ON p.id = m.plan_id
            LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY role = 'holder' DESC, starts_on DESC, person_id LIMIT 1) w ON true
            LEFT JOIN people.person h ON h.id = w.person_id
@@ -329,7 +339,7 @@ pub struct UnbilledMonths {
     pub in_months: Vec<UnbilledIn>,
     /// Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which
     /// days are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the
-    /// last billed day. The first 500.
+    /// last billed day, or say it with `sayBilledThrough`. The first 500.
     pub not_known: Vec<BilledUntilUnknown>,
 }
 
@@ -349,6 +359,8 @@ pub struct BilledUntilUnknown {
     /// month of today when the club has no such run. Empty for somebody who had left before it.
     #[sqlx(default)]
     pub month_minor: Option<i64>,
+    /// Harbor has billed days of it since, so its last billed day cannot be said by hand any more.
+    pub billed_here: bool,
     pub currency: String,
 }
 

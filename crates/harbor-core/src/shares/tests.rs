@@ -589,6 +589,20 @@ fn an_empty_last_billed_day_is_never_taken_for_nothing_billed() {
 }
 
 #[test]
+fn a_day_a_person_gave_needs_none_in_the_file() {
+    for (state, ends) in [("active", ""), ("ended", "2030-03-10")] {
+        let row = format!(
+            "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,ends_on,billed_through\nM1,ada,C1,L1,{state},129.00,USD,2030-01-01,{ends},\n"
+        );
+        let known = |who: &str| Known::from([(billed::SAID.to_string(), HashSet::from([who.to_string()]))]);
+        let c = with(&[("memberships", &row)], &known("M1"));
+        assert_eq!((c.problems.len(), rows(&c.files, "memberships").len()), (0, 1), "{:?}", c.problems);
+        assert_eq!(rows(&c.files, "memberships")[0].text("billed_through"), None, "the file still says nothing about it");
+        assert_eq!(with(&[("memberships", &row)], &known("M2")).problems.len(), 1, "the day of another one");
+    }
+}
+
+#[test]
 fn one_that_has_ended_is_billed_to_its_last_day() {
     let c = billed("129.00", "ended", "2029-01-01", "2030-03-10", "", &[]);
     assert_eq!(rows(&c.files, "memberships")[0].text("billed_through"), Some("2030-03-10"));

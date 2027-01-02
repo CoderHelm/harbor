@@ -121,6 +121,7 @@ A preview of a sale, of a change of plan or of a move that takes the price of th
 | `membership.exception_waits`, `membership.exception_answered` | A change that goes far against the rules was asked for, and a second person said yes or no. Until then nothing about the membership changes |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `membership.month_billed`, `membership.month_not_billed` | A month that no run bills any more was billed by hand, with the `invoice_ids`, or somebody decided not to bill it |
+| `membership.billed_through_said` | A person said until which day another system billed a membership |
 | `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
 | `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both. A place or an enrollment that both had is there once afterwards: the other is told as `booking.cancelled` or `enrolment.cancelled` with the `kept_id` of the one that stays, so nobody has to hear that a class was cancelled |
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |

@@ -210,7 +210,7 @@ function Check({ run: r }: { run: Run }) {
             { name: "Amount", right: true, cell: (l) => (l.amount_minor ? money(l.amount_minor, r.currency) : null) },
           ]} />
           {c.listed.some((l) => ["not_billed", "no_last_day", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="part quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
-          {c.listed.some((l) => l.reason === "no_last_day") && <p className="part quiet">A member without a last billed day isn't billed yet. Load the memberships again with that day.</p>}
+          {c.listed.some((l) => l.reason === "no_last_day") && <p className="part quiet">A member without a last billed day isn't billed yet. Add it under <Link to="/unbilled" className="link">Months not billed</Link>, or load the memberships again with that day.</p>}
           {c.listed.some((l) => l.reason === "not_billed") && <BillTheRest run={r} />}
           {c.listed.some((l) => l.credit_id) && <WhoCan to="say what a credit was for" needs={["billing.write"]} club={r.club_id} />}
           {c.listed.length > 100 && <p className="quiet">The first 100 of {count(c.listed.length)}.</p>}

@@ -148,6 +148,7 @@ pub const MADE: &[&str] = &[
     "machine.paired",
     "machine.switched_off",
     "members_look.changed",
+    "membership.billed_through_said",
     "membership.change_applied",
     "membership.change_made",
     "membership.change_passed_over",

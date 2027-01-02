@@ -192,7 +192,7 @@ At the end, reconcile counts every one of them.
 
 At a club that Harbor bills, a file cannot make days billable again:
 
-- The last billed day of a membership never goes back. Harbor knows the latest one from what it billed, what the old system's bills say and what earlier files said. A row with an earlier day, or with none, is refused. When days were given back, a person gives the member a credit in Harbor.
+- The last billed day of a membership never goes back. Harbor knows the latest one from what it billed, what the old system's bills say and what earlier files said. A row with an earlier day is refused. So is a row with none, when the day came from a file. When a person gave the day in Harbor and the row has none, the day stays and the rest of the row is followed, also when it says that the membership has ended: Harbor then bills up to its last day. The table `memberships.billed_through_said` keeps who gave which day, when and why. When days were given back, a person gives the member a credit in Harbor.
 - A new membership that costs something needs its last billed day, or `never` when nobody was billed for it yet.
 - A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price, and says who else pays a part.
 - When it covers somebody on the same plan and the same days as one with another number, both numbers are shown. The person says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people.

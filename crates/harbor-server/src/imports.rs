@@ -252,6 +252,16 @@ impl Links {
         .fetch_all(&mut *db)
         .await?;
         out.insert(billed::BILLED, billed.into_iter().collect());
+        // Once Harbor bills the membership its first days there keep how far the other system had billed.
+        let said: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT r.source_key, m.id FROM (SELECT DISTINCT ON (membership_id) membership_id, through FROM memberships.billed_through_said ORDER BY membership_id, said_at DESC) s
+             JOIN memberships.membership m ON m.id = s.membership_id JOIN platform.import_record r ON r.target_id = m.id AND r.source = $1 AND r.file = 'memberships'
+             WHERE s.through = coalesce((SELECT max(d.there_until) FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL), m.billed_through)",
+        )
+        .bind(source)
+        .fetch_all(&mut *db)
+        .await?;
+        out.insert(billed::SAID, said.into_iter().collect());
         out.insert(billed::ANSWERED, never.into_iter().map(|(key, starts_on, id)| (billed::answer(&key, starts_on), id)).collect());
         Ok(Self(out, HashMap::new()))
     }

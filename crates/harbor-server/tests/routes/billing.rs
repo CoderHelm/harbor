@@ -29,6 +29,8 @@ pub fn routes() -> Vec<Route> {
         ("listUnbilledMonths", May("billing.read", Named), club()),
         ("billUnbilledMonth", person(Bills(Its)), json!({ "amount_minor": 1 })),
         ("letUnbilledMonthGo", person(Bills(Its)), json!({ "amount_minor": 1, "reason": "x" })),
+        ("seeBilledThrough", Bills(Its), json!("through=2030-01-01")),
+        ("sayBilledThrough", person(Bills(Its)), json!({ "through": "2030-01-01", "reason": "x" })),
         ("compareBillingRun", Bills(Its), json!({ "file_name": "x", "csv": "x", "with_tax": true })),
         ("listComparisons", May("billing.read", Its), none()),
         ("findAccounts", May("accounts.read", Its), none()),
