@@ -47,7 +47,7 @@ impl Visitor {
         if !self.cookies.is_empty() {
             r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
-        if path == "/v1/invoices" {
+        if path.starts_with("/v1/invoices") {
             r = r.header("idempotency-key", Uuid::now_v7().to_string());
         }
         for (name, value) in more {
@@ -1113,6 +1113,88 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
         page.body["papers"].as_array().unwrap().iter().filter(|p| p["person_id"] == person).count(),
         papers.iter().filter(|p| p["person_id"] == person).count()
     );
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_paid_while_the_club_decides_about_an_ended_place(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].clone();
+    let me = uuid(&a.get("").await["id"]);
+    let place = a.place(&main).await;
+    let program: Uuid = sqlx::query_scalar(
+        "SELECT o.id FROM bookings.offering o JOIN bookings.season n ON n.id = o.season_id WHERE n.club_id = $1 AND n.state = 'published' AND o.state = 'published' AND o.team_size IS NULL
+           AND n.starts_on > platform.today($1) AND o.taken < o.capacity AND NOT EXISTS (SELECT 1 FROM bookings.offering_part p WHERE p.offering_id = o.id) ORDER BY o.id LIMIT 1",
+    )
+    .bind(uuid(&club))
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO billing.price (id, offering_id, amount_minor, actor) VALUES (gen_random_uuid(), $1, 18000, '{}')")
+        .bind(program)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bookings.offering SET money = 'here' WHERE id = $1").bind(program).execute(&place.pool).await.unwrap();
+    let quote = a.staff("GET", &format!("/v1/programs/{program}/quote?person_id={me}&payer_id={me}"), Value::Null).await;
+    assert_eq!(quote.status, 200, "{:?}", quote.body);
+    let sale = json!({ "person_id": me, "payer_id": me, "seen": quote.body["seen"], "agreed": true, "reason": "Asked at the desk" });
+    let made = a.staff("POST", &format!("/v1/programs/{program}/enrolments"), sale).await;
+    assert_eq!(made.status, 201, "{:?}", made.body);
+    let ended = a.staff("POST", &format!("/v1/enrolments/{}/cancel", made.body["id"].as_str().unwrap()), json!({ "reason": "Moves away" })).await;
+    assert_eq!(ended.status, 200, "{:?}", ended.body);
+
+    // Neither money nor credit moves, and the card that was picked is not kept.
+    let owes = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["club_id"] == club).unwrap()["owes_minor"].as_i64().unwrap();
+    assert!(owes > 0);
+    let left = || {
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT (SELECT count(*) FROM billing.payment p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id = $1),
+               (SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1),
+               (SELECT count(*) FROM billing.settlement s JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1)",
+        )
+        .bind(me)
+        .fetch_one(&place.pool)
+    };
+    let before = left().await.unwrap();
+    let bill = uuid(&made.body["place"]["invoice_id"]);
+    let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(bill).fetch_one(&place.pool).await.unwrap();
+    let one = |bill: Uuid, minor: i64| json!({ "club_id": club, "invoice_id": bill, "amount_minor": minor, "card": "mastercard" });
+    for body in [one(bill, open), json!({ "club_id": club, "amount_minor": owes, "card": "mastercard" })] {
+        let no = a.mine("POST", "/payments", body).await;
+        assert_eq!(
+            (no.status.as_u16(), no.body["detail"].as_str()),
+            (409, Some("The club is still working out what you owe for this. Nothing was taken.")),
+            "{:?}",
+            no.body
+        );
+        assert_eq!(left().await.unwrap(), before);
+    }
+
+    // Another bill is paid by itself meanwhile, and nothing of it goes to the one that waits.
+    let (other, minor): (Uuid, i64) = sqlx::query_as(
+        "SELECT i.id, i.open_minor FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1 AND i.club_id = $2 AND i.open_minor > 0 AND i.id <> $3 LIMIT 1",
+    )
+    .bind(me)
+    .bind(uuid(&club))
+    .bind(bill)
+    .fetch_one(&place.pool)
+    .await
+    .expect("a bill waits for whoever comes in");
+    let paid = a.mine("POST", "/payments", one(other, minor)).await;
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    let standing = |id: Uuid| sqlx::query_scalar::<_, i64>("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(id).fetch_one(&place.pool);
+    assert_eq!((standing(other).await.unwrap(), standing(bill).await.unwrap()), (0, open));
+
+    // Once the club has kept the bill, it is owed and paid like any other.
+    let kept = a.staff("POST", &format!("/v1/invoices/{bill}/keep"), json!({})).await;
+    assert_eq!(kept.status, 200, "{:?}", kept.body);
+    let paid = a.mine("POST", "/payments", one(bill, open)).await;
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    assert_eq!(standing(bill).await.unwrap(), 0);
     end(&main).await;
 }
 

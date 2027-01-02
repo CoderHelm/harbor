@@ -777,6 +777,9 @@ pub struct NewDeskPayment {
     /// Take the same amount although it was taken from them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
+    /// The one bill it is for. Without it what is due first is paid first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoice_id: Option<Uuid>,
 }
 
 /// Closes the page on which they could pay the same at home.
@@ -846,8 +849,8 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let account = account(tx, person, &club).await?;
     let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
     payments::none_open_at_desk(tx, &payer).await?;
-    payments::as_seen(tx, &payer, &Meant { bill: None, amount, saw_owed: body.owed_minor, again: body.again }).await?;
-    payments::not_too_much(tx, &billing, &payer, None, amount, false, &actor).await?;
+    payments::as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount, saw_owed: body.owed_minor, again: body.again }).await?;
+    payments::not_too_much(tx, &billing, &payer, body.invoice_id, amount, false, &actor).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
         club: &club,
@@ -868,7 +871,11 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
             .fetch_all(&mut **tx)
             .await?;
     for (part, how, amount, reference, card_move) in parts {
-        let invoice = bill_here(tx, account, amount, &club.currency).await?;
+        // A bill that staff named is the one that is paid.
+        let invoice = match body.invoice_id {
+            Some(bill) => Some(bill),
+            None => bill_here(tx, account, amount, &club.currency).await?,
+        };
         if let Some(moved) = card_move {
             accounts::card_paid(tx, &billing, &payer, (moved, amount), invoice, &actor).await?;
             continue;
@@ -893,6 +900,9 @@ pub struct NewDeskCharge {
     /// Take the same amount although it was taken from them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
+    /// The one bill it is for. Without it what is due first is paid first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoice_id: Option<Uuid>,
 }
 
 /// Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
@@ -919,7 +929,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         amount_minor: body.amount_minor,
         how: "stored".into(),
         method_id: Some(body.method_id),
-        invoice_id: None,
+        invoice_id: body.invoice_id,
         owed_minor: Some(body.owed_minor),
         again: body.again,
         reference: None,
