@@ -95,7 +95,9 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
             {rules.map((x) => x && <p key={x}>{x}</p>)}
           </>
         ) : mine ? <><Button onClick={() => keepDate(mine, said(c.room, club.name))}>Add to calendar</Button>{untilThen(mine, zone) && <p>{untilThen(mine, zone)}</p>}</>
-          : block ? <p>{block}</p> : !own.length && !rows.some((r) => r.asked) && <p>{bookable ? "Nobody of your family can go to this class." : closed(c, zone)}</p>}
+          : block ? <p>{block}</p>
+          : rows.some((r) => r.asked) ? <p>The club is checking your booking. You do not need to ask again.</p>
+          : !own.length && <p>{bookable ? "Nobody of your family can go to this class." : closed(c, zone)}</p>}
       </div>
       {change && <BookingSheet booking={own.find((b) => b.id === change.id) ?? change} onClose={() => setChange(undefined)} />}
     </div>

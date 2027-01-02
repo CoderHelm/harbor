@@ -68,7 +68,7 @@ export function Asked({ about }: { about?: "classes" | "membership" }) {
     <>
       {refused.length > 0 && <div role="alert">{[...new Set(refused.map(title))].map((t) => (
         <Part key={t} title={t}>
-          <ul>{refused.filter((r) => title(r) === t).map((r) => <li key={r.id} className="m-row"><span className="m-what m-all"><b>{said(name(r), facts(r))}</b><small className="m-red">{r.detail}{stands(r)}</small></span><button type="button" className="m-word" aria-label={`OK, hide ${name(r)}`} onClick={() => read(r)}>OK</button></li>)}</ul>
+          <ul>{refused.filter((r) => title(r) === t).map((r) => <li key={r.id} className="m-row"><span className="m-what m-all"><b>{name(r)}</b><small>{facts(r)}</small><small className="m-red">{r.detail}{stands(r)}</small></span><button type="button" className="m-word" aria-label={`OK, hide ${name(r)}`} onClick={() => read(r)}>OK</button></li>)}</ul>
         </Part>
       ))}</div>}
       {open.length > 0 && (
