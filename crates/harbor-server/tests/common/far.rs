@@ -57,6 +57,15 @@ impl Connector for Far {
             _ => about,
         }
     }
+    fn members_code(&self, reply: &Reply) -> Option<String> {
+        Pretend.members_code(reply)
+    }
+    fn members_hosts(&self, _: &Settings) -> Vec<String> {
+        vec![members_host(self.0)]
+    }
+    fn is_called(&self, person: &str, name: &str) -> bool {
+        Pretend.is_called(person, name)
+    }
     fn act(&self, place: Place<'_>, act: &Act, heard: &[Reply]) -> Step<Came> {
         if self.0 == SLY && act.kind() == Kind::Book {
             // Listed, and not for this.
@@ -112,6 +121,11 @@ fn host(code: &str) -> String {
     format!("tidewater.{code}.example")
 }
 
+/// Where the phones of members ask the same system.
+pub fn members_host(code: &str) -> String {
+    format!("members.{code}.example")
+}
+
 static ONCE: Once = Once::new();
 
 /// Starts it, and lets Harbor know its connectors.
@@ -123,8 +137,8 @@ pub async fn stand(system: System) -> Stand {
             acting::add(Arc::new(Far(code)));
         }
     });
-    let names = ALL.map(host);
-    let CertifiedKey { cert, signing_key } = generate_simple_self_signed(names.to_vec()).unwrap();
+    let names: Vec<String> = ALL.into_iter().flat_map(|code| [host(code), members_host(code)]).collect();
+    let CertifiedKey { cert, signing_key } = generate_simple_self_signed(names.clone()).unwrap();
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -135,7 +149,7 @@ pub async fn stand(system: System) -> Stand {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     let it = Stand {
-        near: names.map(|host| Near { host, at, certificate: cert.pem().into_bytes() }).to_vec(),
+        near: names.into_iter().map(|host| Near { host, at, certificate: cert.pem().into_bytes() }).collect(),
         system: Arc::new(Mutex::new(system)),
         next: Arc::default(),
         heard: Arc::default(),
@@ -187,7 +201,10 @@ impl Stand {
         let path = head.split(' ').nth(1).unwrap().to_string();
         let says =
             |status: u16, more: &str, body: &str| format!("HTTP/1.1 {status} So\r\n{more}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-        if !head.contains(&format!("authorization: Bearer {KEY}")) {
+        let header = |name: &str| head.lines().find_map(|l| l.strip_prefix(name).map(str::to_owned)).unwrap_or_default();
+        // The side for members knows nothing of Harbor's key, and the other side nothing of members.
+        let for_members = header("host: ").starts_with("members.");
+        if for_members != (path == "/my/code") || (!for_members && header("authorization: ") != format!("Bearer {KEY}")) {
             return Some(says(401, "", ""));
         }
         if body.contains("SLOW") {
@@ -199,7 +216,7 @@ impl Stand {
             Some(Trouble::Echo) => return Some(says(409, "", &json!({ "why": "blocked", "words": format!("No, {KEY}.") }).to_string())),
             _ => {}
         }
-        let call = Call { method: "POST".into(), path, headers: Vec::new(), body: body.into(), changes: true };
+        let call = Call { method: "POST".into(), path, headers: vec![("authorization".into(), header("authorization: "))], body: body.into(), changes: true };
         let said = self.system.lock().unwrap().answer(&call, Utc::now());
         if trouble == Some(Trouble::Silent) {
             tokio::time::sleep(Duration::from_secs(3600)).await;

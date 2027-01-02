@@ -67,6 +67,7 @@ pub fn routes() -> Vec<Route> {
         ("createInvoice", May("billing.write", Its), json!({ "account_id": NOBODY, "lines": [{ "description": "x", "amount_minor": 1 }] })),
         ("readInvoice", May("accounts.read", Its), none()),
         ("creditInvoice", person(May("billing.write", Its)), x.clone()),
+        ("keepInvoice", person(May("billing.write", Its)), none()),
         ("payInInstallments", person(May("billing.write", Its)), json!({ "parts": [] })),
         ("findPayments", May("billing.read", Its), none()),
         // A way to pay on file is charged by a person only. tests/key_money.rs asks for that, and for a gift card as a present.
