@@ -125,6 +125,7 @@ const USES = {
   "reader/outside.rs forget_answer": [BOTH, "reading/answers/1.json"],
   "reader/outside.rs seal": [WEB, "reading/public.json"],
   "reader/outside.rs seal_key": [WEB, "reading/public.json"],
+  "reader/outside.rs seal_sign_in": [WEB, "reading/public.json"],
   "routing.rs left": [LATER, { get: ["sent/1-1-1.mark"], put_new: ["sent/1-1-1.mark"] }],
   "routing.rs hand_over": [LATER, "outgoing/1-1.json"],
   "routing.rs check_sender": [LATER, "outgoing/look-1.json"],

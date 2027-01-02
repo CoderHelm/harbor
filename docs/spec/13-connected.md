@@ -209,6 +209,7 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 - **A door without network cannot hear of a sign-out.** A person who signed out or left can still come in until its list ends. That is 24 hours, or what the club chose, up to 168. While the other system decides, it is 24 at most, since that system can stop somebody without a door hearing of it. The club's own number stays saved and counts after the switch. The page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
 - **While the other system decides,** the same card shows the code it gives, for its own readers and for Harbor's. Harbor asks for it when the member opens the card and does not keep it. How long such a code lives is up to that system. If it does not answer, the card shows Harbor's code, which only Harbor's readers take.
+- **Members of the club's app need not sign in again.** Their sign-in in the current system can [come over to Harbor](11-developers.md#from-the-clubs-current-system) for entry and bookings.
 
 ## Payments
 

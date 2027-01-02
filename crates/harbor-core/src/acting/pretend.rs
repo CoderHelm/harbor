@@ -65,6 +65,8 @@ pub struct Person {
     pub by_bank: bool,
     /// The note a program left with it.
     pub mark: Option<String>,
+    /// What the phone of somebody who is signed in to the members' app there shows with each question.
+    pub signed_in: Option<String>,
 }
 
 impl Person {
@@ -416,6 +418,17 @@ impl Membership {
 }
 
 impl System {
+    /// The side of it that members' phones ask. Harbor's key is nothing there.
+    fn member(&mut self, call: &Call, now: DateTime<Utc>) -> Reply {
+        let sent = call.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("authorization")).map(|(_, value)| value.as_str());
+        let who =
+            self.people.iter().find(|(name, p)| p.signed_in.as_ref().is_some_and(|token| sent == Some(&basic(name, token)))).map(|(name, _)| name.clone());
+        match who {
+            Some(person) => self.asked("/codes/new", &json!({ "person": person }), now),
+            None => Reply { status: 401, body: String::new() },
+        }
+    }
+
     /// What it says to somebody who asks it directly, with the question already read.
     pub fn asked(&mut self, path: &str, body: &Value, now: DateTime<Utc>) -> Reply {
         match self.handle(path, body, now) {
@@ -427,6 +440,9 @@ impl System {
 
 impl Other for System {
     fn answer(&mut self, call: &Call, now: DateTime<Utc>) -> Reply {
+        if call.path == MEMBERS[0].path {
+            return self.member(call, now);
+        }
         let body = serde_json::from_str(&call.body).unwrap_or(Value::Null);
         self.asked(&call.path, &body, now)
     }
@@ -451,6 +467,21 @@ fn right_for(path: &str, body: &Value) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// The way a name and what belongs to it are sent along.
+pub fn basic(name: &str, secret: &str) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::from("Basic ");
+    for three in format!("{name}:{secret}").as_bytes().chunks(3) {
+        let bits = three.iter().fold(0_u32, |bits, b| bits << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+        for n in 0..4 {
+            text.push(if n <= three.len() { LETTERS[(bits >> (18 - 6 * n) & 63) as usize] as char } else { '=' });
+        }
+    }
+    text
+}
+
+const MEMBERS: &[May] = &[May { act: None, method: "GET", path: "/my/code" }];
 
 const LOOK: Find = Find::After(LATE_SECONDS);
 const CAN: &[Can] = &[
@@ -566,6 +597,7 @@ impl Connector for Pretend {
             knows_entry: true,
             needs_door: false,
             gives_codes: true,
+            members: MEMBERS,
             knows_charges: true,
             asking_is_a_visit: Counts::No,
             rights: RIGHTS,
@@ -708,6 +740,18 @@ impl Connector for Pretend {
         };
         Step::Say(word.unwrap_or_else(|| Word::Unclear(STRANGE.into())))
     }
+
+    fn members_code(&self, reply: &Reply) -> Option<String> {
+        read(reply)?.ok()?["text"].as_str().map(Into::into)
+    }
+
+    fn members_hosts(&self, _: &Settings) -> Vec<String> {
+        vec!["members.example.com".into()]
+    }
+
+    fn is_called(&self, person: &str, name: &str) -> bool {
+        person == name
+    }
 }
 
 #[cfg(test)]
@@ -828,6 +872,53 @@ mod tests {
             read(&other.answer(&call, now() + Duration::seconds(after))).unwrap().unwrap()["person"].clone()
         };
         assert_eq!([who(0), who(59), who(60), who(-1)], [json!("ada"), json!("ada"), Value::Null, Value::Null]);
+    }
+
+    /// Who is signed in, when the members' side gets this name and this sign-in and answers in this way.
+    fn signed_in(name: &str, token: &str, late: i64, change: impl FnOnce(Reply) -> Result<Reply, Lost>) -> Ended<SignedIn> {
+        let mut system = System::default();
+        for (id, token) in [("ada", "green-lamp"), ("ben", "red-lamp")] {
+            system.people.insert(id.into(), Person { signed_in: Some(token.into()), ..Default::default() });
+        }
+        let (system, settings) = (std::cell::RefCell::new(system), Settings::new());
+        let member = |mut call: Call| {
+            assert!(call.headers.iter().all(|(n, _)| n != "authorization"), "a connector never holds somebody's sign-in");
+            call.headers.push(("authorization".into(), basic(name, token)));
+            std::future::ready(change(system.borrow_mut().answer(&call, now())))
+        };
+        let ask = |call: Call| std::future::ready(Ok(system.borrow_mut().answer(&call, now() + Duration::seconds(late))));
+        trial::at_once(whose_sign_in(&Pretend, Place { settings: &settings, mark: "", time_zone: "" }, name, member, ask))
+    }
+
+    #[test]
+    fn a_sign_in_there_is_somebody_only_when_everything_agrees() {
+        let says = |text: &str| Reply { status: 200, body: json!({ "ok": { "text": text } }).to_string() };
+        assert_eq!(signed_in("ada", "green-lamp", 1, Ok), Ended::Said(SignedIn::As("ada".into())));
+        for (what, name, token, late) in [
+            ("no sign-in", "ada", "", 1),
+            ("another one", "ada", "blue-lamp", 1),
+            ("somebody else's", "ada", "red-lamp", 1),
+            ("nobody", "", "green-lamp", 1),
+            ("an old code", "ada", "green-lamp", 61),
+        ] {
+            assert_eq!(signed_in(name, token, late, Ok), Ended::Said(SignedIn::Nobody), "{what}");
+        }
+        assert_eq!(signed_in("ada", "green-lamp", 0, |_| Ok(says("PT1772442000.ben"))), Ended::Said(SignedIn::Nobody), "the code is of another person");
+        for (what, reply) in [
+            ("a card", says("0042")),
+            ("a page", Reply { status: 200, body: "<html></html>".into() }),
+            ("a failure", Reply { status: 500, ..says("PT1772442000.ada") }),
+        ] {
+            assert_eq!(signed_in("ada", "green-lamp", 0, |_| Ok(reply)), Ended::Said(SignedIn::Unclear), "{what}");
+        }
+        let lost = signed_in("ada", "green-lamp", 0, |_| Err(Lost { left: true, words: "No answer.".into() }));
+        assert_eq!(lost, Ended::NotReached("No answer.".into()));
+    }
+
+    #[test]
+    fn a_name_and_a_secret_are_written_as_browsers_do() {
+        assert_eq!([basic("Aladdin", "open sesame"), basic("a", "b"), basic("ab", "")], ["Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==", "Basic YTpi", "Basic YWI6"]);
+        assert_eq!(basic("a", ""), "Basic YTo=");
     }
 
     fn pays(other: &mut dyn Other, person: &str, next: &mut dyn FnMut(&mut dyn Other, &Call) -> Reply) -> Came {

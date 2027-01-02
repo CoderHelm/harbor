@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::billing::invoices::{self, Payer};
 use crate::billing::payments::{self, Began, Want};
-use crate::billing::{ledger, settings};
+use crate::billing::{ledger, places, settings};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::developer::door::Member;
 use crate::error::{Error, Result};
@@ -135,6 +135,8 @@ struct Paid {
     state: &'static str,
 }
 
+const NOT_DECIDED: &str = "The club is still working out what you owe for this. Nothing was taken.";
+
 /// The account that a bill of this member is on, held until the change is done.
 async fn payer_of(tx: &mut PgConnection, me: &Member, club: Uuid, bill: Uuid) -> Result<Payer> {
     let account: Option<Uuid> = sqlx::query_scalar(
@@ -167,6 +169,13 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
         Some(bill) => payer_of(tx, &me, body.club_id, bill).await?,
         None => own(tx, &me, body.club_id).await?,
     };
+    let waits = match bill {
+        Some(bill) => places::is_undecided(tx, bill).await?,
+        None => places::undecided(tx, payer.id).await? > 0,
+    };
+    if waits {
+        return Err(Error::conflict(NOT_DECIDED));
+    }
     let club = settings::club(tx, payer.club_id).await?;
     let owes = open(tx, &payer, bill).await?;
     if owes <= 0 {

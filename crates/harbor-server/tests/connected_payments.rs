@@ -438,6 +438,69 @@ async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPoo
     assert_eq!(take("check", 1).await.status, 409, "the rest is owed there");
 }
 
+/// Staff who name a bill pay that one. Without a name the one that is due first is paid, and in neither case what is owed there.
+#[sqlx::test]
+async fn the_front_desk_pays_the_bill_that_staff_name_and_otherwise_the_first(pool: PgPool) {
+    let c = club(pool, false).await;
+    sqlx::query("INSERT INTO desk.club_pay_method (club_id, method) VALUES ($1, 'cash') ON CONFLICT DO NOTHING")
+        .bind(c.f.club)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    // Cash goes into a drawer that somebody opened.
+    let desk: Uuid = sqlx::query_scalar("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, 'Front desk', 'desk') RETURNING id")
+        .bind(Uuid::now_v7())
+        .bind(c.f.club)
+        .fetch_one(&c.f.pool)
+        .await
+        .unwrap();
+    let drawer = c.person.send("POST", "/v1/desk/drawers", Some(json!({ "point_id": desk, "float_minor": 0 }))).await;
+    assert_eq!(drawer.status, 201, "{}", drawer.body);
+    c.owe(12_900, true).await;
+    for _ in 0..3 {
+        let card = json!({ "account_id": c.account, "amount_minor": 2500, "how": "bill" });
+        let sold = c.person.send("POST", "/v1/billing/gift-cards", Some(card)).await;
+        assert_eq!(sold.status, 201, "{}", sold.body);
+    }
+    let bills: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number")
+        .bind(c.account)
+        .fetch_all(&c.f.pool)
+        .await
+        .unwrap();
+    let take = async |amount: i64, bill: Option<Uuid>| {
+        let cash = [json!({ "method": "cash", "amount_minor": amount })];
+        let body = json!({ "club_id": c.f.club, "person_id": c.f.ada, "point_id": desk, "payments": cash, "invoice_id": bill, "again": true });
+        c.person.send("POST", "/v1/desk/payments", Some(body)).await
+    };
+    let open = async || {
+        let mut open: Vec<i64> = Vec::new();
+        for bill in &bills {
+            open.push(sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(bill).fetch_one(&c.f.pool).await.unwrap());
+        }
+        open
+    };
+    assert_eq!(open().await, [2500, 2500, 2500]);
+    let no = take(2501, Some(bills[2])).await;
+    assert_eq!((no.status.as_u16(), open().await), (422, vec![2500, 2500, 2500]), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("This bill has 25.00 USD open"), "{}", no.body);
+    let named = take(2500, Some(bills[2])).await;
+    assert_eq!((named.status.as_u16(), open().await), (201, vec![2500, 2500, 0]), "{}", named.body);
+    let first = take(2500, None).await;
+    assert_eq!((first.status.as_u16(), open().await), (201, vec![0, 2500, 0]), "{}", first.body);
+    let paid_again = take(2500, Some(bills[2])).await;
+    assert_eq!((paid_again.status.as_u16(), open().await), (409, vec![0, 2500, 0]), "{}", paid_again.body);
+    assert!(paid_again.body["detail"].as_str().unwrap().contains("has been paid already"), "{}", paid_again.body);
+    let there: i64 =
+        sqlx::query_scalar("SELECT amount_minor FROM billing.opening_balance WHERE account_id = $1").bind(c.account).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(there, 12_900);
+    let owed: i64 = sqlx::query_scalar("SELECT sum(amount_minor)::bigint FROM billing.ledger_entry WHERE account_id = $1 AND ledger_code = 'receivable'")
+        .bind(c.account)
+        .fetch_one(&c.f.pool)
+        .await
+        .unwrap();
+    assert_eq!(owed, 12_900 + 2500, "what is owed there stays owed");
+}
+
 /// A later export with another price for Ada. What it says of her membership, what waits for a person, and what she pays after it.
 async fn exported(c: &common::payer::Club, price: &str) -> (Counts, Vec<i64>) {
     let memberships = format!(
