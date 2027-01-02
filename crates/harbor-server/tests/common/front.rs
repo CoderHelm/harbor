@@ -20,7 +20,7 @@ pub struct Front {
 }
 
 pub fn choice(areas: &[&str]) -> Value {
-    json!({ "areas": areas, "doors": { "door_ms": 1200, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "desk" } })
+    json!({ "areas": areas, "doors": { "door_ms": 3000, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "desk" } })
 }
 
 /// The club chose to let people in by the data in Harbor while the other system does not answer.

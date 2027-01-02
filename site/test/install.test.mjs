@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../../infra/build.mjs";
 import { ADDRESS, BUCKET, REGION } from "../../infra/lib/releases.mjs";
-import { costs, launchLink, newest, parameters, PRICE, UNITS, wrong } from "../client/install.js";
+import { launchLink, newest, parameters, summary, wrong } from "../client/install.js";
 import { install, REGIONS } from "../pages/install.mjs";
 
 const page = install({ asset: (n) => `/assets/${n}`, code: (text) => `<pre><code>${text}</code></pre>` });
@@ -56,23 +56,16 @@ test("an answer that would stop the install is refused before AWS sees it", () =
   assert.deepEqual([parameters({ ...zone, address: "aws" }).Hostname, parameters({ ...zone, address: "certificate" }).HostedZone], ["", ""]);
 });
 
-test("the cost is the one the docs work out", () => {
-  const docs = readFileSync(new URL("../../docs/costs.md", import.meta.url), "utf8");
-  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $11.", "so $7.30.", "so $0.80", "so $4.50", "about **$60 a month**", "about **$56** from February 2027"]) assert.ok(docs.includes(said), said);
-  const before = Date.UTC(2026, 11, 28), after = Date.UTC(2027, 1, 1);
-  assert.equal(costs(usual, before).total.toFixed(2), "60.10");
-  assert.equal(costs(usual, after).total.toFixed(2), "56.40");
-  assert.ok(page.includes('<span id="total">$60.10</span>'), "what is shown without a script");
-  assert.equal(costs({ ...usual, size: "1", standby: "on" }, before).total.toFixed(2), "191.50");
-  assert.equal(costs({ ...usual, region: "eu-west-1" }, before).total.toFixed(2), "67.40");
-  assert.equal(costs({ ...usual, region: "sa-east-1" }, before).total.toFixed(2), "109.13");
-  // Every region on the page has a price, and the docs say the same one.
-  const dearer = REGIONS.map(([id]) => id).filter((id) => UNITS[id]), cheap = REGIONS.map(([id]) => id).filter((id) => !UNITS[id]);
-  assert.deepEqual([dearer.toSorted(), cheap], [Object.keys(UNITS).toSorted(), ["us-east-1", "us-east-2", "us-west-2"]]);
-  for (const id of [...dearer, ...cheap]) {
-    const row = docs.split("\n").find((l) => l.startsWith("| ") && l.includes(`\`${id}\``)), { total } = costs({ ...usual, region: id }, before), later = costs({ ...usual, region: id }, after).total;
-    assert.ok(row?.includes(`| $${(UNITS[id] ?? PRICE.unit).toFixed(2)} | $${Math.round(total)} | $${Math.round(later)} |`), `${id}: ${total} ${later} ${row}`);
-  }
+test("the panel says what was chosen, and the page names no price", () => {
+  const says = (a) => Object.fromEntries(summary(a, "Europe, Ireland"));
+  assert.deepEqual(says(usual), { Region: "Europe, Ireland", Address: "From AWS", Size: "One club, or a few", "Standby copy": "No", Updates: "When you press Update", Name: "prod" });
+  assert.deepEqual(says({ ...zone, size: "1", standby: "on", updates: "on", stage: "club" }), { Region: "Europe, Ireland", Address: "harbor.example.com", Size: "Many clubs", "Standby copy": "Yes", Updates: "Sunday at 03:00", Name: "club" });
+  assert.equal(says({ ...zone, host: "" }).Address, "Not entered yet");
+  for (const day of template.UpdateDay.AllowedValues) assert.match(says({ ...usual, updates: "on", day }).Updates, /^[A-Z][a-z ]+ at 03:00$/, day);
+  // What is shown without a script is what is checked on the page.
+  const shown = [...page.match(/<dl id="chosen">(.*?)<\/dl>/)[1].matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m.slice(1));
+  assert.deepEqual(shown, summary(Object.fromEntries([...page.matchAll(/name="(\w+)" value="([^"]+)" checked/g)].map((m) => m.slice(1)).concat([["host", ""], ["stage", "prod"]])), REGIONS[0][1]));
+  assert.doesNotMatch(page, /\$\d/);
 });
 
 test("only a version is taken from the list of releases, and nothing when it does not look like one", async () => {
