@@ -25,6 +25,8 @@ pub fn routes() -> Vec<Route> {
             json!({ "name": "X", "issuer": "https://login.example.com", "client_id": "x", "client_secret": "x" }),
         ),
         ("removeMemberProvider", person(May("settings.manage", Every)), none()),
+        ("listHandOvers", May("settings.manage", Every), none()),
+        ("saveHandOver", person(May("settings.manage", Every)), json!({ "address": "https://members.example.com", "on": true })),
         ("listEmailChanges", Both("audit.read", "people.write"), none()),
         ("settleEmailChange", person(Both("audit.read", "people.write")), json!({ "how": "x" })),
         ("aboutMemberSignIn", Nothing, none()),

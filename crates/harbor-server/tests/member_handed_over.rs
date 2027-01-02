@@ -109,6 +109,13 @@ impl Club {
         r.extensions_mut().insert(Address::at(address.parse().unwrap()));
         self.answer(r).await
     }
+    /// The count of an address begins again at every quarter of an hour, and not in the middle of a test.
+    async fn early(&self) {
+        let left: f64 = sqlx::query_scalar("SELECT (900 - extract(epoch FROM now())::numeric % 900)::float8").fetch_one(&self.f.pool).await.unwrap();
+        if left < 90.0 {
+            tokio::time::sleep(std::time::Duration::from_secs_f64(left + 0.1)).await;
+        }
+    }
     async fn made_up(&self, address: &str, many: usize) {
         for n in 0..many {
             assert_eq!(self.from(address, &format!("X{n}"), "made-up").await.error(), "sign_in_needed");
@@ -594,6 +601,7 @@ const COUNTED: &str = "SELECT refused::bigint FROM platform.hand_over";
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_address_that_sends_made_up_names_waits_alone(pool: PgPool) {
     let c = switched_on(pool).await;
+    c.early().await;
     let (theirs, ours) = ("203.0.113.9", "198.51.100.4");
     // One that is known in between begins the count again.
     c.made_up(theirs, 9).await;
@@ -615,7 +623,7 @@ async fn an_address_that_sends_made_up_names_waits_alone(pool: PgPool) {
     assert_eq!(c.w.count(COUNTED).await, 10);
     // Nor does one that begins again each time it may, for hours.
     for _ in 0..12 {
-        c.w.run("UPDATE members.rate SET starts_at = starts_at - interval '15 minutes'").await;
+        c.w.run("DELETE FROM members.rate").await;
         c.w.run("UPDATE platform.hand_over SET refused_since = refused_since - interval '15 minutes'").await;
         c.made_up(theirs, 11).await;
         assert_eq!(c.paused_until().await, Value::Null);
@@ -635,6 +643,7 @@ async fn an_address_that_sends_made_up_names_waits_alone(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_answer_says_nothing_about_a_sign_in(pool: PgPool) {
     let c = switched_on(pool).await;
+    c.early().await;
     let here = "203.0.113.9";
     c.made_up(here, 9).await;
     for fault in [Fault::Down, Fault::AnswerLost, Fault::Nonsense, Fault::BadGateway].into_iter().cycle().take(12) {
@@ -648,6 +657,7 @@ async fn no_answer_says_nothing_about_a_sign_in(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn very_many_refusals_from_several_addresses_stop_it_for_a_while_and_no_door(pool: PgPool) {
     let c = switched_on(pool).await;
+    c.early().await;
     for n in 0..9 {
         c.made_up(&format!("203.0.113.{n}"), 10).await;
     }
@@ -760,6 +770,13 @@ async fn an_administrator_switches_it_on_and_off(pool: PgPool) {
     let path = format!("/v1/member-sign-in/hand-over/{}", c.connection);
     let body = || Some(json!({ "address": ADDRESS, "on": true }));
     assert_eq!(manager.send("PUT", &path, Some(0), body()).await.status, 403);
+    // Nor may somebody who may change every other setting.
+    c.w.run("INSERT INTO platform.role (name, permissions) VALUES ('Settings', '{settings.manage}')").await;
+    let settings = Browser::staff(&c.f.app, "sam@example.com", &[("Settings", None)]).await;
+    for on in [true, false] {
+        let no = settings.send("PUT", &path, Some(0), Some(json!({ "address": ADDRESS, "on": on }))).await;
+        assert_eq!((no.status.as_u16(), no.body["type"].as_str()), (403, Some("forbidden")), "{}", no.body);
+    }
     c.w.run("UPDATE platform.staff_session SET proved_at = now() - interval '1 day'").await;
     let old = c.switch(0, ADDRESS, true).await;
     assert_eq!((old.status.as_u16(), old.body["type"].as_str()), (403, Some("prove_again")), "{}", old.body);

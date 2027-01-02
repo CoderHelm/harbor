@@ -495,9 +495,6 @@ async fn one(db: &mut PgConnection, connection: Uuid) -> Result<HandOver> {
 pub async fn save(State(app): State<App>, caller: Caller, Path(connection): Path<Uuid>, headers: HeaderMap, body: Sent<HandOverFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.proved_person()?;
-    if !caller.is_administrator() {
-        return Err(Error::forbidden("Only an administrator can do this."));
-    }
     let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let address = body.address.trim().trim_end_matches('/').to_ascii_lowercase();
@@ -508,6 +505,9 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(connection): Path
     let tx = &mut change.tx;
     sqlx::query("SELECT 1 FROM platform.app_connection WHERE id = $1 FOR UPDATE").bind(connection).execute(&mut **tx).await?;
     let before = one(tx, connection).await?;
+    if !caller.is_administrator() {
+        return Err(Error::forbidden("Only an administrator can do this."));
+    }
     if before.version != expected {
         return Err(Error::stale());
     }
