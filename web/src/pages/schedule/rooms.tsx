@@ -9,7 +9,8 @@ import { ClassForm, type Start } from "./class-form";
 import { changeSession, fresh, longDay, putAhead, spanKey, useLists, useOneClub, useSpan } from "./data";
 import { counted, heardOf, TellCoaches } from "./tell";
 import { Grid } from "./grid";
-import { HoldForm, NewHold } from "./hold-form";
+import { ClosureForm } from "./closing";
+import { HoldForm } from "./hold-form";
 import { clockOf, localOf, minutesOf, type Place, type Session, shift, type Timetable } from "./plan";
 import { SessionPanel } from "./session";
 import "../schedule.css";
@@ -62,7 +63,7 @@ export function Rooms() {
       )}
       {open && <SessionPanel key={open} id={open} onClose={() => set("class")} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
-      {closing && <NewHold club={id} space={closing.space} local={closing.local} onClose={() => setClosing(undefined)} />}
+      {closing && <ClosureForm club={id} space={closing.space} local={closing.local} onClose={() => setClosing(undefined)} />}
       {hold && <HoldForm hold={hold} onClose={() => setHold(undefined)} />}
       {choice && (
         <Dialog title={`${lists.rooms.get(choice.space ?? "")} at ${clockOf(choice.local)}`} onClose={() => setChoice(undefined)}>

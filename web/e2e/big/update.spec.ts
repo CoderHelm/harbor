@@ -111,6 +111,15 @@ test("the calendar and the rooms open while the server does not say how rooms ar
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("button", { name: "Divide it into parts" })).toHaveCount(0);
 
+  // What is closed is listed as before, and closing says that the server is not there yet.
+  await page.route("**/v1/schedule/closures*", (route) => route.fulfill({ status: 404, json: { type: "not_found", status: 404, detail: "There is no page with that id." } }));
+  await page.clock.setFixedTime(new Date("2027-01-13T10:20:00-05:00"));
+  await page.goto("/closures");
+  await expect(page.getByRole("row").filter({ hasText: "New floor" })).toContainText("Turf");
+  await page.getByRole("button", { name: "Close a room" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Choose all/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("Harbor is being updated. Try again in a few minutes.");
+
   await page.unrouteAll();
   await world(page);
   await before(page, "**/v1/schedule/setup*", (address) => { const said = answer("GET", address, null, "regional-manager").body as typeof setup; return { ...said, spaces: old(said.spaces) }; });

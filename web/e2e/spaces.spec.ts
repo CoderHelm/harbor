@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
@@ -27,6 +27,13 @@ async function room(page: Page, name: string, clock?: string) {
 async function into(page: Page, club: string, space: string, clock: string, more = {}) {
   const ride = (await get<Setup>(page, "/v1/schedule/setup")).activities.find((a) => a.name === "Ride 45")!;
   return send<{ id: string }>(page, "POST", "/v1/schedule/sessions", { activity_id: ride.id, club_id: club, space_id: space, starts_local: `${day}T${clock}`, minutes: 60, publish: true, ...more });
+}
+/** Ticks a room in the list of the form that closes rooms. */
+async function choose(page: Page, form: Locator, name: string) {
+  await form.getByRole("button", { name: /^Rooms/ }).click();
+  await page.keyboard.type(name);
+  await page.getByRole("option", { name }).click();
+  await page.keyboard.press("Escape");
 }
 const spaces = async (page: Page) => (await get<Setup>(page, "/v1/schedule/setup")).spaces;
 
@@ -79,20 +86,20 @@ test("a field is divided, and the calendar says why a half is not free", async (
   await page.screenshot({ path: "shots/parts-week-1440.png" });
   expect.soft(await problems(page)).toEqual([]);
 
-  // Closing the half at that time is refused in words that name the class, with the way to it.
+  // Before the half is closed at that time it says which class is in the way, with the way to it.
   await page.goto("/closures");
   await page.getByRole("button", { name: "Close a room" }).first().click();
   const close = page.getByRole("dialog", { name: "Close a room" });
-  await close.getByLabel("Room", { exact: true }).selectOption({ label: north.name });
+  await choose(page, close, north.name);
   await close.getByLabel("Purpose").fill("Mowing");
   await close.getByLabel("Day", { exact: true }).fill(day);
   await close.getByLabel("Day", { exact: true }).press("Tab");
   await close.getByLabel("From").fill("10:30");
   await close.getByLabel("Until").fill("11:30");
-  await close.getByRole("button", { name: "Close room" }).click();
-  await expect(close).toContainText(`${north.name} is not free. Ride 45 is on ${field.name}`);
+  await expect(close.getByRole("list", { name: "In the way" })).toContainText(`Ride 45, ${field.name}`);
+  await expect(close.getByRole("button", { name: "Close room" })).toBeDisabled();
   await page.screenshot({ path: "shots/parts-refused-1440.png" });
-  await close.getByRole("link", { name: "Open Ride 45" }).click();
+  await close.getByRole("link", { name: "Ride 45" }).click();
   await expect(page.getByRole("complementary", { name: "Ride 45" })).toBeVisible();
 });
 
@@ -204,20 +211,72 @@ test("a room asks for time to set up and to clear, and what is booked already st
   await column.getByRole("button", { name: /Ride 45/ }).last().click();
   await expect(page.getByRole("complementary", { name: "Ride 45" })).toContainText(/Being set up for this class from 12:50\sPM/);
 
-  // Closing the room in that time is refused in words that say why.
+  // Before the room is closed in that time it says why it cannot be.
   await page.goto("/closures");
   await page.getByRole("button", { name: "Close a room" }).first().click();
   const close = page.getByRole("dialog", { name: "Close a room" });
-  await close.getByLabel("Room", { exact: true }).selectOption({ label: studio.name });
+  await choose(page, close, studio.name);
   await close.getByLabel("Purpose").fill("Lamps");
   await close.getByLabel("Day", { exact: true }).fill(day);
   await close.getByLabel("Day", { exact: true }).press("Tab");
   await close.getByLabel("From").fill("14:00");
   await close.getByLabel("Until").fill("14:30");
   await page.screenshot({ path: "shots/minutes-closure-1440.png" });
-  await close.getByRole("button", { name: "Close room" }).click();
-  await expect(close).toContainText("and is kept free for 10 minutes before and 30 after");
+  await expect(close.getByRole("list", { name: "In the way" })).toContainText("The room is kept free for 10 minutes before and 30 after");
+  await expect(close.getByRole("button", { name: "Close room" })).toBeDisabled();
   await close.getByLabel("From").fill("14:15");
   await close.getByRole("button", { name: "Close room" }).click();
   await expect(close).toHaveCount(0);
+});
+
+test("two rooms close every week, one date is opened again, and a class in the way is cancelled when it is chosen", async ({ page }) => {
+  test.setTimeout(120_000);
+  const hall = await room(page, "Hall", "10:00"), annex = await room(page, "Annex");
+  await page.goto("/closures");
+  await page.getByRole("button", { name: "Close a room" }).first().click();
+  const form = page.getByRole("dialog", { name: "Close a room" });
+  await choose(page, form, hall.name);
+  await choose(page, form, annex.name);
+  const title = `Deep clean ${crypto.randomUUID().slice(0, 4)}`;
+  await form.getByLabel("Purpose").fill(title);
+  await form.getByRole("radio", { name: "Every week" }).check();
+  await form.getByLabel("First day").fill(day);
+  await form.getByLabel("First day").press("Tab");
+  // The weekday of the day that was asked for, and no other.
+  const name = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+  for (const b of await form.getByRole("button", { pressed: true }).all()) await b.click();
+  await form.getByRole("button", { name, exact: true }).click();
+  await form.getByLabel("From").fill("10:00");
+  await form.getByLabel("Until").fill("11:00");
+  await expect(form).toContainText("1 date cannot be closed yet. In the way: 1 class.");
+  await expect(form.getByRole("list", { name: "In the way" })).toContainText(`Ride 45, ${hall.name}`);
+  await form.getByRole("button", { name: "Close rooms" }).click();
+  await expect(form).toHaveCount(0);
+
+  const row = page.getByRole("table", { name: "Closed rooms" }).getByRole("row").filter({ hasText: title });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("1 date not closed");
+  await page.screenshot({ path: "shots/closures-real-list.png" });
+  await row.getByRole("button", { name: title }).click();
+  const one = page.getByRole("dialog", { name: title });
+  await expect(one).toContainText("1 date could not be closed");
+  await one.getByRole("button", { name: "Change" }).click();
+  const change = page.getByRole("dialog", { name: `Change ${title}` });
+  await change.getByRole("radio", { name: /^Cancel it/ }).check();
+  await change.getByRole("textbox", { name: "Reason" }).fill("The hall is being cleaned");
+  await change.getByRole("button", { name: "Save changes" }).click();
+  await expect(change).toHaveCount(0);
+  await expect(row).not.toContainText("not closed");
+  expect((await get<{ state: string }>(page, `/v1/schedule/sessions/${hall.class!.id}`)).state).toBe("cancelled");
+
+  // One date of one room is opened from the day itself, and the way to all of it is there.
+  await page.goto(`/rooms?day=${day}`);
+  const closed = page.getByRole("button", { name: new RegExp(title) });
+  await expect(closed).toHaveCount(2);
+  await closed.first().click();
+  const date = page.getByRole("dialog", { name: title });
+  await expect(date).toContainText("every week, in 2 rooms");
+  await date.getByRole("button", { name: "Open this date again" }).click();
+  await expect(closed).toHaveCount(1);
+  expect.soft(await problems(page)).toEqual([]);
 });

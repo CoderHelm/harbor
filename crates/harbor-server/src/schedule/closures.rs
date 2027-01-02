@@ -42,7 +42,7 @@ pub struct ClosureRoom {
 
 /// Something in a room at a time that should be closed.
 #[derive(Serialize, ToSchema, Clone, Debug)]
-pub struct InTheWay {
+pub struct ClosureConflict {
     pub id: Uuid,
     /// `session` for a class, or the kind of a hold: `rental`, `member` for one that a member booked, or another.
     pub kind: String,
@@ -89,7 +89,7 @@ pub struct Closure {
     pub missed: i64,
     /// What is in the way of those, the first 50.
     #[sqlx(skip)]
-    pub in_the_way: Vec<InTheWay>,
+    pub in_the_way: Vec<ClosureConflict>,
     #[serde(skip)]
     made_through: Option<NaiveDate>,
     pub version: i32,
@@ -285,8 +285,8 @@ impl Found {
         }
     }
 
-    fn said(&self, site: &Site, may_book: bool) -> InTheWay {
-        InTheWay {
+    fn said(&self, site: &Site, may_book: bool) -> ClosureConflict {
+        ClosureConflict {
             id: self.id,
             kind: self.kind.clone(),
             name: self.name.clone(),
@@ -454,7 +454,7 @@ pub struct ClosureResult {
     pub can_cancel: i64,
     pub people: i64,
     /// The first 50 of them.
-    pub in_the_way: Vec<InTheWay>,
+    pub in_the_way: Vec<ClosureConflict>,
     /// The work of cancelling them, to be followed at `/v1/jobs/{id}`. The rooms close as it goes on.
     pub job_id: Option<Uuid>,
 }

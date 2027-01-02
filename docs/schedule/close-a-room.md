@@ -1,9 +1,9 @@
 ---
 menu: Close a room or rent it out
-description: Block off a room for maintenance or your own use, and answer requests to rent one.
+description: Block off rooms once or every week, and answer requests to rent one.
 order: 70
 who: Any role that can change the schedule
-also: closure maintenance upkeep rental hire court pool booked out
+also: closure repeat weekly holiday maintenance upkeep rental hire court pool booked out
 ---
 
 # Close a room or rent it out
@@ -13,13 +13,24 @@ While a room is closed, you can't schedule a class in it.
 ## Close a room
 
 1. Open **Calendar**, **Room bookings**, **Closures** and press **Close a room**.
-2. Choose the room and what it is for: your own use, a rental or upkeep.
-3. Choose the day, the start and the end time. The minutes to set up and to clear are those of the room, unless you enter others.
-4. Press **Close room**.
+2. Choose one or more rooms, and what they are closed for: your own use, a rental or upkeep.
+3. Choose **Once** or **Every week**. Enter the day or days, and the start and end time, or **All day**. The minutes to set up and to clear are those of each room, unless you enter others.
+4. Under **What changes** you see how many dates are closed and what is in the way. Each class or booking there is a link. Choose to leave them, or to cancel them with a reason.
+5. Press **Close room**.
 
-![Closed rooms in the next weeks, with what for, the room and the time](../images/closures-wide-light.webp)
+![Closed rooms, with what for, the rooms and the time](../images/closures-wide-light.webp)
 
-To undo this, open it and press **Open the room again**.
+Every room and every date stands by itself. A date with a class in it stays as it is, and the others are closed. Harbor tries the missed dates again every day, and the page **Closures** shows how many are left.
+
+When you cancel what is in the way, everyone who was booked gets a message with your reason. You see how many people that is before you save. You need the right to change bookings to cancel those of members. Rentals are never cancelled here. Press the rental to go to it.
+
+## Change or end a closure
+
+1. Open **Closures** and press the closure.
+2. Press **Change** to choose other rooms, days or times from a day on. Days before that stay as they were.
+3. Press **End it** to choose the last day. For a closure that happens once, press **Open again**.
+
+To open one date in one room, press it in **Room bookings** or the calendar, and then **Open this date again**.
 
 ## Answer a rental request
 
@@ -32,7 +43,7 @@ To undo this, open it and press **Open the room again**.
 
 ## Troubleshooting
 
-**Room is taken**: a class or another closure is there at that time. Move the class first, or choose another time.
+**A date could not be closed**: something is in the room at that time. Move or cancel it, and the date is closed the same night. To close it at once, open the closure, press **Change** and save.
 
 **A room is being set up or cleared**: it is kept free for some minutes before and after each use. The message says from when or until when. To change the minutes, open **Settings**, **Schedule and booking**, **Rooms**.
 

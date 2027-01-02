@@ -9590,6 +9590,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/schedule/closures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The closures of a club that are not over, the next one first. Times kept by a single hold are only in the schedule. */
+        get: operations["listClosures"];
+        put?: never;
+        /** Close rooms once or every week. With `dry_run` nothing is saved, and the answer says what is in the way. */
+        post: operations["addClosure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/closures/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a closure from a day on, or end it with `ends_on`. Needs `If-Match`. With `dry_run` nothing is saved. Dates that could not be closed are tried again. */
+        patch: operations["changeClosure"];
+        trace?: never;
+    };
     "/v1/schedule/holds": {
         parameters: {
             query?: never;
@@ -13071,6 +13106,161 @@ export interface components {
             /** @description Who writes each part of a class, before Harbor takes over and after. */
             parts: components["schemas"]["ClassPart"][];
         };
+        Closure: {
+            /**
+             * Format: int64
+             * @description Dates from now on that are closed, each room by itself.
+             */
+            ahead: number;
+            /** @description On the club's own clock. It stays that through every clock change, and so does the end. */
+            at_time: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description What is in the way of those, the first 50. */
+            in_the_way: components["schemas"]["ClosureConflict"][];
+            /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
+            kind: string;
+            kind_name: string;
+            /** Format: int32 */
+            minutes: number;
+            /**
+             * Format: int64
+             * @description Dates from now on that could not be closed, each room by itself. They are tried again every day.
+             */
+            missed: number;
+            /**
+             * Format: date
+             * @description The next day a room is closed.
+             */
+            next_on?: string | null;
+            rooms: components["schemas"]["ClosureRoom"][];
+            /**
+             * Format: int32
+             * @description Minutes the rooms are kept free before and after. What each room asks for when it is empty.
+             */
+            setup_minutes?: number | null;
+            /** Format: date */
+            starts_on: string;
+            title: string;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
+            /** Format: int32 */
+            version: number;
+            /** @description Monday is 1 and Sunday is 7. Empty is one stretch of time. */
+            weekdays: number[];
+        };
+        /** @description Only the fields you send are changed, for the dates from a day on. */
+        ClosureChange: {
+            at_time?: string | null;
+            /** @description Cancel the classes and the bookings by members that are in the way. Without it the rooms close around them. */
+            cancel?: boolean;
+            dry_run?: boolean;
+            /**
+             * @description The last day it comes back on. Empty is without an end. The dates after it are open again. One stretch of time has none:
+             *     a day before it begins opens its rooms again.
+             */
+            ends_on?: string | null;
+            /**
+             * Format: date
+             * @description The first day the change is for. What was closed before it stays. For one stretch of time it is the day it begins.
+             */
+            from: string;
+            kind?: string | null;
+            /** Format: int32 */
+            minutes?: number | null;
+            /** @description Told to everybody who was booked. Needed to cancel. */
+            reason?: string | null;
+            /** Format: int32 */
+            setup_minutes?: number | null;
+            space_ids?: string[] | null;
+            title?: string | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
+            weekdays?: number[] | null;
+        };
+        /** @description Something in a room at a time that should be closed. */
+        ClosureConflict: {
+            /** @description Why it cannot be cancelled from here. */
+            cannot?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description `session` for a class, or the kind of a hold: `rental`, `member` for one that a member booked, or another. */
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description People booked in it, or waiting.
+             */
+            people: number;
+            /**
+             * Format: int32
+             * @description Minutes the room is kept free before it, and after it.
+             */
+            setup_minutes: number;
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+            /** Format: int32 */
+            turnover_minutes: number;
+        };
+        /** @description What a closure did, or would do. Dates are counted for each room by itself. */
+        ClosureResult: {
+            /** Format: int64 */
+            bookings: number;
+            /**
+             * Format: int64
+             * @description How many of them can be cancelled from here, and how many people are in those.
+             */
+            can_cancel: number;
+            /**
+             * Format: int64
+             * @description What is in the way: classes, what members booked, rentals, and all else.
+             */
+            classes: number;
+            /** Format: int64 */
+            closed: number;
+            closure?: components["schemas"]["Closure"] | null;
+            /**
+             * Format: int64
+             * @description On how many days a room is closed.
+             */
+            days: number;
+            /** @description The first 50 of them. */
+            in_the_way: components["schemas"]["ClosureConflict"][];
+            /**
+             * Format: uuid
+             * @description The work of cancelling them, to be followed at `/v1/jobs/{id}`. The rooms close as it goes on.
+             */
+            job_id?: string | null;
+            /**
+             * Format: int64
+             * @description Dates that could not be closed, because something is in the way.
+             */
+            missed: number;
+            /**
+             * Format: int64
+             * @description Dates that were closed and are open again.
+             */
+            opened: number;
+            /** Format: int64 */
+            others: number;
+            /** Format: int64 */
+            people: number;
+            /** Format: int64 */
+            rentals: number;
+        };
+        ClosureRoom: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         Club: {
             currency: string;
             /** Format: uuid */
@@ -16524,6 +16714,11 @@ export interface components {
              * @description The booking, when a member booked it.
              */
             booking_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The closure it is a date of.
+             */
+            closure_id?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
@@ -19450,6 +19645,44 @@ export interface components {
             reason_id?: string | null;
             /** @description Set the terms aside where they say no. */
             waive?: boolean;
+        };
+        NewClosure: {
+            /** @description On the club's own clock, such as `06:00`. */
+            at_time: string;
+            /** @description Cancel the classes and the bookings by members that are in the way. Without it the rooms close around them. */
+            cancel?: boolean;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Only say what would happen. */
+            dry_run?: boolean;
+            /**
+             * Format: date
+             * @description The last day it comes back on. Left out, it goes on.
+             */
+            ends_on?: string | null;
+            /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
+            kind: string;
+            /**
+             * Format: int32
+             * @description On the club's own clock as well: 1440 is until the same time the next day. At most a day when it comes back every week, and 60 days when it does not.
+             */
+            minutes: number;
+            /** @description Told to everybody who was booked. Needed to cancel. */
+            reason?: string | null;
+            /**
+             * Format: int32
+             * @description Minutes to keep the rooms free before and after. What each room asks for when these are left out, and none for `upkeep`.
+             */
+            setup_minutes?: number | null;
+            /** @description The rooms, 200 at most. A part of a floor is left out when the whole floor is among them. */
+            space_ids: string[];
+            /** Format: date */
+            starts_on: string;
+            title: string;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
+            /** @description The days of the week it comes back on, Monday is 1. Without any it is one stretch of time. */
+            weekdays?: number[];
         };
         NewClub: {
             /** @description Two letters, such as NL. */
@@ -61953,6 +62186,179 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClosures: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Closure"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addClosure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewClosure"];
+            };
+        };
+        responses: {
+            /** @description What it would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureResult"];
+                };
+            };
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeClosure: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClosureChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

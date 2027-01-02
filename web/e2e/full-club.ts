@@ -216,7 +216,7 @@ export async function openClub(page: Page, clubs = 1) {
             : path === "/v1/schedule" ? of(q.get("club_id")!, q.get("from")!, q.get("to")!)
               : path === "/v1/schedule/uncovered" ? { classes: uncovered(all().filter((s) => needs(s) && s.on_date >= q.get("from")! && s.on_date <= q.get("to")!).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local))), total: 0 } satisfies S["UncoveredClasses"]
               : absent ? { instructor_id: absent.id, name: absent.name, elsewhere: 0, time_zone: zone, starts_at: "", ends_at: "", starts_local: "", ends_local: "", classes: uncovered(theirs(absent.id, { first_day: q.get("first_day")!, last_day: q.get("last_day")!, from_time: q.get("from_time"), to_time: q.get("to_time") }), absent) } satisfies S["AwayPreview"]
-              : path === "/v1/regions" || path === "/v1/jobs" ? []
+              : path === "/v1/regions" || path === "/v1/jobs" || path === "/v1/schedule/closures" ? []
               : one ? { ...all().find((s) => s.id === one)!, ...detail }
                 : undefined;
     const method = route.request().method();

@@ -52475,6 +52475,254 @@
         ]
       }
     },
+    "/v1/schedule/closures": {
+      "get": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "The closures of a club that are not over, the next one first. Times kept by a single hold are only in the schedule.",
+        "operationId": "listClosures",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Closure"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Close rooms once or every week. With `dry_run` nothing is saved, and the answer says what is in the way.",
+        "operationId": "addClosure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewClosure"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it would do",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/schedule/closures/{id}": {
+      "patch": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Change a closure from a day on, or end it with `ends_on`. Needs `If-Match`. With `dry_run` nothing is saved. Dates that could not be closed are tried again.",
+        "operationId": "changeClosure",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClosureChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/schedule/holds": {
       "post": {
         "tags": [
@@ -66381,6 +66629,386 @@
           }
         }
       },
+      "Closure": {
+        "type": "object",
+        "required": [
+          "id",
+          "club_id",
+          "kind",
+          "kind_name",
+          "title",
+          "weekdays",
+          "at_time",
+          "minutes",
+          "starts_on",
+          "rooms",
+          "ahead",
+          "missed",
+          "in_the_way",
+          "version"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dates from now on that are closed, each room by itself."
+          },
+          "at_time": {
+            "type": "string",
+            "description": "On the club's own clock. It stays that through every clock change, and so does the end."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureConflict"
+            },
+            "description": "What is in the way of those, the first 50."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`upkeep`, `rental`, `own_use`, or a kind the club added."
+          },
+          "kind_name": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "missed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dates from now on that could not be closed, each room by itself. They are tried again every day."
+          },
+          "next_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The next day a room is closed."
+          },
+          "rooms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureRoom"
+            }
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes the rooms are kept free before and after. What each room asks for when it is empty."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "title": {
+            "type": "string"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Monday is 1 and Sunday is 7. Empty is one stretch of time."
+          }
+        }
+      },
+      "ClosureChange": {
+        "type": "object",
+        "description": "Only the fields you send are changed, for the dates from a day on.",
+        "required": [
+          "from"
+        ],
+        "properties": {
+          "at_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancel": {
+            "type": "boolean",
+            "description": "Cancel the classes and the bookings by members that are in the way. Without it the rooms close around them."
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day it comes back on. Empty is without an end. The dates after it are open again. One stretch of time has none:\na day before it begins opens its rooms again."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day the change is for. What was closed before it stays. For one stretch of time it is the day it begins."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Told to everybody who was booked. Needed to cancel."
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "space_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "weekdays": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        }
+      },
+      "ClosureConflict": {
+        "type": "object",
+        "description": "Something in a room at a time that should be closed.",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "space_id",
+          "space",
+          "starts_local",
+          "minutes",
+          "setup_minutes",
+          "turnover_minutes",
+          "people"
+        ],
+        "properties": {
+          "cannot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be cancelled from here."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`session` for a class, or the kind of a hold: `rental`, `member` for one that a member booked, or another."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People booked in it, or waiting."
+          },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes the room is kept free before it, and after it."
+          },
+          "space": {
+            "type": "string"
+          },
+          "space_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_local": {
+            "type": "string"
+          },
+          "turnover_minutes": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ClosureResult": {
+        "type": "object",
+        "description": "What a closure did, or would do. Dates are counted for each room by itself.",
+        "required": [
+          "closed",
+          "opened",
+          "missed",
+          "days",
+          "classes",
+          "bookings",
+          "rentals",
+          "others",
+          "can_cancel",
+          "people",
+          "in_the_way"
+        ],
+        "properties": {
+          "bookings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "can_cancel": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them can be cancelled from here, and how many people are in those."
+          },
+          "classes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is in the way: classes, what members booked, rentals, and all else."
+          },
+          "closed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "closure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closure",
+                "description": "Empty when this was only a look."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "On how many days a room is closed."
+          },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureConflict"
+            },
+            "description": "The first 50 of them."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The work of cancelling them, to be followed at `/v1/jobs/{id}`. The rooms close as it goes on."
+          },
+          "missed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dates that could not be closed, because something is in the way."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dates that were closed and are open again."
+          },
+          "others": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rentals": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ClosureRoom": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Club": {
         "type": "object",
         "required": [
@@ -75986,6 +76614,14 @@
             "format": "uuid",
             "description": "The booking, when a member booked it."
           },
+          "closure_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The closure it is a date of."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -84348,6 +84984,98 @@
             }
           }
         ]
+      },
+      "NewClosure": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "space_ids",
+          "kind",
+          "title",
+          "at_time",
+          "minutes",
+          "starts_on"
+        ],
+        "properties": {
+          "at_time": {
+            "type": "string",
+            "description": "On the club's own clock, such as `06:00`."
+          },
+          "cancel": {
+            "type": "boolean",
+            "description": "Cancel the classes and the bookings by members that are in the way. Without it the rooms close around them."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only say what would happen."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day it comes back on. Left out, it goes on."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`upkeep`, `rental`, `own_use`, or a kind the club added."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "On the club's own clock as well: 1440 is until the same time the next day. At most a day when it comes back every week, and 60 days when it does not."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Told to everybody who was booked. Needed to cancel."
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the rooms free before and after. What each room asks for when these are left out, and none for `upkeep`."
+          },
+          "space_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The rooms, 200 at most. A part of a floor is left out when the whole floor is among them."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "title": {
+            "type": "string"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The days of the week it comes back on, Monday is 1. Without any it is one stretch of time."
+          }
+        }
       },
       "NewClub": {
         "type": "object",

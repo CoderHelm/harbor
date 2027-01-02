@@ -60,6 +60,12 @@ export const spanKey = (club: string, from: string, to: string) => ["schedule", 
 export const useSpan = (club: string, from: string, to: string) =>
   useQuery({ queryKey: spanKey(club, from, to), queryFn: () => askSpan(club, from, to), enabled: club !== "", placeholderData: (before) => (before?.club_id === club ? before : undefined) });
 
+/** An address that the server of before does not know. It says so in the words of a record that is gone. */
+export const notYet = (e: unknown) => e instanceof Failure && (e.status === 404 || e.status === 405);
+/** The closures of a club that are not over. The server of before, which answers during an update, has none. */
+export const useClosures = (club: string) =>
+  useQuery({ queryKey: ["schedule", "closures", club], enabled: club !== "", queryFn: () => ask(api.GET("/v1/schedule/closures", { params: { query: { club_id: club } } })).catch((e: unknown) => { if (notYet(e)) return []; throw e; }) });
+
 /** The rooms, coaches and activities of one club, and the names of all of them. */
 export function useLists(club: string) {
   const setup = useSetup(), all = useInstructors();
