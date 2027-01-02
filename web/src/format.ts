@@ -1,3 +1,4 @@
+import { wall } from "./zone";
 const plain = new Intl.NumberFormat();
 /** An estimate, to three digits. */
 export const rough = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
@@ -24,22 +25,20 @@ const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone:
 export const monthName = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? monthAlone : monthLong).format(day(text));
 
 /** The year is left out when it is this one, and no line breaks inside the time. */
-function sayMoment(text: string, timeZone?: string, soon = false) {
-  const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
-  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(!soon && year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+function sayMoment(at: Date, now: Date, timeZone?: string, soon = false) {
+  const year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(!soon && year(at) !== year(now) && { year: "numeric" }) }).formatToParts(at);
   const time = parts.findIndex((p) => p.type === "hour");
   return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
 }
 /** A moment by the clock of this device: only for what belongs to no single club, such as a key, a sign in or the log of everything that was done. */
-export const moment = (text: string) => sayMoment(text);
+export const moment = (text: string) => sayMoment(new Date(text), new Date());
 /** A moment by the clock of a club. */
-export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
-/** A time zone in short, such as EST. */
-export const zoneName = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
+export const momentIn = (text: string, zone: string, soon = false) => sayMoment(wall(Date.parse(text), zone), wall(Date.now(), zone), "UTC", soon);
 /** Whether a clock there and the clock of this device say the same. */
-export const sameClock = (text: string, timeZone: string) => momentIn(text, timeZone) === moment(text);
+export const sameClock = (text: string, zone: string) => momentIn(text, zone) === moment(text);
 /** The same within the next days, which needs no year. */
-export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
+export const soonIn = (text: string, zone: string) => momentIn(text, zone, true);
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
@@ -123,13 +122,13 @@ export const hour = (text: string) => hourOf.format(new Date(`1970-01-01T${text}
 const hourOf = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
 
 /** The day it is by the clock of a club, as 2030-01-31. */
-export const todayIn = (timeZone: string) => dayIn(new Date().toISOString(), timeZone);
+export const todayIn = (zone: string) => dayIn(new Date().toISOString(), zone);
 /** The day a moment falls on by the clock of a club. */
-export const dayIn = (moment: string, timeZone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date(moment));
+export const dayIn = (moment: string, zone: string) => wall(Date.parse(moment), zone).toISOString().slice(0, 10);
 /** The day a moment falls on, on this device. */
 export const dayOf = (moment: string) => {
   const d = new Date(moment);
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
 };
 /** The time at a club, without the day. */
-export const clockIn = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone }).format(new Date(text));
+export const clockIn = (text: string, zone: string) => hourOf.format(wall(Date.parse(text), zone));

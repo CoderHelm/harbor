@@ -8,8 +8,8 @@ const at = (date: string, time: string) => new Date(`${date}T${time}:00-05:00`).
 
 export function klass(id: string, name: string, time: string, state: string, left: number, date = "2030-01-07") {
   return {
-    id, name, group: "Cycling", description: null, date, starts_at: at(date, time), ends_at: new Date(Date.parse(at(date, time)) + 45 * 60_000).toISOString(),
-    coach: "Ana B.", room: "Studio 1", places: 20, places_left: left, state, opens_at: state === "not_yet" ? at("2030-01-05", "09:00") : null,
+    id, name, group: "Cycling", description: null, date, starts_at: at(date, time), starts_local: `${date}T${time}`, ends_at: new Date(Date.parse(at(date, time)) + 45 * 60_000).toISOString(),
+    coach: "Ana B.", room: "Studio 1", places: 20, places_left: left, state, opens_at: state === "not_yet" ? at("2030-01-05", "09:00") : null, opens_local: state === "not_yet" ? "2030-01-05T09:00" : null,
   };
 }
 
@@ -55,7 +55,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       case "PATCH /v1/me": return [{}];
       case "POST /v1/me/bookings": {
         const c = state.classes.find((one) => one.id === body?.class_id);
-        const made = { id: `b${state.bookings.length + 1}`, person_id: body?.person_id ?? "ada", class_id: c?.id, name: c?.name, club_id: "club-1", time_zone: CLUB.time_zone, starts_at: c?.starts_at, ends_at: c?.ends_at, coach: c?.coach, room: c?.room, state: c?.state === "open" ? "booked" : "waiting", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true };
+        const made = { id: `b${state.bookings.length + 1}`, person_id: body?.person_id ?? "ada", class_id: c?.id, name: c?.name, club_id: "club-1", time_zone: CLUB.time_zone, starts_at: c?.starts_at, starts_local: c?.starts_local, ends_at: c?.ends_at, coach: c?.coach, room: c?.room, state: c?.state === "open" ? "booked" : "waiting", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true };
         if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "book", state: "checking", person_id: made.person_id, class_id: made.class_id, result_id: made.id, asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
         state.bookings.push(made);
         return [made, 201];
