@@ -57,6 +57,12 @@ impl Connector for Far {
             _ => about,
         }
     }
+    fn members_code(&self, reply: &Reply) -> Option<String> {
+        Pretend.members_code(reply)
+    }
+    fn is_called(&self, person: &str, name: &str) -> bool {
+        Pretend.is_called(person, name)
+    }
     fn act(&self, place: Place<'_>, act: &Act, heard: &[Reply]) -> Step<Came> {
         if self.0 == SLY && act.kind() == Kind::Book {
             // Listed, and not for this.

@@ -11,7 +11,7 @@ use axum::http::Request;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::Browser;
 use common::far::{self, KEY};
-use common::front::{Front, followed_with};
+use common::front::{Front, followed_with, follows};
 use common::members::{Device, HOME, Reply, World, text};
 use harbor::app::behind;
 use harbor::developer::sample::Sample;
@@ -59,10 +59,7 @@ async fn club(pool: PgPool) -> Club {
     assert_eq!(saved.status, 200, "{}", saved.body);
     f.faults(system(), &[]).await;
     sqlx::query("UPDATE members.setting SET address = $1").bind(HOME).execute(&f.pool).await.unwrap();
-    sqlx::query("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT gen_random_uuid(), a.id, b.id, 'guardian', '{book_for,view}' FROM people.person a, people.person b WHERE a.first_name = 'Ada' AND b.first_name = 'Ben'")
-        .execute(&f.pool)
-        .await
-        .unwrap();
+    follows(&f, "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) SELECT gen_random_uuid(), a.id, b.id, 'guardian', '{book_for,view}' FROM people.person a, people.person b WHERE a.first_name = 'Ada' AND b.first_name = 'Ben'").await;
     let mut w = World { app: f.app.clone(), key: String::new(), id: Uuid::nil(), old: None };
     (w.id, w.key) = w.site("Tidewater app").await;
     let connection = sqlx::query_scalar("SELECT id FROM platform.app_connection").fetch_one(&f.pool).await.unwrap();
@@ -263,9 +260,9 @@ async fn whoever_is_not_surely_this_member_stays_out(pool: PgPool) {
             "no club uses the other system for entry any more",
         ),
     ] {
-        common::front::follows(&c.f, sql).await;
+        follows(&c.f, sql).await;
         no(what, "P1", ADAS, why).await;
-        common::front::follows(&c.f, back).await;
+        follows(&c.f, back).await;
     }
     sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), $1, $2, '{sign_in}', 'x', platform.today(NULL) - 1, '{}'")
         .bind(c.f.ada)
@@ -385,11 +382,7 @@ async fn a_new_email_does_not_take_the_place_of_a_phone(pool: PgPool) {
         if said.text.contains("data-passkey=\"new\"") { page.post("/v1/oauth/go-on", &[]).await } else { said }
     };
     // Somebody had the club write down another email, in Harbor or in the other system.
-    common::front::follows(
-        &c.f,
-        "INSERT INTO people.person_contact (id, person_id, kind, value) VALUES (gen_random_uuid(), '{ada}', 'email', 'new@example.com')",
-    )
-    .await;
+    follows(&c.f, "INSERT INTO people.person_contact (id, person_id, kind, value) VALUES (gen_random_uuid(), '{ada}', 'email', 'new@example.com')").await;
     for email in ["new@example.com", "ada@example.com"] {
         let no = tries(email).await;
         assert!(no.status == 403 && no.text.contains("front desk"), "{email}: {} {}", no.status, no.text);
@@ -398,7 +391,7 @@ async fn a_new_email_does_not_take_the_place_of_a_phone(pool: PgPool) {
     // Months later the new one is still newer than the phone, and the old one is good again.
     c.w.run("UPDATE members.email_change SET made_at = now() - interval '31 days'").await;
     c.w.run("UPDATE members.handed_over SET made_at = now() - interval '40 days'").await;
-    c.w.run("UPDATE people.person_contact SET created_at = now() - interval '50 days' WHERE value = 'ada@example.com'").await;
+    follows(&c.f, "UPDATE people.person_contact SET created_at = now() - interval '50 days' WHERE value = 'ada@example.com'").await;
     assert_eq!(tries("new@example.com").await.status, 403);
     assert_eq!(c.cards(&first).await.status, 200);
     assert_eq!(tries("ada@example.com").await.status, 303);
