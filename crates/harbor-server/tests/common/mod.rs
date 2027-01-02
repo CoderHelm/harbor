@@ -4,6 +4,7 @@ pub mod club;
 pub mod desk;
 pub mod far;
 pub mod front;
+pub mod limits;
 pub mod members;
 pub mod payer;
 pub mod phone;

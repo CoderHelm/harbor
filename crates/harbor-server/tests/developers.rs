@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use common::limits::{carry, fill};
 use common::{Browser, Described, actor, app, described, folder, with_key};
 use harbor::address::{Address, COUNTED_AS, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Job, behind, router, router_with};
@@ -467,10 +468,7 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
     let first = w.public("/v1/public/clubs").await;
     assert_eq!(first.headers["ratelimit-policy"], "\"site\";q=120;w=60");
     assert!(first.headers["ratelimit"].to_str().unwrap().starts_with("\"site\";r=119;t="));
-    sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
-        .execute(&w.app.pool)
-        .await
-        .unwrap();
+    fill(&w.app.pool, "site", 60, 120).await;
     let over = w.public("/v1/public/clubs").await;
     assert_eq!((over.status, over.body["type"].as_str()), (429, Some("too_many")));
     let wait: i64 = over.headers["retry-after"].to_str().unwrap().parse().unwrap();
@@ -481,10 +479,7 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
     // Members are counted one by one, whichever app or address.
     let (ada, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
     assert_eq!(w.me(&ada, "GET", "/v1/me", None).await.headers["ratelimit-policy"], "\"member\";q=120;w=60");
-    sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'member:%'")
-        .execute(&w.app.pool)
-        .await
-        .unwrap();
+    fill(&w.app.pool, "member", 60, 120).await;
     assert_eq!(w.me(&ada, "GET", "/v1/me", None).await.status, 429);
     assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
 }
@@ -504,12 +499,7 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         r.extensions_mut().insert(from);
         behind(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
-    let full = async || {
-        sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
-            .execute(&w.app.pool)
-            .await
-            .unwrap();
-    };
+    let full = async || fill(&w.app.pool, "site", 60, 120).await;
     assert_eq!(ask("203.0.113.9", Some(&key), "203.0.113.9").await, 200);
     full().await;
     for made_up in ["10.0.0.1", "203.0.113.10, 10.0.0.2", "203.0.113.10, 203.0.113.9, 198.51.100.7"] {
@@ -932,6 +922,7 @@ async fn a_code_can_be_guessed_five_times_only(pool: PgPool) {
     // Codes sent are counted too: five from one place in a quarter of an hour.
     let mut last = String::new();
     for _ in 0..5 {
+        carry(&w.app.pool, "codes-here", 900).await;
         last = w.form("/v1/oauth/email", &headers, &[("attempt", &attempt), ("email", "ada@example.com")]).await.text;
     }
     assert!(last.contains("Too many codes"));
