@@ -44,7 +44,7 @@ async function open(page: Page, starts = true, { camera = false, refuses = false
   return { asked, state };
 }
 const scan = async (page: Page, number: string) => { await page.keyboard.type(number); await page.keyboard.press("Enter"); };
-const says = (page: Page) => page.locator(".scan-says"), word = (page: Page) => says(page).locator("strong"), root = (page: Page) => page.locator(".scan-mode");
+const says = (page: Page) => page.locator(".scan-says"), word = (page: Page) => says(page).locator("strong:visible"), root = (page: Page) => page.locator(".scan-mode");
 const still = (page: Page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 const sizes = [[1440, 900], [1920, 1080], [1024, 768], [1180, 820], [820, 1180], [390, 844]] as const;
 

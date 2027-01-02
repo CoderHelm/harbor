@@ -34,7 +34,7 @@ export function steady(fetch: Fetch, retry: Retry = {}): Fetch {
         if (asked > longest) return response;
         if (asked > 0) wait = asked;
       } catch (error) {
-        if (request.signal.aborted) throw error;
+        if (request.signal.aborted || error instanceof HarborError) throw error;
         if (n >= tries) throw new HarborError({ type: "offline", detail: "Harbor could not be reached. Check your connection and try again." });
       }
       await pause(wait, request.signal);

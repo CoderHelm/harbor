@@ -8,11 +8,11 @@ import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 /** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
-export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done }: { fresh?: string[]; done?: (answer: O, input: I) => void } = {}) {
+export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done, failed }: { fresh?: string[]; done?: (answer: O, input: I) => void; failed?: (e: Error) => void } = {}) {
   const client = useQueryClient();
   // Two presses can come before the page has drawn the first.
   const sending = useRef(false);
-  const change = useKept(send, (answer, input) => { sending.current = false; for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); }, () => { sending.current = false; });
+  const change = useKept(send, (answer, input) => { sending.current = false; for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); }, (e) => { sending.current = false; failed?.(e); });
   const wrong = (field: string) => (change.error instanceof Failure && change.error.field === field ? change.error.message : undefined);
   const go = (input: I) => { if (sending.current) return; sending.current = true; change.mutate(input); };
   return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };

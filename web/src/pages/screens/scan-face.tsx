@@ -4,7 +4,7 @@ import { say, type Screens, welcome } from "./look";
 import { type Fetched, Picture } from "./picture";
 
 /** What a scan screen says. */
-export type Says = { look: "waiting" | "counter" | "again" } | { look: "yes"; name?: string | null; photo?: Fetched; missing?: boolean };
+export type Says = { look: "waiting" | "checking" | "counter" | "again" } | { look: "yes"; name?: string | null; photo?: Fetched; missing?: boolean };
 
 /** The colors a club chose, for the element that fills the screen. */
 export const dress = (s: Screens) => `${s.answers} on-${s.background} accent-${s.accent}`;
@@ -60,5 +60,7 @@ export function ScanFace({ says, screens, logo }: { says: Says; screens: Screens
   }
   if (says.look === "again") return <><Sign of="again" /><Word of={say(words, "scan_again")}>{say(words, "scan_again")}</Word><p>Hold your card or phone up to the scanner again</p></>;
   if (says.look === "counter") return <><AtDesk /><Word long of={say(words, "see_desk")}>{say(words, "see_desk")}</Word>{say(words, "see_desk_more") && <p>{say(words, "see_desk_more")}</p>}</>;
-  return <>{logo && <Picture name="scan-logo" of={logo} />}<Word long={false} of={say(words, "waiting")}>{say(words, "waiting")}</Word></>;
+  // While it takes long the word changes, and keeps the place of the one before with everything around it.
+  const waiting = <Word long={false} of={say(words, "waiting")}>{say(words, "waiting")}</Word>;
+  return <>{logo && <Picture name="scan-logo" of={logo} />}{says.look === "checking" ? <div className="scan-checking">{waiting}<Word of="Checking">Checking</Word></div> : waiting}</>;
 }

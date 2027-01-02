@@ -2,13 +2,13 @@
 // address of the AWS console, which only the visitor's own browser opens. test/install.test.mjs reads this file too.
 
 /** What AWS charges in us-east-1, as docs/costs.md works it out. The firewall has a new price from February 2027. */
-export const PRICE = { unit: 0.12, hours: 730, firewall: 11, firewallLater: 7.3, secrets: 0.8, alarms: 4.1 };
+export const PRICE = { unit: 0.12, hours: 730, firewall: 11, firewallLater: 7.3, secrets: 0.8, alarms: 4.5 };
 /** A unit of the database for an hour where it costs more, from AWS's own price lists. Only in São Paulo do the alarms cost more too. */
 export const UNITS = {
   "ca-central-1": 0.14, "eu-west-1": 0.14, "eu-west-2": 0.14, "eu-west-3": 0.14, "eu-central-1": 0.14, "eu-north-1": 0.14,
   "ap-northeast-1": 0.15, "ap-south-1": 0.18, "ap-northeast-2": 0.2, "ap-southeast-1": 0.2, "ap-southeast-2": 0.2, "sa-east-1": 0.25,
 };
-const ALARMS = { "sa-east-1": 5.54 };
+const ALARMS = { "sa-east-1": 6.08 };
 const VERSION = /^v\d+\.\d+\.\d+$/;
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ZONE = /^Z[A-Z0-9]{1,31}$/;

@@ -9,7 +9,8 @@ use axum::response::Response;
 use serde_json::Value;
 use utoipa::openapi::OpenApi;
 
-const CLOSED: &[&str] = &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/elements", "/.well-known/oauth-authorization-server"];
+const CLOSED: &[&str] =
+    &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/v1/member-sign-in", "/v1/email-changes", "/elements", "/.well-known/oauth-authorization-server"];
 
 pub fn is_closed(path: &str) -> bool {
     CLOSED.iter().any(|area| path.strip_prefix(area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))

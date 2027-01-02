@@ -44,7 +44,7 @@ const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> =>
 const missing: View = { id: "missing", name: "Something missing", where: ["needs:any:guardian,nobody_covered,no_end"], later: true };
 /** What the lines of the Overview, and links from before, ask for. */
 const standings: Record<string, string> = {
-  owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
+  owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", not_billed_yet: "own=1&where=billing:any:waits", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
   endless_freeze: "own=1&where=needs:any:no_end", active: "own=1&where=status:any:active,leaving", pending: "own=1&where=status:any:starts", ended: "own=1&where=status:any:ended", none: "own=1&where=status:any:none",
 };
 
@@ -69,7 +69,7 @@ function Everyone() {
   const columns = useColumns(bills ? all : withoutMoney), [doing, setDoing] = useState<Chosen<Person>>(), [adding, setAdding] = useState(false), scope = useScope();
   const bulk: Bulk<Person>[] = sends ? [{ name: "Send a message", action: "people.message", key: "m", run: setDoing }] : [];
   const fields: FilterField[] = [
-    club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, ...(bills ? [{ key: "owes", name: `Owes, in ${currency}`, kind: "money" as const, currency, say: (m: number) => money(m, currency) }] : []), { key: "needs", name: "Missing", kind: "choice", options: options(needs).filter((o) => bills || o.value !== "way_to_pay") },
+    club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, ...(bills ? [{ key: "owes", name: `Owes, in ${currency}`, kind: "money" as const, currency, say: (m: number) => money(m, currency) }] : []), ...(bills ? [{ key: "billing", name: "Billing", kind: "choice" as const, options: [{ value: "waits", name: "Not billed yet" }] }] : []), { key: "needs", name: "Missing", kind: "choice", options: options(needs).filter((o) => bills || o.value !== "way_to_pay") },
     { key: "joined", name: "Joined", kind: "day" }, { key: "age", name: "Age", kind: "number" }, ...(bills || keeps ? [{ key: "company_id", name: "Company", kind: "pick" as const, find: find("companies") }] : []),
     ...(bills && scope.regions.length ? [{ key: "region_id", name: "Region", kind: "pick" as const, find: find("regions") }] : []),
   ];

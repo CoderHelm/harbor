@@ -39,13 +39,16 @@ function Rules({ club }: { club: Club }) {
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} per member each month` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
           ["Cards", r.card_lengths?.length ? `${r.card_lengths.join(" or ")} letters or digits` : "Any length"],
-          ["Offline", `Doors keep working for ${r.allow_list_hours} hours`],
+          ["Offline", limited(r) ? "24 hours, while your current system decides who can come in" : `Doors keep working for ${r.allow_list_hours} hours by the list they have`],
         ]} />
       )}
       {editing && r && <RulesDialog rule={r} club={club} onClose={() => setEditing(false)} />}
     </Section>
   );
 }
+
+/** The club chose longer, and that counts once Harbor decides who comes in. */
+const limited = (r: Schemas["EntryRule"]) => r.decided_there && r.allow_list_hours > 24;
 
 function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club: Club; onClose: () => void }) {
   const [stops, setStops] = useState(rule.owes_limit_minor != null);
@@ -64,6 +67,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
         {stops && <MoneyField label="Only when more than this is overdue" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests per member each month" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>
+        <p className="quiet">An offline door goes by the list it has. Somebody who signed out or left can still come in until that list ends.{rule.decided_there && " While your current system decides who can come in, that is 24 hours at most."}</p>
         <Field label="Letters and digits on a card" name="card_lengths" inputMode="numeric" defaultValue={rule.card_lengths?.join(", ")} error={save.wrong("card_lengths")} hint="Such as 8, or 8, 10 for two kinds. Harbor then knows a card that was not read completely." />
         {save.error && !fields.some(save.wrong) && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>Save rules</Button></footer>
@@ -125,8 +129,13 @@ function PlanDialog({ plan, onClose }: { plan: Schemas["PlanAccess"]; onClose: (
   );
 }
 
+const isOver = (m: Machine) => m.list_until != null && new Date(m.list_until) <= new Date();
+/** How old the list is that a machine goes by when it has no connection. */
+const listOf = (m: Machine) => (!m.list_at ? "None yet" : isOver(m) ? <Problem>Ended. It opens for nobody</Problem> : ago(m.list_at));
+
 function Doors({ club }: { club: Club }) {
   const points = usePoints(club.id);
+  const machines = useMachines(club);
   const [adding, setAdding] = useState(false);
   const close = useChange((p: Schemas["Point"], key) => ask(api.POST("/v1/access/points/{id}/close", { params: { path: { id: p.id }, header: { "If-Match": `"${p.version}"` } }, headers: key })), { fresh: ["points"], done: (p) => toast(`${p.name} is closed.`) });
   const add = useChange((form: FormData, key) => ask(api.POST("/v1/access/points", { headers: key, body: { club_id: club.id, name: String(form.get("name") ?? "").trim(), kind: String(form.get("kind")) } })), { fresh: ["points"], done: () => setAdding(false) });
@@ -134,7 +143,7 @@ function Doors({ club }: { club: Club }) {
     <Section title={club.name} aside={<TextButton onClick={() => setAdding(true)}>Add a desk or a door</TextButton>}>
       {close.error && <Failed error={close.error} />}
       {points.error ? <Failed error={points.error} again={() => points.refetch()} /> : !points.data ? <Loading rows={3} /> : !points.data.length ? <p className="quiet">No desks or doors yet.</p> : (
-        <ul className="lines">{points.data.map((p) => <li key={p.id}><span><strong>{p.name}</strong><small>{p.kind === "desk" ? "Desk" : "Door"}</small></span><Button small busy={close.busy} onClick={() => close.go(p)}>Close permanently</Button></li>)}</ul>
+        <ul className="lines">{points.data.map((p) => <li key={p.id}><span><strong>{p.name}</strong><small>{p.kind === "desk" ? "Desk" : "Door"}</small>{machines.data?.filter((m) => m.point_id === p.id && m.state !== "off" && m.paired_at).map((m) => <small key={m.id}>{m.name}, offline list: {listOf(m)}</small>)}</span><Button small busy={close.busy} onClick={() => close.go(p)}>Close permanently</Button></li>)}</ul>
       )}
       {adding && (
         <Dialog title="Add a desk or a door" onClose={() => setAdding(false)}>
@@ -153,8 +162,10 @@ function Doors({ club }: { club: Club }) {
 const states: Record<string, string> = { waiting: "Not paired yet", connected: "Connected", off: "Switched off" };
 const stateOf = (m: Machine) => (m.state === "quiet" ? <Problem>No connection</Problem> : m.devices.some((d) => !d.working) ? <Problem>{m.devices.find((d) => !d.working)!.name} does not work</Problem> : states[m.state] ?? m.state);
 
+const useMachines = (club?: Club) => useQuery({ queryKey: ["machines", club?.id], refetchInterval: 30_000, queryFn: () => ask(api.GET("/v1/access/machines", { params: { query: { club_id: club?.id } } })) });
+
 function Machines({ club }: { club?: Club }) {
-  const machines = useQuery({ queryKey: ["machines", club?.id], refetchInterval: 30_000, queryFn: () => ask(api.GET("/v1/access/machines", { params: { query: { club_id: club?.id } } })) });
+  const machines = useMachines(club);
   const [open, setOpen] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [code, setCode] = useState<Schemas["PairCode"]>();
@@ -188,7 +199,7 @@ function MachinePanel({ machine: m, onCode, onClose }: { machine: Machine; onCod
   const end = useChange((reason: string, key) => ask(api.POST("/v1/access/machines/{id}/switch-off", { params: { path: { id: m.id } }, headers: key, body: { reason } })), { fresh: ["machines"], done: () => { setOff(false); toast(`${m.name} is switched off.`); } });
   return (
     <SidePanel title={m.name} about={`${m.point}, ${m.club}`} onClose={onClose} foot={m.state !== "off" && <><Button onClick={() => setOff(true)}>Switch off</Button><Button busy={code.busy} onClick={() => code.go(null)}>{m.paired_at ? "Pair a new computer" : "New code"}</Button></>}>
-      <Facts rows={[["Status", stateOf(m)], ["Why", m.switched_off_why], ["Last seen", m.last_seen_at && ago(m.last_seen_at)], ["Paired", m.paired_at && date(day(m.paired_at))], ["Program", m.program_version && `${m.program_version}, ${m.platform}`]]} />
+      <Facts rows={[["Status", stateOf(m)], ["Why", m.switched_off_why], ["Last seen", m.last_seen_at && ago(m.last_seen_at)], ["Offline list", m.paired_at && m.state !== "off" && listOf(m)], ["Paired", m.paired_at && date(day(m.paired_at))], ["Program", m.program_version && `${m.program_version}, ${m.platform}`]]} />
       {m.devices.length > 0 && <Section title="Scanners and doors"><ul className="lines">{m.devices.map((d) => <li key={d.name}><span><strong>{d.name}</strong>{d.detail && <small>{d.detail}</small>}</span>{d.working ? "Works" : <Problem>Does not work</Problem>}</li>)}</ul></Section>}
       {code.error && <Failed error={code.error} />}
       {off && (

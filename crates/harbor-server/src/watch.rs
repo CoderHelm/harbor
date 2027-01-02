@@ -108,9 +108,10 @@ fn one(install: &str, name: &str, what: &str) -> String {
 }
 
 /// The line that counts an answer of 500 or more that Harbor gave itself. The alarm that takes an update back needs
-/// it, because the gateway's own number may hold requests that never reached Harbor.
-pub fn failed(install: &str, status: StatusCode) -> Option<String> {
-    status.is_server_error().then(|| one(install, "failed", status.as_str()))
+/// it, because the gateway's own number may hold requests that never reached Harbor. An answer that says only that the
+/// current system of a club is not there is counted apart, and that alarm leaves it out.
+pub fn failed(install: &str, status: StatusCode, not_here: bool) -> Option<String> {
+    status.is_server_error().then(|| one(install, if not_here { "not_here" } else { "failed" }, status.as_str()))
 }
 
 struct Seen(Option<String>);
@@ -154,15 +155,21 @@ mod tests {
     #[test]
     fn only_an_answer_that_says_harbor_failed_is_counted() {
         for fine in [200, 304, 403, 409, 429] {
-            assert_eq!(failed("harbor-tidewater", StatusCode::from_u16(fine).unwrap()), None);
+            assert_eq!(failed("harbor-tidewater", StatusCode::from_u16(fine).unwrap(), false), None);
         }
         for wrong in [500, 503] {
-            let line: Value = serde_json::from_str(&failed("harbor-tidewater", StatusCode::from_u16(wrong).unwrap()).unwrap()).unwrap();
+            let line: Value = serde_json::from_str(&failed("harbor-tidewater", StatusCode::from_u16(wrong).unwrap(), false).unwrap()).unwrap();
             assert_eq!((&line["failed"], &line["what"]), (&json!(1), &json!(wrong.to_string())));
             assert_eq!(
                 line["_aws"]["CloudWatchMetrics"][0],
                 json!({ "Namespace": "harbor-tidewater", "Dimensions": [[]], "Metrics": [{ "Name": "failed", "Unit": "Count" }] })
             );
         }
+    }
+
+    #[test]
+    fn another_system_that_is_not_there_is_counted_apart() {
+        let line: Value = serde_json::from_str(&failed("harbor-tidewater", StatusCode::SERVICE_UNAVAILABLE, true).unwrap()).unwrap();
+        assert_eq!((&line["not_here"], line.get("failed")), (&json!(1), None));
     }
 }

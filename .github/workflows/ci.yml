@@ -173,12 +173,14 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked
+      # An invented other system, for a club that works in Harbor while that one decides.
+      - run: cargo build --locked -p harbor-server --example old_system
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - name: In a browser, with the invented demo club
         run: |
           ./target/debug/harbor demo
-          ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          HARBOR_CONNECTORS=crates/harbor-core/src/connectors/pretend ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
           curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
           psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_demo"
           DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &

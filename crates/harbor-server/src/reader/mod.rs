@@ -2,6 +2,7 @@
 //! It only ever reads there, and it knows nothing of Harbor's own database.
 
 pub mod bring;
+pub mod carry;
 mod look;
 mod mysql;
 pub mod outside;
@@ -37,7 +38,7 @@ impl Secret {
     pub fn new(text: String) -> Self {
         Self(text)
     }
-    fn open(&self) -> &str {
+    pub(crate) fn open(&self) -> &str {
         &self.0
     }
 }

@@ -10,16 +10,17 @@ use chrono::{Duration, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::door::Member;
+use super::me::acts_for;
+use super::parts::{Asker, Page, Paper};
 use crate::access::Club;
 use crate::app::App;
 use crate::change::{audit, event};
 use crate::db::fixed;
-use crate::developer::door::Member;
-use crate::developer::me::acts_for;
-use crate::developer::parts::{Asker, Page, Paper};
-use crate::error::{Error, Result};
+use crate::error::{Error, Problem, Result};
 use crate::{auth, documents, signing};
 
 /// Long enough to read and sign. A new one is one press away.
@@ -95,8 +96,8 @@ pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid) -> Result<
 }
 
 /// A paper that was signed.
-#[derive(Serialize, FromRow)]
-pub struct Signed {
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct MemberPaper {
     id: Uuid,
     title: String,
     /// Who it is about.
@@ -116,7 +117,8 @@ pub struct Signed {
 const MINE: &str = "d.signed_name IS NOT NULL AND (d.person_id = $1 OR (d.signer_person_id = $1 AND (d.signed_as = 'payer' OR d.person_id = ANY($2))))";
 
 /// The papers that were signed, newest first.
-pub async fn signed(State(app): State<App>, me: Member) -> Result<Json<Vec<Signed>>> {
+#[utoipa::path(get, path = "/v1/me/documents/signed", operation_id = "listMySignedDocuments", tag = "Me", responses((status = 200, body = [MemberPaper]), (status = 401, body = Problem)))]
+pub async fn signed(State(app): State<App>, me: Member) -> Result<Json<Vec<MemberPaper>>> {
     me.asks("documents")?;
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "sign_for").await?;
@@ -133,6 +135,8 @@ pub async fn signed(State(app): State<App>, me: Member) -> Result<Json<Vec<Signe
 }
 
 /// The PDF of a paper that was signed, as it was locked.
+#[utoipa::path(get, path = "/v1/me/documents/{id}/file", operation_id = "downloadMyDocument", tag = "Me", params(("id" = Uuid, Path)),
+    responses((status = 200, content_type = "application/pdf"), (status = 404, body = Problem)))]
 pub async fn file(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Response> {
     me.asks("documents")?;
     let mut db = app.pool.acquire().await?;

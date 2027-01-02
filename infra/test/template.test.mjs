@@ -96,7 +96,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z-]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -118,7 +118,7 @@ test("the role for a team's files names every kind of file in full, and nothing 
   const places = (s) => [s.Resource].flat().map((r) => r["Fn::Sub"][0]).toSorted();
   const every = (names) => names.map((k) => `arn:\${AWS::Partition}:s3:::harbor-\${Stage}-files-\${Own}/${k}/*`).toSorted();
   assert.deepEqual(places(read), every(kinds));
-  assert.deepEqual(places(write), every(kinds.filter((k) => !/answers|public|incoming/.test(k))));
+  assert.deepEqual(places(write), every(kinds.filter((k) => !/answers|public|partial|replies|started|incoming/.test(k))));
   assert.deepEqual(places(kept), ["arn:${AWS::Partition}:s3:::harbor-${Stage}-kept-${Own}/kept/*"]);
 });
 
@@ -296,7 +296,7 @@ test("only the directory function can read a client secret, and only it can answ
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/directory"), ["DirectoryRole"]);
-  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["DirectoryRole", "ReaderRole"]);
+  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["CarrierRole", "DirectoryRole", "ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/directory/answers"), ["DirectoryRole"]);
   assert.deepEqual(can("cognito-idp:AdminCreateUser", "People"), ["DirectoryRole"]);
   assert.deepEqual(can("rds-db:connect", "harbor_app").includes("DirectoryRole"), false);
@@ -306,13 +306,36 @@ test("only the directory function can read a client secret, and only it can answ
 test("only the reader holds the password of a club's current system, and it cannot reach Harbor's database", () => {
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
-  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole"]);
-  assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
+  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole", "CarrierRole"]);
+  assert.deepEqual(can("ssm:PutParameter", "/connections"), ["ReaderRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/replies"), ["CarrierRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/started"), ["CarrierRole"]);
+  // In a demo the copies read the invented app by themselves. In any other install only the reader answers.
+  assert.deepEqual(can("s3:PutObject", "/reading/answers").toSorted(), ["ApiRole", "ReaderRole", "WorkerRole"]);
+  for (const kind of ["HoldsOne", "HoldsMany"]) for (const id of ["ApiRole", "WorkerRole"]) {
+    const usual = where(t.Resources[id].Properties.Policies, kind).flatMap((p) => p.PolicyDocument.Statement);
+    assert.ok(!usual.some((s) => s.Effect === "Allow" && text(s.Action).includes("PutObject") && text(s.Resource).includes("/reading/answers")), `${id} ${kind}`);
+  }
   const own = statements(t.Resources.ReaderRole);
   assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
   // What it handed over it cannot read again.
   assert.ok(own.filter((s) => [s.Action].flat().includes("s3:GetObject")).every((s) => !text(s.Resource).includes("/incoming")));
   assert.ok(!text(own.filter((s) => text(s.Action).includes("PutObject"))).includes("/jobs"));
+});
+
+test("the function that carries requests to a current system reaches nothing else, and has more time than any request", () => {
+  const own = statements(t.Resources.CarrierRole);
+  for (const other of ["rds-db", "/directory", "PaymentKeys", "/payments", "/incoming", "ssm:Put", "ssm:Delete", "kms:Encrypt"]) assert.ok(!text(own).includes(other), other);
+  assert.ok(!t.Resources.Carrier.Properties.Environment.Variables.HARBOR_DB_HOST);
+  // The program sends nothing after 20 seconds, and gives the last call 8 more.
+  const carry = readFileSync(new URL("../../crates/harbor-server/src/reader/carry.rs", import.meta.url), "utf8");
+  const seconds = (name) => Number(carry.match(new RegExp(`const ${name}: Duration = Duration::from_secs\\((\\d+)\\)`))[1]);
+  const longest = t.Resources.Carrier.Properties.Timeout;
+  assert.ok(seconds("WHOLE") + seconds("EACH") < longest && longest < t.Resources.Errands.Properties.VisibilityTimeout);
+  // One slow system takes at most this many at once, and there is room for others beside it.
+  const wire = readFileSync(new URL("../../crates/harbor-server/src/connected/wire.rs", import.meta.url), "utf8");
+  const most = Number(wire.match(/const AT_ONCE: i32 = (\d+)/)[1]);
+  assert.ok(where(t.Resources.CarrierFeed.Properties.ScalingConfig.MaximumConcurrency, "HoldsOne") >= 2 * most);
 });
 
 test("an address that never changes is off unless asked for, and is whole when it is", () => {
@@ -772,18 +795,20 @@ test("only failing requests take an update back", () => {
   assert.deepEqual(t.Outputs.FailingAlarm.Value, { "Fn::GetAtt": ["Failing", "Arn"] });
   const { Metrics: [sum, ...parts], Threshold, DatapointsToAlarm, EvaluationPeriods } = t.Resources.Failing.Properties;
   assert.deepEqual([Threshold, DatapointsToAlarm, EvaluationPeriods], [5, 2, 2]);
-  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed" });
+  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed", there: "not_here" });
   assert.ok(parts.every((p) => p.MetricStat.Stat === "Sum" && p.MetricStat.Period === 60 && !p.ReturnData));
   for (const id of ["away", "broke"]) assert.deepEqual(parts.find((p) => p.Id === id).MetricStat.Metric.Dimensions, [{ Name: "FunctionName", Value: { Ref: "Api" } }]);
 
   // One minute, worked out as CloudWatch does. MAX of several lines is the highest of them, and what is missing is 0.
-  const [, one, less, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
-  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
+  const [, one, less, also, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
+  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0) - (n[also] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
   // Nobody has measured yet whether the gateway counts a request that Lambda turned away, so both have to be right.
   for (const counts of [true, false]) {
-    const after = ({ away = 0, broke = 0, own = 0 }) => minute({ failed: broke + own + (counts ? away : 0), ...(away && { away }), ...(broke && { broke }), ...(own && { own }) });
+    const after = ({ away = 0, broke = 0, own = 0, there = 0 }) => minute({ failed: broke + own + there + (counts ? away : 0), ...(away && { away }), ...(there && { there }), ...(broke && { broke }), ...(own && { own }) });
     assert.equal(after({}), 0, "neither");
     assert.equal(after({ away: 900 }), 0, "only requests turned away");
+    assert.equal(after({ there: 900 }), 0, "only a current system that is not there");
+    assert.equal(after({ there: 900, own: 6 }), 6, "that, and failures of its own");
     assert.equal(after({ own: 6 }), 6, "only answers of its own that say so");
     assert.equal(after({ broke: 4, own: 2 }), 6, "only failures, of both kinds");
     assert.equal(after({ away: 900, broke: 4, own: 2 }), 6, "both");

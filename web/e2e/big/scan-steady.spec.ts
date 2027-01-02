@@ -28,6 +28,15 @@ const record = (page: Page) => page.evaluate(() => {
   requestAnimationFrame(note);
 });
 
+/** The card that ends in 0 is a no. */
+const answers = (page: Page, photo: Photo, asks: number, sent: number[] = []) =>
+  page.route("**/v1/desk/screen/scan", async (r) => {
+    const { text } = r.request().postDataJSON() as { text: string }, n = Number(text.slice(-1));
+    await new Promise((done) => setTimeout(done, asks));
+    sent.push(Date.now());
+    return r.fulfill({ json: { answer: n ? "yes" : "no", entry_id: `entry-${text}`, first_name: n ? someone(n).name.split(" ")[0] : null, photo: n && photo !== "none" ? `entry-${text}` : null, photo_missing: false } });
+  });
+
 async function open(page: Page, photo: Photo, { asks = 60, logo = false } = {}) {
   const sent: number[] = [];
   await page.addInitScript(() => {
@@ -42,14 +51,9 @@ async function open(page: Page, photo: Photo, { asks = 60, logo = false } = {}) 
   });
   await page.route("**/v1/desk/screen/logo?*", async (r) => { await new Promise((done) => setTimeout(done, 500)); return r.fulfill({ contentType: "image/svg+xml", body: picture }); });
   await page.route("**/v1/desk/screen?*", (r) => r.fulfill({ json: { card_lengths: [8], ...(logo && { screens: { ...plain, logo: "mark" } }) } }));
-  await page.route("**/v1/desk/screen/scan", async (r) => {
-    const { text } = r.request().postDataJSON() as { text: string }, n = Number(text.slice(-1));
-    await new Promise((done) => setTimeout(done, asks));
-    sent.push(Date.now());
-    return r.fulfill({ json: { answer: n ? "yes" : "no", entry_id: `entry-${text}`, first_name: n ? someone(n).name.split(" ")[0] : null, photo: n && photo !== "none" ? `entry-${text}` : null, photo_missing: false } });
-  });
+  await answers(page, photo, asks, sent);
   await page.goto("/desk/scan");
-  await expect(page.locator(".scan-says strong")).toHaveText("Scan your card or phone");
+  await expect(page.locator(".scan-says strong:visible")).toHaveText("Scan your card or phone");
   await page.evaluate(() => document.fonts.ready);
   return { sent };
 }
@@ -106,12 +110,37 @@ test("the next answer follows the one before, and a slow one is asked for on the
   await page.waitForTimeout(900);
   await record(page);
   await scan(page, "10000002");
-  await expect(page.locator(".scan-says strong")).toHaveText("Checking", { timeout: 2_000 });
-  await expect(page.locator(".scan-says strong")).toHaveText("Welcome, Mila");
+  await expect(page.locator(".scan-says strong:visible")).toHaveText("Checking", { timeout: 2_000 });
+  await expect(page.locator(".scan-says strong:visible")).toHaveText("Welcome, Mila");
   await page.waitForTimeout(100);
   const frames = await page.evaluate(() => window.painted), looks = turns(frames.map((f) => `${f.look} ${f.ground}`)), waiting = frames.find((f) => f.look === "waiting")!;
   expect(looks).toEqual([`counter ${frames[0]!.ground}`, `waiting ${waiting.ground}`, `heard ${waiting.ground}`, `yes ${frames.at(-1)!.ground}`]);
   expect(waiting.at - frames[0]!.at).toBeLessThan(700);
+});
+
+test("a slow answer moves nothing, and without one they are sent to the front desk", async ({ page }) => {
+  test.setTimeout(90_000);
+  await open(page, "at once", { asks: 2_900, logo: true });
+  const word = page.locator(".scan-says strong:visible"), ends = [["10000001", "Welcome, ", "yes"], ["10000002", "Please see the front desk", "counter"]] as const;
+  for (const [width, height] of sizes) for (const [card, says, look] of ends) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".scan-mode.waiting .scan-logo img")).toBeVisible({ timeout: 15_000 });
+    await expect(word).toHaveText("Scan your card or phone");
+    if (look === "counter") await page.route("**/v1/desk/screen/scan", () => undefined);
+    await page.waitForTimeout(200);
+    await record(page);
+    await scan(page, card);
+    await expect(word).toHaveText("Checking", { timeout: 2_500 });
+    await page.screenshot({ path: `shots/steady-checking-${width}.png` });
+    await expect(word).toContainText(says, { timeout: 12_000 });
+    await page.waitForTimeout(300);
+    const frames = await page.evaluate(() => window.painted), before = frames.filter((f) => f.look !== look), told = `${look} at ${width}`;
+    expect.soft(turns(before.map((f) => `${f.ground} ${JSON.stringify(f.boxes)}`)), `${told}: nothing moves while it is asked`).toHaveLength(1);
+    expect.soft(turns(frames.map((f) => f.look)), told).toEqual(["waiting", "heard", look]);
+    expect.soft(turns(frames.filter((f) => f.look === look).map((f) => `${f.ground} ${JSON.stringify(f.boxes)}`)), `${told}: one answer`).toHaveLength(1);
+    await page.unroute("**/v1/desk/screen/scan");
+    await answers(page, "at once", 2_900);
+  }
 });
 
 test("the logo has its place before it is there, and after each answer", async ({ page }) => {

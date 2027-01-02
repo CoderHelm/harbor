@@ -134,9 +134,8 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
       </header>
       {/* Read out as one, and each answer anew. */}
       <div className="scan-says" role="status" aria-atomic="true" key={now?.id ?? 0}>
-        {!now ? known && <ScanFace says={{ look: "waiting" }} screens={worn.current} logo={logo} />
-          : said === undefined ? <><strong>Checking</strong><p>One moment</p></>
-          : <ScanFace says={saysOf(said)} screens={worn.current} />}
+        {said !== undefined ? <ScanFace says={saysOf(said)} screens={worn.current} />
+          : (now || known) && <ScanFace says={{ look: now ? "checking" : "waiting" }} screens={worn.current} logo={logo} />}
       </div>
       {setup.camera && <Eye hidden={said !== undefined} onRead={hear} />}
     </div>

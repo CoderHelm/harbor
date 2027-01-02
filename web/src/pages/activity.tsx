@@ -20,9 +20,26 @@ function sentence(e: AuditEntry, own?: boolean) {
   switch (e.action) {
     case "person.created": return "Added";
     case "person.updated": return "Changed";
+    case "entry.without_answer": return own ? "Let in without an answer from the other system" : "Let in without an answer from the other system:";
     case "person.adult_said": return `${after.adult_said == null ? "Took back whether they are an adult" : after.adult_said ? "Said they are an adult" : "Said they are a child"}. ${after.reason}${own ? "" : ":"}`;
     case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";
+    case "member.signed_in": return own ? "Signed in" : "Member sign-in:";
+    case "member.signed_out": return own ? "Signed out" : "Member sign-out:";
+    case "member.sign_in_refused": return own ? `Refused a sign-in as them, because ${after.reason}` : `Refused a sign-in, because ${after.reason}:`;
+    case "member.sign_in_reused": return own ? "Signed out, because somebody else had a copy of the sign-in" : "Signed out, because somebody else had a copy of the sign-in:";
+    case "member.signed_out_everywhere": return own ? "Signed out everywhere" : "Signed out everywhere:";
+    case "member.passkey_added": return own ? "Added a passkey" : "Passkey added:";
+    case "member.passkey_removed": return own ? "Removed a passkey" : "Passkey removed:";
+    case "member.password_set": return own ? "Set a password" : "Password set:";
+    case "member.password_removed": return own ? "Removed the password" : "Password removed:";
+    case "member.account_linked": return own ? "Linked another account to sign in with" : "Account linked to sign in with:";
+    case "member.account_unlinked": return own ? "Unlinked an account" : "Account unlinked:";
+    case "member.app_allowed": return own ? "Let another company's app in" : "Let another company's app in:";
+    case "member.app_refused": return own ? `Did not let ${after.app} in` : `Did not let ${after.app} in:`;
+    case "member.app_ended": return own ? "Stopped another company's app" : "Stopped another company's app:";
+    case "person.email_objected": return own ? "Said the new email is not theirs" : "Said the new email is not theirs:";
+    case "person.email_settled": return `Settled which email is right. ${after.reason}${own ? "" : ":"}`;
     case "import.started": return "Sent files to move in";
     case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
     case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
