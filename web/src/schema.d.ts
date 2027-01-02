@@ -10433,6 +10433,26 @@ export interface paths {
         patch: operations["changeStaff"];
         trace?: never;
     };
+    "/v1/staff/{id}/invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the invitation to a password account again, with a new first password. The one before it stops working. Only for somebody
+         *     who has not signed in yet, and at most three times in an hour. Only a person can do this.
+         */
+        post: operations["inviteStaffAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/{id}/passkeys": {
         parameters: {
             query?: never;
@@ -25419,6 +25439,20 @@ export interface components {
             /** @description All the roles they should have from now on. */
             roles?: components["schemas"]["Grant"][] | null;
         };
+        StaffInvitation: {
+            /**
+             * Format: date-time
+             * @description When the last one went out. Null when none did, and when Harbor did not write the day down yet.
+             */
+            sent_at?: string | null;
+            /** @description `sending`, `sent`, `ended` when the first password no longer works, or `not_sent` when `problem` says what happened. */
+            state: string;
+            /**
+             * Format: date-time
+             * @description How long the first password in it works.
+             */
+            works_until?: string | null;
+        };
         StaffMember: {
             /** Format: date-time */
             added_at: string;
@@ -25429,6 +25463,7 @@ export interface components {
             has_directory: boolean;
             /** Format: uuid */
             id: string;
+            invitation?: components["schemas"]["StaffInvitation"] | null;
             /**
              * Format: date-time
              * @description When they last used Harbor.
@@ -64486,6 +64521,55 @@ export interface operations {
             };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inviteStaffAgain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
