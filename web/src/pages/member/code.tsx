@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Schemas } from "../../api";
 import { phone } from "../../beside";
 import { Failed } from "../../ui";
-import { ageOn, type Booking, call, dayAt, hour, said, shortDay, useBookings, useMe, useMemberships, useNow, useVisit } from "./data";
+import { ageOn, type Booking, call, dayAt, dayMonth, hour, said, shortDay, useBookings, useMe, useMemberships, useNow, useVisit } from "./data";
 import { Fact, Part, Row } from "./parts";
 import { usePeople } from "./who";
 
@@ -25,7 +25,11 @@ export function Code() {
   const others = people.filter((p) => p !== who && may.current.includes(p.id));
   const shown = code.data?.code, left = code.data ? Date.parse(code.data.good_until) - Date.now() : 0;
   useEffect(() => { phone.code = shown; return () => { phone.code = undefined; }; }, [shown]);
-  const when = (x: Booking) => { const day = dayAt(x.starts_at, x.time_zone); return said(day !== today && shortDay(day, x.time_zone), hour(x.starts_at, x.time_zone)); };
+  // A class named after its day, such as "Splash, Monday", has the date beside its name and not the same day again.
+  const when = (x: Booking, named = false) => {
+    const day = dayAt(x.starts_at, x.time_zone), word = shortDay(day, x.time_zone);
+    return said(day !== today && (named && x.name.endsWith(word) ? dayMonth(day) : word), hour(x.starts_at, x.time_zone));
+  };
   return (
     <div className="m-code">
       <h1 tabIndex={-1}>Door code</h1>
@@ -42,7 +46,7 @@ export function Code() {
       </div>
       {others.length > 0 && (
         <Part title="Show the code of">
-          <ul>{others.map((p) => { const its = next(p.id); return <Row key={p.id} title={p.name} text={its ? `${its.name}, ${when(its)}` : "Nothing booked"} onOpen={() => { setWhose(p.id); window.scrollTo(0, 0); }} />; })}</ul>
+          <ul>{others.map((p) => { const its = next(p.id); return <Row key={p.id} title={p.name} text={its ? `${its.name}, ${when(its, true)}` : "Nothing booked"} onOpen={() => { setWhose(p.id); window.scrollTo(0, 0); }} />; })}</ul>
         </Part>
       )}
     </div>

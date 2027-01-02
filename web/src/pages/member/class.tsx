@@ -4,7 +4,7 @@ import { Failure } from "../../api";
 import { useKeptEach } from "../../kept";
 import { Button, Failed } from "../../ui";
 import { isAsked, useRequests } from "./asked";
-import { BookingSheet } from "./booking";
+import { BookingSheet, untilThen } from "./booking";
 import { keepDate } from "./calendar";
 import { names } from "./coming";
 import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, local, longDay, minutes, renew, said, shortDay, span, until, useBookings, useCover } from "./data";
@@ -33,7 +33,7 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
   const free = rows.filter((r) => !r.why), stays = rows.filter((r) => r.has || r.asked), cannot = rows.filter((r) => r.why && !r.has && !r.asked), alone = people.length === 1;
   // Whoever it was looked for, or the member, or the first child who can go. Nobody chosen is a choice as well.
   const going = picked ? free.filter((r) => picked.includes(r.who.id)) : came ? [] : [free.find((r) => r.who.id === first) ?? (stays.length ? undefined : free[0])].filter((r) => r !== undefined);
-  const late = Boolean(c.free_until) && Date.parse(c.free_until!) <= Date.now(), costs = [c.late_cost, c.missed_cost].filter(Boolean).join(" ");
+  const late = Boolean(c.free_until) && Date.parse(c.free_until!) <= Date.now();
 
   // One person after the other, each with a key of their own, so pressing twice books once. Who got in and who did not is kept apart.
   const book = async () => {
@@ -59,7 +59,12 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
   const into = came?.filter((x) => x.booking?.state === "booked") ?? [], line = came?.filter((x) => x.booking?.state === "waiting") ?? [], open = came?.filter((x) => x.asked) ?? [];
   const say = (all: Came[], a: string) => all.length > 0 && `${a}${alone ? "" : ` for ${names(all.map((x) => x.who.name))}`}.`;
   const block = alone && rows[0]?.why && !rows[0].has && !rows[0].asked ? rows[0].why : undefined, mine = own.find((b) => b.state === "booked");
-  const rule = costs && `${late ? "It is already too late to cancel for free." : `Free to cancel until ${until(c.free_until!, zone)}.`} ${local(costs)}`;
+  // What giving the place up costs goes by what each pays with. The same for all is said once, and otherwise it is a line for each.
+  const gratis = c.free_until && !late ? `free to cancel until ${until(c.free_until, zone)}.` : undefined, upper = (x?: string) => x && x.charAt(0).toUpperCase() + x.slice(1);
+  const pays = going.map(({ who, its }) => ({ who: who.name, cost: [its?.late_cost, its?.missed_cost].filter(Boolean).map((x) => local(x!)).join(" ") }));
+  const kinds = [...new Set(pays.map((x) => x.cost))].map((cost) => ({ cost, who: names(pays.filter((x) => x.cost === cost).map((x) => x.who)) }));
+  const rules = kinds.length < 2 ? [[late && kinds[0]?.cost ? "It is already too late to cancel for free." : upper(gratis), kinds[0]?.cost].filter(Boolean).join(" ")]
+    : kinds.map(({ who, cost }) => { const what = cost ? cost.charAt(0).toLowerCase() + cost.slice(1) : gratis; return what && `${who}: ${what}`; });
   return (
     <div className="m-class">
       <h1 tabIndex={-1}>{c.name}</h1>
@@ -87,9 +92,9 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
           <>
             <Button kind="main" busy={busy} disabled={!going.length} onClick={book}>{!going.length ? "Choose who is going" : alone ? text : `${text} for ${names(going.map((g) => g.who.name))}`}</Button>
             {c.state === "open" && going.length > c.places_left && <p className="m-red">Only {c.places_left} {c.places_left === 1 ? "place is" : "places are"} left.</p>}
-            {rule && <p>{rule}</p>}
+            {rules.map((x) => x && <p key={x}>{x}</p>)}
           </>
-        ) : mine ? <><Button onClick={() => keepDate(mine, said(c.room, club.name))}>Add to calendar</Button>{rule && <p>{rule}</p>}</>
+        ) : mine ? <><Button onClick={() => keepDate(mine, said(c.room, club.name))}>Add to calendar</Button>{untilThen(mine, zone) && <p>{untilThen(mine, zone)}</p>}</>
           : block ? <p>{block}</p> : !own.length && !rows.some((r) => r.asked) && <p>{bookable ? "Nobody of your family can go to this class." : closed(c, zone)}</p>}
       </div>
       {change && <BookingSheet booking={own.find((b) => b.id === change.id) ?? change} onClose={() => setChange(undefined)} />}

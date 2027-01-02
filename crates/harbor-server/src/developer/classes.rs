@@ -126,8 +126,23 @@ pub struct MemberClass {
 }
 
 impl ClassRow {
+    /// What cancelling late and not coming cost, in words. Without knowing whose place it is, it says for whom a session is lost.
+    fn costs(&self, from_pack: Option<bool>) -> (Option<String>, Option<String>) {
+        let (terms, currency) = (&self.shown.terms, self.currency.as_str());
+        let cost = |what: &str, act: &str| match (what, terms.fee_minor, from_pack) {
+            // What another system asks is not known here.
+            _ if self.shown.kept_elsewhere => None,
+            ("fee", Some(fee), _) => Some(format!("{act} costs {} {currency}.", money::format(fee, currency))),
+            ("lose_session", _, None) => Some(format!("{act} uses up the session if you book with a pack.")),
+            ("lose_session", _, Some(true)) => Some(format!("{act} uses up a visit.")),
+            _ => None,
+        };
+        let (late, missed) = (terms.late_cancel.as_str(), terms.no_show.as_str());
+        if late == missed { (cost(late, "Cancelling late or not coming"), None) } else { (cost(late, "Cancelling late"), cost(missed, "Not coming")) }
+    }
+
     fn seen(self, now: DateTime<Utc>) -> Result<MemberClass> {
-        let currency = self.currency.as_str();
+        let (late_cost, missed_cost) = self.costs(None);
         let (s, starts) = (&self.shown, self.shown.starts_at);
         let opens = s.terms.opens(starts)?;
         let state = match () {
@@ -144,16 +159,6 @@ impl ClassRow {
             () if self.waiting < self.waitlist_size && now <= s.terms.waitlist_until(starts) => "waitlist",
             () => "full",
         };
-        // What another system asks is not known here.
-        let cost = |what: &str, act: &str| match (what, s.terms.fee_minor) {
-            _ if s.kept_elsewhere => None,
-            ("fee", Some(fee)) => Some(format!("{act} costs {} {currency}.", money::format(fee, currency))),
-            ("lose_session", _) => Some(format!("{act} uses up the session if you book with a pack.")),
-            _ => None,
-        };
-        let (late, missed) = (&s.terms.late_cancel, &s.terms.no_show);
-        let (late_cost, missed_cost) =
-            if late == missed { (cost(late, "Cancelling late or not coming"), None) } else { (cost(late, "Cancelling late"), cost(missed, "Not coming")) };
         let free_until = late_cost.is_some().then(|| s.terms.free_until(starts));
         let class = Class {
             id: self.id,
@@ -194,7 +199,7 @@ impl BookingRow {
         let late_cost = match (asks, terms.fee_minor) {
             ("fee", Some(fee)) => Some(format!("Cancelling late costs {} {}.", money::format(fee, &self.currency), self.currency)),
             ("lose_session", _) if self.from_pack => Some("The session does not go back to your pack.".into()),
-            ("lose_session", _) => Some("This counts as a late cancellation.".into()),
+            // Without a pack there is nothing to lose.
             _ => None,
         };
         // Once it was given up or has begun, the old time is no news.
@@ -210,7 +215,7 @@ impl BookingRow {
             state: if self.state == "no_show" { "missed".into() } else { self.state },
             in_line: self.in_line,
             in_line_at: self.in_line_at,
-            free_until: late_cost.is_some().then(|| terms.free_until(self.shown.starts_at)),
+            free_until: ["fee", "lose_session"].contains(&asks).then(|| terms.free_until(self.shown.starts_at)),
             late_cost,
             can_cancel,
             moved_from: self.moved_from.filter(|_| ahead),
@@ -309,6 +314,11 @@ pub struct ClassCover {
     by: Option<String>,
     /// What stands in the way, and what to do about it.
     why: Option<String>,
+    /// What it costs this person to cancel late, by what the place goes on. Nothing when it costs them nothing.
+    #[schema(example = "Cancelling late uses up a visit.")]
+    late_cost: Option<String>,
+    /// The same for not coming, where that is not said with it.
+    missed_cost: Option<String>,
 }
 
 /// For the member and each child they may book for: what covers one class, or why it does not. Nobody else is in it.
@@ -320,17 +330,20 @@ pub async fn cover(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> 
     let club = club_of(&mut db, id).await?.ok_or_else(|| Error::not_found("class"))?;
     me.site.shows(club)?;
     let s = sessions::one(&mut db, id).await?;
+    let class: ClassRow = sqlx::query_as(fixed(class_rows("s.id = $1"))).bind(id).fetch_one(&mut *db).await?;
     let mut all = Vec::new();
     for person in acts_for(&mut db, &me, "book_for").await? {
         let (cover, stop) = bookings::standing(&mut db, &s, person).await?;
         let why = if stop.is_empty() { None } else { Some(refused(&stop, person == me.id).to_string()) };
-        let by = cover.filter(|_| why.is_none()).map(|c| match c {
+        let cover = cover.filter(|_| why.is_none());
+        let (late_cost, missed_cost) = cover.as_ref().map(|c| class.costs(Some(matches!(c, Cover::Pack { .. })))).unwrap_or_default();
+        let by = cover.map(|c| match c {
             Cover::Open => "Nothing to pay".into(),
             Cover::Membership(plan) if plan.to_lowercase().contains("membership") => plan,
             Cover::Membership(plan) => format!("{plan} membership"),
             Cover::Pack { name, left, .. } => format!("{name}, {left} left"),
         });
-        all.push(ClassCover { person_id: person, covered: why.is_none(), by, why });
+        all.push(ClassCover { person_id: person, covered: why.is_none(), by, why, late_cost, missed_cost });
     }
     Ok(Json(all))
 }

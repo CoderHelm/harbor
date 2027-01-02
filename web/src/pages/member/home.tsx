@@ -42,12 +42,11 @@ export function Home() {
   );
 }
 
-/** How long until it begins, or the day when that is not today. */
-function away(b: { starts_at: string; ends_at: string }, zone: string, now: number) {
-  const left = Math.ceil((Date.parse(b.starts_at) - now) / 60_000), day = dayAt(b.starts_at, zone);
+/** How long until it begins, for a class of today. */
+function away(b: { starts_at: string }, now: number) {
+  const left = Math.ceil((Date.parse(b.starts_at) - now) / 60_000);
   if (left <= 0) return "On now";
   if (left < 60) return `in ${left} ${left === 1 ? "minute" : "minutes"}`;
-  if (day !== dayAt(now, zone)) return shortDay(day, zone);
   const hours = Math.round(left / 60);
   return `in ${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
@@ -56,9 +55,11 @@ function away(b: { starts_at: string; ends_at: string }, zone: string, now: numb
 function Next({ next, now }: { next?: Going; now: number }) {
   const { people } = useFamily(), leaving = useLeaving(), b = next?.b, code = <LinkButton kind={b && "main"} to="/my/code"><Drawn name="code" size={18} />Show door code</LinkButton>;
   if (!b) return <section className="m-next m-none" aria-label="Next"><p><strong>Nothing booked</strong></p><LinkButton kind="main" to="/my/classes">Find a class</LinkButton>{code}</section>;
+  // Another day stands before the time, so that nobody takes it for today.
+  const day = dayAt(b.starts_at, b.time_zone), today = day === dayAt(now, b.time_zone);
   return (
     <section className="m-next" aria-label="Next">
-      <p><strong>{hour(b.starts_at, b.time_zone)}</strong><span><Aloud />{away(b, b.time_zone, now)}</span></p>
+      <p><strong>{said(!today && shortDay(day, b.time_zone), hour(b.starts_at, b.time_zone))}</strong>{today && <span><Aloud />{away(b, now)}</span>}</p>
       <div><b>{b.name}{people.length > 1 && ` for ${names(next.who.map((w) => w.name))}`}</b>{next.of.some(leaving) ? "Checking your cancellation" : moved(b) ?? said(b.room, b.coach)}</div>
       {code}
     </section>

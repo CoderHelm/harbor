@@ -567,6 +567,14 @@ async fn same_as_the_class(a: &mut Visitor, club: &str) -> (usize, usize) {
                 !check.body["refusals"].as_array().unwrap().iter().any(|r| DECIDE.contains(&r["code"].as_str().unwrap()))
             };
             assert_eq!(fits, stands, "{} on {}: {said:?}", c["name"], c["date"]);
+            // What cancelling late costs is said for this person, by what they pay with.
+            let pack = said["by"].as_str().is_some_and(|b| b.ends_with(" left"));
+            let costs =
+                c["late_cost"].as_str().filter(|_| said["covered"] == true).and_then(|all| match all.strip_suffix("the session if you book with a pack.") {
+                    Some(act) => pack.then(|| format!("{act}a visit.")),
+                    None => Some(all.to_string()),
+                });
+            assert_eq!(said["late_cost"], json!(costs), "{} on {}: {said:?}", c["name"], c["date"]);
             if fits { yes += 1 } else { no += 1 }
         }
     }

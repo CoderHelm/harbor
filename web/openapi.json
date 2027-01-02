@@ -65142,6 +65142,21 @@
           "covered": {
             "type": "boolean"
           },
+          "late_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it costs this person to cancel late, by what the place goes on. Nothing when it costs them nothing.",
+            "example": "Cancelling late uses up a visit."
+          },
+          "missed_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same for not coming, where that is not said with it."
+          },
           "person_id": {
             "type": "string",
             "format": "uuid"

@@ -8,6 +8,14 @@ import { type Booking, call, dayAt, inLine, local, renew, said, say, shortDay, s
 import { Fact, Sheet } from "./parts";
 import { moved } from "./week";
 
+/** Until when a place can be given up for free, and what it costs after that. Nothing once it is too late, or where it never costs anything. */
+export function untilThen(b: Booking, zone: string) {
+  if (b.state !== "booked" || !b.free_until || Date.parse(b.free_until) <= Date.now()) return undefined;
+  // "Cancelling late costs" says by itself when it holds. The other sentence is about now, and here it is not late yet.
+  const cost = b.late_cost && (b.late_cost.startsWith("Cancelling late") ? local(b.late_cost) : `After that, ${b.late_cost.charAt(0).toLowerCase()}${b.late_cost.slice(1)}`);
+  return `Free to cancel until ${until(b.free_until, zone)}.${cost ? ` ${cost}` : ""}`;
+}
+
 /** One booking, and giving it up. What that costs is said before, and stands above the button that does it. */
 export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking; cancel?: boolean; onClose: () => void }) {
   const client = useQueryClient(), leaving = useLeaving()(b), { people } = useFamily(), who = people.find((p) => p.id === b.person_id), club = useClubs().data?.find((c) => c.id === b.club_id);
@@ -21,9 +29,7 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
   const day = shortDay(dayAt(b.starts_at, zone), zone), word = waiting ? "Leave waitlist" : "Cancel booking";
   // The sum alone goes into the button. Where it is no sum, such as a visit of a pack, the sentence says it.
   const sum = late ? local(b.late_cost!).match(/costs (.*)\.$/)?.[1] : undefined;
-  // "Cancelling late costs" says by itself when it holds. The other sentences are about now, and here it is not late yet.
-  const then = b.late_cost && (b.late_cost.startsWith("Cancelling late") ? local(b.late_cost) : `After that, ${b.late_cost.charAt(0).toLowerCase()}${b.late_cost.slice(1)}`);
-  const rule = !late && b.state === "booked" && then && b.free_until && `Free to cancel until ${until(b.free_until, zone)}. ${then}`;
+  const rule = !late && untilThen(b, zone);
   return (
     <Sheet title={sure ? `${word}?` : b.name} onClose={onClose}>
       <p className="m-lead">{sure && <>{b.name}<br /></>}{day}, {span(b, zone)}</p>

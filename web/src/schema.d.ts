@@ -12803,6 +12803,13 @@ export interface components {
              */
             by?: string | null;
             covered: boolean;
+            /**
+             * @description What it costs this person to cancel late, by what the place goes on. Nothing when it costs them nothing.
+             * @example Cancelling late uses up a visit.
+             */
+            late_cost?: string | null;
+            /** @description The same for not coming, where that is not said with it. */
+            missed_cost?: string | null;
             /** Format: uuid */
             person_id: string;
             /** @description What stands in the way, and what to do about it. */

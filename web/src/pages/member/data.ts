@@ -19,7 +19,7 @@ export type Booking = Schemas["MemberBooking"];
 export type Membership = Schemas["MyMembership"] & { /** Only for the member who pays, and only while there is one. */ next_payment: { on: string; amount: Schemas["Money"] } | null };
 export type Signed = { id: string; title: string; person_id: string; signed_on: string; signed_by: string; good_until: string | null; counts: boolean; has_file: boolean };
 /** What lets somebody into a class, or what stands in the way. */
-export type Cover = { person_id: string; covered: boolean; /** The membership or the pack it goes on. */ by: string | null; why: string | null };
+export type Cover = { person_id: string; covered: boolean; /** The membership or the pack it goes on. */ by: string | null; why: string | null; /** What cancelling late and not coming cost this person. */ late_cost: string | null; missed_cost: string | null };
 /** The club today, as it wrote it itself. The hours are by its own clock, as 06:00. */
 export type ClubDay = { address: string | null; phone: string | null; closed: boolean; why: string | null; hours: { area: string | null; opens: string; closes: string }[] };
 /** A class the member keeps coming to, and the next one of it. */
