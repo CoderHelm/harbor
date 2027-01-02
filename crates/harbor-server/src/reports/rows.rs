@@ -166,10 +166,10 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
         let role = if taught { format!("(SELECT st.role {coach})") } else { "NULL::text".into() };
         format!(
         "SELECT x.about AS id, coalesce(s.title, a.name) AS name, x.club_id, c.name AS club_name, x.value, NULL::uuid AS person_id, NULL::text AS plan, NULL::date AS last_day,
-           NULL::boolean AS taken_back, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, x.parts[2] AS places, x.parts[3] AS booked,
+           NULL::boolean AS taken_back, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, x.parts[2] AS places, x.parts[3] AS booked,
            x.parts[4] AS no_shows, x.parts[5] AS late_cancellations, x.parts[6] = 1 AS not_marked,
            NULL::date AS starts_on, NULL::bigint AS price_minor, NULL::text AS currency, NULL::text AS every, NULL::text AS sold_by, NULL::text AS came_by, {role} AS role,
-           to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
+           to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN bookings.session s ON s.id = x.about JOIN bookings.activity a ON a.id = s.activity_id"
         )
     } else {

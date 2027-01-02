@@ -37,7 +37,9 @@ GRANT DELETE ON platform.report_day, platform.report_day_split, platform.report_
 -- The front door of a server with many teams. Empty everywhere else.
 GRANT DELETE ON platform.front_link, platform.front_session, platform.team_person, platform.team_job TO harbor_app;
 -- The rules of the clocks come with an update and with nothing else.
-REVOKE INSERT, UPDATE ON platform.zone FROM harbor_app;
+REVOKE INSERT, UPDATE ON platform.zone, platform.zone_known FROM harbor_app;
+-- What has to be moved after they changed is listed again until it is done.
+GRANT DELETE ON platform.clock_mended TO harbor_app;
 -- How floors are divided. The program reads it all, and changes it by the one function that keeps bookings apart.
 GRANT USAGE ON SCHEMA spaces TO harbor_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA spaces TO harbor_app;

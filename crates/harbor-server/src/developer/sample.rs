@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{Datelike, Days, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Days, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc};
 use harbor_core::zone::Zone;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -76,6 +76,12 @@ struct Where {
     zone_name: String,
 }
 
+impl Where {
+    fn shows(&self, at: DateTime<Utc>) -> String {
+        at.with_timezone(&self.zone).format("%Y-%m-%dT%H:%M").to_string()
+    }
+}
+
 async fn club(db: &mut PgConnection, id: Uuid) -> Result<Where> {
     let zone_name: String = sqlx::query_scalar("SELECT time_zone FROM platform.club WHERE id = $1").bind(id).fetch_one(db).await?;
     let zone = zone_name.parse().map_err(|_| Error::Broken(anyhow::anyhow!("a club has an unknown time zone")))?;
@@ -113,6 +119,7 @@ impl Sample {
             description: None,
             date: day,
             starts_at,
+            starts_local: at.shows(starts_at),
             ends_at: starts_at + Duration::minutes(minutes),
             coach: Some(coach.into()),
             room: Some(room.into()),
@@ -120,6 +127,7 @@ impl Sample {
             places_left: left,
             state: state.into(),
             opens_at: (state == "not_yet").then_some(opens),
+            opens_local: (state == "not_yet").then(|| at.shows(opens)),
         }
     }
 
@@ -135,12 +143,14 @@ impl Sample {
             club_id: at.id,
             time_zone: at.zone_name.clone(),
             starts_at: c.starts_at,
+            starts_local: c.starts_local,
             ends_at: c.ends_at,
             coach: c.coach,
             room: c.room,
             state: if h.state == "booked" && !ahead { "attended".into() } else { h.state.into() },
             in_line: (h.state == "waiting").then_some(1),
             in_line_at: None,
+            in_line_at_local: None,
             free_until: Some(c.starts_at - Duration::hours(12)),
             late_cost: Some("You lose the session.".into()),
             can_cancel: ahead && h.state != "cancelled",
