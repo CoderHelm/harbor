@@ -21,7 +21,7 @@ use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
-use crate::developer::limits;
+use crate::developer::{limits, open};
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::list_kinds::KINDS;
@@ -842,7 +842,7 @@ pub(crate) async fn start(
     device: &str,
 ) -> Result<(String, i64)> {
     let token = secret();
-    let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now() WHERE id = $1 AND disabled_at IS NULL RETURNING name")
+    let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now(), problem = CASE WHEN last_sign_in_at IS NOT NULL THEN problem END WHERE id = $1 AND disabled_at IS NULL RETURNING name")
         .bind(staff)
         .fetch_optional(&mut *db)
         .await?;
@@ -1119,7 +1119,7 @@ pub struct Session {
     pub setup: Option<setup::SetupLeft>,
     /// Whether this person teaches, so that they have a day of their own.
     pub coach: bool,
-    /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
+    /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views. `members` where members have pages.
     pub has: Vec<String>,
     /// The lists a view can be saved of, and that can be written to a file, among those this person sees.
     pub lists: Vec<String>,
@@ -1136,7 +1136,10 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
         _ => vec![],
     };
     let team = app.team.as_ref().map(|t| t.name.clone());
-    let has = ["bulk", "views"].map(String::from).to_vec();
+    let mut has = ["bulk", "views"].map(String::from).to_vec();
+    if open::to_members(&app) {
+        has.push("members".into());
+    }
     let kept = KINDS.iter().filter(|k| caller.person().is_ok() && k.mine(&caller).is_ok());
     let lists = kept.map(|k| (k.list)().name.to_string()).collect();
     match caller {

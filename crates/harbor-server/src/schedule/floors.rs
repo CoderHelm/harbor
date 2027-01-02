@@ -27,7 +27,7 @@ const LISTED: i64 = 50;
 pub struct SpacePart {
     /// A space the club has already. It keeps its name and its bookings.
     pub id: Option<Uuid>,
-    /// The name of a new part.
+    /// The name of a new part. It is set up and cleared in the same minutes as the whole, until you change that.
     pub name: Option<String>,
     /// How many people fit into a new part.
     pub holds: Option<i32>,
@@ -99,10 +99,10 @@ async fn meetings(db: &mut PgConnection, site: &Site, whole: Uuid, parts: &Value
 }
 
 /// What these uses are.
-async fn uses(db: &mut PgConnection, site: &Site, ids: &[Uuid]) -> Result<Vec<BlockedBy>> {
+pub(super) async fn uses(db: &mut PgConnection, site: &Site, ids: &[Uuid]) -> Result<Vec<BlockedBy>> {
     type Row = (bool, Uuid, String, Uuid, String, DateTime<Utc>, DateTime<Utc>);
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT s.id IS NOT NULL, u.source_id, coalesce(s.title, o.name, a.name, h.title, ''), sp.id, sp.name, lower(u.during), coalesce(s.ends_at, upper(u.during))
+        "SELECT s.id IS NOT NULL, u.source_id, coalesce(s.title, o.name, a.name, h.title, ''), sp.id, sp.name, coalesce(s.starts_at, h.starts_at), coalesce(s.ends_at, h.ends_at)
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id LEFT JOIN bookings.session s ON s.id = u.source_id
          LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id LEFT JOIN bookings.space_hold h ON h.id = u.source_id
          WHERE u.source_id = ANY($1) ORDER BY lower(u.during), u.source_id",
@@ -240,12 +240,14 @@ pub async fn divide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             Some(part) => part,
             None => {
                 let (part, name) = (Uuid::now_v7(), filled("name", p.name.as_deref().unwrap_or_default())?);
-                sqlx::query("INSERT INTO bookings.space (id, club_id, kind, name, holds) VALUES ($1, $2, $3, $4, $5)")
+                sqlx::query("INSERT INTO bookings.space (id, club_id, kind, name, holds, setup_minutes, clearing_minutes) VALUES ($1, $2, $3, $4, $5, $6, $7)")
                     .bind(part)
                     .bind(club)
                     .bind(&before[0].kind)
                     .bind(name)
                     .bind(p.holds)
+                    .bind(before[0].setup_minutes)
+                    .bind(before[0].clearing_minutes)
                     .execute(&mut **tx)
                     .await
                     .said()?;

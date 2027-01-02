@@ -66,6 +66,8 @@ body:has(.drawer) .agenda thead th:nth-child(1) { width: 90px; } .agenda .time b
 .tt-edge { position: absolute; inset: auto 0 0; height: 8px; cursor: ns-resize; touch-action: none; } .tt-block:hover .tt-edge::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 20px; height: 2px; translate: -50% 0; background: var(--edge); }
 .tt-hold { position: absolute; display: flex; flex-direction: column; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); font-size: .875rem; line-height: 1.1875rem; text-align: left; overflow: hidden; } .tt-hold > * { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tt-hold span { color: var(--mute); }
 .tt-other { background: repeating-linear-gradient(135deg, var(--soft) 0 6px, var(--page) 6px 12px); } .tt-other:hover { border-color: var(--ink); }
+/* The time a room is set up and cleared. Nothing is booked then, so it is no block */
+.tt-around { position: absolute; background: repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 5px); }
 .tt-ghost { position: absolute; z-index: 3; inset-inline: 2px; padding: 5px 8px; border: 2px solid var(--blue); border-radius: 6px; background: color-mix(in srgb, var(--raised) 80%, transparent); font-size: .875rem; line-height: 1.1875rem; pointer-events: none; overflow: hidden; } .tt-ghost.no { border-color: var(--red); }
 .tt-now { position: absolute; z-index: 1; inset-inline: -1px 0; height: 2px; background: var(--ink); pointer-events: none; }
 .tt-says { position: absolute; z-index: 4; left: calc(60px + (100% - 60px) / var(--columns) * var(--at)); margin-top: 48px; max-width: 280px; padding: 8px 12px; border: 1px solid var(--blue); border-radius: 6px; background: var(--raised); font-size: .875rem; line-height: 1.25rem; pointer-events: none; } .tt-says > * { display: block; } .tt-says.no { border-color: var(--red); } .tt-says.no strong { color: var(--red); }
@@ -109,3 +111,9 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
   .on-phone, .if-tight { display: block; }
 }
 .sheet-facts + .field { margin-top: 16px; } .sheet-facts + p { margin-top: 16px; }
+
+/* What members see of a coach, beside the words themselves */
+.coach-card { display: grid; grid-template-columns: minmax(0, 560px) minmax(300px, 420px); gap: 32px 56px; align-items: start; padding-top: 16px; } .coach-card > form { display: grid; gap: 20px; } .coach-card footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.coach-card .notice { padding: 12px 14px; border-radius: 8px; background: var(--soft); } .coach-card .my { display: block; min-height: 0; margin-top: 12px; padding: 4px 20px; border: 1px solid var(--line); border-radius: 10px; } .coach-card .my h2 { margin-top: 20px; }
+@media (max-width: 1000px) { .coach-card { grid-template-columns: minmax(0, 560px); } }
+.day-links { display: flex; flex-wrap: wrap; gap: 4px 20px; }

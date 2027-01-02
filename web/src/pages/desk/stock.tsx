@@ -60,13 +60,13 @@ function OpenItem({ row, ...its }: { row: Row; club: Club; clubs: Club[]; onClos
 
 function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; clubs: Club[]; onClose: () => void }) {
   const [open, setOpen] = useState<"edit" | "count" | "retire">();
-  const everywhere = useEverywhere("access.manage"), sets = useMay("access.manage"), at = useWhen();
-  const moves = useQuery({ queryKey: ["stock", "movements", i.id, club.id, i.on_hand], queryFn: () => ask(api.GET("/v1/stock/{id}/movements", { params: { path: { id: i.id }, query: { club_id: club.id } } })) });
+  const everywhere = useEverywhere("access.manage"), sets = useMay("access.manage"), counts = useMay("desk.use"), at = useWhen();
+  const moves = useQuery({ enabled: counts, queryKey: ["stock", "movements", i.id, club.id, i.on_hand], queryFn: () => ask(api.GET("/v1/stock/{id}/movements", { params: { path: { id: i.id }, query: { club_id: club.id } } })) });
   const retire = useChange((_: null, key) => ask(api.POST("/v1/stock/{id}/retire", { params: { path: { id: i.id } }, headers: key })), { fresh: ["stock", "list"], done: () => { toast(`${i.name} is no longer sold.`); onClose(); } });
   return (
-    <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<>{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}{sets && <Button onClick={() => setOpen("edit")}>Edit</Button>}{everywhere && <Button onClick={() => setOpen("retire")}>Stop selling it</Button>}</>}>
+    <Panel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} follows onClose={onClose} foot={<>{counts && i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}{sets && <Button onClick={() => setOpen("edit")}>Edit</Button>}{everywhere && <Button onClick={() => setOpen("retire")}>Stop selling it</Button>}</>}>
       <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Members pay", i.rates.length > 0 && <>{i.rates.map((r) => <span key={r.plan_id ?? "every"} className="own-line">{money(r.price_minor, i.currency)}{r.plan && ` with ${r.plan}`}</span>)}</>], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
-      {i.counted && (
+      {counts && i.counted && (
         <Section title="Stock history">
           {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={3} /> : !moves.data.length ? <p className="quiet">Nothing yet.</p> : (
             <ul className="lines">{moves.data.map((m) => <li key={m.id}><span><strong>{said[m.kind] ?? m.kind}{m.other_club && ` ${m.quantity < 0 ? "to" : "from"} ${m.other_club}`}</strong><small>{[at(m.created_at, club.time_zone), m.by, m.reason].filter(Boolean).join(", ")}</small></span><b>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</b></li>)}</ul>
