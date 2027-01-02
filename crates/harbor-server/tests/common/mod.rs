@@ -315,6 +315,15 @@ impl Client {
     }
 }
 
+/// Changes what never changes, such as the time of something that is over. Harbor may be at work on the same table, so only
+/// the rows are held, and the rules stay on for everybody else.
+pub async fn past_the_rules(pool: &PgPool, sql: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// For how many hours the list a door gets now is good.
 pub async fn list_hours(door: &Client) -> i64 {
     let list = door.get("/v1/machine/allow-list").await;
