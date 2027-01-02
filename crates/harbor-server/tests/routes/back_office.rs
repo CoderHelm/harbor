@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{Any, AnyRole, Both, May, Nothing, Report, SignedIn, Two};
+use super::Asks::{Any, AnyRole, Both, May, Nothing, Report, SignedIn, Together};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -84,7 +84,7 @@ pub fn routes() -> Vec<Route> {
         ("askAuditLog", May("audit.read", Its), json!("q=who")),
         ("listAuditFilters", May("audit.read", Its), none()),
         ("listAuditGaps", May("settings.manage", Every), none()),
-        ("downloadAuditLog", person(Two("audit.read", "export.read")), none()),
+        ("downloadAuditLog", person(Together("audit.read", "export.read")), none()),
         ("readUpdates", person(May("settings.manage", Every)), none()),
         ("startUpdate", person(May("settings.manage", Every)), json!({ "version": "x" })),
         ("readSetupSteps", person(May("settings.manage", Every)), none()),
@@ -131,6 +131,7 @@ pub fn routes() -> Vec<Route> {
         ("changeStaff", person(May("staff.manage", Its)), none()),
         ("endStaffSessions", person(May("staff.manage", Its)), none()),
         ("resetSecondStep", person(May("staff.manage", Its)), none()),
+        ("inviteStaffAgain", person(May("staff.manage", Its)), none()),
         ("listStaffPasskeys", May("staff.manage", Its), none()),
         ("allowStaffPasskey", person(May("staff.manage", Its)), none()),
         ("removeStaffPasskey", person(May("staff.manage", Its)), none()),

@@ -278,6 +278,7 @@ const SUBJECT: &str = "CASE a.subject_type
   WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)
   WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id)
   WHEN 'club' THEN (SELECT name FROM platform.club WHERE id = a.subject_id)
+  WHEN 'members_look' THEN (SELECT name FROM platform.club WHERE id = a.subject_id)
   WHEN 'region' THEN (SELECT name FROM platform.region WHERE id = a.subject_id)
   WHEN 'club_set' THEN (SELECT name FROM platform.club_set WHERE id = a.subject_id)
   WHEN 'activity' THEN (SELECT name FROM bookings.activity WHERE id = a.subject_id)

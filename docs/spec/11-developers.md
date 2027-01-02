@@ -71,6 +71,37 @@ A code has eight digits, lasts ten minutes and allows five tries. Five codes can
 
 When a family shares one address, the page asks which adult it is, after the code is proven. Children do not sign in. The adults responsible for them act for them.
 
+### From the club's current system
+
+While a club is [connected](13-connected.md) to its current system, members who are signed in there in the club's own app can come over without typing anything. An administrator switches it on for one connection. It is off at first.
+
+1. Each time the app is opened, it sends the name and the token of that sign-in to `/v1/oauth/token`, with a proof of the phone's key. The client does this with `signIn.comeOver`.
+2. Harbor shows them once to the members' address of that system and gets the entry code of whoever is signed in there. An administrator enters that address, and Harbor takes only a host that belongs to the connected system.
+3. Harbor asks the same system over the club's own connection whose code that is.
+4. Both answers, the name and one imported record have to agree. Then the phone is signed in to Harbor.
+
+- The token is never stored or logged, and it is sent to no other address. Where another function calls out, the name and the token wait for it sealed. The entry code is not kept, shown or used at a door.
+- **It is good for entry and the member's own bookings.** Every other route answers `sign_in_needed`, also for a child of the member. Signing in with a code by email opens the rest.
+- **It lasts 7 days,** and the app gets another 7 by showing the token again, a day later at the earliest. From the switch it lasts 30 days, and then the member signs in by email.
+- **One phone for each member.** While it is signed in, a second phone goes by email. That email says since when another phone has been signed in, and using the code signs that one out. An email that is newer than the phone's sign-in, or that changed in the last 30 days, does not count. The front desk checks it first. It sees the phone on the member's page and can sign it out. A sign-in that ran out stands in nobody's way.
+- **Nobody is found by email here.** A child, somebody who is blocked, a closed record, no imported record or several, two answers that differ, and an answer that is late or unclear: each gets the same `sign_in_needed`, and staff read the reason in the activity.
+- **Doors come first.** Coming over has three places of its own among the calls to that system, and takes none from a door. After 10 sign-ins in a row that the system did not know, the address they came from waits for up to 15 minutes. After 100 in a row from several addresses, within 15 minutes, nobody comes over for 15 minutes. Members sign in by email meanwhile. An administrator sees both in the activity, and the second in `paused_until`. An answer that is missing or unclear counts for neither.
+- Switching it off signs out every phone that came over. When it is switched on again, members come over anew, and the system is asked both questions again.
+- **Signing out.** Whoever signed out in the app can come over again with the same phone and the same app, and the system is asked both questions again. Whoever was signed out by the front desk, or signed in by email since, signs in by email.
+
+Several members can share one phone, so the app tells Harbor about a change of its own user:
+
+```ts
+// Each time the app is opened, and after somebody signs in to it.
+const theirs = { name, token };
+if (!(await harbor.signIn.comeOver(theirs))) await harbor.signIn.start();
+
+// When the app's own user signs out.
+await harbor.signIn.signOut();
+```
+
+`comeOver` with another name than before signs out whoever was signed in, and only then asks. When Harbor refuses the new one, nobody is signed in. `start` remembers whom `comeOver` was last asked about, so the client knows a member who signed in by email again. With those tokens it keeps a hash of the name and the connection, and not the name. `signOut` forgets both, and it also stops a `comeOver` that is still on its way.
+
 ### Who is an adult
 
 `people.is_adult` in the database decides, for signing in, for keeping a sign-in, for joining and for acting for a child. No route has a rule of its own.

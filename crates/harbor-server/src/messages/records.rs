@@ -160,11 +160,12 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
     let spf = match spf.map(|all| all.iter().map(|t| t.to_ascii_lowercase()).filter(|t| t == "v=spf1" || t.starts_with("v=spf1 ")).collect::<Vec<_>>()) {
         None => unread("SPF"),
         Some(all) => match all.as_slice() {
+            // SES sends under a name of AWS that has this record, and mailboxes look there.
+            [] if ses => say("SPF", "good", "Amazon SES sends under a name of its own that has this record. Your domain needs none for it."),
             [] => say("SPF", "missing", "The domain doesn't say who can send email for it. Add a TXT record that starts with v=spf1."),
             [one] if one.split_whitespace().any(|w| w == "+all" || w == "all") => {
                 say("SPF", "weak", "It lets anyone send for this domain. End it with ~all or -all.")
             }
-            [one] if ses && !one.contains("include:amazonses.com") => say("SPF", "weak", "It does not name Amazon SES. Add include:amazonses.com."),
             [_] => say("SPF", "good", "The domain names who may send for it."),
             _ => say("SPF", "weak", "There is more than one such record, so mailboxes use none. Make them one."),
         },
@@ -182,7 +183,11 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
         None => unread("DMARC"),
         Some(None) => say("DMARC", "missing", "The domain doesn't say what to do with fake email in your name. Add a TXT record at _dmarc."),
         Some(Some(p)) if p == "reject" || p == "quarantine" => say("DMARC", "good", "Fake email in your name is stopped."),
-        Some(Some(_)) => say("DMARC", "weak", "It only watches. Once SPF and DKIM are good, change it to p=quarantine."),
+        Some(Some(_)) => say(
+            "DMARC",
+            "weak",
+            "It watches and stops nothing yet. Before you make it stricter, check that everything sent from this domain passes, your office email too.",
+        ),
     };
     vec![spf, dkim, dmarc]
 }
@@ -234,7 +239,13 @@ mod tests {
         assert_eq!(states(&["v=spf1 include:amazonses.com -all"], &["v=DMARC1; p=reject"], &["v=DKIM1; p=MIGf"]), ["good", "good", "good"]);
         assert_eq!(states(&["v=spf1 +all"], &["v=DMARC1; p=none"], &["p="]), ["weak", "missing", "weak"]);
         assert_eq!(states(&["v=spf1 a", "v=spf1 b"], &["hello"], &[]), ["weak", "missing", "missing"]);
-        assert_eq!(states(&["v=spf1 -all"], &[], &[])[0], "weak");
+        // With SES the record at the club's own domain says nothing about its mail, so nobody is asked to change it. One that is wrong for everybody still is.
+        for spf in [&[][..], &["v=spf1 -all"], &["v=spf1 include:office.example.com ~all"]] {
+            let found = judge(Some(&t(spf)), Some(&[]), None, true);
+            assert_eq!(found[0].state, "good", "{spf:?}");
+            assert!(!found[0].says.contains("amazonses"), "{}", found[0].says);
+        }
+        assert_eq!(judge(Some(&[]), Some(&[]), None, false)[0].state, "missing");
         assert!(judge(None, None, None, false).iter().all(|r| r.state == "unknown"));
     }
 }

@@ -143,19 +143,31 @@ fn every_route_that_changes_something_leaves_a_line() {
     assert_eq!(said.difference(&none).collect::<Vec<_>>(), Vec::<&&str>::new(), "these leave a line by now, or are gone");
 }
 
-/// An action without a sentence would read as "Machine code made".
+/// An action without a sentence would read as "Machine code made". It can be chosen before it is written, so every name in a
+/// function that writes a line counts, unless it is the name of something else.
 #[test]
 fn every_action_that_is_written_has_a_sentence() {
-    let mut all = Vec::new();
-    files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
-    let action = Regex::new(r#"\b(?:audit|fetched|looked|noted|told|note|tie_told)\([^;]{0,160}?"([a-z_]+\.[a-z_]+)""#).unwrap();
-    let mut missing = BTreeSet::new();
-    for (path, code) in all.iter().filter(|(path, _)| !path.components().any(|c| c.as_os_str() == "history")) {
-        for found in action.captures_iter(code) {
-            if harbor::history::words::row(&found[1], None).is_none() {
-                missing.insert(format!("{} in {}", &found[1], path.file_name().unwrap().to_string_lossy()));
+    let code = Code::read();
+    let schemas = harbor::db::MIGRATIONS.iter().flat_map(|m| m.sql.as_str().split("CREATE SCHEMA ").skip(1).filter_map(|s| s.split(';').next()));
+    let schemas: BTreeSet<&str> = schemas.collect();
+    let elsewise = |name: &str| {
+        let of = name.split('.').next().unwrap();
+        // The last one is what a webhook is sent to try it out.
+        harbor::auth::PERMISSIONS.contains(&name) || harbor::events::MADE.contains(&name) || schemas.contains(of) || name == "webhook.test"
+    };
+    let writes = Regex::new(r"\b(?:audit|fetched|looked|noted|told|note|tie_told)\(|INTO platform\.audit_log").unwrap();
+    let named = Regex::new(r#""([a-z_]+\.[a-z_]+)""#).unwrap();
+    let (mut found, mut missing) = (BTreeSet::new(), BTreeSet::new());
+    let functions = code.functions.values().flatten().filter(|(path, body)| !path.components().any(|c| c.as_os_str() == "history") && writes.is_match(body));
+    for (path, body) in functions {
+        for name in named.captures_iter(body).map(|n| n.get(1).unwrap().as_str()) {
+            if harbor::history::words::row(name, None).is_some() {
+                found.insert(name.to_string());
+            } else if !elsewise(name) {
+                missing.insert(format!("{name} in {}", path.file_name().unwrap().to_string_lossy()));
             }
         }
     }
+    assert!(found.contains("hand_over.switched_on") && found.len() > 300, "only {} actions are found", found.len());
     assert!(missing.is_empty(), "give these a sentence in src/history/words: {missing:#?}");
 }

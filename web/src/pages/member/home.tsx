@@ -4,9 +4,9 @@ import { every, money, phone } from "../../format";
 import { Failed, LinkButton } from "../../ui";
 import { Asked, useLeaving, useRequests } from "./asked";
 import { Coming, type Going, Names, names, together } from "./coming";
-import { type ClubDay, clock, dayAt, due, hour, longDay, said, shortDay, useBalance, useBookings, useClubDay, useFamily, useMemberships, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
+import { type ClubDay, clock, dayAt, due, hour, longDay, said, shortDay, useBalance, useBookings, useClubDay, useFamily, useLook, useMemberships, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
 import { ToSign } from "./papers";
-import { Aloud, Drawn, Fact, Nothing, Part, useWide, Waits } from "./parts";
+import { Aloud, Drawn, Fact, Mark, Nothing, Part, Rooms, useWide, Waits } from "./parts";
 import { everything, PayButton } from "./pay";
 import { Due, useReceipts } from "./receipts";
 import { moved } from "./week";
@@ -15,7 +15,7 @@ import { moved } from "./week";
 const AHEAD = 8;
 
 export function Home() {
-  const asked = useBookings(), { people, ready } = useFamily(), now = useNow(), wide = useWide(), [whose, setWhose] = useState<string>();
+  const asked = useBookings(), { people, ready } = useFamily(), now = useNow(), wide = useWide(), picture = useLook()?.picture, [whose, setWhose] = useState<string>();
   const all = together((asked.data?.bookings ?? []).filter((b) => Date.parse(b.ends_at) > now), people), loaded = asked.data && ready;
   // A place on the waitlist is not a class to go to yet.
   const next = all.find((g) => g.b.state === "booked" && !g.b.cancelled_by_club), rest = all.filter((g) => g !== next), shown = rest.filter((g) => !whose || g.who.some((w) => w.id === whose));
@@ -37,7 +37,7 @@ export function Home() {
   return (
     <>
       <h1 className="hidden" tabIndex={-1}>Home</h1>
-      {wide ? <div className="m-two"><div>{first}{main}</div><aside><Todo /><Club now={now} hours /><Yours /></aside></div> : <><Top now={now} />{first}<Todo />{main}<Club now={now} /></>}
+      {wide ? <div className="m-two"><div><Rooms picture={picture} />{first}{main}</div><aside><Todo /><Club now={now} hours /><Yours /></aside></div> : <><Rooms picture={picture} /><Top now={now} />{first}<Todo />{main}<Club now={now} /></>}
     </>
   );
 }
@@ -99,7 +99,7 @@ function open(d: ClubDay, zone: string, now: number) {
 
 function Top({ now }: { now: number }) {
   const club = useVisit().data!.club, day = useClubDay(club.id).data;
-  return <p className="m-top"><b>{club.name}</b><span>{day && open(day, club.time_zone, now).main}</span></p>;
+  return <p className="m-top"><span className="m-club"><Mark logo={useLook()?.logo} /><b>{club.name}</b></span><span>{day && open(day, club.time_zone, now).main}</span></p>;
 }
 
 function Club({ now, hours }: { now: number; hours?: boolean }) {

@@ -47,9 +47,11 @@ import { CoachesReport } from "./pages/reports/coaches";
 import { Members as MembersReport } from "./pages/reports/members";
 import { Overview } from "./pages/reports/overview";
 import { Classes } from "./pages/schedule/classes";
+import { MembersLook } from "./pages/screens/members-look";
 import { CheckInScreens } from "./pages/screens/screens";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
+import { CoachCard, MyCard } from "./pages/schedule/coach-card";
 import { CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
 import { Program } from "./pages/schedule/program";
 import { Programs } from "./pages/schedule/programs";
@@ -70,7 +72,7 @@ import { DEMO } from "./pages/demo";
 import { SetUp, useLeft } from "./pages/set-up";
 import { YourTeam } from "./pages/team";
 import { Updates } from "./pages/updates";
-import { everywhere, may, type Session, takesAll } from "./session";
+import { everywhere, may, type Session, takesAll, toMembers } from "./session";
 
 /** The areas of the menu, in this order. One without a page is not shown. */
 const order = ["Overview", "Front desk", "Calendar", "Members", "Billing", "Products", "Reports", "Settings"] as const;
@@ -109,16 +111,16 @@ const oneMember = ["accounts.read"];
 /** Every page of Harbor. A new one adds its line here: the menu, the settings, the search and the address all read this list. */
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
-  { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
+  { area: "Overview", name: "My day", to: "/my-day", page: MyDay, inner: { members: MyCard }, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
   { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read", "content.publish"], also: "jobs exports files download progress", linked: true },
   { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, inner: { scan: ScanMode }, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in not let in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },
-  { area: "Front desk", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use"], also: "items barcode prices shop" },
+  { area: "Front desk", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use", "access.manage"], also: "items barcode prices shop" },
   { area: "Calendar", name: "Calendar", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in classes" },
   { area: "Calendar", name: "Edit the usual week", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], menu: ["schedule.write"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
-  { area: "Calendar", name: "Coaches", to: "/coaches", page: CoachList, needs: ["schedule.read"], menu: ["schedule.write"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
+  { area: "Calendar", name: "Coaches", to: "/coaches", page: CoachList, needs: ["schedule.read"], menu: ["schedule.write"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach, ":id/members": CoachCard }, also: "instructors teachers cover payroll hours" },
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
   { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
@@ -158,6 +160,7 @@ export const places: Place[] = [
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
   { area: "Settings", part: "Rules", name: "Access and doors", to: "/access", page: Access, needs: ["access.manage"], inner: { "*": Access }, also: "doors machines cards rules" },
   { area: "Settings", part: "Rules", name: "Check-in screens", to: "/settings/check-in-screens", page: CheckInScreens, needs: ["settings.manage", "access.manage"], also: "scan mode front desk words colors sounds photos logo" },
+  { area: "Settings", part: "Rules", name: "How members see the club", to: "/settings/members-look", page: MembersLook, needs: ["settings.manage"], only: toMembers, also: "color logo pictures photos brand look member app" },
   { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, linked: true },
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },

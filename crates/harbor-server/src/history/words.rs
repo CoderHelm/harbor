@@ -30,6 +30,8 @@ const STATES: &[(&str, &str)] = &[
     ("booking.made", "state"),
     ("enrolment.made", "state"),
     ("rental.answered", "state"),
+    ("place.sold", "how"),
+    ("program.price_set", "money"),
     ("payment_failure.decided", "action"),
     ("content.in_effect", "state"),
     ("person.adult_said", "adult_said"),
@@ -365,11 +367,13 @@ fn rights(these: &Value, those: &Value) -> Option<String> {
 fn shown(key: &str) -> bool {
     !(key.ends_with("_id")
         || key.ends_with("_ids")
-        || ["id", "version", "reason", "count", "part_of", "name_now", "taken", "waiting", "starts_at", "ends_at", "called", "was_on", "print"].contains(&key))
+        || ["id", "version", "reason", "count", "part_of", "name_now", "taken", "waiting", "starts_at", "ends_at", "called", "was_on", "print", "shades"]
+            .contains(&key))
 }
 
 /// What a field is called where its own name says too little.
-const FIELDS: &[(&str, &str)] = &[("holds", "capacity"), ("kind", "type"), ("state", "status"), ("low_at", "low stock level"), ("rates", "member prices")];
+const FIELDS: &[(&str, &str)] =
+    &[("holds", "capacity"), ("kind", "type"), ("state", "status"), ("low_at", "low stock level"), ("rates", "member prices"), ("coaches", "coach profiles")];
 
 fn field(key: &str) -> String {
     FIELDS.iter().find(|f| f.0 == key).map_or_else(|| key.trim_end_matches("_local").replace('_', " "), |f| f.1.into())

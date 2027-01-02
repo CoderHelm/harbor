@@ -13,7 +13,7 @@ export const local = (text: string) => asLocal(text.replace(/\b\d{4}-\d{2}-\d{2}
 export * from "./days";
 
 /** These routes are not in the published API, because only the demo has them. Most answer with its types. */
-export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null };
+export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null; /** What the coach agreed to show. */ coach_text: string | null; coach_photo: string | null };
 export type Club = { id: string; name: string; time_zone: string };
 export type Booking = Schemas["MemberBooking"];
 export type Membership = Schemas["MyMembership"] & { /** Only for the member who pays, and only while there is one. */ next_payment: { on: string; amount: Schemas["Money"] } | null };
@@ -30,10 +30,14 @@ export type Message = { id: string; channel: string; subject: string; body: stri
 export type Paper = Schemas["Paper"];
 export type Receipt = Schemas["Receipt"];
 
+/** How the club looks to its members. What is empty is Harbor’s own. */
+export type Look = Schemas["MyLook"];
+
 /** The invented member somebody looks as, and what the club shows of itself. */
 type Visit = {
   access_token: string;
   club: Club & { phone: string | null };
+  look: Look;
 };
 
 let coming: Promise<Visit> | undefined;
@@ -60,14 +64,32 @@ const send = <T>(path: string, init: RequestInit) =>
 const ME = "/v1/demo/me";
 const as = (v: Visit) => ({ "x-harbor-request": "1", authorization: `Bearer ${v.access_token}` });
 
-/** Saves a file of the member. The browser cannot send the token with a link, so it is fetched here. */
-export async function save(path: string, name: string) {
+/** A file of the member. The browser cannot send the token with a link or a picture, so it is fetched here. */
+async function answer(path: string) {
   const get = async (v: Visit) => fetch(ME + path, { headers: as(v) });
-  let answer = await get(await enter());
-  if (answer.status === 401) answer = await get(await enter(true));
-  if (!answer.ok) throw new Failure((await answer.json().catch(() => undefined))?.detail ?? "The file could not be read. Try again.", answer.status);
-  const url = URL.createObjectURL(await answer.blob());
-  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  let all = await get(await enter());
+  if (all.status === 401) all = await get(await enter(true));
+  if (!all.ok) throw new Failure((await all.json().catch(() => undefined))?.detail ?? "The file could not be read. Try again.", all.status);
+  return all;
+}
+const file = async (path: string) => (await answer(path)).blob();
+
+/** A picture the club shows, as an address that an image can have. It never changes under its id, so it is asked for once. */
+const shown = (path: string, id?: string | null) => ({
+  queryKey: ["picture", path, id], enabled: Boolean(id), staleTime: Infinity, retry: 1,
+  queryFn: async () => {
+    const blob = await file(path);
+    return new Promise<string>((is, no) => { const r = new FileReader(); r.onload = () => is(r.result as string); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+  },
+});
+export const usePicture = (id: string | null | undefined, wide: number) => useQuery(shown(`/images/${id}/${wide}`, id));
+/** The photo of a coach who agreed that members see it. */
+export const useCoachPhoto = (id?: string | null) => useQuery(shown(`/coach-photos/${id}`, id));
+
+/** Saves a file of the member, by the name the server gives it where none is said. */
+export async function save(path: string, name?: string) {
+  const all = await answer(path), url = URL.createObjectURL(await all.blob());
+  Object.assign(document.createElement("a"), { href: url, download: name ?? all.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "file" }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -85,6 +107,11 @@ export async function call<T>(path: string, body?: unknown, key?: Key & { /** Th
 }
 
 export const useVisit = () => useQuery({ queryKey: ["my", "visit"], queryFn: () => enter(), staleTime: Infinity });
+/** The look comes with the visit, so the first page is never in another color. Later it is asked for like everything else. */
+export function useLook() {
+  const visit = useVisit().data;
+  return useQuery({ queryKey: ["my", "look", visit?.club.id], enabled: Boolean(visit), initialData: visit?.look, staleTime: 300_000, queryFn: () => call<Look>(`/look?club_id=${visit!.club.id}`) }).data;
+}
 export const useMe = () => useQuery({ queryKey: ["my", "me"], queryFn: () => call<Schemas["Me"]>(""), staleTime: 300_000 });
 export const useChildren = () => useQuery({ queryKey: ["my", "children"], queryFn: () => call<Schemas["Child"][]>("/household"), staleTime: 300_000 });
 export const useBookings = () => useQuery({ queryKey: ["my", "bookings"], queryFn: () => call<Schemas["BookingPage"]>("/bookings?limit=100") });
@@ -129,6 +156,17 @@ export function useFamily() {
   const me = useMe().data, children = useChildren().data;
   const all = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name, you: true }] : []), ...(children ?? []).map((c) => ({ id: c.id, name: c.first_name, you: false }))];
   return { ready: Boolean(me && children), people: all };
+}
+/** Who else is on a membership the member pays for: another adult, or a child they are not linked to. Only the name is known. */
+export function useAlsoCovered() {
+  const me = useMe().data, children = useChildren().data, plans = useMemberships().data;
+  if (!me || !children || !plans) return undefined;
+  const found = new Set<string>();
+  for (const m of plans.filter((m) => m.pays && m.state !== "ended")) {
+    const names = [me.first_name, ...children.map((c) => c.first_name)];
+    for (const name of m.covers) { const at = names.indexOf(name); if (at < 0) found.add(name); else names.splice(at, 1); }
+  }
+  return [...found];
 }
 export type Relative = ReturnType<typeof useFamily>["people"][number];
 

@@ -2359,6 +2359,7 @@ dependencies = [
  "chrono",
  "clap",
  "csv",
+ "flate2",
  "futures-util",
  "harbor-core",
  "hex",

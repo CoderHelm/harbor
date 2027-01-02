@@ -4,6 +4,7 @@
 //! then an offering, then sessions by id. A booking locks only its session.
 
 pub mod bookings;
+pub mod coach_card;
 pub mod cover;
 pub mod demo;
 pub mod floors;
@@ -11,6 +12,7 @@ pub mod holds;
 pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
+pub mod minutes;
 pub mod outside;
 pub mod patterns;
 pub mod programs;
@@ -36,6 +38,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::places;
 use crate::error::{Error, Problem, Result};
 use crate::messages::together;
 
@@ -65,6 +68,7 @@ fn setup_routes() -> OpenApiRouter<App> {
         .routes(routes!(setup::add_space))
         .routes(routes!(setup::change_space))
         .routes(routes!(floors::divide))
+        .routes(routes!(minutes::read))
         .routes(routes!(setup::add_rule))
         .routes(routes!(setup::change_rule))
         .routes(routes!(setup::add_qualification))
@@ -133,6 +137,8 @@ fn program_routes() -> OpenApiRouter<App> {
         .routes(routes!(programs::roll))
         .routes(routes!(programs::add_offering))
         .routes(routes!(programs::read_offering, programs::change_offering))
+        .routes(routes!(places::set_price))
+        .routes(routes!(places::quote))
         .routes(routes!(programs::add_part))
         .routes(routes!(programs::enrol))
         .routes(routes!(programs::cancel_enrolment))

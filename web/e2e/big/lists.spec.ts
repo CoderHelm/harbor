@@ -598,6 +598,24 @@ test("every kind of rule has a list of its own, and what rules name opens from t
   expect(await problems(page)).toEqual([]);
 });
 
+test("a second press on the head of a column counts, however fast it comes", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/rules");
+  const head = page.getByRole("columnheader", { name: "Limit in a year", exact: true }), press = (times: number) => head.getByRole("button").first().evaluate((b: HTMLElement, n) => { for (let i = 0; i < n; i++) b.click(); }, times);
+  await press(2);
+  await expect(page).toHaveURL(/sort=-days_a_year/);
+  await expect(head).toHaveAttribute("aria-sort", "descending");
+  await press(1);
+  await expect(head).toHaveAttribute("aria-sort", "ascending");
+  await press(2);
+  await expect(page).toHaveURL(/sort=days_a_year/);
+  // Another view begins with its own order, and a press goes by that one.
+  await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Leaving" }).click();
+  await expect(head).toHaveCount(0);
+  await page.getByRole("columnheader", { name: "Last change", exact: true }).getByRole("button").first().click();
+  await expect(page).toHaveURL(/sort=-?[a-z_]+$/);
+});
+
 test("the panel of a club shows its whole week, and sets hours where there are none", async ({ page }) => {
   await world(page);
   await page.goto("/settings/club-hours");
@@ -834,12 +852,70 @@ test("what a role can do is on one screen", async ({ page }) => {
   expect(await problems(page)).toEqual([]);
   await page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "Edit" }).check();
   await expect(page.getByRole("heading", { name: "Can do 8 of 31" })).toBeVisible();
-  await expect(page.getByText("Edit members")).toBeVisible();
+  await expect(page.getByText("Edit members", { exact: true })).toBeVisible();
   await page.goto("/settings/roles/compare?roles=role-manager,role-desk,role-finance,role-sales");
   await expect(page.getByRole("table").getByRole("columnheader")).toHaveCount(4);
   await expect(page.getByRole("row", { name: /^See members and contact details/ })).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Also show what they have in common" }).check();
   await expect(page.getByRole("row", { name: /^See members and contact details/ })).toBeVisible();
+});
+
+test("a right to change brings what has to be seen with it, and a role from before says what it lacks", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  let sent: string[] = [];
+  await page.route("**/v1/roles", async (route) => {
+    const said = answer("GET", route.request().url(), null, "administrator").body as { roles: { id: string; permissions: string[] }[] };
+    const roles = said.roles.map((r) => (r.id === "role-care" ? { ...r, permissions: ["memberships.write"] } : r));
+    await route.fulfill({ json: { ...said, roles } });
+  });
+  await page.route("**/v1/roles/role-care", async (route) => { sent = route.request().postDataJSON().permissions; await route.fulfill({ json: { id: "role-care", permissions: sent } }); });
+  const group = (name: string) => page.getByRole("group", { name, exact: true }), tick = (name: string, right: string) => group(name).getByRole("checkbox", { name: new RegExp(`^${right}`) });
+
+  await page.goto("/settings/roles/new");
+  await tick("Members", "Edit").check();
+  await expect(tick("Members", "See")).toBeChecked();
+  await expect(tick("Members", "See")).toBeDisabled();
+  await expect(group("Members")).toContainText("Needed for: Edit members");
+  await tick("Members", "Edit").uncheck();
+  await expect(tick("Members", "See")).toBeChecked();
+  await expect(tick("Members", "See")).toBeEnabled();
+
+  await page.goto("/settings/roles/role-care");
+  await expect(page.getByRole("note")).toContainText("This role can change things it cannot see, so some pages and previews are refused.");
+  await expect(page.getByRole("note").getByRole("listitem")).toContainText("is missing. It is needed for:");
+  await expect(tick("Memberships", "See")).toBeChecked();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await problems(page), `${width}`).toEqual([]);
+    await page.screenshot({ path: `shots/role-from-before-${width}.png`, fullPage: true });
+  }
+  await page.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => [...sent].sort()).toEqual(["memberships.read", "memberships.write"]);
+});
+
+test("a key that can only add says what it cannot see, and nothing is added to it", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/settings/keys/new");
+  const members = page.getByRole("group", { name: "Members", exact: true });
+  await members.getByRole("checkbox", { name: "Edit" }).check();
+  const unseen = members.getByText("This key can add people but not see them."), see = members.getByRole("checkbox", { name: /^See/ });
+  await expect(unseen).toBeVisible();
+  await expect(see).not.toBeChecked();
+  await see.check();
+  await expect(unseen).toHaveCount(0);
+  await see.uncheck();
+  await expect(unseen).toBeVisible();
+  const desk = page.getByRole("group", { name: "Front desk", exact: true }), lists = desk.getByText("This key can add a door but not see the desks or what they sell.");
+  await desk.getByRole("checkbox", { name: /^Doors/ }).check();
+  await expect(lists).toBeVisible();
+  await desk.getByRole("checkbox", { name: /^Desk/ }).check();
+  await expect(lists).toHaveCount(0);
+  await desk.getByRole("checkbox", { name: /^Desk/ }).uncheck();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await problems(page), `${width}`).toEqual([]);
+    await page.screenshot({ path: `shots/key-unseen-${width}.png`, fullPage: true });
+  }
 });
 
 test("a key takes its rights from the same table, and a long list of clubs is searched", async ({ page }) => {

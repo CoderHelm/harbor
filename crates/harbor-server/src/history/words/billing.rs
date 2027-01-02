@@ -26,6 +26,7 @@ pub const ROWS: &[super::Row] = &[
     ("invoice.issued", "invoice add", "Billed {payer} {total_minor|money}", ""),
     ("invoice.credited", "invoice credit", "Took {amount_minor|money} off a bill of {payer}", ""),
     ("credit_note.issued", "invoice credit", "Made a credit note for {payer}", "[{amount_minor|money}]"),
+    ("invoice.kept", "invoice", "Kept a bill of {payer} for a place that has ended", ""),
     ("invoice.installments_agreed", "invoice", "Let {payer} pay a bill in {parts|n part}", ""),
     ("payment.taken", "payment add", "Took {amount_minor|money} from {payer}", "[By {how|words}]"),
     ("payment.taken_beside", "payment add", "Took a payment from {payer} while another one was still on its way", "[{amount_minor|money}]"),

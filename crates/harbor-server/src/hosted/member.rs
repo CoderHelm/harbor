@@ -22,6 +22,8 @@ use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
 use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
+use crate::members_look::{self, MyLook};
+use crate::schedule::coach_card;
 
 /// What a member may do here. Joining a plan is not among it.
 const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membership", "entry"];
@@ -33,6 +35,9 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/household", get(me::household))
         .route("/v1/demo/me/clubs", get(classes::clubs))
         .route("/v1/demo/me/clubs/{id}/today", get(classes::club_day))
+        .route("/v1/demo/me/look", get(members_look::mine))
+        .route("/v1/demo/me/images/{id}/{width}", get(members_look::picture))
+        .route("/v1/demo/me/coach-photos/{id}", get(coach_card::photo))
         .route("/v1/demo/me/classes", get(classes::list))
         .route("/v1/demo/me/classes/{id}/cover", get(classes::cover))
         .route("/v1/demo/me/classes/fits", get(classes::fits))
@@ -50,6 +55,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
         .route("/v1/demo/me/receipts/{id}", get(receipts::bill))
+        .route("/v1/demo/me/receipts/{id}/file", get(receipts::file))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
@@ -66,6 +72,8 @@ pub struct Visit {
     /// Good for this copy and as long as it is there. The page keeps it in memory only.
     access_token: String,
     club: ItsClub,
+    /// So that the first page is never in another color than the one the club chose.
+    look: MyLook,
 }
 
 #[derive(Serialize, FromRow)]
@@ -83,13 +91,15 @@ fn token(secret: &str) -> String {
 
 pub async fn enter(app: &App, secret: &str) -> Result<Visit> {
     let id = scene::ready(app).await?;
-    let club = sqlx::query_as(
+    let mut db = app.pool.acquire().await?;
+    let club: ItsClub = sqlx::query_as(
         "SELECT c.id, c.name, c.time_zone, (SELECT r.phone FROM messages.club_rule r WHERE r.club_id = c.id) AS phone FROM people.person p JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1",
     )
     .bind(id)
-    .fetch_one(&app.pool)
+    .fetch_one(&mut *db)
     .await?;
-    Ok(Visit { access_token: token(secret), club })
+    let look = members_look::of(&mut db, club.id).await?.into();
+    Ok(Visit { access_token: token(secret), club, look })
 }
 
 /// The member of this copy, when the request brings its token as well as its cookie.
@@ -114,5 +124,5 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
         needs_key: false,
         has_secret: false,
     };
-    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now() })
+    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now(), handed_over: false })
 }

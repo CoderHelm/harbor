@@ -21,7 +21,7 @@ pub const SOURCE: &str = "tidewater-old";
 pub const NOT_MOVED: &str = "Tidewater North Shore";
 /// The same for an invented person who was added at the desk and is in no file.
 pub const DESK: &str = "tidewater-desk";
-const CLUBS: &[(&str, &str)] = &[
+pub(crate) const CLUBS: &[(&str, &str)] = &[
     ("Tidewater Harbour", "America/New_York"),
     ("Tidewater North Shore", "America/New_York"),
     ("Tidewater Lakeside", "America/Chicago"),

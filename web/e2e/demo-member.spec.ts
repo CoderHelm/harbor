@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { problems } from "./readable";
 
@@ -171,6 +172,11 @@ test("every page of the member can be read on every screen", async () => {
     await go(path, name);
     await works(path.slice(4));
   }
+  // Everybody the membership covers is on the page of the family, also an adult nobody else can book for.
+  const me = await member(), covered = (await ask<{ covers: string[]; pays: boolean; state: string }[]>("/memberships")).filter((m) => m.pays && m.state !== "ended").flatMap((m) => m.covers).filter((n) => n !== me.first_name);
+  expect(covered.length).toBeGreaterThan(0);
+  await go("/my/family", "Family");
+  for (const name of covered) await expect(page.locator(".m-main").getByText(name).first()).toBeVisible();
   await go("/my/nowhere", "Page not found");
   await keepsNothing();
 });
@@ -606,6 +612,9 @@ test("a bill is paid with an invented card", async () => {
   await expect(page.getByText("Nothing to pay")).toHaveCount(0);
   await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
   await works("receipt");
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as PDF" }).click()]);
+  expect(file.suggestedFilename()).toBe(`Receipt-${(await page.getByRole("heading", { level: 1 }).innerText()).replace("Bill ", "")}.pdf`);
+  expect((await readFile((await file.path())!)).subarray(0, 4).toString()).toBe("%PDF");
 });
 
 test("a member changes how to reach them, and the staff's page beside it has it at once", async () => {
@@ -641,6 +650,43 @@ test("a member changes how to reach them, and the staff's page beside it has it 
   await expect(save).toBeDisabled();
   expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
   await together("details");
+  await keepsNothing();
+});
+
+test("staff choose a color, and the member's pages have it at once and after they open again", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await go("/my", "Home");
+  await side("Side by side").click();
+  const club = (await page.evaluate(async () => { const all = await (await fetch("/v1/clubs")).json() as { id: string; name: string }[]; return all.find((c) => c.name === "Tidewater Harbour")!.id; }));
+  await page.goto(`/settings/members-look?club=${club}`);
+  const field = page.getByLabel("Color of buttons and links"), save = page.getByRole("button", { name: "Save" });
+  const main = () => phone.locator(".m-tabs [aria-current]").evaluate((e) => getComputedStyle(e).color);
+  await expect(field).toBeVisible();
+  const before = await main();
+  await field.fill("#ffd100");
+  await expect(page.getByText(/the words of a button are dark/)).toBeVisible();
+  await field.fill("#8f1d2c");
+  await expect(page.getByText(/the words of a button are dark/)).toHaveCount(0);
+  expect(await main()).toBe(before);
+  await page.getByRole("button", { name: "Choose an image for the picture on Home" }).click();
+  await page.getByRole("dialog").getByRole("button").filter({ has: page.locator("img") }).first().click();
+  await save.click();
+  await expect.poll(main, { timeout: 10_000 }).toBe("rgb(143, 29, 44)");
+  await together("look");
+  await go("/my", "Home");
+  const rooms = page.locator(".m-rooms img");
+  await expect(rooms).toHaveAttribute("src", /^data:image\//);
+  // Nothing is written on it, and it leaves room for what comes next.
+  await expect(page.locator(".m-rooms")).toHaveText("");
+  await works("look-home");
+  await go("/my/classes", "Classes");
+  await works("look-classes");
+  // The other tests see the club as it was.
+  await side("Run the club").click();
+  await page.goto(`/settings/members-look?club=${club}`);
+  await page.getByRole("button", { name: "Use the look of all clubs" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Use it" }).click();
+  await expect(field).toHaveValue("");
   await keepsNothing();
 });
 

@@ -35,10 +35,10 @@ pub enum Asks {
     Bills(Where),
     /// The same, and `settings.manage` with it.
     BillsAndSets(Where),
+    /// Two permissions together, at the club of the record.
+    Together(&'static str, &'static str),
     /// A report: `reports.read` and this, at the clubs somebody has both for.
     Report(&'static str),
-    /// Both of these, at the clubs somebody has both for.
-    Two(&'static str, &'static str),
     /// One of these is enough, at the club of the record.
     Any(&'static [&'static str]),
     /// The same as the line inside, and never for a key, whatever it was given.

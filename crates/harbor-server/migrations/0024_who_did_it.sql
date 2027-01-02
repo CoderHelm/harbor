@@ -11,6 +11,7 @@ DECLARE club uuid;
 BEGIN
   CASE $1
     WHEN 'club' THEN RETURN $2;
+    WHEN 'members_look' THEN SELECT x.id INTO club FROM platform.club x WHERE x.id = $2;
     WHEN 'move' THEN SELECT x.club_id INTO club FROM platform.move x WHERE x.id = $2;
     WHEN 'membership' THEN SELECT x.club_id INTO club FROM memberships.membership x WHERE x.id = $2;
     WHEN 'price_increase' THEN SELECT x.club_id INTO club FROM memberships.price_increase x WHERE x.id = $2;

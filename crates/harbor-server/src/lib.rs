@@ -58,6 +58,7 @@ pub mod long_jobs;
 pub mod machines;
 pub mod mail;
 pub mod mapping;
+pub mod members_look;
 pub mod memberships;
 pub mod merge;
 pub mod messages;
