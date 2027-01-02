@@ -91,8 +91,15 @@ export function useUnread(error: unknown) {
   return now ?? said;
 }
 export function Unread({ said }: { said?: string }) {
-  const id = said?.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?.[0];
-  return said ? <><p className="problem" role="alert">{said}</p><p className="quiet">If it was not paid there, press the same button again.</p>{id && <p><Button small onClick={() => navigator.clipboard.writeText(id).then(() => toast("Copied."), () => toast("Copy it by hand."))}>Copy the reference</Button></p>}</> : null;
+  const ids = said?.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? [];
+  const copy = (id: string) => navigator.clipboard.writeText(id).then(() => toast("Copied."), () => toast("Copy it by hand."));
+  return said ? (
+    <>
+      <p className="problem" role="alert">{said}</p>
+      <p className="quiet">{ids.length > 1 ? "If none of them was paid there" : "If it was not paid there"}, press the same button again.</p>
+      {ids.map((id) => <p key={id}><Button small onClick={() => copy(id)}>{ids.length > 1 ? `Copy the reference ending in ${id.slice(-4)}` : "Copy the reference"}</Button></p>)}
+    </>
+  ) : null;
 }
 
 /** What whoever takes other money says about a payment that can still come. */

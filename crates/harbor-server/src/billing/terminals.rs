@@ -134,6 +134,9 @@ pub struct DeskPayment {
     /// Take more than they owe. The rest becomes account credit.
     #[serde(default)]
     pub more_than_owed: bool,
+    /// Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in.
+    #[serde(default)]
+    pub despite_unread: bool,
 }
 
 /// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
@@ -170,23 +173,25 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;
     let payment = Uuid::now_v7();
-    let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, provider_account_id, terminal_id, how, amount_minor, currency, state, cause, provider, actor)
-         VALUES ($1, $2, $3, $4, $5, $6, 'card', $7, $8, 'sent', 'desk', $9, $10) ON CONFLICT DO NOTHING RETURNING created_at",
-    )
-    .bind(payment)
-    .bind(club)
-    .bind(payer.id)
-    .bind(body.invoice_id)
-    .bind(account.id)
-    .bind(id)
-    .bind(body.amount_minor)
-    .bind(&payer.currency)
-    .bind(&account.provider)
-    .bind(&actor)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some(asked_at) = asked_at else { return Err(Error::conflict(payments::not_saved(tx, payer.id).await?)) };
+    let new = payments::NewAsk {
+        id: payment,
+        invoice: body.invoice_id,
+        run_item: None,
+        method: None,
+        terminal: Some(id),
+        account: account.id,
+        how: "card",
+        amount: body.amount_minor,
+        cause: "desk",
+        provider: &account.provider,
+        actor: &actor,
+    };
+    let who = payments::Who::Staff { caller: &caller, despite: body.despite_unread };
+    let asked_at = match payments::save_new_payment(&app, tx, &payer, who, &new).await? {
+        payments::Saved::At(at) => at,
+        payments::Saved::NotOurs(e) => return Err(e.into()),
+        _ => return Err(Error::conflict(payments::not_saved(tx, payer.id).await?)),
+    };
     let charge = Charge {
         reference: payment,
         token: String::new(),
