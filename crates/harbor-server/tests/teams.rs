@@ -931,7 +931,7 @@ async fn a_team_that_has_to_wait_is_carried_on_and_never_left_half_made(pool: Pg
         std::fs::write(to.join(file.file_name().unwrap()), serde_json::to_vec(&answer).unwrap()).unwrap();
         question
     };
-    let busy = Trouble { kind: TroubleKind::Unreachable, text: "AWS is busy.".into() };
+    let busy = Trouble { kind: TroubleKind::Unreachable, text: "AWS is busy.".into(), after: None };
     let question = answer(Answer { trouble: Some(busy), ..Answer::default() }).await;
     assert_eq!((&question["ask"], &question["origin"]), (&json!("open"), &json!("https://tidewater.app.example.com")));
     assert_eq!(v.at(BASE).get(&path).await.body["state"], "making");

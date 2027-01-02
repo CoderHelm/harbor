@@ -140,6 +140,9 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
     all.push(("GET", format!("/classes/{some}/cover")));
     all.push(("GET", format!("/classes/fits?club_id={some}")));
     all.push(("GET", format!("/clubs/{some}/today")));
+    all.push(("GET", format!("/look?club_id={some}")));
+    all.push(("GET", format!("/images/{some}/800")));
+    all.push(("GET", format!("/coach-photos/{some}")));
     all.push(("GET", format!("/documents/{some}/file")));
     all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
@@ -301,6 +304,121 @@ async fn a_member_changes_how_the_club_reaches_them(pool: PgPool) {
         assert_eq!(still[kept], now[kept], "{kept}");
     }
     assert_eq!(b.get("").await, others);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_sees_the_club_the_way_the_staff_set_it(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let visit = a.member().await.body;
+    let club = visit["club"]["id"].as_str().unwrap().to_string();
+    let path = format!("/look?club_id={club}");
+    let first = a.get(&path).await;
+    assert_eq!(first, visit["look"], "the page starts with the look it will be told");
+    assert_eq!((&first["shades"], &first["logo"]), (&Value::Null, &Value::Null), "the demo has no color of its own");
+
+    assert_eq!(first["picture"], Value::Null, "and no picture");
+
+    // The library holds images, and a member learns of none of them, not even by its id.
+    let place = a.place(&main).await;
+    let (mark, room): (Uuid, Uuid) =
+        sqlx::query_as("SELECT (array_agg(id ORDER BY id))[1], (array_agg(id ORDER BY id))[2] FROM catalog.image WHERE state = 'ready'")
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    assert_eq!(a.mine("GET", &format!("/images/{mark}/800"), Value::Null).await.status, 404);
+
+    // Here members have pages, so staff are shown what changes them.
+    assert!(a.ask("GET", "/v1/session", None, None).await.body["has"].as_array().unwrap().contains(&json!("members")));
+    // Staff choose a color, a logo and a picture, and the member has them at once.
+    let ask = json!({ "club_id": club, "version": 0, "look": { "color": "#7a1420", "logo": mark, "picture": room } });
+    let more = [("idempotency-key", Uuid::now_v7().to_string())];
+    let saved = a.ask_with("PUT", "/v1/members/look", Some(ask), None, &more).await;
+    assert_eq!(saved.status, 200, "{:?}", saved.body);
+    let now = a.get(&path).await;
+    assert_eq!((&now["shades"]["light"]["button"], &now["logo"], &now["picture"]), (&json!("#7a1420"), &json!(mark), &json!(room)));
+    for id in [mark, room] {
+        let r = a.mine("GET", &format!("/images/{id}/800"), Value::Null).await;
+        assert_eq!((r.status.as_u16(), r.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+        assert!(r.headers[header::CACHE_CONTROL].to_str().unwrap().starts_with("private"));
+    }
+    assert_eq!(a.mine("GET", &format!("/look?club_id={}", Uuid::now_v7()), Value::Null).await.status, 404);
+
+    // What one visitor chose is nothing in the copy of another.
+    let mut b = Visitor::new(&demo).await;
+    let theirs = b.member().await.body;
+    for id in [mark, room] {
+        assert_eq!(b.mine("GET", &format!("/images/{id}/800"), Value::Null).await.status, 404);
+    }
+    assert_eq!(b.get(&format!("/look?club_id={}", theirs["club"]["id"].as_str().unwrap())).await, first);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_sees_of_a_coach_only_what_the_coach_agreed_to(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let place = a.place(&main).await;
+    // A coach with a class in the days that the member reads, and the photo that staff have of them.
+    let coach: Uuid = sqlx::query_scalar(
+        "SELECT i.id FROM bookings.instructor i JOIN bookings.session_staff st ON st.instructor_id = i.id AND st.removed_at IS NULL JOIN bookings.session s ON s.id = st.session_id
+         JOIN bookings.activity a ON a.id = s.activity_id WHERE s.club_id = $1::uuid AND s.state = 'published' AND s.offering_id IS NULL AND s.starts_at BETWEEN now() + interval '1 day' AND now() + interval '5 days' AND a.name = 'Boxing Basics' LIMIT 1",
+    )
+    .bind(Uuid::parse_str(&club).unwrap())
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    let photo = Uuid::now_v7();
+    place.files.put(&format!("photos/{photo}"), include_bytes!("../src/content/photos/studio.jpg").to_vec()).await.unwrap();
+    let start = "UPDATE bookings.instructor SET photo_key = $2, member_text = 'I teach boxing.', adult = true, agreed_photo_key = $2, agreed_text = 'I teach boxing.', members_agreed_at = now(), staff_user_id = coalesce(staff_user_id, (SELECT u.id FROM platform.staff_user u WHERE NOT EXISTS (SELECT 1 FROM bookings.instructor o WHERE o.staff_user_id = u.id) LIMIT 1)) WHERE id = $1";
+    let all = format!("/classes?club_id={club}");
+    let shown = async |a: &mut Visitor| {
+        let classes = a.get(&all).await;
+        let mut of: Vec<(Value, Value)> = classes["classes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"] == "Boxing Basics")
+            .map(|c| (c["coach_text"].clone(), c["coach_photo"].clone()))
+            .collect();
+        of.retain(|x| !x.0.is_null() || !x.1.is_null());
+        of.first().cloned().unwrap_or_default()
+    };
+    let (none, whole) = ((Value::Null, Value::Null), (json!("I teach boxing."), json!(photo)));
+    let sees = async |a: &mut Visitor| a.mine("GET", &format!("/coach-photos/{photo}"), Value::Null).await.status.as_u16();
+    let back = async || sqlx::query(start).bind(coach).bind(format!("photos/{photo}")).execute(&place.pool).await.unwrap();
+    back().await;
+    assert_eq!((shown(&mut a).await, sees(&mut a).await), (whole.clone(), 200));
+
+    // Each of these leaves the name alone, whatever the coach agreed to.
+    for (what, change) in [
+        ("under 18", "adult = false"),
+        ("nobody said how old", "adult = NULL"),
+        ("no sign-in", "staff_user_id = NULL"),
+        ("no longer teaches", "state = 'left'"),
+        ("no yes", "members_agreed_at = NULL, agreed_text = NULL, agreed_photo_key = NULL"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE bookings.instructor SET {change} WHERE id = $1"))).bind(coach).execute(&place.pool).await.unwrap();
+        assert_eq!((shown(&mut a).await, sees(&mut a).await), (none.clone(), 404), "{what}");
+        sqlx::query("UPDATE bookings.instructor SET state = 'active' WHERE id = $1").bind(coach).execute(&place.pool).await.unwrap();
+        back().await;
+    }
+    // Words and a photo that were put under a yes are not shown, also when they came in the same second.
+    sqlx::query("UPDATE bookings.instructor SET member_text = 'Something else.' WHERE id = $1").bind(coach).execute(&place.pool).await.unwrap();
+    assert_eq!(shown(&mut a).await, (Value::Null, json!(photo)));
+    sqlx::query("UPDATE bookings.instructor SET photo_key = 'photos/' || gen_random_uuid() WHERE id = $1").bind(coach).execute(&place.pool).await.unwrap();
+    assert_eq!((shown(&mut a).await, sees(&mut a).await), (none.clone(), 404));
+    back().await;
+
+    // The club can turn it off.
+    sqlx::query("UPDATE members.look SET settings = settings - 'coaches'").execute(&place.pool).await.unwrap();
+    assert_eq!((shown(&mut a).await, sees(&mut a).await), (none, 404));
     end(&main).await;
 }
 

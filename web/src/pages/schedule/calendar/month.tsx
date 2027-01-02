@@ -1,9 +1,8 @@
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
-import api from "../../../api";
 import { count, many } from "../../../format";
 import { Bone } from "../../../ui";
-import { ask, dayName, longDay, spanKey } from "../data";
+import { askSpan, dayName, longDay, spanKey } from "../data";
 import { dayOf, monday, type Session, shift, type Timetable } from "../plan";
 import { brief, type Kinds, wrongWith } from "./block";
 import { grouped } from "./layout";
@@ -26,7 +25,7 @@ export function useMonth(club: string, day: string, on: boolean) {
   const combine = useCallback((its: UseQueryResult<Timetable>[]) => ({ weeks: key.split(",").map((d, n) => ({ from: d, data: its[n]?.data })), error: its.find((q) => q.error)?.error, again: () => { for (const q of its) if (q.error) void q.refetch(); } }), [key]);
   return useQueries({
     combine,
-    queries: on && club ? from.map((d) => ({ queryKey: spanKey(club, d, shift(d, 6)), queryFn: () => ask(api.GET("/v1/schedule", { params: { query: { club_id: club, from: d, to: shift(d, 6) } } })), staleTime: 30_000 })) : [],
+    queries: on && club ? from.map((d) => ({ queryKey: spanKey(club, d, shift(d, 6)), queryFn: () => askSpan(club, d, shift(d, 6)), staleTime: 30_000 })) : [],
   });
 }
 type Weeks = ReturnType<typeof useMonth>["weeks"];

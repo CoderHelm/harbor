@@ -7,6 +7,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::minutes::Stay;
 use super::patterns::{self, NewPattern};
 use super::sessions::{self, Assign, Make};
 use super::{By, Site, programs, site, time};
@@ -534,6 +535,8 @@ async fn repeat(
         ends_on,
         weeks_ahead: Some(4),
         publishes: program.is_some(),
+        setup_minutes: None,
+        turnover_minutes: None,
         staff: vec![Assign { instructor_id: town.coach[coach], role: Some("lead".into()), reason: None }],
         dry_run: false,
     };
@@ -939,7 +942,7 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
         let starts = time::moment(site.zone, (today + Days::new(day)).and_time(at));
         let ends = starts + Duration::minutes(minutes);
         let space = town.space[&("Harbour", room)];
-        if sessions::space_taken(tx, site, space, starts, ends, Uuid::nil()).await?.is_none() {
+        if sessions::space_taken(tx, site, space, Stay { starts, ends, setup: 0, turnover: 0 }, Uuid::nil()).await?.is_none() {
             sqlx::query("INSERT INTO bookings.space_hold (id, space_id, kind, title, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5, $6)")
                 .bind(Uuid::now_v7())
                 .bind(space)

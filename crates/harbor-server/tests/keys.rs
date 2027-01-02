@@ -211,6 +211,7 @@ const FREE: &[&str] = &[
     "PUT /v1/instructors/{id}",
     "POST /v1/instructors/{id}/away",
     "PUT /v1/instructors/{id}/hours",
+    "PUT /v1/instructors/{id}/members",
     "PUT /v1/instructors/{id}/photo",
     "POST /v1/instructors/{id}/qualifications",
     "POST /v1/instructors/{id}/rates",
@@ -285,6 +286,7 @@ const FREE: &[&str] = &[
     "DELETE /v1/staff/{id}/passkeys/{passkey}",
     "POST /v1/staff/{id}/passkeys/{passkey}/allow",
     "POST /v1/staff/{id}/second-step",
+    "POST /v1/staff/{id}/invitation",
     "DELETE /v1/staff/{id}/sessions",
     "POST /v1/team-members/{id}/answer",
     "POST /v1/teams/{id}/invites",
@@ -298,6 +300,8 @@ const FREE: &[&str] = &[
     "PUT /v1/access/rules",
     "PUT /v1/access/screens",
     "POST /v1/access/screens/follow",
+    "PUT /v1/members/look",
+    "POST /v1/members/look/follow",
     "POST /v1/attachments/{id}/remove",
     "POST /v1/desk/entries",
     "POST /v1/desk/entries/{id}/undo",
@@ -381,6 +385,8 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Adapter", "url"),
     ("Endpoint", "url"),
     ("MessageBlock", "link"),
+    // A color.
+    ("MembersShade", "link"),
     ("PayMethod", "code"),
     // Whether a code has to be typed in, and what there is to do for somebody.
     ("SignPage", "asks_code"),
