@@ -34,6 +34,12 @@ pub struct Place {
 }
 
 impl Place {
+    /// The name of a report at Adyen's own address and for this account.
+    pub(super) fn report_named<'a>(&self, url: &'a str) -> Option<&'a str> {
+        let folder = format!("{}/reports/download/MerchantAccount/{}/", self.reports, self.merchant_account);
+        url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."))
+    }
+
     /// None when a live account has no prefix, or one that could lead somewhere else.
     pub fn read(settings: &Value) -> Option<Self> {
         let merchant_account = text(settings, "/merchant_account")?;
@@ -613,10 +619,7 @@ impl Adyen {
 
     /// Fetches a report a notice named, from Adyen's own address and for this account only.
     async fn report(&self, url: &str) -> Result<About, Answer> {
-        let folder = format!("{}/reports/download/MerchantAccount/{}/", self.place.reports, self.place.merchant_account);
-        let named =
-            url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."));
-        let Some(named) = named else { return Ok(About::ReportElsewhere) };
+        let Some(named) = self.place.report_named(url) else { return Ok(About::ReportElsewhere { item: Value::Null }) };
         let read: fn(&[u8], &str) -> Result<About, String> = match named {
             _ if !named.ends_with(".csv") => return Ok(About::Other),
             _ if named.starts_with("settlement_detail_report") => |bytes, account| settlement(bytes, account).map(About::Payouts),
@@ -645,7 +648,10 @@ impl Adyen {
             item.get("success").map(|v| v.to_string().replace('"', "")).unwrap_or_default()
         );
         let about = match kind.as_str() {
-            "REPORT_AVAILABLE" => self.report(&text(item, "/reason").unwrap_or_default()).await.map_err(Answer::for_a_notice)?,
+            "REPORT_AVAILABLE" => match self.report(&text(item, "/reason").unwrap_or_default()).await.map_err(Answer::for_a_notice)? {
+                About::ReportElsewhere { .. } => About::ReportElsewhere { item: item.clone() },
+                about => about,
+            },
             _ => about(item),
         };
         // Without the details in the notice, what was stored is asked for.
