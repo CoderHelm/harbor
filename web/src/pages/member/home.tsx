@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { money, phone } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
-import { type Booking, changed, dayAt, dayWord, hour, inLine, minutes, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
+import { type Booking, changed, dayAt, dayWord, due, hour, inLine, minutes, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
 import { SignButton } from "./papers";
 import { everything, PayButton } from "./pay";
 import { Fact, Part, Row, Waits } from "./parts";
@@ -30,7 +30,7 @@ export function Home() {
   // A place on the waitlist is not a class to go to yet.
   const first = all.find((b) => b.state === "booked");
   const rest = all.filter((b) => b !== first).slice(0, 4);
-  const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [];
+  const owes = due(balance.data);
   // The next class as the list of classes shows it, or the club when nothing is booked. Another room would mislead.
   const picture = visit?.pictures[first ? first.name : ""];
   return (

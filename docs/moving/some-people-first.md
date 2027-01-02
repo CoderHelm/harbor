@@ -23,6 +23,8 @@ Let Harbor run and bill a few members while your current system runs all others.
 
 Put a note on these members in your current system, because it does not know that Harbor runs them. What still arrives about them is listed and not applied. When the whole club switches, they are part of it.
 
+The rules for classes stay with the club. Until the whole club switches or you [take over the classes](classes.md), your current system decides who can book, also for the members you moved.
+
 ## Choose the members
 
 Choose staff with a membership, a family you know well, and a member who pays once a year. Leave out people who owe money or whose card has expired.

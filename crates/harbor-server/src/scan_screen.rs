@@ -16,7 +16,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
 use crate::check_in_screens::{self, CheckInScreens, NoPhoto};
 use crate::content::image;
-use crate::desk::{Scan, ScanAnswer, scanned};
+use crate::desk::{Scan, ScanAnswer, ask_first, finish, scanned};
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
 
@@ -122,15 +122,14 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     if body.text.trim().is_empty() || body.text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
+    let read = Scan { club_id: body.club_id, point_id: body.point_id, text: body.text.clone(), again: body.again, by_hand: false };
+    let asked = ask_first(&app, &read).await?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/screen/scan");
-    let tx = &mut change.tx;
-    let club = Club::read(tx, body.club_id).await?;
-    let read = Scan { club_id: club.id, point_id: body.point_id, text: body.text, again: body.again, by_hand: false };
     let mut actor = caller.actor();
     actor["screen"] = json!(true);
-    let screens = check_in_screens::of(tx, club.id).await?;
-    let answer = short(scanned(tx, &actor, &read, false).await?, &screens);
-    change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await
+    let screens = check_in_screens::of(&mut change.tx, body.club_id).await?;
+    let (answer, visit) = scanned(&mut change.tx, &actor, &read, asked, false).await?;
+    finish(&app, change, Answer::unversioned(StatusCode::OK, &short(answer, &screens))?, visit).await
 }
 
 /// The photo of an adult who has just checked in at this club, by the entry their answer named.
