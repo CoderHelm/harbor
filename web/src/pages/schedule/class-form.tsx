@@ -5,13 +5,13 @@ import { date, many } from "../../format";
 import { among, find } from "../../lists";
 import { Button, DateField, Dialog, Effect, Failed, Field, FormWait, Group, Line, PickerField, Problem, Segments, Tick } from "../../ui";
 import { ask, changeSession, dayName, inWords, loose, match, useChange, useInstructors, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
-import { clash, dayOf, minutesOf, type Session, timeOf, weekday } from "./plan";
+import { type Around, clash, dayOf, minutesOf, type Session, timeOf, weekday } from "./plan";
 import { heardOf, TellCoaches } from "./tell";
 
 export type Start = { local: string; space?: string | null; coach?: string; minutes?: number };
 type Lists = ReturnType<typeof useLists>;
 
-const fields = ["activity_id", "starts_local", "at_time", "minutes", "capacity", "space_id", "staff", "weekdays", "starts_on", "ends_on"];
+const fields = ["activity_id", "starts_local", "at_time", "minutes", "capacity", "space_id", "setup_minutes", "turnover_minutes", "staff", "weekdays", "starts_on", "ends_on"];
 /** What a coach who is not qualified needs is asked where the server says so. */
 const needsReason = (error: unknown) => Boolean(wrong(error, "staff"));
 
@@ -51,6 +51,19 @@ function Hours({ time, onTime, length, onLength, usual, error }: { time: string;
   );
 }
 
+/** How long the room is kept free before and after it. Empty is what the room and the class type ask for. */
+function Kept({ before, after, onBefore, onAfter, usual, error }: { before: string; after: string; onBefore: (minutes: string) => void; onAfter: (minutes: string) => void; usual: Around; error: unknown }) {
+  const said = wrong(error, "setup_minutes") ?? wrong(error, "turnover_minutes"), digits = (text: string) => text.replace(/\D/g, "").slice(0, 3);
+  return (
+    <Line label="Keep the room free">
+      <span className="at-hours"><input inputMode="numeric" aria-label="Minutes to set up" placeholder={String(usual.setup_minutes)} value={before} onChange={(e) => onBefore(digits(e.target.value))} /><span>minutes before and</span><input inputMode="numeric" aria-label="Minutes to clear" placeholder={String(usual.turnover_minutes)} value={after} onChange={(e) => onAfter(digits(e.target.value))} /><span>after</span></span>
+      {said && <p className="wrong">{said}</p>}
+    </Line>
+  );
+}
+const or = (text: string, usual: number) => (text === "" ? usual : Number(text));
+const otherwise = (minutes: number, usual: number) => (minutes === usual ? "" : String(minutes));
+
 const staffOf = (coach: string, reason: string, others: Session["staff"] = []): Schemas["Assign"][] =>
   [...(coach ? [{ instructor_id: coach, role: "lead", reason: reason || null }] : []), ...others.filter((x) => x.instructor_id !== coach && x.role === "assistant").map((x) => ({ instructor_id: x.instructor_id, role: x.role }))];
 
@@ -66,6 +79,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const [space, setSpace] = useState(start.space ?? "");
   const [coach, setCoach] = useState(start.coach ?? "");
   const [reason, setReason] = useState(""), [asks, setAsks] = useState(false);
+  const [before, setBefore] = useState(""), [after, setAfter] = useState("");
   const [on, setOn] = useState([weekday(dayOf(start.local))]);
   const [ends, setEnds] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -73,12 +87,13 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const here = what?.clubs.find((c) => c.club_id === club);
   const minutes = Number(length) || here?.minutes || what?.minutes || 60;
   const what_ = useMemo(() => among(`classes ${club}`, [...lists.groups].flatMap(([id, name]) => lists.activities.filter((a) => a.group_id === id).map((a) => ({ id: a.id, name: a.name, state: `${a.minutes} min`, group: name })))), [club, lists.groups, lists.activities]);
-  const body = { activity_id: activity, club_id: club, space_id: space || null, minutes: Number(length) || null, capacity: Number(places) || null, offering_id: offering?.id ?? null, staff: staffOf(coach, reason) };
+  const body = { activity_id: activity, club_id: club, space_id: space || null, minutes: Number(length) || null, capacity: Number(places) || null, offering_id: offering?.id ?? null, staff: staffOf(coach, reason), ...(space && before !== "" ? { setup_minutes: Number(before) } : {}), ...(space && after !== "" ? { turnover_minutes: Number(after) } : {}) };
   const pattern = { ...body, weekdays: on, at_time: time, starts_on: day ?? "", ends_on: ends, publishes: open, dry_run: true };
+  const usual = lists.rooms.usual(activity, space), around = { setup_minutes: or(before, usual.setup_minutes), turnover_minutes: or(after, usual.turnover_minutes) };
   const ready = Boolean(activity && day && /^\d{2}:\d{2}$/.test(time));
 
   const span = useSpan(club, day ?? "", day ?? "");
-  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
+  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", ...around, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
   const asked = useDeferredValue(JSON.stringify(pattern));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", asked], enabled: weekly && ready && on.length > 0, queryFn: () => ask(api.POST("/v1/schedule/patterns", { body: JSON.parse(asked) as Schemas["NewPattern"] })), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (weekly
@@ -100,6 +115,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
           </Group>
           <Group>
             <Where lists={lists} space={space} coach={coach} onSpace={setSpace} onCoach={(id, why) => { setCoach(id); setReason(""); setAsks(why); }} reason={reason} onReason={asks || needsReason(error) ? setReason : undefined} error={error} of={{ activity, club, day, time, minutes }} />
+            {space && <Kept before={before} after={after} onBefore={setBefore} onAfter={setAfter} usual={usual} error={error} />}
             {!offering && <Field label="Places" inputMode="numeric" className="short" placeholder={what ? String(here?.capacity ?? what.capacity) : ""} value={places} onChange={(e) => setPlaces(e.target.value.replace(/\D/g, ""))} error={wrong(error, "capacity")} />}
           </Group>
           {hit && <p role="status"><Problem>{hit.says}.</Problem> {hit.next}</p>}
@@ -136,6 +152,11 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const [coach, setCoach] = useState(lead?.instructor_id ?? "");
   const [reason, setReason] = useState(""), [asks, setAsks] = useState(false);
   const [note, setNote] = useState(s.note ?? "");
+  const [before, setBefore] = useState<string>(), [after, setAfter] = useState<string>();
+  // Until somebody writes in it, a field shows what the class has, and in another room what it takes along or finds there.
+  const usual = lists.rooms.usual(s.activity_id, space), takes = lists.rooms.around(s, space || null);
+  const around = { setup_minutes: before === undefined ? takes.setup_minutes : or(before, usual.setup_minutes), turnover_minutes: after === undefined ? takes.turnover_minutes : or(after, usual.turnover_minutes) };
+  const kept = { ...(before !== undefined && around.setup_minutes !== takes.setup_minutes ? { setup_minutes: around.setup_minutes } : {}), ...(after !== undefined && around.turnover_minutes !== takes.turnover_minutes ? { turnover_minutes: around.turnover_minutes } : {}) };
   const [all, setAll] = useState(false), [tell, setTell] = useState(true);
   const patterns = useQuery({ queryKey: ["schedule", "patterns", s.club_id], enabled: Boolean(s.pattern_id), queryFn: () => ask(api.GET("/v1/schedule/patterns", { params: { query: { club_id: s.club_id } } })) });
   const pattern = patterns.data?.find((p) => p.id === s.pattern_id);
@@ -146,18 +167,18 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const moves = `${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "");
   // Harbor doesn't write to coaches about a class that has begun.
   const heard = heardOf(later || new Date(s.starts_at) > new Date() ? (moves ? [...had, ...(staff ?? [])] : swapped) : [], everyone);
-  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
+  const hit = !later && day && span.data ? clash(span.data, { ...s, ...around, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
   const change = useMemo((): Omit<Schemas["PatternChange"], "dry_run"> => ({
     from: s.on_date,
     ...(time !== timeOf(s.starts_local) ? { at_time: time } : {}), ...(Number(length) !== s.minutes ? { minutes: Number(length) } : {}), ...(!s.offering_id && Number(places) !== s.capacity ? { capacity: Number(places) } : {}),
-    ...(space !== (s.space_id ?? "") ? { space_id: space } : {}), ...(staff ? { staff } : {}),
+    ...(space !== (s.space_id ?? "") ? { space_id: space } : {}), ...(staff ? { staff } : {}), ...kept,
     ...(day && pattern && day !== dayOf(s.starts_local) ? { weekdays: [...new Set(pattern.weekdays.map((w) => (w === weekday(s.on_date) ? weekday(day) : w)))].sort() } : {}),
-  }), [s, time, length, places, space, staff, day, pattern]);
+  }), [s, time, length, places, space, staff, day, pattern, kept]);
   const asked = useDeferredValue(JSON.stringify(change));
   const send = (body: Schemas["PatternChange"], key?: Key) => ask(api.PATCH("/v1/schedule/patterns/{id}", { params: { path: { id: s.pattern_id! }, header: match(pattern!.version) }, headers: key, body }));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", s.pattern_id, pattern?.version, asked], enabled: Boolean(later), queryFn: () => send({ ...(JSON.parse(asked) as typeof change), dry_run: true }), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (later ? send({ ...change, ...(heard.told.length ? { tell_coaches: tell } : {}), dry_run: false }, key) : changeSession(s, {
-    ...(`${day}T${time}` !== s.starts_local ? { starts_local: `${day}T${time}` } : {}), minutes: Number(length) || s.minutes, space_id: space, ...(s.offering_id ? {} : { capacity: Number(places) || s.capacity }), note, ...(staff ? { staff } : {}), ...(heard.told.length ? { tell_coaches: tell } : {}),
+    ...(`${day}T${time}` !== s.starts_local ? { starts_local: `${day}T${time}` } : {}), minutes: Number(length) || s.minutes, space_id: space, ...(s.offering_id ? {} : { capacity: Number(places) || s.capacity }), note, ...(staff ? { staff } : {}), ...kept, ...(heard.told.length ? { tell_coaches: tell } : {}),
   }, key)), () => { onClose(); return later ? `${s.name} is changed from ${date(s.on_date)} on.` : `${s.name} is changed.`; });
   const error = save.error ?? (later ? look.error : null);
   const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (moves || staff);
@@ -172,6 +193,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
           </Group>
           <Group>
             <Where lists={lists} space={space} coach={coach} onSpace={setSpace} onCoach={(id, why) => { setCoach(id); setReason(""); setAsks(why); }} reason={reason} onReason={asks || needsReason(error) ? setReason : undefined} error={error} of={{ activity: s.activity_id, club: s.club_id, day, time, minutes: Number(length) || s.minutes, except: s.id }} />
+            {space && <Kept before={before ?? otherwise(takes.setup_minutes, usual.setup_minutes)} after={after ?? otherwise(takes.turnover_minutes, usual.turnover_minutes)} onBefore={setBefore} onAfter={setAfter} usual={usual} error={error} />}
             {!s.offering_id && <Field label="Places" inputMode="numeric" className="short" value={places} onChange={(e) => setPlaces(e.target.value.replace(/\D/g, ""))} error={wrong(error, "capacity")} />}
           </Group>
           {hit && <p role="status"><Problem>{hit.says}.</Problem> {hit.next}</p>}

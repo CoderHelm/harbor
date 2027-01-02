@@ -5,7 +5,7 @@ import { useKept } from "../../kept";
 import { useClub, useOnly } from "../../club";
 import { local } from "../../format";
 import { toast } from "../../ui";
-import { RoomNames, sayTime, type Session, type Timetable } from "./plan";
+import { type Around, RoomNames, sayTime, type Session, type Timetable } from "./plan";
 
 /** What the server says about a day and a time, written the way this device writes them. */
 export const inWords = (text: string) => local(text).replace(/\b([01]\d|2[0-3]):[0-5]\d\b/g, sayTime);
@@ -43,12 +43,22 @@ const watch = (changed: () => void) => { narrow.addEventListener("change", chang
 export const useNarrow = () => useSyncExternalStore(watch, () => narrow.matches);
 
 const slow = 60_000;
-const setupQuery = queryOptions({ queryKey: ["schedule", "setup"], queryFn: () => ask(api.GET("/v1/schedule/setup")), staleTime: slow });
+/** During an update the server of before does not say how long a room is kept free around something. Without a number nothing would be in the way of anything. */
+export const kept = <T extends Around>(x: T): T => ({ ...x, setup_minutes: (x as Partial<T>).setup_minutes ?? 0, turnover_minutes: (x as Partial<T>).turnover_minutes ?? 0 });
+export const askSpan = async (club: string, from: string, to: string): Promise<Timetable> => {
+  const t = await ask(api.GET("/v1/schedule", { params: { query: { club_id: club, from, to } } }));
+  return { ...t, sessions: t.sessions.map(kept), holds: t.holds.map(kept) };
+};
+const askSetup = async () => {
+  const s = await ask(api.GET("/v1/schedule/setup"));
+  return { ...s, spaces: s.spaces.map((r) => ({ ...r, setup_minutes: (r as Partial<typeof r>).setup_minutes ?? 0, clearing_minutes: (r as Partial<typeof r>).clearing_minutes ?? 0 })) };
+};
+const setupQuery = queryOptions({ queryKey: ["schedule", "setup"], queryFn: askSetup, staleTime: slow });
 export const useSetup = () => useQuery(setupQuery);
 export const useInstructors = () => useQuery({ queryKey: ["schedule", "instructors"], queryFn: () => ask(api.GET("/v1/instructors")), staleTime: slow });
 export const spanKey = (club: string, from: string, to: string) => ["schedule", "span", club, from, to];
 export const useSpan = (club: string, from: string, to: string) =>
-  useQuery({ queryKey: spanKey(club, from, to), queryFn: () => ask(api.GET("/v1/schedule", { params: { query: { club_id: club, from, to } } })), enabled: club !== "", placeholderData: (before) => (before?.club_id === club ? before : undefined) });
+  useQuery({ queryKey: spanKey(club, from, to), queryFn: () => askSpan(club, from, to), enabled: club !== "", placeholderData: (before) => (before?.club_id === club ? before : undefined) });
 
 /** The rooms, coaches and activities of one club, and the names of all of them. */
 export function useLists(club: string) {
@@ -59,7 +69,7 @@ export function useLists(club: string) {
       ready: Boolean(setup.data && all.data), error: setup.error ?? all.error, setup: setup.data,
       again: () => { void setup.refetch(); void all.refetch(); },
       spaces: spaces.filter((s) => s.state === "open"),
-      rooms: new RoomNames(spaces),
+      rooms: new RoomNames(spaces, new Map((setup.data?.activities ?? []).map((a) => [a.id, a.clubs.find((c) => c.club_id === club)?.turnover_minutes ?? a.turnover_minutes]))),
       groups: new Map((setup.data?.groups ?? []).map((g) => [g.id, g.name])),
       coaches: (all.data ?? []).filter((i) => i.state === "active" && i.club_ids.includes(club)),
       activities: (setup.data?.activities ?? []).filter((a) => a.state === "offered" && (!a.club_id || a.club_id === club) && !a.clubs.some((c) => c.club_id === club && !c.offered)),
