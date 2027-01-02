@@ -827,7 +827,7 @@ async fn a_member_reads_what_a_freeze_an_end_and_a_paper_mean(pool: PgPool) {
         .execute(&place.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE documents.requirement SET activity = (SELECT upper(a.name) FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id WHERE s.id = $1)")
+    sqlx::query("UPDATE documents.requirement SET asked = 'booking', activity = (SELECT upper(a.name) FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id WHERE s.id = $1)")
         .bind(uuid(&class["id"]))
         .execute(&place.pool)
         .await

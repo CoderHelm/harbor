@@ -343,7 +343,7 @@ async fn checked(db: &mut PgConnection, mut said: RuleSaid) -> Result<RuleSaid> 
     if [said.age_from, said.age_to].iter().flatten().any(|a| !(0..=150).contains(a)) {
         return Err(Error::invalid("age_from", "Use an age from 0 to 150."));
     }
-    if matches!((said.age_from, said.age_to), (Some(a), Some(b)) if b < a) {
+    if said.age_from.zip(said.age_to).is_some_and(|(a, b)| b < a) {
         return Err(Error::invalid("age_to", "The first age has to be lower than the second."));
     }
     if said.signer == "guardian" && said.age_from.is_some_and(|a| a > 17) {
