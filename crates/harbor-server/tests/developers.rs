@@ -1689,12 +1689,13 @@ async fn a_member_chooses_what_they_are_sent(pool: PgPool) {
     // A yes is written once, to the record that staff read, with the member as who said it.
     for _ in 0..2 {
         let yes = say("email", "news", true).await;
-        assert_eq!(yes.status, 200, "{}", yes.text);
+        assert_eq!(yes.status, 200);
         let news = of(&yes.body, "email", "news");
         assert_eq!((&news["agreed"], &news["said"]), (&json!(true), &json!("you")));
     }
     let (person, how, by): (Uuid, String, Value) = sqlx::query_as("SELECT person_id, how, actor FROM messages.consent").fetch_one(&w.app.pool).await.unwrap();
-    assert_eq!((person, how.as_str(), by["kind"].as_str()), (id, "Chose it on the members' pages", Some("member")));
+    assert!(person == id, "it is written down for somebody else");
+    assert_eq!((how.as_str(), by["kind"].as_str()), ("Chose it on the members' pages", Some("member")));
     let noted: i64 =
         sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'consent.given' AND person_id = $1 AND actor ->> 'kind' = 'member'")
             .bind(id)
@@ -1720,8 +1721,8 @@ async fn a_member_chooses_what_they_are_sent(pool: PgPool) {
     assert_eq!(of(&now().await, "sms", "service")["stopped"], "asked");
     assert_eq!(say("sms", "service", false).await.status, 200);
     let stopped = say("sms", "service", true).await;
-    assert_eq!(stopped.status, 409, "{}", stopped.text);
-    assert!(stopped.body["detail"].as_str().unwrap().contains("START"), "{}", stopped.text);
+    assert_eq!(stopped.status, 409);
+    assert!(stopped.body["detail"].as_str().unwrap().contains("START"));
     let open: i64 = sqlx::query_scalar("SELECT count(*) FROM messages.address_stop WHERE lifted_at IS NULL").fetch_one(&w.app.pool).await.unwrap();
     assert_eq!(open, 1, "a choice does not open a stopped number");
     run("UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE kind = 'phone'".into()).await;
