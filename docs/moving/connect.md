@@ -19,7 +19,7 @@ Let Harbor read the database of your current system by itself, as often as every
 | --- | --- | --- |
 | **For whom** | Most clubs | A provider who only lets in a computer you have, or a database so large that one read takes more than 14 minutes |
 | **You do** | Type in the connection once | Install a program and keep it running |
-| **Costs** | Nothing much, or about $37 a month if your provider only lets in known addresses | Nothing |
+| **Costs** | Nothing much. More if your provider only lets in known addresses, because [AWS charges for the address by the hour](../costs.md#only-while-you-read-another-system) | Nothing |
 
 Both use the same recipe and only read. What they bring goes through the same checks as any file.
 
@@ -42,7 +42,7 @@ Both use the same recipe and only read. What they bring goes through the same ch
 
 ### An address of your own
 
-Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It can take half an hour to appear.
+Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account. [AWS charges for it by the hour](../costs.md#only-while-you-read-another-system) until it is released. It can take half an hour to appear.
 
 Press **Release address** when you have switched. If you forget, Harbor releases it two weeks after nothing uses it. Another one later has another number, so tell your provider again.
 
