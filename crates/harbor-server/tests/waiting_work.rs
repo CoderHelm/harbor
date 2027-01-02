@@ -829,6 +829,11 @@ async fn each_key_for_notices_is_judged_by_its_own_news(pool: PgPool) {
 #[sqlx::test]
 async fn the_regular_work_has_the_keys_compared_and_reads_nothing_twice(pool: PgPool) {
     use base64::Engine;
+    // No new hour begins in the middle of this.
+    let left = 3_600 - Utc::now().timestamp() % 3_600;
+    if left < 60 {
+        tokio::time::sleep(Duration::from_secs(left.unsigned_abs() + 1)).await;
+    }
     let w = queued(pool).await;
     let fake = Fake::start().await;
     sqlx::query("UPDATE billing.provider_account SET state = 'off', provider = 'adyen', key_name = 'pretend'").execute(&w.pool).await.unwrap();
@@ -863,12 +868,19 @@ async fn the_regular_work_has_the_keys_compared_and_reads_nothing_twice(pool: Pg
     assert_eq!(kept.len(), 2);
     look().await;
     assert!(asked().await.is_empty(), "they were tried a moment ago");
-    let an_hour_later = |of: &[Uuid]| {
-        for key in kept.iter().cloned().chain(of.iter().map(|a| format!("notices/keys/{a}"))) {
+    let an_hour_later = async || {
+        for key in &kept {
+            stored(files, key, TimeDelta::hours(1));
+        }
+        // Which hour it was is written down in it as well.
+        for key in files.list("notices/keys").await.unwrap() {
+            let said = String::from_utf8(files.get(&key).await.unwrap().unwrap()).unwrap();
+            let (with, hour) = said.rsplit_once(' ').unwrap();
+            files.put(&key, format!("{with} {}", hour.parse::<i64>().unwrap() - 1).into_bytes()).await.unwrap();
             stored(files, &key, TimeDelta::hours(1));
         }
     };
-    an_hour_later(&[off, on]);
+    an_hour_later().await;
     look().await;
     let mut both = [off, on].map(|a| format!("payments/asks/keys-{a}.json"));
     both.sort();
@@ -885,11 +897,11 @@ async fn the_regular_work_has_the_keys_compared_and_reads_nothing_twice(pool: Pg
     assert!(asked().await.is_empty(), "once an hour is enough");
 
     // The same for one whose signature is right and whose details nobody could get.
+    an_hour_later().await;
     for key in &kept {
         files.remove(key).await.unwrap();
     }
     let real = question(&w, a_notice(), TimeDelta::hours(3), TimeDelta::minutes(1)).await;
-    stored(files, &format!("notices/keys/{on}"), TimeDelta::hours(1));
     look().await;
     let key = format!("payments/asks/keys-{on}.json");
     assert!(asked().await.contains(&key));
@@ -902,7 +914,7 @@ async fn the_regular_work_has_the_keys_compared_and_reads_nothing_twice(pool: Pg
     }
 
     // One that cannot be asked about does not stop the other one, and the page says what waits.
-    an_hour_later(&[off, on]);
+    an_hour_later().await;
     let (first, second) = (off.min(on), off.max(on));
     files.put(&format!("payments/asks/keys-{first}.json/x"), Vec::new()).await.unwrap();
     look().await;

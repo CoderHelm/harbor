@@ -32,8 +32,6 @@ const PRESS_LASTS: TimeDelta = TimeDelta::minutes(30);
 /// How long one round stores files again, and how many at once. Billing runs wait for the same regular work.
 const AT_MOST: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 16;
-/// How long ago the keys of an account were compared before it is done again. The regular work comes every five minutes.
-const COMPARED: TimeDelta = TimeDelta::minutes(50);
 
 /// When a file is stored again that was made then and stored last then.
 fn next(made: DateTime<Utc>, stored: DateTime<Utc>, first: TimeDelta) -> DateTime<Utc> {
@@ -262,12 +260,13 @@ async fn compare_keys(app: &App, waits: BTreeSet<Uuid>, until: Instant) -> Resul
     if waits.is_empty() {
         return Ok(());
     }
-    let before = Utc::now() - COMPARED;
+    // By the same hours as the function, or it would be asked and find that it has looked already.
+    let now = provider::hour_of(Utc::now());
     let compared: HashMap<String, DateTime<Utc>> = app.files.list_with_times(provider::TRIED.trim_end_matches('/')).await?.into_iter().collect();
     let mut due: Vec<(Option<DateTime<Utc>>, Uuid)> = waits
         .into_iter()
         .map(|id| (compared.get(&format!("{}{id}", provider::TRIED)).copied(), id))
-        .filter(|(at, _)| at.is_none_or(|at| at < before))
+        .filter(|(at, _)| at.is_none_or(|at| provider::hour_of(at) < now))
         .collect();
     // The one that waited longest comes first, so that each has its turn when time runs out.
     due.sort();

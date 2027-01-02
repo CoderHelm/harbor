@@ -1279,8 +1279,9 @@ pub(super) const LOOKS_FOR: Duration = Duration::from_secs(20);
 /// What was stored so short a time ago is being tried.
 pub(super) const TRIED_JUST_NOW: TimeDelta = TimeDelta::minutes(5);
 
-fn this_hour() -> i64 {
-    Utc::now().timestamp() / 3600
+/// The keys of an account are compared once in each of these.
+pub(super) fn hour_of(at: DateTime<Utc>) -> i64 {
+    at.timestamp() / 3600
 }
 
 /// Keeps a notice that was refused. Its provider was told that Harbor has it and does not send it again, and the reason can be
@@ -1350,7 +1351,7 @@ pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask:
     let (now, seen) = (print_of(keys_of(keys, ask).as_ref()), seen_by(ask));
     // One that was being refused while the keys changed is stored a moment later, so it is looked for once more in the next hour.
     let with = names_of(keys, ask);
-    let looked = format!("{with}{}", this_hour());
+    let looked = format!("{with}{}", hour_of(Utc::now()));
     let before = files.get(&seen).await?.unwrap_or_default();
     if before == looked.as_bytes() {
         return Ok(());
