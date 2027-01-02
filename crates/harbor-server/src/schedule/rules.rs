@@ -97,6 +97,14 @@ struct Pack {
     expires_on: Option<NaiveDate>,
 }
 
+impl Held {
+    /// Whether it is good on a date. A freeze counts on the date of the class and not on the day of booking.
+    fn on(&self, on: NaiveDate) -> bool {
+        let frozen = self.freezes.iter().any(|(from, to)| *from <= on && to.is_none_or(|to| to >= on));
+        self.from <= on && self.to.is_none_or(|to| to >= on) && !frozen
+    }
+}
+
 /// What one person could book with at one club, read once for any number of classes.
 pub struct Holds {
     plans: Vec<Held>,
@@ -159,15 +167,18 @@ impl Holds {
         Ok(Self { plans, packs, every_plan, opens: opens(db).await?, zone: time::zone(&zone)? })
     }
 
+    /// Whether they have any membership on a date, of this club or another one.
+    pub fn member_on(&self, on: NaiveDate) -> bool {
+        self.plans.iter().any(|p| p.on(on))
+    }
+
     /// The plan by which they are a member as a class begins, or nothing. With `needs` it must cover that too.
     /// The sentence says why the plan they have does not open the club.
-    fn plan(&self, needs: Option<&str>, on: NaiveDate, starts_at: DateTime<Utc>) -> (Option<&str>, Option<String>) {
+    pub fn plan(&self, needs: Option<&str>, on: NaiveDate, starts_at: DateTime<Utc>) -> (Option<&str>, Option<String>) {
         let mut closed = None;
         for p in &self.plans {
-            // A freeze counts on the date of the class and not on the day of booking.
-            let frozen = p.freezes.iter().any(|(from, to)| *from <= on && to.is_none_or(|to| to >= on));
             let covers = needs.is_none_or(|n| self.every_plan.iter().any(|e| e == n) || (n == "coaching" && p.coaching));
-            if p.from > on || p.to.is_some_and(|to| to < on) || frozen || !covers {
+            if !p.on(on) || !covers {
                 continue;
             }
             match plan_opens(&self.opens, &p.plan, p.plan_id, p.own, time::local(self.zone, starts_at)) {

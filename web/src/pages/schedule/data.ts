@@ -59,7 +59,7 @@ export function useLists(club: string) {
       ready: Boolean(setup.data && all.data), error: setup.error ?? all.error, setup: setup.data,
       again: () => { void setup.refetch(); void all.refetch(); },
       spaces: spaces.filter((s) => s.state === "open"),
-      rooms: new RoomNames(spaces),
+      rooms: new RoomNames(spaces, new Map((setup.data?.activities ?? []).map((a) => [a.id, a.clubs.find((c) => c.club_id === club)?.turnover_minutes ?? a.turnover_minutes]))),
       groups: new Map((setup.data?.groups ?? []).map((g) => [g.id, g.name])),
       coaches: (all.data ?? []).filter((i) => i.state === "active" && i.club_ids.includes(club)),
       activities: (setup.data?.activities ?? []).filter((a) => a.state === "offered" && (!a.club_id || a.club_id === club) && !a.clubs.some((c) => c.club_id === club && !c.offered)),

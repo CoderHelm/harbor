@@ -1,11 +1,15 @@
-import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, length, many } from "../../format";
-import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
-import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
+import { useHas } from "../../session";
+import { Area, Button, Choose, type Col, Dialog, Effect, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
+import { ask, dayName, loose, match, type Setup as Lists, shortDay, useChange, useOneClub, useSetup, wrong } from "./data";
+import { OnlineForm, OnlineLine } from "./online";
 import { PartsForm, PartsLine } from "./parts";
+import { clockOf, dayOf } from "./plan";
 import "../schedule.css";
 
 type Activity = Lists["activities"][number];
@@ -25,7 +29,7 @@ export function ScheduleSetup() {
   const [query, setQuery] = useSearchParams(), asked = query.get("edit"), [adds, setAdds] = useState(false);
   const open = asked ? { what: view, id: asked === "new" ? undefined : asked } : adds ? { what: "qualification", id: undefined } : undefined;
   const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
-  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); return q; }, { replace: true }); };
+  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); q.delete("members"); return q; }, { replace: true }); };
   const s = q.data, divided = s?.spaces.find((x) => x.id === asked && x.club_id === id);
   const buttons: Record<string, string> = { "": "Add a class type", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
   const titles: Record<string, string> = { "": "Class types", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
@@ -49,7 +53,7 @@ export function ScheduleSetup() {
         </>
       )}
       {s && open?.what === "" && <ActivityForm s={s} a={s.activities.find((a) => a.id === open.id)} club={id} onClose={close} />}
-      {s && open?.what === "rooms" && (query.get("parts") && divided ? <PartsForm key={divided.id} r={divided} spaces={s.spaces.filter((x) => x.club_id === id)} onClose={close} /> : <SpaceForm s={s} onParts={(x) => setQuery((q) => { q.set("edit", x); q.set("parts", "yes"); return q; })} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />)}
+      {s && open?.what === "rooms" && (query.get("members") && divided ? <OnlineForm key={divided.id} r={divided} onClose={close} /> : query.get("parts") && divided ? <PartsForm key={divided.id} r={divided} spaces={s.spaces.filter((x) => x.club_id === id)} onClose={close} /> : <SpaceForm s={s} onParts={(x) => setQuery((q) => { q.set("edit", x); q.set("parts", "yes"); return q; })} onOnline={(x) => setQuery((q) => { q.set("edit", x); q.set("members", "yes"); return q; })} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />)}
       {s && open?.what === "rules" && <RuleForm r={s.rules.find((r) => r.id === open.id)} currency={club?.currency ?? "USD"} onClose={close} />}
       {s && (open?.what === "levels" || open?.what === "qualification") && <NameForm s={s} level={open.what === "levels"} onClose={close} />}
     </Page>
@@ -169,28 +173,51 @@ function Differs({ a, club, onClose }: { a: Activity; club: { id: string; name: 
   );
 }
 
-function SpaceForm({ s, r, club, onParts, onClose }: { s: Lists; r?: Space; club: string; /** Opens the picture of this room. */ onParts: (id: string) => void; onClose: () => void }) {
+/** What other minutes mean for what is booked in a room already, before they are saved. */
+function Ahead({ id, ...minutes }: { id: string; setup_minutes: number; clearing_minutes: number }) {
+  const asked = useDeferredValue(JSON.stringify(minutes));
+  const q = useQuery({ queryKey: ["schedule", "ahead", id, asked], queryFn: () => ask(api.GET("/v1/spaces/{id}/ahead", { params: { path: { id }, query: JSON.parse(asked) as typeof minutes } })), placeholderData: (was) => was, retry: false });
+  if (q.error) return loose(q.error, "setup_minutes", "clearing_minutes") ? <Failed error={q.error} /> : null;
+  const a = q.data, said = (b: Schemas["BlockedBy"]) => `${b.name}, ${clockOf(b.starts_local)}`;
+  if (!a?.keep && !a?.too_close) return null;
+  return (
+    <Effect title="What is booked already">
+      <p>{many(a.keep, "booking ahead keeps", "bookings ahead keep")} the time around {a.keep === 1 ? "it" : "them"} as it is now. New ones get these minutes.</p>
+      {a.too_close > 0 && <><p>{many(a.too_close, "booking stands", "bookings stand")} closer together than this, and {a.too_close === 1 ? "stays" : "stay"} where {a.too_close === 1 ? "it is" : "they are"}.{a.weekly > 0 && ` ${many(a.weekly, "weekly class goes", "weekly classes go")} on like that in the weeks to come.`}</p>
+        <ul>{a.pairs.slice(0, 3).map((p) => <li key={p.one.id + p.other.id}>{dayName(dayOf(p.one.starts_local), true)}, {shortDay(dayOf(p.one.starts_local))}: {said(p.one)}, and then {said(p.other)}{p.one.space === p.other.space ? "" : ` on ${p.other.space}`}</li>)}{a.pairs.length > 3 && <li>And more like these.</li>}</ul></>}
+    </Effect>
+  );
+}
+
+function SpaceForm({ s, r, club, onParts, onOnline, onClose }: { s: Lists; r?: Space; club: string; /** Opens the picture of this room. */ onParts: (id: string) => void; /** Opens how members book this room. */ onOnline: (id: string) => void; onClose: () => void }) {
   const [name, setName] = useState(r?.name ?? "");
   const [kind, setKind] = useState(r?.kind ?? s.space_kinds[0]?.code ?? "");
   const [holds, setHolds] = useState(String(r?.holds ?? ""));
-  const [closed, setClosed] = useState(r?.state === "closed");
+  const [closed, setClosed] = useState(r?.state === "closed"), online = useHas("members");
   const [rows, setRows] = useState(String(Math.max(0, ...(r?.spots ?? []).map((x) => x.row_no)) || ""));
   const [across, setAcross] = useState(String(Math.max(0, ...(r?.spots ?? []).map((x) => x.col_no)) || ""));
   const [touched, setTouched] = useState(false);
   const spots = touched ? Array.from({ length: Number(rows) * Number(across) }, (_, n) => ({ label: String(n + 1), row_no: Math.floor(n / Number(across)) + 1, col_no: (n % Number(across)) + 1, open: true })) : null;
-  const body = { club_id: club, kind, name, holds: number(holds), closed, spots };
+  const [before, setBefore] = useState(String(r?.setup_minutes || "")), [after, setAfter] = useState(String(r?.clearing_minutes || ""));
+  const around = { setup_minutes: Number(before), clearing_minutes: Number(after) }, body = { club_id: club, kind, name, holds: number(holds), closed, spots, ...around };
   const save = useChange((_: void, key) => (r ? ask(api.PUT("/v1/spaces/{id}", { params: { path: { id: r.id }, header: match(r.version) }, headers: key, body })) : ask(api.POST("/v1/spaces", { headers: key, body }))), () => { onClose(); return r ? "Room saved." : `${name} is added.`; });
   return (
     <Dialog title={r ? `Edit ${r.name}` : "Add a room"} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
-        {loose(save.error, "name", "holds") && <Failed error={save.error} />}
+        {loose(save.error, "name", "holds", "setup_minutes", "clearing_minutes") && <Failed error={save.error} />}
         <Field label="Name" value={name} error={wrong(save.error, "name")} onChange={(e) => setName(e.target.value)} />
         <div className="two">
           <Choose label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>{s.space_kinds.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
           <Field label="How many people fit" optional inputMode="numeric" value={holds} error={wrong(save.error, "holds")} onChange={(e) => setHolds(digits(e.target.value))} />
         </div>
+        <div className="two">
+          <Field label="Minutes to set up" optional hint="Kept free before each use." inputMode="numeric" placeholder="0" value={before} error={wrong(save.error, "setup_minutes")} onChange={(e) => setBefore(digits(e.target.value).slice(0, 3))} />
+          <Field label="Minutes to clear" optional hint="Kept free after each use." inputMode="numeric" placeholder="0" value={after} error={wrong(save.error, "clearing_minutes")} onChange={(e) => setAfter(digits(e.target.value).slice(0, 3))} />
+        </div>
+        {r && (around.setup_minutes !== r.setup_minutes || around.clearing_minutes !== r.clearing_minutes) && <Ahead id={r.id} {...around} />}
         <fieldset className="which"><legend>Spots people can choose, such as bikes</legend><div className="two"><Field label="Rows" optional inputMode="numeric" value={rows} onChange={(e) => { setRows(digits(e.target.value).slice(0, 2)); setTouched(true); }} /><Field label="In each row" optional inputMode="numeric" value={across} onChange={(e) => { setAcross(digits(e.target.value).slice(0, 2)); setTouched(true); }} /></div></fieldset>
         {r?.state === "open" && <PartsLine r={r} spaces={s.spaces} onOpen={onParts} />}
+        {online && r?.state === "open" && <OnlineLine r={r} onOpen={onOnline} />}
         {r && <Tick label="Closed for good" checked={closed} onChange={(e) => setClosed(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>{r ? "Save changes" : "Add room"}</Button></footer>
       </form>

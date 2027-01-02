@@ -19,7 +19,7 @@ const useWeek = (club: string | undefined, from: string) => useQuery({
 });
 
 /** What is chosen stands in the address, so the way back from a class leads to the same list. */
-function useChosen() {
+export function useChosen() {
   const [at, setAt] = useSearchParams();
   const put = (all: Record<string, string | undefined>) => setAt((was) => { const to = new URLSearchParams(was); for (const [k, v] of Object.entries(all)) { if (v) to.set(k, v); else to.delete(k); } return to; }, { replace: true });
   return { who: at.get("for") ?? undefined, day: at.get("day") ?? undefined, kinds: at.get("kinds")?.split(",") ?? [], club: at.get("club") ?? undefined, put, search: at.size ? `?${at}` : "" };
@@ -95,7 +95,7 @@ function Choose({ name, all, value, onChoose }: { name: ReactNode; all: [value: 
 }
 
 /** A few clubs are a short list. Among many, typing a part of the name is enough. */
-function Clubs({ club, clubs, onChoose }: { club: Club; clubs: Club[]; onChoose: (id: string) => void }) {
+export function Clubs({ club, clubs, onChoose }: { club: Club; clubs: Club[]; onChoose: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   if (clubs.length < 9) return <Choose name={<><span className="hidden">Club: </span>{club.name}</>} all={clubs.map((c) => [c.id, c.name])} value={club.id} onChoose={onChoose} />;
   return <><button type="button" className="m-choose" aria-haspopup="dialog" onClick={() => setOpen(true)}><span className="hidden">Club: </span>{club.name}<Drawn name="down" size={18} /></button>{open && <FindClub clubs={clubs} onChoose={(c) => { onChoose(c); setOpen(false); }} onClose={() => setOpen(false)} />}</>;
@@ -132,20 +132,26 @@ function Sift({ club, clubs, kinds, chosen, sift, clear, onClub, left }: { club:
 }
 
 /** Seven days in one line. The week after comes by swiping, or with the button at its end. */
-function Days({ today, day, has, onChoose }: { /** Only known with the club. Until then the days keep their place and cannot be pressed. */ today?: string; day: string; has: (day: string) => boolean; onChoose: (day: string) => void }) {
-  const box = useRef<HTMLDivElement>(null), turn = (to: 0 | 1) => box.current?.scrollTo({ left: to * box.current.clientWidth }), later = Boolean(today) && day >= next(today!, 7);
-  useEffect(() => { turn(later ? 1 : 0); }, [later]);
+export function Days({ today, day, last, has, onChoose }: { /** Only known with the club. Until then the days keep their place and cannot be pressed. */ today?: string; day?: string; /** The last day there is something to choose. Without it there are two weeks. */ last?: string; has: (day: string) => boolean; onChoose: (day: string) => void }) {
+  const box = useRef<HTMLDivElement>(null), turn = (to: number) => box.current?.scrollTo({ left: to * box.current.clientWidth }), week = (d: string) => Math.floor((Date.parse(d) - Date.parse(today!)) / 604_800_000);
+  const weeks = today && last ? week(last) + 1 : 2, at = today && day ? week(day) : 0;
+  useEffect(() => { turn(at); }, [at]);
   const one = (d: string) => <button key={d} type="button" className={has(d) ? "m-has" : undefined} aria-pressed={d === day} onClick={() => onChoose(d)}><span>{weekday(d)}</span><b>{Number(d.slice(8))}</b><i aria-hidden="true" />{has(d) && <span className="hidden">, something is booked</span>}</button>;
-  const seven = (n: number) => Array.from({ length: 7 }, (_, i) => (today ? one(next(today, n + i)) : <button key={i} type="button" disabled aria-hidden="true"><span>{"\u00a0"}</span><b>{"\u00a0"}</b><i /></button>));
   return (
     <div className="m-days" ref={box} role="group" aria-label="Day">
-      <div>{seven(0)}<button type="button" className="m-turn" aria-label="The week after" onClick={() => turn(1)}><Drawn name="next" size={18} /></button></div>
-      <div><button type="button" className="m-turn" aria-label="The week before" onClick={() => turn(0)}><Drawn name="back" size={18} /></button>{seven(7)}</div>
+      {Array.from({ length: weeks }, (_, w) => (
+        <div key={w}>
+          {w > 0 && <button type="button" className="m-turn" aria-label="The week before" onClick={() => turn(w - 1)}><Drawn name="back" size={18} /></button>}
+          {Array.from({ length: 7 }, (_, i) => (today ? one(next(today, w * 7 + i)) : <button key={i} type="button" disabled aria-hidden="true"><span>{"\u00a0"}</span><b>{"\u00a0"}</b><i /></button>))}
+          {w < weeks - 1 && <button type="button" className="m-turn" aria-label="The week after" onClick={() => turn(w + 1)}><Drawn name="next" size={18} /></button>}
+        </div>
+      ))}
     </div>
   );
 }
 
-const parts: [string, number, number][] = [["morning", 0, 12], ["afternoon", 12, 17], ["evening", 17, 24]];
+/** The parts of a day, by the hour of the club. */
+export const parts: [string, number, number][] = [["morning", 0, 12], ["afternoon", 12, 17], ["evening", 17, 24]];
 type Shown = { zone: string; all: Class[]; own: (c: Class) => Own; /** The club has not answered yet what was asked about it. */ checking: (c: Class) => boolean; /** The class that is open beside it. */ open?: string; search: string; /** Nobody else is meant, so no names stand in the rows. */ alone: boolean; whom?: string; /** Remembers where a class stands, just before the week changes its width. */ hold?: (c: string) => void };
 
 function Day({ day, today, now, ...shown }: Shown & { day: string; today: string; now: number }) {

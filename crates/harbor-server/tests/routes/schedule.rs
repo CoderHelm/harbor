@@ -80,6 +80,13 @@ pub fn routes() -> Vec<Route> {
         ("answerRental", May("schedule.write", Its), json!({ "state": "x" })),
         ("readSchedule", May("schedule.read", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
         ("addHold", May("schedule.write", Its), json!({ "space_id": NOBODY, "kind": "x", "title": "x", "starts_local": "x", "minutes": 30 })),
+        ("readSpaceOnline", May("schedule.read", Its), none()),
+        (
+            "changeSpaceOnline",
+            May("schedule.write", Its),
+            json!({ "members": true, "from_minute": 480, "until_minute": 1320, "every_minutes": 30, "lengths": [60], "days_ahead": 7, "most_ahead": 2, "most_a_day": 1, "cancel_minutes": 120 }),
+        ),
+        ("cancelSpaceBooking", May("bookings.write", Its), json!({ "reason": "x" })),
         ("removeHold", May("schedule.write", Its), none()),
         ("listPatterns", May("schedule.read", Named), query(&format!("club_id={NOBODY}"))),
         (
@@ -108,6 +115,7 @@ pub fn routes() -> Vec<Route> {
         ("addSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
         ("changeSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
         // It needs schedule.read as well, because the answer names what is booked.
+        ("readSpaceAhead", May("schedule.read", Its), query("setup_minutes=5&clearing_minutes=5")),
         ("divideSpace", May("schedule.write", Its), json!({ "rows": 1, "across": 2, "parts": [] })),
         ("answerTeamInvite", May("bookings.write", Its), json!({ "state": "x" })),
         ("inviteToTeam", May("bookings.write", Its), json!({ "person_id": NOBODY })),
