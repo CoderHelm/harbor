@@ -11721,6 +11721,10 @@ export interface components {
             id: string;
             name: string;
         };
+        ChargeDebt: {
+            /** @description Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in. */
+            despite_unread?: boolean;
+        };
         /** @description A child the member may act for. */
         Child: {
             /**
@@ -13327,6 +13331,8 @@ export interface components {
              *     `won` or `lost`, as it stands at the provider.
              */
             action: string;
+            /** @description For `again`: notices came in that Harbor can't read, and one could be about a payment that somebody let go of. They looked it up at the provider and charge all the same. */
+            despite_unread?: boolean;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
             provider_says_final?: boolean;
             /** @description For `allow` after the payer had taken the permission back: how and when they agreed again. */
@@ -15816,6 +15822,8 @@ export interface components {
             reason: string;
         };
         LetGo: {
+            /** @description Notices came in that Harbor can't read, and one could be about this payment. They looked it up at the provider and let go all the same. */
+            despite_unread?: boolean;
             /** @description When the provider took something else than it was asked for, such as another currency: it was given back there. */
             given_back?: boolean;
             /** @description Whoever lets go has looked in the provider's own records and found no payment. */
@@ -18049,6 +18057,8 @@ export interface components {
             weeks_ahead?: number | null;
         };
         NewPayLink: {
+            /** @description Make it although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in. */
+            despite_unread?: boolean;
             /** @description `card` or `bank`. */
             kind: string;
         };
@@ -18059,6 +18069,8 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
+            /** @description Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in. */
+            despite_unread?: boolean;
             /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. Only for a person who signed in: sent with a key it changes nothing, and the answer is still `409`. */
             even_if_open?: boolean;
             /** @description `stored` for a way to pay on file, or `cash`, `check` or `wire`. */
@@ -24336,6 +24348,8 @@ export interface components {
             why?: string | null;
         };
         UnplacedNotice: {
+            /** @description The name of the account at the provider, if it has one. */
+            account?: string | null;
             /** Format: int64 */
             amount_minor?: number | null;
             /** Format: uuid */
@@ -24355,7 +24369,7 @@ export interface components {
              * @description `not_ours` when nobody here is known to have made the payment, `several` when more than
              *     one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
              *     Harbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,
-             *     `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.
+             *     `report_elsewhere` for a report that is not at the provider's own address, `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.
              *     Money that left is listed at once, anything else after a day.
              */
             why: string;
@@ -27300,7 +27314,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ChargeDebt"] | null;
+            };
+        };
         responses: {
             /** @description Done */
             200: {
@@ -27331,6 +27349,15 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

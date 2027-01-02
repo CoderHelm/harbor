@@ -900,6 +900,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         more_than_owed: false,
         even_if_open: false,
         open_reason: None,
+        despite_unread: false,
     };
     payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
 }

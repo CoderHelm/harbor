@@ -15,6 +15,8 @@ Sometimes Harbor can't finish its work with a payment provider: the key has chan
 
 While Harbor can't read a notice, the notice could say that a payment was paid after all. So you can't let go of that payment yet, and after you let go of one, Harbor doesn't charge that member again. Harbor tells you so and why. A notice that is clearly about another payment doesn't hold anything up.
 
+Anyone can send a fake notice that names no payment. Such a notice stops only the first press. Harbor says how many came in and shows the payment's reference. Look the payment up at the provider. If it wasn't paid there, press again. You need to have signed in within the last ten minutes, and Activity keeps your name. Harbor itself never goes past these notices.
+
 ## The lines in Billing
 
 While work is waiting, you see one line for each reason in **Billing** and in **Settings**, **Billing setup**. The line says how much is waiting, since when, and when Harbor will try again.

@@ -623,12 +623,14 @@ pub struct UnplacedNotice {
     pub notice_id: String,
     pub club_id: Uuid,
     pub provider: String,
+    /// The name of the account at the provider, if it has one.
+    pub account: Option<String>,
     /// The provider's own word for what happened.
     pub kind: String,
     /// `not_ours` when nobody here is known to have made the payment, `several` when more than
     /// one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
     /// Harbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,
-    /// `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.
+    /// `report_elsewhere` for a report that is not at the provider's own address, `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.
     /// Money that left is listed at once, anything else after a day.
     pub why: String,
     pub provider_ref: Option<String>,
@@ -650,13 +652,13 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
     let clubs = caller.clubs("billing.read")?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT n.provider_account_id, n.notice_id, p.club_id, p.provider, n.kind, n.outcome AS why,
+            "SELECT n.provider_account_id, n.notice_id, p.club_id, p.provider, p.settings ->> 'merchant_account' AS account, n.kind, n.outcome AS why,
                coalesce(n.about #>> '{charge,provider_ref}', n.about #>> '{refund,provider_ref}', n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}', n.seen ->> 'payment_ref') AS provider_ref,
                n.seen ->> 'payer' AS payer_ref, (n.seen ->> 'amount_minor')::bigint AS amount_minor, n.received_at
              FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
              WHERE NOT (n.outcome = 'several' AND EXISTS (SELECT 1 FROM billing.old_payment o WHERE o.provider = p.provider AND o.payment_ref = n.about #>> '{charge,provider_ref}'
                  AND (o.account_id IS NOT NULL OR billing.beside_harbor(o))))
-               AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown', 'which_card', 'dropped') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
+               AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown', 'which_card', 'report_elsewhere', 'dropped') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
                AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
         )
         .bind(clubs)
@@ -678,6 +680,9 @@ pub struct Decide {
     /// For `not_collected` within ten days: the provider said that it will not try again.
     #[serde(default)]
     pub provider_says_final: bool,
+    /// For `again`: notices came in that Harbor can't read, and one could be about a payment that somebody let go of. They looked it up at the provider and charge all the same.
+    #[serde(default)]
+    pub despite_unread: bool,
 }
 
 /// Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.
@@ -743,7 +748,9 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             };
             if due > 0 {
                 let want = Want { amount: due, invoice: pay.invoice_id, run_item: None, cause: "staff", method: pay.method_id, actor: &caller.actor() };
-                match payments::begin_charge(&app, tx, &payer, want).await? {
+                let waits = payments::let_go_unclear(&app, tx, payer.id).await?;
+                payments::past_unread(tx, &caller, payer.person_id, waits, body.despite_unread).await?;
+                match payments::begin_looked(&app, tx, &payer, want).await? {
                     Began::Asked(_, it) => ask = Some(*it),
                     Began::No(why) => return Err(Error::conflict(why)),
                 }

@@ -833,7 +833,9 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(sums, list(&[("bank", 38_730), ("fees", 970), ("opening", -12_900), ("unmatched", -1_000)]));
-    // A report from anywhere else is not fetched. The notice is a real one all the same, so it is not thrown away as a fake.
+    // A report from anywhere else is not fetched. The notice is a real one all the same, so a person hears of it, once.
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
     let away = item(
         "REPORT_AVAILABLE",
         "settlement_detail_report_batch_8.csv",
@@ -841,9 +843,15 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
         "",
         0,
         true,
-        json!({ "reason": "https://example.com/settlement_detail_report_batch_8.csv" }),
+        json!({ "reason": format!("http://{}/settlement_detail_report_batch_8.csv", elsewhere.local_addr().unwrap()) }),
     );
-    assert_eq!(m.notice(&[away]).await, StatusCode::SERVICE_UNAVAILABLE);
+    for _ in 0..2 {
+        assert_eq!(m.notice(std::slice::from_ref(&away)).await, StatusCode::OK);
+    }
+    assert!(elsewhere.accept().is_err(), "nobody asked there");
+    let news = m.get(&format!("/v1/billing/notices?club_id={}", m.club)).await;
+    let news: Vec<_> = news.as_array().unwrap().iter().filter(|n| n["why"] == "report_elsewhere").collect();
+    assert_eq!((news.len(), news[0]["account"].as_str(), news[0]["kind"].as_str()), (1, Some(ACCOUNT), Some("REPORT_AVAILABLE")), "{news:?}");
     let matching = m.get(&format!("/v1/billing/matching?club_id={}", m.club)).await;
     assert_eq!(matching["payouts"].as_array().unwrap().len(), 1, "{matching}");
 }

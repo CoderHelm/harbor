@@ -49,7 +49,7 @@ fn next(made: DateTime<Utc>, stored: DateTime<Utc>, first: TimeDelta) -> DateTim
 }
 
 /// When a file was made. Its name ends in an id that says so.
-fn made(key: &str) -> Option<DateTime<Utc>> {
+pub(super) fn made(key: &str) -> Option<DateTime<Utc>> {
     let name = key.rsplit('/').next()?.strip_suffix(".json")?;
     let id = Uuid::parse_str(name.get(name.len().checked_sub(36)?..)?).ok()?;
     let (secs, nanos) = id.get_timestamp()?.to_unix();

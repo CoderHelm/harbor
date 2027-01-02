@@ -7,7 +7,7 @@ import { ago, local, many, money } from "../../format";
 import { useKept } from "../../kept";
 import { useClubAsked } from "../../scope";
 import { useSession } from "../../session";
-import { Area, Button, type Col, Dialog, Empty, Failed, ListPage, Problem, type View } from "../../ui";
+import { Area, Button, type Col, Dialog, Empty, Failed, ListPage, Problem, toast, type View } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -82,6 +82,17 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
       </form>
     </Dialog>
   );
+}
+
+/** What Harbor said about notices it can't read. It stays once it was said, and the next press goes past them. */
+export function useUnread(error: unknown) {
+  const [said, setSaid] = useState<string>(), now = wrong(error, "despite_unread");
+  if (now && now !== said) setSaid(now);
+  return now ?? said;
+}
+export function Unread({ said }: { said?: string }) {
+  const id = said?.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?.[0];
+  return said ? <><p className="problem" role="alert">{said}</p><p className="quiet">If it was not paid there, press the same button again.</p>{id && <p><Button small onClick={() => navigator.clipboard.writeText(id).then(() => toast("Copied."), () => toast("Copy it by hand."))}>Copy the reference</Button></p>}</> : null;
 }
 
 /** What whoever takes other money says about a payment that can still come. */

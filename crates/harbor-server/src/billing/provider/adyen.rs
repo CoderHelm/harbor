@@ -616,7 +616,7 @@ impl Adyen {
         let folder = format!("{}/reports/download/MerchantAccount/{}/", self.place.reports, self.place.merchant_account);
         let named =
             url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."));
-        let Some(named) = named else { return Err(Answer::refused("The report is not at Adyen's address for this account.")) };
+        let Some(named) = named else { return Ok(About::ReportElsewhere) };
         let read: fn(&[u8], &str) -> Result<About, String> = match named {
             _ if !named.ends_with(".csv") => return Ok(About::Other),
             _ if named.starts_with("settlement_detail_report") => |bytes, account| settlement(bytes, account).map(About::Payouts),

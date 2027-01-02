@@ -113,7 +113,7 @@ If the provider never says what became of a payment, Harbor does not guess. The 
 
 1. Sign in at the provider and open its list of payments. The note on the payment says which reference to look for.
 2. **It is there.** Press **What became of it** and enter the provider's number for it. Harbor waits for the provider's notice.
-3. **It is not there.** Press **What became of it** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again. The provider's notice can still come after that. Then the payment counts, and it is listed once more. If notices are waiting that Harbor can't read, you can't let go yet: one of them could say that it was paid. **Billing** says what to do.
+3. **It is not there.** Press **What became of it** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again. The provider's notice can still come after that. Then the payment counts, and it is listed once more. If a notice about this payment is waiting that Harbor can't read, you can't let go yet. **Billing** says what to do. If a notice doesn't say which payment it is about, Harbor asks you to look once more, and then you can go on.
 
 **A refund without an answer** is listed once in the same way. Harbor never sends it a second time and does not let staff give the same money back again. If it is not at the provider, give the money back there.
 

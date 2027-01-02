@@ -707,13 +707,21 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     change.finish(&app, answer).await
 }
 
+#[derive(Default, Serialize, Deserialize, ToSchema)]
+pub struct ChargeDebt {
+    /// Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in.
+    #[serde(default)]
+    pub despite_unread: bool,
+}
+
 /// Charge what is due now, on the usual way to pay. Only a person can.
-#[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path)),
-    responses((status = 200, body = DebtNow), (status = 409, body = Problem)))]
-pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+#[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path)), request_body = Option<ChargeDebt>,
+    responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Option<Json<ChargeDebt>>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["billing.write"])?;
-    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
     none_just_taken(tx, &payer).await?;
@@ -725,10 +733,13 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let answer = answer(tx, payer.id).await?;
         return change.finish(&app, answer).await;
     }
-    let ask = match begin_charge(&app, tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
-        Began::Asked(_, ask) => ask,
-        Began::No(why) => return Err(Error::conflict(why)),
-    };
+    let waits = payments::let_go_unclear(&app, tx, payer.id).await?;
+    payments::past_unread(tx, &caller, payer.person_id, waits, body.despite_unread).await?;
+    let ask =
+        match payments::begin_looked(&app, tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
+            Began::Asked(_, ask) => ask,
+            Began::No(why) => return Err(Error::conflict(why)),
+        };
     let before = answer(tx, payer.id).await?;
     let before = change.finish(&app, before).await?;
     send_saved(&app, *ask).await;

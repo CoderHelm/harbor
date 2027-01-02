@@ -26,6 +26,9 @@ use crate::error::{Error, Problem, Result, Sent};
 pub struct NewPayLink {
     /// `card` or `bank`.
     pub kind: String,
+    /// Make it although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in.
+    #[serde(default)]
+    pub despite_unread: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -54,9 +57,8 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if !payments::may_charge(&mut tx, id).await? {
         return Err(Error::conflict(NOT_OURS));
     }
-    if let Some(why) = payments::let_go_unclear(&app, &mut tx, id).await? {
-        return Err(Error::conflict(why));
-    }
+    let waits = payments::let_go_unclear(&app, &mut tx, id).await?;
+    payments::past_unread(&mut tx, &caller, payer.person_id, waits, body.despite_unread).await?;
     provider_for(&mut tx, payer.club_id, &body.kind).await?;
     let amount_minor = due(&mut tx, &payer).await?;
     if amount_minor <= 0 {
@@ -562,6 +564,9 @@ pub struct LetGo {
     /// The card reader was asked again just now and gave no answer, and they let go all the same.
     #[serde(default)]
     pub no_answer: bool,
+    /// Notices came in that Harbor can't read, and one could be about this payment. They looked it up at the provider and let go all the same.
+    #[serde(default)]
+    pub despite_unread: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -631,9 +636,8 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if pay.found_ref.is_some() && waits(&pay) {
         return Err(Error::conflict("Somebody else has found this payment at the provider meanwhile."));
     }
-    if let Some(why) = payments::unclear(&app, &mut tx, &pay).await? {
-        return Err(Error::because(409, "notices_wait", why));
-    }
+    let waits = payments::unclear(&app, &mut tx, &pay).await?;
+    payments::past_unread(&mut tx, &caller, payer.person_id, waits, body.despite_unread).await?;
     let (look, provider): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT look, provider FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     if pay.took_other() && !body.given_back {

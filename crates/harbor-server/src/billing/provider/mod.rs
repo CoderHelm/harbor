@@ -116,6 +116,23 @@ pub enum What {
     },
 }
 
+/// Which payment a notice names.
+enum Names {
+    These(Vec<Uuid>),
+    /// A payment that is none of Harbor's, or no payment at all.
+    Another,
+    /// It does not say, but for the provider's own reference.
+    Nobody(Option<String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum May {
+    Not,
+    /// It names no payment, so it may be about this one.
+    Be,
+    Names,
+}
+
 impl Ask {
     /// What a notice says, before anybody knows whether it is real. Null when it is no notice of a provider.
     fn body(&self) -> Value {
@@ -124,32 +141,54 @@ impl Ask {
         base64::prelude::BASE64_STANDARD.decode(body).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    /// Whether a notice that nobody could read yet may say that a payment was taken. No when it can be seen that it is about
-    /// something else. Harbor gives every payment its own reference, and the provider repeats it.
-    pub(super) fn may_be_about(&self, payment: Uuid, provider_ref: Option<&str>) -> bool {
-        let (body, payment) = (self.body(), payment.to_string());
+    /// Which payment a notice names that nobody could read yet. Harbor gives every payment its own reference, and the provider
+    /// repeats it.
+    fn names(&self) -> Names {
+        let body = self.body();
         let word = |v: &Value, path: &str| v.pointer(path).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned);
-        let its = |t: &str| t == payment || Some(t) == provider_ref;
+        let ours = |said: Vec<String>| {
+            let ids: Vec<Uuid> = said.iter().filter_map(|t| Uuid::try_parse(t).ok()).collect();
+            if ids.is_empty() { Names::Another } else { Names::These(ids) }
+        };
         if let Some(items) = body.get("notificationItems").and_then(Value::as_array) {
-            return items.iter().any(|i| {
-                let named: Vec<String> = ["merchantReference", "originalReference", "pspReference"]
-                    .iter()
-                    .filter_map(|n| word(i, &format!("/NotificationRequestItem/{n}")))
-                    .collect();
-                named.iter().any(|n| its(n)) || word(i, "/NotificationRequestItem/merchantReference").is_none()
-            });
+            let said: Vec<Option<String>> = items.iter().map(|i| word(i, "/NotificationRequestItem/merchantReference")).collect();
+            let named: Vec<String> = said.iter().flatten().cloned().collect();
+            return match ours(named) {
+                // One that is named counts most.
+                Names::Another if said.iter().any(Option::is_none) => Names::Nobody(None),
+                names => names,
+            };
         }
-        let (Some(kind), Some(object)) = (word(&body, "/type"), body.pointer("/data/object")) else { return false };
+        let (Some(kind), Some(object)) = (word(&body, "/type"), body.pointer("/data/object")) else { return Names::Another };
         if let Some(reference) = word(object, "/metadata/harbor_payment") {
-            return its(&reference);
+            return ours(vec![reference]);
         }
         // Those of a payment always name it, and the others are about no payment.
         if ["payment_intent.", "checkout.", "payment_method.", "setup_intent.", "customer.", "payout."].iter().any(|k| kind.starts_with(k)) {
-            return false;
+            return Names::Another;
         }
-        match (word(object, "/payment_intent"), provider_ref) {
-            (Some(its), Some(known)) => its == known,
-            _ => true,
+        Names::Nobody(word(object, "/payment_intent"))
+    }
+
+    /// What a notice that nobody could read yet may say about a payment.
+    pub(super) fn says_of(&self, payment: Uuid, provider_ref: Option<&str>) -> May {
+        match (self.names(), provider_ref) {
+            (Names::These(ids), _) => {
+                if ids.contains(&payment) {
+                    May::Names
+                } else {
+                    May::Not
+                }
+            }
+            (Names::Another, _) => May::Not,
+            (Names::Nobody(Some(its)), Some(known)) => {
+                if its == known {
+                    May::Names
+                } else {
+                    May::Not
+                }
+            }
+            (Names::Nobody(_), _) => May::Be,
         }
     }
 
@@ -540,6 +579,8 @@ pub enum About {
         token: String,
         payer: Option<String>,
     },
+    /// A report that is not at the provider's own address. It is never fetched.
+    ReportElsewhere,
     /// A payer stored a way to pay, and the provider has several for them and does not say which is the new one.
     WhichCard {
         reference: Uuid,
@@ -1193,9 +1234,20 @@ fn print_of_all(keys: Option<&Keys>) -> String {
 }
 
 /// Where notices wait that could not be read with the keys there were: `<account>/<name of the keys>/<print of the keys>-<question>.json`.
-/// Before the question stands `token-` for one that is signed with the key for stored cards.
+/// Before the question stands `token-` for one that is signed with the key for stored cards, or the payment it names, `other-` for
+/// one about another thing, and `open-` when it does not say. So nobody has to read thousands of them to find the ones that count.
 pub(super) const UNREAD: &str = "notices/unread";
 pub(super) const BY_TOKEN_KEY: &str = "-token-";
+
+/// The same from the name of its file. None when only the file can say.
+pub(super) fn says_of_by_name(file: &str, payment: Uuid) -> Option<May> {
+    let name = file.rsplit('/').next()?;
+    let between = name.get(17..name.len().checked_sub(42)?)?;
+    match between {
+        "token" | "other" => Some(May::Not),
+        id => Uuid::try_parse(id).ok().map(|id| if id == payment { May::Names } else { May::Not }),
+    }
+}
 
 /// How many of them are kept for one account. Whoever knows the address of an account can send any number that is made up.
 /// Each program that runs counts for itself, so there can be a few more.
@@ -1234,7 +1286,13 @@ pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask
     let room = there < KEEPS;
     if room {
         let its = keys_of(keys, ask);
-        let (with, between) = (print_of(its.as_ref()), if ask.has_token_key(its.as_ref()) { BY_TOKEN_KEY } else { "-" });
+        let with = print_of(its.as_ref());
+        let between = match ask.names() {
+            _ if ask.has_token_key(its.as_ref()) => BY_TOKEN_KEY.to_owned(),
+            Names::These(ids) if ids.len() == 1 => format!("-{}-", ids[0]),
+            Names::Another => "-other-".into(),
+            _ => "-open-".into(),
+        };
         files.put(&format!("{UNREAD}/{account}/{}/{with}{between}{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await?;
     }
     if let Ok(mut counted) = COUNTED.lock() {
@@ -1439,22 +1497,33 @@ mod tests {
         let may = |body: &str, provider_ref: Option<&str>| {
             let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(body) };
             let ask = Ask { id: Uuid::nil(), provider_account: Uuid::nil(), provider: String::new(), key_name: String::new(), settings: Value::Null, what };
-            ask.may_be_about(payment, provider_ref)
+            ask.says_of(payment, provider_ref)
         };
-        let item = |reference: &str| {
-            json!({ "notificationItems": [{ "NotificationRequestItem": { "merchantReference": reference, "pspReference": "P1" } }] }).to_string()
-        };
-        assert!(may(&item(&payment.to_string()), None) && may(&item(""), None) && may(&item(&other), Some("P1")));
-        assert!(!may(&item(&other), None) && !may(&item("old-system-9"), Some("P2")));
+        let item = |reference: &str| json!({ "NotificationRequestItem": { "merchantReference": reference, "pspReference": "P1" } });
+        let adyen = |references: &[&str]| json!({ "notificationItems": references.iter().map(|r| item(r)).collect::<Vec<_>>() }).to_string();
+        let ours = payment.to_string();
+        assert_eq!((may(&adyen(&[&ours]), None), may(&adyen(&[""]), None), may(&adyen(&[&other]), None)), (May::Names, May::Be, May::Not));
+        assert_eq!((may(&adyen(&["old-system-9"]), Some("P2")), may(&adyen(&["", &ours]), None)), (May::Not, May::Names));
         let stripe = |kind: &str, object: Value| json!({ "type": kind, "data": { "object": object } }).to_string();
         let paid = |reference: &str| stripe("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": { "harbor_payment": reference } }));
-        assert!(may(&paid(&payment.to_string()), None) && !may(&paid(&other), None));
-        assert!(!may(&stripe("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": {} })), None), "Harbor names every payment of its own");
+        assert_eq!((may(&paid(&ours), None), may(&paid(&other), None)), (May::Names, May::Not));
+        assert_eq!(may(&stripe("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": {} })), None), May::Not, "Harbor names every payment of its own");
         let dispute = stripe("charge.dispute.created", json!({ "id": "du_1", "payment_intent": "pi_1" }));
-        assert!(may(&dispute, None) && may(&dispute, Some("pi_1")) && !may(&dispute, Some("pi_2")));
+        assert_eq!((may(&dispute, None), may(&dispute, Some("pi_1")), may(&dispute, Some("pi_2"))), (May::Be, May::Names, May::Not));
         for made_up in ["", "{}", "[1]", "not a notice", r#"{"type":"recurring.token.updated","data":{"storedPaymentMethodId":"T1"}}"#] {
-            assert!(!may(made_up, None), "{made_up}");
+            assert_eq!(may(made_up, None), May::Not, "{made_up}");
         }
+    }
+
+    #[test]
+    fn the_name_of_a_kept_notice_says_which_payment_it_names() {
+        let (payment, id) = (Uuid::from_u128(1), Uuid::from_u128(9));
+        let says = |between: &str| says_of_by_name(&format!("notices/unread/{id}/tidewater/0123456789abcdef-{between}{id}.json"), payment);
+        assert_eq!(
+            (says(&format!("{payment}-")), says(&format!("{id}-")), says("other-"), says("token-")),
+            (Some(May::Names), Some(May::Not), Some(May::Not), Some(May::Not))
+        );
+        assert_eq!((says("open-"), says("")), (None, None), "and the release before gave it no such name");
     }
 
     #[test]

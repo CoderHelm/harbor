@@ -2835,7 +2835,8 @@ async fn an_answer_without_its_mark_holds_its_payment_and_the_next_charge(pool: 
     b.after(21).await;
     b.without_marks(payment).await;
     b.no_question_waits().await;
-    let no = b.let_go(payment).await;
+    let all_the_same = json!({ "looked_there": true, "reason": "Not in their list of payments", "despite_unread": true });
+    let no = b.w.ask("POST", &format!("/v1/payments/{payment}/let-go"), all_the_same).await;
     assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
     assert_ne!(b.state(payment).await, "missed");
     assert!(no.body["detail"].as_str().unwrap().contains("could not write the answer down"), "{}", no.body);
@@ -2873,7 +2874,8 @@ async fn a_notice_nobody_can_read_yet_holds_the_payment_it_may_be_about(pool: Pg
     b.notice(wrong(&payment.to_string(), &psp)).await;
     let kept = unread().await;
     assert_eq!(kept.len(), 1);
-    let no = b.let_go(payment).await;
+    let all_the_same = json!({ "looked_there": true, "reason": "Not in their list of payments", "despite_unread": true });
+    let no = b.w.ask("POST", &format!("/v1/payments/{payment}/let-go"), all_the_same).await;
     assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("notices_wait")), "{}", no.body);
     let why = no.body["detail"].as_str().unwrap();
     assert!(why.contains("can't read some notices") && why.contains("fix the key"), "{why}");
@@ -2897,6 +2899,94 @@ async fn a_notice_nobody_can_read_yet_holds_the_payment_it_may_be_about(pool: Pg
     b.notice(item("AUTHORISATION", &psp, "", &payment.to_string(), OWED, true, json!({}))).await;
     assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, b.fake.taken().len()), ("paid", 0, 1));
     b.w.sound().await;
+}
+
+/// Anybody can send a notice that is made up. One that names no payment holds the first press, and a person who has looked goes on.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn notices_that_name_no_payment_hold_only_the_first_press(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.after(21).await;
+    b.no_question_waits().await;
+    b.notice(item("REPORT_AVAILABLE", "made-up", "", "", 0, true, json!({ "additionalData": { "hmacSignature": "AAAA" } }))).await;
+    let kept = b.files().list("notices/unread").await.unwrap().remove(0);
+    let named = |between: &str, hours: i64| {
+        let id = Uuid::new_v7(uuid::Timestamp::from_unix(uuid::NoContext, (Utc::now() - TimeDelta::hours(hours)).timestamp().unsigned_abs(), 0));
+        format!("{}/0123456789abcdef-{between}{id}.json", kept.rsplit_once('/').unwrap().0)
+    };
+    // What came before the payment was asked for says nothing about it, and neither do thousands about other things.
+    let bytes = b.files().get(&kept).await.unwrap().unwrap();
+    b.files().put(&named("open-", 30), bytes.clone()).await.unwrap();
+    b.files().put(&named("", 1), bytes).await.unwrap();
+    for n in 0..3_000 {
+        let between = if n % 2 == 0 { "other-".to_owned() } else { format!("{}-", Uuid::now_v7()) };
+        b.files().put(&named(&between, 1), b"{}".to_vec()).await.unwrap();
+    }
+    let press = async |despite: bool| {
+        let go = json!({ "looked_there": true, "reason": "Not in their list of payments", "despite_unread": despite });
+        b.w.ask("POST", &format!("/v1/payments/{payment}/let-go"), go).await
+    };
+    let asks = |r: &common::Reply| {
+        assert_eq!((r.status, r.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("despite_unread")), "{}", r.body);
+        let said = r.body["detail"].as_str().unwrap();
+        assert!(said.starts_with("2 notices from Adyen came in that Harbor can't read.") && said.contains(&payment.to_string()), "{said}");
+    };
+    asks(&press(false).await);
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&b.w.pool).await.unwrap();
+    assert_eq!(press(true).await.status, StatusCode::FORBIDDEN, "signed in too long ago");
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&b.w.pool).await.unwrap();
+    assert_eq!(press(true).await.status, StatusCode::OK);
+
+    // The same before they are charged again.
+    let link = format!("/v1/billing/accounts/{}/pay-link", b.w.accounts[0]);
+    asks(&b.w.ask("POST", &link, json!({ "kind": "card" })).await);
+    asks(&b.charged_again().await);
+    let key = common::with_key(&b.w.app, EVERYTHING).await;
+    let by_key = billing_help::send(&key, "POST", &link, json!({ "kind": "card", "despite_unread": true }), None).await;
+    assert_eq!(by_key.status, StatusCode::FORBIDDEN, "{}", by_key.body);
+    // Harbor by itself waits.
+    let mut tx = b.w.pool.begin().await.unwrap();
+    let payer = harbor::billing::invoices::hold(&mut tx, b.w.accounts[0]).await.unwrap();
+    let actor = common::actor();
+    let want = payments::Want { amount: OWED, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
+    let payments::Began::No(why) = payments::begin_charge(&b.w.app, &mut tx, &payer, want).await.unwrap() else { panic!("it waits") };
+    assert!(why.contains("can't read some notices"), "{why}");
+    tx.rollback().await.unwrap();
+
+    let again = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored", "despite_unread": true });
+    assert_eq!(b.w.ask("POST", "/v1/payments", again).await.status, StatusCode::CREATED);
+    let passed: Vec<(Uuid, i64, Option<String>)> =
+        sqlx::query_as("SELECT subject_id, (after ->> 'notices')::bigint, actor ->> 'kind' FROM platform.audit_log WHERE action = 'payment.unread_passed'")
+            .fetch_all(&b.w.pool)
+            .await
+            .unwrap();
+    assert_eq!(passed, vec![(payment, 2, Some("staff".into())); 2]);
+}
+
+/// With no more room Harbor keeps no other notice, so made up ones about other things could hide a real one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn notices_that_take_all_the_room_hold_the_first_press(pool: PgPool) {
+    use futures_util::StreamExt;
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.after(21).await;
+    b.no_question_waits().await;
+    let account: Uuid = sqlx::query_scalar("SELECT provider_account_id FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&b.w.pool).await.unwrap();
+    let fill = async |many: usize| {
+        let files = b.files();
+        let puts = (0..many).map(|_| format!("notices/unread/{account}/tidewater/0123456789abcdef-other-{}.json", Uuid::now_v7()));
+        futures_util::stream::iter(puts).for_each_concurrent(64, |k| async move { files.put(&k, b"{}".to_vec()).await.unwrap() }).await;
+    };
+    let press = async |despite: bool| {
+        let go = json!({ "looked_there": true, "reason": "Not in their list of payments", "despite_unread": despite });
+        b.w.ask("POST", &format!("/v1/payments/{payment}/let-go"), go).await
+    };
+    fill(20_000).await;
+    let no = press(false).await;
+    assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("despite_unread")), "{}", no.body);
+    assert_eq!(press(true).await.status, StatusCode::OK);
 }
 
 /// How a dispute ended is told by the provider's clock, not by what is read last.

@@ -6,7 +6,7 @@ import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
-import { Beside, type Besides, comesBeside, how, lately, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { Beside, type Besides, comesBeside, how, lately, paymentWord, Unread, useCan, useDo, useUnread, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
@@ -34,16 +34,16 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
   const hand = ["cash", "check", "wire"].includes(way);
   const [after, setAfter] = useState<Payment>();
   const [besides, setBesides] = useState<Besides>();
-  const take = useDo((more: Besides & { again?: boolean }, key) => sure(() => api.POST("/v1/payments", { headers: key, body: { account_id: a.id, amount_minor: minor ?? 0, how: hand ? way : "stored", method_id: hand ? null : way, invoice_id: invoice?.id ?? null, owed_minor: invoice ? null : Math.max(0, a.owes_minor), more_than_owed: !invoice && (minor ?? 0) > a.owes_minor, again: Boolean(more.again), even_if_open: Boolean(more.even_if_open), open_reason: more.open_reason ?? null, reference: reference.trim() || null, received_on: hand ? on : null } })), (p) => {
+  const take = useDo((more: Besides & { again?: boolean; despite_unread?: boolean }, key) => sure(() => api.POST("/v1/payments", { headers: key, body: { account_id: a.id, amount_minor: minor ?? 0, how: hand ? way : "stored", method_id: hand ? null : way, invoice_id: invoice?.id ?? null, owed_minor: invoice ? null : Math.max(0, a.owes_minor), more_than_owed: !invoice && (minor ?? 0) > a.owes_minor, again: Boolean(more.again), even_if_open: Boolean(more.even_if_open), open_reason: more.open_reason ?? null, despite_unread: !hand && Boolean(more.despite_unread), reference: reference.trim() || null, received_on: hand ? on : null } })), (p) => {
     if (p.state === "paid") { toast(p.note ?? tell(p)); onClose(); } else setAfter(p);
   });
-  const fields = ["amount_minor", "how", "method_id", "reference", "received_on"];
+  const fields = ["amount_minor", "how", "method_id", "reference", "received_on", "despite_unread"], notRead = useUnread(take.error);
   const twice = wrong(take.error, "again");
   if (twice) {
     return (
       <Dialog title="Taken a moment ago" onClose={onClose}>
         <p role="alert">{twice}</p>
-        <footer><Button busy={take.isPending} onClick={() => take.mutate({ ...besides, again: true })}>Take {money(minor ?? 0, a.currency)} once more</Button><Button data-first onClick={onClose}>Close</Button></footer>
+        <footer><Button busy={take.isPending} onClick={() => take.mutate({ ...besides, again: true, despite_unread: Boolean(notRead) })}>Take {money(minor ?? 0, a.currency)} once more</Button><Button data-first onClick={onClose}>Close</Button></footer>
       </Dialog>
     );
   }
@@ -60,7 +60,7 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
   }
   return (
     <Dialog title={invoice ? `Take payment for ${invoice.number}` : `Take payment from ${a.payer ?? "this account"}`} onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!take.isPending && minor) take.mutate({}); }}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!take.isPending && minor) take.mutate({ despite_unread: Boolean(notRead) }); }}>
         <MoneyField label="Amount" currency={a.currency} value={minor} onChange={setMinor} error={wrong(take.error, "amount_minor")} hint={invoice ? undefined : a.owes_minor > 0 ? `Owes ${money(a.owes_minor, a.currency)}. Anything above that is kept as credit.` : "Nothing is owed. This is kept as credit."} />
         <Choose label="How" value={way} onChange={(e) => setWay(e.target.value)} error={wrong(take.error, "how") ?? wrong(take.error, "method_id")}>
           {usable.map((m) => <option key={m.id} value={m.id}>{m.label ?? how[m.kind]}</option>)}
@@ -68,6 +68,7 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
         </Choose>
         {way !== "cash" && hand && <Field label={way === "check" ? "Check number" : "Bank reference"} value={reference} onChange={(e) => setReference(e.target.value)} error={wrong(take.error, "reference")} />}
         {hand && <DateField label="Received on" optional from={today} value={on} onChange={setOn} hint="Today when left empty." error={wrong(take.error, "received_on")} />}
+        {!hand && <Unread said={notRead} />}
         <Wrong error={take.error} fields={fields} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={take.isPending} disabled={!minor}>{hand ? "Record" : "Charge"} {minor ? money(minor, a.currency) : ""}</Button></footer>
       </form>
@@ -169,12 +170,13 @@ function KeepCredit({ payment: p, twice, onClose }: { payment: Payment; twice: n
 function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
   const took = tookOther(p), sum = money(p.amount_minor, p.currency), payer = p.payer ?? "the payer";
   const [there, setThere] = useState(Boolean(p.found_ref)), [number, setNumber] = useState(""), [looked, setLooked] = useState(false), [anyway, setAnyway] = useState(false), [reason, setReason] = useState("");
-  const go = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, given_back: looked && took, no_answer: anyway, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
+  const go = useDo((despite_unread: boolean, key) => sure(() => api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, given_back: looked && took, no_answer: anyway, despite_unread, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
   const found = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/found", { params: { path: { id: p.id } }, headers: key, body: { provider_ref: p.found_ref ? null : number.trim(), reason } })), () => { toast("Saved."); onClose(); });
+  const notRead = useUnread(go.error);
   const does = there ? found : go, silent = wrong(go.error, "no_answer"), ready = there ? Boolean(p.found_ref || number.trim()) : looked;
   return (
     <Dialog title={p.found_ref ? "Was this another payment?" : "What became of this payment?"} onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && ready) does.mutate(); }}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (does.isPending || !ready) return; if (there) found.mutate(); else go.mutate(Boolean(notRead)); }}>
         {p.found_ref ? <p>Somebody found it at the provider as {p.found_ref}. Take that back only if this number belongs to something else.</p> : took ? <p>{p.look} Give it back at the provider first. After that, {payer} owes {sum} as before.</p> : <>
           <p>Look for {p.reference ?? p.id} in the provider's own list of payments first.</p>
           <Choose label="At the provider" value={there ? "there" : "gone"} onChange={(e) => setThere(e.target.value === "there")}><option value="gone">It is not there</option><option value="there">I found it</option></Choose>
@@ -185,7 +187,8 @@ function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void 
           {(silent || anyway) && <><p className="problem">{silent ?? "The card reader gave no answer."}</p><Tick label="Let go without an answer from the card reader" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} /></>}
         </>}
         <Area label={took ? "How it was given back" : p.found_ref ? "How you know" : "What you found there"} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
-        <Wrong error={does.error} fields={["reason", "provider_ref", "no_answer"]} />
+        {!there && <Unread said={notRead} />}
+        <Wrong error={does.error} fields={["reason", "provider_ref", "no_answer", "despite_unread"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={does.isPending} disabled={!ready}>{p.found_ref ? "It was another payment" : there ? "Save" : "Let go"}</Button></footer>
       </form>
     </Dialog>

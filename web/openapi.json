@@ -3590,6 +3590,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ChargeDebt"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Done",
@@ -3623,6 +3639,16 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -60063,6 +60089,15 @@
           }
         }
       },
+      "ChargeDebt": {
+        "type": "object",
+        "properties": {
+          "despite_unread": {
+            "type": "boolean",
+            "description": "Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in."
+          }
+        }
+      },
       "Child": {
         "type": "object",
         "description": "A child the member may act for.",
@@ -64760,6 +64795,10 @@
           "action": {
             "type": "string",
             "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today. For a dispute with `no_end`,\n`won` or `lost`, as it stands at the provider."
+          },
+          "despite_unread": {
+            "type": "boolean",
+            "description": "For `again`: notices came in that Harbor can't read, and one could be about a payment that somebody let go of. They looked it up at the provider and charge all the same."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -71682,6 +71721,10 @@
           "reason"
         ],
         "properties": {
+          "despite_unread": {
+            "type": "boolean",
+            "description": "Notices came in that Harbor can't read, and one could be about this payment. They looked it up at the provider and let go all the same."
+          },
           "given_back": {
             "type": "boolean",
             "description": "When the provider took something else than it was asked for, such as another currency: it was given back there."
@@ -78157,6 +78200,10 @@
           "kind"
         ],
         "properties": {
+          "despite_unread": {
+            "type": "boolean",
+            "description": "Make it although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in."
+          },
           "kind": {
             "type": "string",
             "description": "`card` or `bank`."
@@ -78182,6 +78229,10 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "despite_unread": {
+            "type": "boolean",
+            "description": "Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in."
           },
           "even_if_open": {
             "type": "boolean",
@@ -96119,6 +96170,13 @@
           "received_at"
         ],
         "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the account at the provider, if it has one."
+          },
           "amount_minor": {
             "type": [
               "integer",
@@ -96163,7 +96221,7 @@
           },
           "why": {
             "type": "string",
-            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,\n`waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.\nMoney that left is listed at once, anything else after a day."
+            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,\n`report_elsewhere` for a report that is not at the provider's own address, `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.\nMoney that left is listed at once, anything else after a day."
           }
         }
       },

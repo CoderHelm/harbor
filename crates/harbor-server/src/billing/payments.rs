@@ -28,7 +28,7 @@ use super::failures::{COLLECTS_UNTIL, MISSING_SINCE};
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{
-    self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Payout, Refund as RefundAsk,
+    self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, May, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Payout, Refund as RefundAsk,
     RefundOutcome, Seen, What, Whom,
 };
 use super::refusals::{self, REFUSED};
@@ -440,57 +440,127 @@ async fn say_paid(app: &App, of: &[(Uuid, Option<String>)]) -> anyhow::Result<Ve
     .await
 }
 
-/// Whether notices of these accounts wait that nobody could read yet, and may say that one of these payments was taken.
-async fn may_say_paid(app: &App, accounts: &[Uuid], of: &[(Uuid, Option<String>)]) -> anyhow::Result<bool> {
-    let mut files = Vec::new();
+/// A payment that somebody let go of or wants to.
+#[derive(FromRow)]
+struct Gone {
+    id: Uuid,
+    provider_ref: Option<String>,
+    provider_account_id: Option<Uuid>,
+    created_at: DateTime<Utc>,
+}
+
+/// Why nobody knows whether a payment was taken, although no question about it is out.
+pub(super) enum Doubt {
+    /// Something says so, and nobody goes past that.
+    Taken(&'static str),
+    /// So many notices came in that nobody can read and that name no payment. Anybody can send such a one, so a person who has
+    /// looked at the provider goes past it. Harbor by itself waits.
+    Unread { payment: Uuid, provider: String, notices: usize },
+}
+
+/// How long notices are read for that do not say in their name what they are about. Anybody can send thousands of them, and what
+/// is not read by then counts as one that may be about the payment.
+const READS_FOR: Duration = Duration::from_secs(4);
+
+/// What the notices of these accounts that nobody could read yet say about these payments. Only those count that came after one of
+/// them was asked for.
+async fn unread_about(app: &App, accounts: &[Uuid], of: &[Gone]) -> anyhow::Result<(bool, usize)> {
+    let (mut files, mut full) = (Vec::new(), 0);
     for account in accounts {
-        files.extend(app.files.list(&format!("{}/{account}", provider::UNREAD)).await?);
+        let unread = app.files.list(&format!("{}/{account}", provider::UNREAD)).await?;
+        // With no more room the next ones are not kept, so what is there does not say what came.
+        full += if unread.len() >= provider::KEEPS { unread.len() } else { 0 };
+        files.extend(unread);
     }
     let waits = app.files.list("payments/asks").await?;
     files.extend(waits.into_iter().filter(|f| accounts.iter().any(|a| f.starts_with(&format!("{}{a}-", provider::NOTICE)))));
-    let found = those(app, files, |_, bytes| {
+    let since = |file: &str, p: &Gone| super::waiting_work::made(file).is_none_or(|made| made.timestamp() >= p.created_at.timestamp());
+    let mut to_read = Vec::new();
+    for file in files {
+        let said: Vec<Option<May>> = of.iter().filter(|p| since(&file, p)).map(|p| provider::says_of_by_name(&file, p.id)).collect();
+        if said.contains(&Some(May::Names)) {
+            return Ok((true, 0));
+        }
+        if said.contains(&None) {
+            to_read.push(file);
+        }
+    }
+    let most = to_read.len();
+    let read = those(app, to_read, |file, bytes| {
         let ask: Ask = serde_json::from_slice(&bytes).ok()?;
-        of.iter().any(|(payment, its)| ask.may_be_about(*payment, its.as_deref())).then_some(())
+        let said: Vec<May> = of.iter().filter(|p| since(file, p)).map(|p| ask.says_of(p.id, p.provider_ref.as_deref())).collect();
+        [May::Names, May::Be].into_iter().find(|m| said.contains(m))
     });
-    Ok(!found.await?.is_empty())
+    Ok(match tokio::time::timeout(READS_FOR, read).await {
+        Ok(found) => {
+            let found = found?;
+            (found.contains(&May::Names), found.len().max(full))
+        }
+        Err(_) => (false, most.max(full)),
+    })
 }
 
-async fn why_unclear(app: &App, tx: &mut PgConnection, of: Vec<(Uuid, Option<String>, Option<Uuid>)>) -> Result<Option<&'static str>> {
-    if of.is_empty() || !leaves(app) {
-        return Ok(None);
-    }
+async fn doubt(app: &App, tx: &mut PgConnection, of: Vec<Gone>) -> Result<Option<Doubt>> {
+    let Some(last) = of.iter().max_by_key(|p| p.created_at).filter(|_| leaves(app)) else { return Ok(None) };
     let mut accounts = Vec::new();
-    for account in of.iter().filter_map(|p| p.2).collect::<BTreeSet<_>>() {
+    for account in of.iter().filter_map(|p| p.provider_account_id).collect::<BTreeSet<_>>() {
         accounts.extend(same_place(tx, account).await?);
     }
     accounts.sort();
     accounts.dedup();
-    let of: Vec<(Uuid, Option<String>)> = of.into_iter().map(|p| (p.0, p.1)).collect();
-    in_time(async {
-        if !say_paid(app, &of).await?.is_empty() {
-            return Ok(Some(ANSWER_WAITS));
-        }
-        Ok(may_say_paid(app, &accounts, &of).await?.then_some(NOTICES_WAIT))
-    })
-    .await
+    let paid: Vec<(Uuid, Option<String>)> = of.iter().map(|p| (p.id, p.provider_ref.clone())).collect();
+    let (said, (named, notices)) = in_time(async { Ok((!say_paid(app, &paid).await?.is_empty(), unread_about(app, &accounts, &of).await?)) }).await?;
+    if said || named {
+        return Ok(Some(Doubt::Taken(if said { ANSWER_WAITS } else { NOTICES_WAIT })));
+    }
+    if notices == 0 {
+        return Ok(None);
+    }
+    let provider: Option<String> = sqlx::query_scalar("SELECT provider FROM billing.payment WHERE id = $1").bind(last.id).fetch_one(&mut *tx).await?;
+    Ok(Some(Doubt::Unread { payment: last.id, provider: provider::name(provider.as_deref().unwrap_or("the provider")).to_owned(), notices }))
 }
 
-/// Why nobody can let go of a payment yet, although no question about it is out.
-pub(super) async fn unclear(app: &App, tx: &mut PgConnection, pay: &Pay) -> Result<Option<&'static str>> {
-    why_unclear(app, tx, vec![(pay.id, pay.provider_ref.clone(), pay.provider_account_id)]).await
+/// Why nobody can let go of a payment yet.
+pub(super) async fn unclear(app: &App, tx: &mut PgConnection, pay: &Pay) -> Result<Option<Doubt>> {
+    let one = Gone { id: pay.id, provider_ref: pay.provider_ref.clone(), provider_account_id: pay.provider_account_id, created_at: pay.created_at };
+    doubt(app, tx, vec![one]).await
 }
 
 /// The same for a payer who is about to be charged, after somebody let go of a payment of theirs. Notices are kept for 30 days.
-pub(super) async fn let_go_unclear(app: &App, tx: &mut PgConnection, payer: Uuid) -> Result<Option<&'static str>> {
-    let gone: Vec<(Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT p.id, p.provider_ref, p.provider_account_id FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
+pub(super) async fn let_go_unclear(app: &App, tx: &mut PgConnection, payer: Uuid) -> Result<Option<Doubt>> {
+    let gone: Vec<Gone> = sqlx::query_as(
+        "SELECT p.id, p.provider_ref, p.provider_account_id, p.created_at FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
          WHERE f.account_id = $1 AND f.code = $2 AND p.state = 'missed' AND f.created_at > now() - interval '60 days'",
     )
     .bind(payer)
     .bind(failures::LET_GO)
     .fetch_all(&mut *tx)
     .await?;
-    why_unclear(app, tx, gone).await
+    doubt(app, tx, gone).await
+}
+
+/// Lets a person go past notices that nobody can read, once they have looked at the provider. Their name, the number of notices and
+/// the payment stand in Activity.
+pub(super) async fn past_unread(tx: &mut PgConnection, caller: &Caller, person: Option<Uuid>, doubt: Option<Doubt>, despite: bool) -> Result<()> {
+    let (payment, provider, notices) = match doubt {
+        None => return Ok(()),
+        Some(Doubt::Taken(why)) => return Err(Error::because(409, "notices_wait", why)),
+        Some(Doubt::Unread { payment, provider, notices }) => (payment, provider, notices),
+    };
+    if !despite {
+        let (came, could) = if notices == 1 { ("1 notice".into(), "It") } else { (format!("{notices} notices"), "One of them") };
+        return Err(Error::invalid(
+            "despite_unread",
+            format!(
+                "{came} from {provider} came in that Harbor can't read. {could} could be about this payment. Look it up at {provider} first. Its reference is {payment}."
+            ),
+        ));
+    }
+    caller.proved_person()?;
+    let (club, amount, currency): (Uuid, i64, String) =
+        sqlx::query_as("SELECT club_id, amount_minor, currency::text FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&mut *tx).await?;
+    let about = json!({ "notices": notices, "club_id": club, "amount_minor": amount, "currency": currency });
+    audit(tx, &caller.actor(), "payment.unread_passed", ("payment", payment), person, None, Some(about)).await
 }
 
 pub(super) const NOT_WRITTEN_DOWN: &str = "The provider has answered, and Harbor could not write the answer down. It tries again every hour. Until then nobody can let go of this, and nothing else is charged. Tell whoever looks after Harbor.";
@@ -1211,12 +1281,17 @@ pub(super) async fn not_saved(tx: &mut PgConnection, payer: Uuid) -> Result<&'st
     Ok(NOT_SAVED)
 }
 
-/// Saves a charge that is about to be asked for. The payer must be held.
-pub fn begin_charge<'a>(app: &'a App, tx: &'a mut PgConnection, payer: &'a Payer, want: Want<'a>) -> BoxFuture<'a, Result<Began>> {
-    Box::pin(begin(app, tx, payer, want))
+/// Saves a charge that a person asks for who has been through `past_unread` just now. The payer must be held.
+pub(super) fn begin_looked<'a>(app: &'a App, tx: &'a mut PgConnection, payer: &'a Payer, want: Want<'a>) -> BoxFuture<'a, Result<Began>> {
+    Box::pin(begin(app, tx, payer, want, true))
 }
 
-async fn begin(app: &App, tx: &mut PgConnection, payer: &Payer, want: Want<'_>) -> Result<Began> {
+/// Saves a charge that is about to be asked for. The payer must be held.
+pub fn begin_charge<'a>(app: &'a App, tx: &'a mut PgConnection, payer: &'a Payer, want: Want<'a>) -> BoxFuture<'a, Result<Began>> {
+    Box::pin(begin(app, tx, payer, want, false))
+}
+
+async fn begin(app: &App, tx: &mut PgConnection, payer: &Payer, want: Want<'_>, looked: bool) -> Result<Began> {
     #[derive(FromRow)]
     struct Method {
         id: Uuid,
@@ -1231,8 +1306,10 @@ async fn begin(app: &App, tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     if let Some(why) = failures::cannot_charge(tx, payer.id, want.method, want.cause).await? {
         return Ok(Began::No(why));
     }
-    if let Some(why) = let_go_unclear(app, tx, payer.id).await? {
-        return Ok(Began::No(why));
+    match if looked { None } else { let_go_unclear(app, tx, payer.id).await? } {
+        Some(Doubt::Taken(why)) => return Ok(Began::No(why)),
+        Some(Doubt::Unread { .. }) => return Ok(Began::No(NOTICES_WAIT)),
+        None => {}
     }
     let method: Option<Method> = sqlx::query_as(
         "SELECT id, provider, token_ref, payer_ref, kind FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL AND CASE WHEN $2::uuid IS NULL THEN is_default ELSE id = $2 END",
@@ -2463,6 +2540,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About, at: Option<
             let (payer, pay) = held(tx, id).await?;
             warned(tx, &payer, &pay, kind, code.as_deref().unwrap_or("disputed"), *answer_by).await?;
         }
+        About::ReportElsewhere => return Ok("report_elsewhere"),
         About::WhichCard { reference } => {
             sqlx::query("UPDATE billing.method_setup SET state = 'failed', failure = $2, updated_at = now() WHERE id = $1 AND state IN ('asked', 'ready')")
                 .bind(reference)
@@ -3900,6 +3978,9 @@ pub struct NewPayment {
     pub even_if_open: bool,
     /// Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in.
     pub open_reason: Option<String>,
+    /// Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in.
+    #[serde(default)]
+    pub despite_unread: bool,
 }
 
 /// Uses up account credit, and refuses to take more than is owed then unless that is meant. For a bill it never takes more
@@ -4305,8 +4386,14 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
                 ));
             }
         }
+        let waits = let_go_unclear(&app, tx, payer.id).await?;
+        // Whoever stands at the desk cannot look at the provider.
+        if waits.is_some() && right != "billing.write" {
+            return Err(Error::conflict(super::desk::HOLD));
+        }
+        past_unread(tx, &caller, payer.person_id, waits, body.despite_unread).await?;
         let want = Want { amount: body.amount_minor, invoice: body.invoice_id, run_item: None, cause: "staff", method: body.method_id, actor: &actor };
-        match begin_charge(&app, tx, &payer, want).await? {
+        match begin_looked(&app, tx, &payer, want).await? {
             Began::Asked(id, ask) => (id, Some(ask)),
             Began::No(why) => return Err(Error::conflict(why)),
         }
