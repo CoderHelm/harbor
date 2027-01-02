@@ -43,6 +43,7 @@ async fn by_older_rules(t: &Town) {
            END LOOP;
          END $$;
          UPDATE bookings.space_hold SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
+         UPDATE rentals.date SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
          UPDATE bookings.rental_request SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
          UPDATE bookings.instructor_away SET starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour';
          UPDATE bookings.season SET everyone_opens_at = everyone_opens_at - interval '1 hour';
@@ -560,4 +561,40 @@ async fn another_system_that_corrects_its_clock_has_moved_no_class(pool: PgPool)
     assert_eq!(was(&t).await, [None], "it is at the hour it was booked for");
     put("19:30").await;
     assert_eq!(was(&t).await, [Some(at(9, "18:00"))]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_rental_goes_with_the_time_kept_for_it(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    migrate(&pool).await.unwrap();
+    let desk = with_person(&t.app, &["schedule.read", "bookings.write", "people.read"]).await;
+    let renter = t.people(1, "1980-01-01", false).await[0];
+    let dates: Vec<Value> = [9, 16].iter().map(|n| json!({ "space_id": t.room, "starts_local": at(*n, "17:00"), "minutes": 60 })).collect();
+    let body = json!({ "club_id": t.club, "person_id": renter, "title": "Winter training", "held_until": &at(9, "")[..10], "dates": dates });
+    let made = desk.send("POST", "/v1/rental-agreements", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let path = format!("/v1/rental-agreements/{}", id(&made.body));
+    let hours = |r: &Value| {
+        let dates: Vec<Value> = r["dates"].as_array().unwrap().iter().map(|d| d["starts_local"].clone()).collect();
+        (dates, r["held_until_local"].clone())
+    };
+    let before = hours(&made.body);
+    assert_eq!(before.1, json!(at(9, "17:00")), "a hold ends at the latest with the first date");
+    by_older_rules(&t).await;
+    assert_ne!(hours(&desk.get(&path).await.body), before);
+    migrate(&pool).await.unwrap();
+    assert_eq!(hours(&desk.get(&path).await.body), before);
+    assert_eq!((list(&t).await["moved"].as_i64(), list(&t).await["stay"].as_i64()), (Some(2), Some(0)));
+
+    // The other way round the first date comes sooner than the hold ends, which then ends with it.
+    t.sql("INSERT INTO platform.zone_known SELECT name, '2000b', moments, ARRAY(SELECT o - 3600 FROM unnest(offsets) WITH ORDINALITY x(o, n) ORDER BY n) FROM platform.zone WHERE name = 'America/New_York';
+         SELECT set_config('harbor.clock', '2000b', false);
+         UPDATE bookings.space_hold SET starts_at = starts_at + interval '1 hour', ends_at = ends_at + interval '1 hour';
+         UPDATE rentals.date SET starts_at = starts_at + interval '1 hour', ends_at = ends_at + interval '1 hour';
+         UPDATE rentals.agreement SET held_until = held_until + interval '1 hour';
+         SELECT set_config('harbor.clock', '', false);")
+        .await
+        .unwrap();
+    migrate(&pool).await.unwrap();
+    assert_eq!(hours(&desk.get(&path).await.body), before);
 }

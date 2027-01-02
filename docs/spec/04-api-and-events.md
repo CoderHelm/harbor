@@ -158,6 +158,8 @@ An event with `tell` set to false sends no message: whoever did it chose to tell
 | Any of these with `"tell": false` | Whoever did it chose to tell nobody. It happened all the same, but do not send a message about it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
+| `rental.held`, `rental.confirmed`, `rental.hold_ended`, `rental.cancelled` | A rental with its dates is held, confirmed, let go when its last day has passed, or cancelled. It names no renter: read the rental for that |
+| `rental.moved`, `rental.date_cancelled` | One date of a rental changed, and the others stay |
 
 ### Messages
 
