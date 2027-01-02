@@ -387,7 +387,9 @@ async fn a_place_is_kept_until_the_program_starts_at_the_latest(pool: PgPool) {
     assert!(text.contains("Kept no later than"), "{text}");
     // With less than two hours left the next one is not offered it. Nobody is passed over by chance either: the desk decides, with a reason.
     c.sql("UPDATE bookings.session SET starts_at = starts_at - interval '220 minutes', ends_at = ends_at - interval '220 minutes'").await;
-    assert_eq!(c.kept_for().await, [kids[2]], "what was offered stands until the start");
+    let kept = c.kept().await;
+    assert_eq!((kept.len(), kept[0].0), (1, kids[2]), "what was offered stands until the start");
+    assert_eq!(kept[0].1["next"], "desk", "nobody is offered it by itself any more");
     c.end(&all[2]).await;
     c.look().await;
     assert_eq!((c.kept_for().await, c.waiting().await), (vec![], vec![kids[3], kids[4]]));
@@ -456,6 +458,92 @@ async fn staff_see_the_place_as_taken_and_give_it_on_with_a_reason(pool: PgPool)
     c.end(&all[3]).await;
     assert_eq!((c.kept_for().await, c.bills().await), (vec![kids[4]], bills));
     assert_eq!(c.ends().await, [Some("given_on".into()), Some("left".into()), None]);
+}
+
+/// However somebody goes off the waitlist, no place stays kept for them.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_place_stays_kept_for_somebody_who_is_removed(pool: PgPool) {
+    let c = Club::soon(pool).await;
+    let kids = c.kids(4).await;
+    let all = c.full(&kids).await;
+    c.end(&all[0]).await;
+    let for_nobody = || async {
+        let sql = "SELECT count(*) FROM bookings.offer f JOIN bookings.enrolment e ON e.id = f.enrolment_id WHERE f.ended_at IS NULL AND e.state <> 'waiting'";
+        sqlx::query_scalar::<_, i64>(sql).fetch_one(&c.w.pool).await.unwrap()
+    };
+    // Removed as anybody else on the waitlist, the place goes to the next.
+    c.end(&all[2]).await;
+    assert_eq!((c.kept_for().await, for_nobody().await), (vec![kids[3]], 0));
+    // And with nobody next it is free for everybody.
+    c.end(&all[3]).await;
+    let o = c.detail().await;
+    assert_eq!((&o["taken"], &o["kept"], &o["waiting"], for_nobody().await), (&json!(1), &json!(0), &json!(0), 0));
+    assert_eq!(c.ends().await, [Some("left".into()), Some("left".into())]);
+    let new = c.kids(1).await[0];
+    assert_eq!(c.sell(new).await.status, 201);
+    // The same when the whole program is cancelled.
+    let waits = c.kids(1).await[0];
+    c.ok("POST", &c.path(), json!({ "person_id": waits, "or_wait": true })).await;
+    c.end(&all[1]).await;
+    assert_eq!(c.kept_for().await, [waits]);
+    let o = c.detail().await;
+    let mut gone = json!({ "capacity": 2, "state": "cancelled", "reason": "The boats are broken" });
+    for name in ["season_id", "activity_id", "name", "waitlist_size"] {
+        gone[name] = o[name].clone();
+    }
+    let r = send(&c.staff, "PUT", &format!("/v1/programs/{}", c.program), gone, o["version"].as_i64()).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!((&c.detail().await["kept"], for_nobody().await), (&json!(0), 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_read_whom_to_call_and_what_happens_to_the_place(pool: PgPool) {
+    let c = Club::soon(pool).await;
+    let kids = c.kids(4).await;
+    let all = c.full(&kids).await;
+    c.end(&all[0]).await;
+    c.tell().await;
+    let offer = async |by: &Client| {
+        let r = by.get(&format!("/v1/programs/{}", c.program)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.body["waitlist"].as_array().unwrap().iter().find(|w| !w["offer"].is_null()).unwrap()["offer"].clone()
+    };
+    // No number is on file, neither the child's nor the parent's, and no message can go to anybody.
+    let first = offer(&c.staff).await;
+    assert_eq!(
+        (&first["not_told"], &first["call"]["phone"], &first["tells"], &first["next"]),
+        (&json!(true), &Value::Null, &json!("nobody"), &json!("offered"))
+    );
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES (gen_random_uuid(), $1, 'phone', '+12125550148', true)")
+        .bind(c.ada)
+        .execute(&c.w.pool)
+        .await
+        .unwrap();
+    let call = offer(&c.staff).await["call"].clone();
+    assert_eq!((call["person_id"].as_str(), call["phone"].as_str()), (Some(c.ada.to_string().as_str()), Some("+12125550148")), "{call}");
+    // Whoever sees the schedule and no people reads that nobody was told, and no number.
+    let reader = with_key(&c.w.app, &["schedule.read"]).await;
+    let seen = offer(&reader).await;
+    assert_eq!((&seen["not_told"], &seen["call"]), (&json!(true), &Value::Null), "{seen}");
+    // With an address whoever books for the child would hear of it.
+    email(&c.w.pool, c.ada, "ada@example.com").await;
+    assert_eq!(offer(&c.staff).await["tells"], "other");
+    c.sql("UPDATE people.person SET birth_date = '1990-01-01' WHERE first_name = 'Kid'").await;
+    assert_eq!(offer(&c.staff).await["tells"], "other", "somebody grown up without an address of their own");
+    email(&c.w.pool, kids[2], "kid@example.com").await;
+    assert_eq!(offer(&c.staff).await["tells"], "them");
+    c.sql("UPDATE messages.adapter SET switched_on = false").await;
+    assert_eq!(offer(&c.staff).await["tells"], "nobody");
+    // The only other one who waits is too old by now, so the place would be free for everybody. And it is.
+    c.sql("UPDATE people.person SET birth_date = current_date - 3650 WHERE first_name = 'Kid'").await;
+    c.sql("UPDATE bookings.offering SET min_age = 5, max_age = 11").await;
+    sqlx::query("UPDATE people.person SET birth_date = current_date - 7000 WHERE id = $1").bind(kids[3]).execute(&c.w.pool).await.unwrap();
+    assert_eq!(offer(&c.staff).await["next"], "free");
+    assert_eq!(c.give_on(&all[2], "They called").await.status, 200);
+    let o = c.detail().await;
+    assert_eq!((&o["taken"], &o["kept"], &o["waiting"]), (&json!(1), &json!(0), &json!(1)));
+    let new = c.kids(1).await[0];
+    assert_eq!(c.sell(new).await.status, 201);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

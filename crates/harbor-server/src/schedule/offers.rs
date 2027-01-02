@@ -16,10 +16,12 @@ use uuid::Uuid;
 
 use super::programs::{self, Ends, Enrolment, Offering, Season};
 use super::{By, begin, filled, site, time};
+use crate::access;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::{self, prepare};
 
 /// How long a place is kept, from the moment they were told.
 const KEPT_HOURS: i64 = 24;
@@ -36,11 +38,29 @@ pub struct Offer {
     pub kept_until_local: Option<String>,
     /// The message about it could not be sent or came back, so somebody should call them.
     pub not_told: bool,
+    /// Whom to call when they could not be told. Only for whoever may see the phone numbers of that person.
+    pub call: Option<ToCall>,
+    /// Who hears about it when the place goes to the next person: `them`, `other` for whoever books for them, or `nobody` when no message
+    /// can go. Only in the list of a program.
+    pub tells: Option<String>,
+    /// What happens to the place then: `offered` to the next person, `desk` when somebody waits who could join and it is too close to the
+    /// start to offer it, or `free` for everybody when nobody else waits who can join. Only in the list of a program.
+    pub next: Option<String>,
+}
+
+/// Somebody to call about a place.
+#[derive(Serialize, ToSchema, Clone, Debug)]
+pub struct ToCall {
+    pub person_id: Uuid,
+    pub name: String,
+    /// Empty when there is no number on file, neither theirs nor of anybody who books for them.
+    pub phone: Option<String>,
 }
 
 pub struct Open {
     pub id: Uuid,
     pub enrolment_id: Uuid,
+    pub person_id: Uuid,
     pub name: String,
     pub part_ids: Vec<Uuid>,
     pub offer: Offer,
@@ -91,6 +111,7 @@ pub async fn open(db: &mut PgConnection, o: &Offering) -> Result<Vec<Open>> {
     struct Row {
         id: Uuid,
         enrolment_id: Uuid,
+        person_id: Uuid,
         name: String,
         made_at: DateTime<Utc>,
         told_at: Option<DateTime<Utc>>,
@@ -102,7 +123,7 @@ pub async fn open(db: &mut PgConnection, o: &Offering) -> Result<Vec<Open>> {
         return Ok(Vec::new());
     }
     let rows: Vec<Row> = sqlx::query_as(crate::db::fixed(format!(
-        "SELECT f.id, f.enrolment_id, p.first_name || ' ' || p.last_name AS name, f.made_at, f.told_at,
+        "SELECT f.id, f.enrolment_id, e.person_id, p.first_name || ' ' || p.last_name AS name, f.made_at, f.told_at,
            EXISTS (SELECT 1 FROM messages.message m WHERE m.event_id = f.event_id AND m.state IN ('sent', 'would_send')) AS reached, {PARTS} AS part_ids, {FIRST_CLASS} AS first_class
          FROM bookings.offer f JOIN bookings.enrolment e ON e.id = f.enrolment_id JOIN people.person p ON p.id = e.person_id
          WHERE f.offering_id = $1 AND f.ended_at IS NULL ORDER BY e.waiting_since, e.id"
@@ -122,8 +143,11 @@ pub async fn open(db: &mut PgConnection, o: &Offering) -> Result<Vec<Open>> {
                 kept_until,
                 kept_until_local: kept_until.map(|t| time::write(zone, t)),
                 not_told: r.told_at.is_some() && !r.reached,
+                call: None,
+                tells: None,
+                next: None,
             };
-            Open { id: r.id, enrolment_id: r.enrolment_id, name: r.name, part_ids: r.part_ids, offer, closes }
+            Open { id: r.id, enrolment_id: r.enrolment_id, person_id: r.person_id, name: r.name, part_ids: r.part_ids, offer, closes }
         })
         .collect())
 }
@@ -166,6 +190,72 @@ pub async fn line(db: &mut PgConnection, offering: Uuid) -> Result<Vec<Waits>> {
     .await?)
 }
 
+/// The places that are kept, with what staff need to know before they call somebody or give a place to the next.
+pub(super) async fn for_staff(db: &mut PgConnection, caller: &Caller, o: &Offering, season: &Season) -> Result<Vec<Open>> {
+    let mut kept = open(db, o).await?;
+    if kept.is_empty() {
+        return Ok(kept);
+    }
+    let club = access::Club::read(&mut *db, o.club_id).await?;
+    let zone = site(db, o.club_id).await?.zone;
+    // Whoever else waits and could join: with these parts, and whether there is still time to offer them a place.
+    let mut others: Vec<(Vec<Uuid>, bool)> = Vec::new();
+    for w in line(db, o.id).await?.into_iter().filter(|w| !w.offered) {
+        if programs::may_join(db, o, season, &w).await? {
+            let in_time = in_time(zone, o, season, &w);
+            others.push((w.part_ids, in_time));
+        }
+    }
+    for f in &mut kept {
+        if f.offer.not_told {
+            let (who, phone) = messages::booker(db, f.person_id, "sms", Some(&club)).await?;
+            // A number is shown to whoever sees it on the page or the card of that person.
+            f.offer.call = match access::at_desk(db, caller, who).await {
+                Ok(person_id) => {
+                    let name = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1")
+                        .bind(person_id)
+                        .fetch_one(&mut *db)
+                        .await?;
+                    Some(ToCall { person_id, name, phone })
+                }
+                Err(Error::Told(_)) => None,
+                Err(e) => return Err(e),
+            };
+        }
+        let tells = match prepare::heard(db, "course_offer_over", f.person_id, o.club_id).await? {
+            Some(who) if who == f.person_id => "them",
+            Some(_) => "other",
+            None => "nobody",
+        };
+        let after = without(o, &f.part_ids);
+        let mut fit = others.iter().filter(|(parts, _)| programs::no_room(&after, parts, false).is_none()).peekable();
+        let next = if fit.peek().is_none() {
+            "free"
+        } else if o.price.is_some() && fit.any(|(_, in_time)| *in_time) {
+            "offered"
+        } else {
+            "desk"
+        };
+        (f.offer.tells, f.offer.next) = (Some(tells.into()), Some(next.into()));
+    }
+    Ok(kept)
+}
+
+/// The program as it is once a place that is kept in these parts of it is not any more.
+fn without(o: &Offering, parts: &[Uuid]) -> Offering {
+    let mut o = o.clone();
+    o.kept -= 1;
+    for p in o.parts.iter_mut().filter(|p| parts.contains(&p.id)) {
+        p.kept -= 1;
+    }
+    o
+}
+
+/// Whether there is enough time left to offer them a place without the desk.
+fn in_time(zone: Zone, o: &Offering, season: &Season, w: &Waits) -> bool {
+    closing(zone, o, season, &w.part_ids, w.first_class) - Utc::now() >= Duration::hours(LEAST_HOURS)
+}
+
 /// Offers each free place to the next in line who may still join. The caller holds the program.
 pub(super) async fn make(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<()> {
     let o = programs::offering(tx, id).await?;
@@ -180,8 +270,7 @@ pub(super) async fn make(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<
         if programs::no_room(&o, &w.part_ids, false).is_some() {
             continue;
         }
-        let left = closing(zone, &o, &season, &w.part_ids, w.first_class) - Utc::now();
-        if left < Duration::hours(LEAST_HOURS) || !programs::may_join(tx, &o, &season, &w).await? {
+        if !in_time(zone, &o, &season, &w) || !programs::may_join(tx, &o, &season, &w).await? {
             continue;
         }
         let (offer, event) = (Uuid::now_v7(), Uuid::now_v7());

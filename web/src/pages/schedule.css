@@ -100,6 +100,5 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
   .hours-row { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); } .hours-row .field { flex: 1 1 40%; } .in-days { flex: 1 0 100%; } .in-days .field { flex: 1; } .in-days .date-field { width: 100%; } .in-days :is(input, .icon-button) { height: 44px; font-size: 1rem; }
   .roster .button { min-height: 44px; }
   .on-phone, .if-tight { display: block; }
-  .if-phone-under { display: block; margin-top: 20px; }
 }
 .sheet-facts + .field { margin-top: 16px; } .sheet-facts + p { margin-top: 16px; }

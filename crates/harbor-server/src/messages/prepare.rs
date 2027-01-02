@@ -357,6 +357,26 @@ pub async fn way(db: &mut PgConnection, channel: &str, has_link: bool) -> Result
     }
 }
 
+/// Who would get a message of this kind about a person's booking now, if it can go to anybody. What `one_message` refuses is refused here.
+pub async fn heard(db: &mut PgConnection, key: &str, person: Uuid, club: Uuid) -> Result<Option<Uuid>> {
+    let kind = one(db, key).await?;
+    if !kind.on || !club_rule(&mut *db, club).await?.sends_from.is_some_and(|from| from <= Utc::now()) {
+        return Ok(None);
+    }
+    let club = Club::read(&mut *db, club).await?;
+    for channel in [kind.email.then_some("email"), kind.sms.then_some("sms")].into_iter().flatten() {
+        let (who, address) = super::booker(&mut *db, person, channel, Some(&club)).await?;
+        let Some(address) = address else { continue };
+        if way(&mut *db, channel, false).await?.is_some()
+            && stopped(&mut *db, channel, &address).await?.is_none()
+            && agreed(&mut *db, who, channel, "service").await?
+        {
+            return Ok(Some(who));
+        }
+    }
+    Ok(None)
+}
+
 /// Writes down what one kind of message says to each of its readers, by each way that is on.
 pub async fn send(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: &Around, e: Option<&Happened>) -> Result<usize> {
     let mut made = 0;

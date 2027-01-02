@@ -1317,7 +1317,7 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
         sqlx::query_as(sql("e.state = 'enrolled' ORDER BY lower(p.last_name), lower(p.first_name), e.id")).bind(id).fetch_all(&mut *db).await?;
     let enrolments = enrolled.into_iter().map(|e| e.seen_by(&caller, o.club_id)).collect();
     let mut waitlist: Vec<Enrolment> = sqlx::query_as(sql("e.state = 'waiting' ORDER BY e.waiting_since, e.id")).bind(id).fetch_all(&mut *db).await?;
-    for f in offers::open(&mut db, &o).await? {
+    for f in offers::for_staff(&mut db, &caller, &o, &season).await? {
         if let Some(w) = waitlist.iter_mut().find(|w| w.id == f.enrolment_id) {
             w.offer = Some(f.offer);
         }

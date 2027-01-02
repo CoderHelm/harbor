@@ -149,9 +149,11 @@ test("a program gets a price, and whoever is enrolled gets one bill", async ({ p
   await expect(page.getByText(/1 kept for the waitlist, 0 places left/)).toBeVisible();
   await expect(page.getByText(/^Kept/).filter({ visible: true }).first()).toBeVisible();
   await look(page, "kept");
-  await page.getByRole("button", { name: "Give to the next person" }).click();
-  await expect(dialog(page)).toContainText("goes off the waitlist");
-  await expect(dialog(page).getByRole("button", { name: "Give to the next person" })).toBeDisabled();
+  // Nobody else waits, which the question says before anything is done.
+  await page.getByRole("button", { name: `More for ${third.first_name} ${third.last_name}` }).click();
+  await page.getByRole("menuitem", { name: "Free the place" }).click();
+  await expect(dialog(page)).toContainText("Nobody else is waiting who can join. The place becomes free for everyone.");
+  await expect(dialog(page).getByRole("button", { name: "Free the place" })).toBeDisabled();
   await look(page, "give-on");
   await dialog(page).getByRole("button", { name: "Keep it" }).click();
 
