@@ -3,13 +3,14 @@ import { useNavigate } from "react-router";
 import { useLeaving } from "./asked";
 import { BookingSheet } from "./booking";
 import { type Booking, clock, dayAt, dayWord, inLine, type Relative, said, useBookings, useFamily } from "./data";
+import { isolated } from "./isolated";
 import { Aloud } from "./parts";
 import { moved } from "./week";
 
 /** Kai, Kai and Lena, or Kai, Lena and Milo. */
-export const names = (all: string[]) => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
+export const names = (all: string[]) => (all.length < 2 ? all.map(isolated).join("") : `${all.slice(0, -1).map(isolated).join(", ")} and ${isolated(all.at(-1)!)}`);
 /** The same in a row: up to three names, since whose it is comes first for a parent. */
-export const few = (all: string[]) => (all.length < 4 ? all.join(", ") : `${all.slice(0, 2).join(", ")} and ${all.length - 2} more`);
+export const few = (all: string[]) => (all.length < 4 ? all.map(isolated).join(", ") : `${all.slice(0, 2).map(isolated).join(", ")} and ${all.length - 2} more`);
 
 /** Everybody of the family in one class stands in one row. */
 export type Going = { b: Booking; of: Booking[]; who: Relative[] };
@@ -55,7 +56,7 @@ export function Coming({ all, today = "Today", alone, top }: { all: Going[]; tod
               return (
                 <li key={g.b.id}><button type="button" className="m-row" onClick={() => (g.of.length > 1 ? go(`/my/classes/${g.b.class_id}?club=${g.b.club_id}`) : setOpen(g.b))}>
                   <span className="m-at">{at.time}{at.half && <small><Aloud> </Aloud>{at.half}</small>}</span><Aloud />
-                  <span className="m-what"><b>{g.b.name}</b><Aloud />{text(g)}</span>
+                  <span className="m-what"><b>{isolated(g.b.name)}</b><Aloud />{text(g)}</span>
                   {people.length > 1 && !alone && <span className="m-who"><Aloud>, for </Aloud>{few(g.who.map((w) => w.name))}</span>}
                 </button></li>
               );

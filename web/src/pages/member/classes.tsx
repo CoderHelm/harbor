@@ -7,6 +7,7 @@ import { useRequests } from "./asked";
 import { ClassPage, places } from "./class";
 import { Coming, few, together } from "./coming";
 import { type Booking, call, type Class, type Club, clock, dayAt, dayWord, hour, hourThere, inLine, longDay, next, type Relative, said, shortDay, useBookings, useClubs, useFamily, useFits, useNow, useVisit, weekday } from "./data";
+import { isolated } from "./isolated";
 import { Aloud, Drawn, Nothing, Row, Sheet, useBeside, useWide, Waits } from "./parts";
 
 /** January 1 to 7, or January 29 to February 4. */
@@ -177,7 +178,7 @@ function Line({ c, zone, own, checking, search, alone }: Shown & { c: Class }) {
     <li>
       <Link className={["started", "cancelled"].includes(c.state) && !mine.length ? "m-row m-over" : "m-row"} to={`/my/classes/${c.id}${search}`}>
         <span className="m-at">{at.time}<small><Aloud>{` ${at.half} `}</Aloud>to {clock(c.ends_at, zone).time}</small></span><Aloud />
-        <span className="m-what"><b>{c.name}</b><small><Aloud />{said(c.room, c.coach)}</small></span><Aloud />
+        <span className="m-what"><b>{isolated(c.name)}</b><small><Aloud />{said(c.room, c.coach)}</small></span><Aloud />
         <span className="m-end">{end}</span>
       </Link>
     </li>
@@ -191,7 +192,7 @@ function Week({ days, today, all, zone, own, checking, open, search, alone, hold
   const item = (c: Class) => {
     const mine = own(c), line = waits(mine), word = places(c, zone), on = open === c.id;
     const note = checking(c) ? "Checking" : line ? said(!alone && whose(mine), inLine(mine[0]!.booking)) : mine.length ? (alone ? "Booked" : whose(mine)) : c.state === "open" && c.places_left > 3 ? "" : word;
-    return <Link key={c.id} data-class={c.id} onClick={() => hold?.(c.id)} className={`m-item${mine.length ? (line ? " m-line" : " m-mine") : c.state === "open" ? "" : " m-off"}`} aria-current={on || undefined} to={`/my/classes/${c.id}${search}`}><span>{clock(c.starts_at, zone).time}</span><Aloud /><span><b>{c.name}</b>{note && <><Aloud /> <i className={line ? "m-amber" : !mine.length && !checking(c) && c.state === "open" ? "m-red" : undefined}>{note}</i></>}</span></Link>;
+    return <Link key={c.id} data-class={c.id} onClick={() => hold?.(c.id)} className={`m-item${mine.length ? (line ? " m-line" : " m-mine") : c.state === "open" ? "" : " m-off"}`} aria-current={on || undefined} to={`/my/classes/${c.id}${search}`}><span>{clock(c.starts_at, zone).time}</span><Aloud /><span><b>{isolated(c.name)}</b>{note && <><Aloud /> <i className={line ? "m-amber" : !mine.length && !checking(c) && c.state === "open" ? "m-red" : undefined}>{note}</i></>}</span></Link>;
   };
   return (
     <table className="m-week">

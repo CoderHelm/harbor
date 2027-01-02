@@ -5,6 +5,7 @@ import { Button, Failed, LinkButton } from "../../ui";
 import { isAsked, useLeaving } from "./asked";
 import { keepDate } from "./calendar";
 import { type Booking, call, dayAt, inLine, local, renew, said, say, shortDay, span, until, useClubs, useFamily } from "./data";
+import { isolated } from "./isolated";
 import { Fact, Sheet } from "./parts";
 import { moved } from "./week";
 
@@ -32,7 +33,7 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
   const rule = !late && untilThen(b, zone);
   return (
     <Sheet title={sure ? `${word}?` : b.name} onClose={onClose}>
-      <p className="m-lead">{sure && <>{b.name}<br /></>}{day}, {span(b, zone)}</p>
+      <p className="m-lead">{sure && <>{isolated(b.name)}<br /></>}{day}, {span(b, zone)}</p>
       {b.cancelled_by_club ? <p className="m-red">The club cancelled this class. Nothing is charged for it.</p> : moved(b) && <p>{moved(b)}</p>}
       <dl className="m-dl">
         {people.length > 1 && <Fact name="For">{who?.name}</Fact>}

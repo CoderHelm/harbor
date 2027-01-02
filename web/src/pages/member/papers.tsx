@@ -6,6 +6,7 @@ import { useKept } from "../../kept";
 import { LinkButton } from "../../ui";
 import { Sign } from "../desk/sign";
 import { call, date, dayAt, type Paper, renew, said, save, shortDay, type Signed, useMe, useNames, usePapers, useSigned } from "./data";
+import { isolated } from "./isolated";
 import { Back, Goes, Nothing, Part, Row } from "./parts";
 
 type Page = Schemas["Page"];
@@ -22,7 +23,7 @@ export function SignButton({ paper, }: { paper: Schemas["Paper"] }) {
 export function ToSign({ paper: p, whose }: { paper: Paper; /** Whose it is, where that is not the member and not said above. */ whose?: string }) {
   const day = p.before && shortDay(dayAt(p.before.starts_at, p.before.time_zone), p.before.time_zone);
   const why = p.at_door ? "Needed to come in" : p.before && `Needed before ${p.before.name} ${["Today", "Tomorrow"].includes(day!) ? day!.toLowerCase() : `on ${day}`}`;
-  return <div className="m-row"><span className="m-what"><b>{p.title}{why && whose && ` for ${whose}`}</b>{(why || whose) && <small>{why || `For ${whose}`}</small>}</span><SignButton paper={p} /></div>;
+  return <div className="m-row"><span className="m-what"><b>{isolated(p.title)}{why && whose && ` for ${whose}`}</b>{(why || whose) && <small>{why || `For ${whose}`}</small>}</span><SignButton paper={p} /></div>;
 }
 
 /** The same page for signing that a link in an email opens, inside the member's own pages. */

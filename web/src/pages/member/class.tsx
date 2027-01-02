@@ -9,6 +9,7 @@ import { keepDate } from "./calendar";
 import { CoachOf } from "./coach";
 import { names } from "./coming";
 import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, local, longDay, minutes, renew, said, shortDay, span, until, useBookings, useCover } from "./data";
+import { isolated } from "./isolated";
 import { Drawn, Fact } from "./parts";
 import { type Person, usePeople } from "./who";
 
@@ -68,7 +69,7 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
     : kinds.map(({ who, cost }) => { const what = cost ? cost.charAt(0).toLowerCase() + cost.slice(1) : gratis; return what && `${who}: ${what}`; });
   return (
     <div className="m-class">
-      <h1 tabIndex={-1}>{c.name}</h1>
+      <h1 tabIndex={-1}>{isolated(c.name)}</h1>
       <p className="m-lead">{when}<br />{span(c, zone)}</p>
       <div role="status">{came && <p className="m-came">{(into.length > 0 || line.length > 0) && <Drawn name="tick" size={18} />}<span>{[say(into, "Booked"), say(line, "On the waitlist"), say(open, "Being checked by the club")].filter(Boolean).join(" ") || "Nobody got a place."}{line.length > 0 && " We will message you when a place comes free."}</span></p>}</div>
       <dl className="m-dl">
@@ -80,12 +81,12 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
       </dl>
       {stays.length > 0 && <><h2>{alone ? "Your booking" : "Going"}</h2><ul>{stays.map((r) => {
         const line = r.has && inLine(r.has);
-        return <li key={r.who.id} className="m-person"><span><b>{r.who.name}</b><small className={line ? "m-amber" : undefined}>{r.asked ? "Checking" : line || "Booked"}</small></span>{r.has && !r.asked && <button type="button" className="m-word" aria-label={`Change the booking of ${r.who.name}`} onClick={() => setChange(r.has)}>Change</button>}</li>;
+        return <li key={r.who.id} className="m-person"><span><b>{isolated(r.who.name)}</b><small className={line ? "m-amber" : undefined}>{r.asked ? "Checking" : line || "Booked"}</small></span>{r.has && !r.asked && <button type="button" className="m-word" aria-label={`Change the booking of ${r.who.name}`} onClick={() => setChange(r.has)}>Change</button>}</li>;
       })}</ul></>}
       {bookable && !alone && free.length > 0 && <><h2>{stays.length ? "Who else?" : "Who is going?"}</h2><ul>{free.map((r) => (
-        <li key={r.who.id}><label className="m-person"><span><b>{r.who.name}</b><small>{r.not ?? (cover.isPending ? "\u00a0" : r.its?.by)}</small></span><input type="checkbox" checked={going.includes(r)} onChange={(e) => { setError(undefined); setPicked([...going.map((g) => g.who.id).filter((id) => id !== r.who.id), ...(e.target.checked ? [r.who.id] : [])]); }} /><i className="m-box" aria-hidden="true"><Drawn name="tick" size={16} /></i></label></li>
+        <li key={r.who.id}><label className="m-person"><span><b>{isolated(r.who.name)}</b><small>{r.not ?? (cover.isPending ? "\u00a0" : r.its?.by)}</small></span><input type="checkbox" checked={going.includes(r)} onChange={(e) => { setError(undefined); setPicked([...going.map((g) => g.who.id).filter((id) => id !== r.who.id), ...(e.target.checked ? [r.who.id] : [])]); }} /><i className="m-box" aria-hidden="true"><Drawn name="tick" size={16} /></i></label></li>
       ))}</ul></>}
-      {bookable && !alone && cannot.length > 0 && <><h3>Can’t go</h3><ul className="m-cannot">{cannot.map((r) => <li key={r.who.id}><b>{r.who.name}</b><span>{r.not ?? r.why}</span></li>)}</ul></>}
+      {bookable && !alone && cannot.length > 0 && <><h3>Can’t go</h3><ul className="m-cannot">{cannot.map((r) => <li key={r.who.id}><b>{isolated(r.who.name)}</b><span>{r.not ?? r.why}</span></li>)}</ul></>}
       {c.description && <p className="m-note">{c.description}</p>}
       <CoachOf of={c} />
       <div className="m-foot">

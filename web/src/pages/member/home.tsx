@@ -5,6 +5,7 @@ import { Failed, LinkButton } from "../../ui";
 import { Asked, useLeaving, useRequests } from "./asked";
 import { Coming, type Going, Names, names, together } from "./coming";
 import { type ClubDay, clock, dayAt, due, hour, longDay, said, shortDay, useBalance, useBookings, useClubDay, useFamily, useLook, useMemberships, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
+import { isolated } from "./isolated";
 import { ToSign } from "./papers";
 import { Aloud, Drawn, Fact, Mark, Nothing, Part, Rooms, useWide, Waits } from "./parts";
 import { everything, PayButton } from "./pay";
@@ -60,7 +61,7 @@ function Next({ next, now }: { next?: Going; now: number }) {
   return (
     <section className="m-next" aria-label="Next">
       <p><strong>{said(!today && shortDay(day, b.time_zone), hour(b.starts_at, b.time_zone))}</strong>{today && <span><Aloud />{away(b, now)}</span>}</p>
-      <div><b>{b.name}{people.length > 1 && ` for ${names(next.who.map((w) => w.name))}`}</b>{next.of.some(leaving) ? "Checking your cancellation" : moved(b) ?? said(b.room, b.coach)}</div>
+      <div><b>{isolated(b.name)}{people.length > 1 && ` for ${names(next.who.map((w) => w.name))}`}</b>{next.of.some(leaving) ? "Checking your cancellation" : moved(b) ?? said(b.room, b.coach)}</div>
       {code}
     </section>
   );
@@ -80,7 +81,7 @@ function Todo() {
           const who = people.find((x) => x.id === p.person_id);
           return <li key={p.id + p.person_id}><ToSign paper={p} whose={who && !who.you ? who.name : undefined} /></li>;
         })}
-        {owes.map((b) => <li key={b.club_id + b.currency} className="m-row"><span className="m-what"><b>{only(b)?.what ?? "Bills"}, {money(b.owes_minor, b.currency)}</b><small><Due on={only(b)?.due_on} zone={zone} />{said(owes.length > 1 && b.club) || (!only(b)?.due_on && "Several together")}</small></span><PayButton bill={everything(b)} word /></li>)}
+        {owes.map((b) => <li key={b.club_id + b.currency} className="m-row"><span className="m-what"><b>{isolated(only(b)?.what ?? "Bills")}, {money(b.owes_minor, b.currency)}</b><small><Due on={only(b)?.due_on} zone={zone} />{said(owes.length > 1 && b.club) || (!only(b)?.due_on && "Several together")}</small></span><PayButton bill={everything(b)} word /></li>)}
       </ul>
     </Part>
   );
@@ -99,7 +100,7 @@ function open(d: ClubDay, zone: string, now: number) {
 
 function Top({ now }: { now: number }) {
   const club = useVisit().data!.club, day = useClubDay(club.id).data;
-  return <p className="m-top"><span className="m-club"><Mark logo={useLook()?.logo} /><b>{club.name}</b></span><span>{day && open(day, club.time_zone, now).main}</span></p>;
+  return <p className="m-top"><span className="m-club"><Mark logo={useLook()?.logo} /><b>{isolated(club.name)}</b></span><span>{day && open(day, club.time_zone, now).main}</span></p>;
 }
 
 function Club({ now, hours }: { now: number; hours?: boolean }) {
@@ -145,7 +146,7 @@ function Usually() {
           return (
             <li key={u.class.id}><Link className="m-row" to={`/my/classes/${u.class.id}?club=${u.club_id}`} state={{ c: u.class, club: { id: u.club_id, name: u.club, time_zone: u.time_zone } }}>
               <span className="m-at">{at.time}{at.half && <small><Aloud> </Aloud>{at.half}</small>}</span><Aloud />
-              <span className="m-what"><b>{u.class.name}</b><Aloud /><small>{said(shortDay(u.class.date, u.time_zone), u.class.room)}</small></span><Aloud />
+              <span className="m-what"><b>{isolated(u.class.name)}</b><Aloud /><small>{said(shortDay(u.class.date, u.time_zone), u.class.room)}</small></span><Aloud />
               <span className="m-end">{asked ? <small>Checking</small> : <u>{u.class.state === "open" ? "Book" : "Waitlist"}</u>}</span>
             </Link></li>
           );

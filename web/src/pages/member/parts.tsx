@@ -4,6 +4,7 @@ import { Failure } from "../../api";
 import { acrossFrom } from "../../beside";
 import { Button, Failed } from "../../ui";
 import { usePicture } from "./data";
+import { isolated } from "./isolated";
 
 /** Whether these pages are the phone beside the staff's page. It stays a phone in a window of any width. */
 export const Small = createContext(false);
@@ -78,7 +79,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       onMouseDown={(e) => { if (e.target === box.current && !acrossFrom(box.current, e.clientX)) onClose(); }}
     >
       <div className="m-sheet-in">
-        <h2 id={id} tabIndex={-1}>{title}</h2>
+        <h2 id={id} tabIndex={-1}>{isolated(title)}</h2>
         {children}
       </div>
       <button type="button" className="m-x" aria-label="Close" onClick={onClose}><Drawn name="close" /></button>
@@ -88,17 +89,17 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
 
 /** One line of a list. With `onOpen` or `to` the whole line opens it. */
 export function Row({ title, text, end, to, onOpen, on }: { title: ReactNode; text?: ReactNode; /** The one fact or action at the right. */ end?: ReactNode; to?: string; onOpen?: () => void; /** What it opens is shown beside the list. */ on?: boolean }) {
-  const inner = <><span className="m-what m-all"><b>{title}</b>{text && <small>{text}</small>}</span>{end && <><Aloud /><span className="m-end">{end}</span></>}{(onOpen || to) && <Drawn name="next" size={18} />}</>;
+  const inner = <><span className="m-what m-all"><b>{typeof title === "string" ? isolated(title) : title}</b>{text && <small>{text}</small>}</span>{end && <><Aloud /><span className="m-end">{end}</span></>}{(onOpen || to) && <Drawn name="next" size={18} />}</>;
   return <li>{to ? <Link className="m-row" to={to}>{inner}</Link> : onOpen ? <button type="button" className="m-row" aria-current={on || undefined} onClick={onOpen}>{inner}</button> : <div className="m-row">{inner}</div>}</li>;
 }
 
-export const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;
+export const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{isolated(name)}</dt><dd>{typeof children === "string" ? isolated(children) : children}</dd></div>;
 
 /** A part of a page with its own heading. While it loads it holds its place, so nothing jumps. */
 export function Part({ title, end, rows = 2, asked, children }: { title: string; end?: ReactNode; rows?: number; asked?: Asked; children: ReactNode }) {
   return (
     <section className="m-part">
-      <header><h2>{title}</h2>{end}</header>
+      <header><h2>{isolated(title)}</h2>{end}</header>
       {asked?.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : asked?.isPending ? <Waits rows={rows} /> : children}
     </section>
   );

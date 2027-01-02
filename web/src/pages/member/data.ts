@@ -5,6 +5,7 @@ import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
 import { dayAt, dayWord, hour, shortDay, whole } from "./days";
+import { isolated } from "./isolated";
 
 export const date = (day: string) => whole(asDate(day));
 /** What the server says, with its days and sums as they are read here. */
@@ -202,4 +203,4 @@ export function changed(b: Booking, /** The new time stands beside it already. *
   return beside ? `New time, it was ${was}` : `New time: ${now}, it was ${was}`;
 }
 /** Only what is there, with a comma between. */
-export const said = (...words: (string | null | undefined | false)[]) => words.filter(Boolean).join(", ");
+export const said = (...words: (string | null | undefined | false)[]) => words.flatMap((w) => (w ? [isolated(w)] : [])).join(", ");

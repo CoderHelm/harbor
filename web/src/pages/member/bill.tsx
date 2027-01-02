@@ -4,6 +4,7 @@ import { Failure } from "../../api";
 import { money } from "../../format";
 import { Failed } from "../../ui";
 import { call, date, dayAt, said, save } from "./data";
+import { isolated } from "./isolated";
 import { Back, Fact, Goes, Nothing, Part, Row, Waits } from "./parts";
 import { PayButton } from "./pay";
 import { Due } from "./receipts";
@@ -62,7 +63,7 @@ function One({ b }: { b: Its }) {
   const sum = (minor: number) => money(minor, b.currency), { paid, off } = became(b);
   return (
     <>
-      <p className="m-note">{date(b.date)}, {b.club}</p>
+      <p className="m-note">{date(b.date)}, {isolated(b.club)}</p>
       <div className="m-two">
         <div>
           <div className="m-sums">{b.open_minor > 0
