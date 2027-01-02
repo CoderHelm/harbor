@@ -330,6 +330,13 @@ impl Change {
         if !self.looked {
             self.stop_what_is_wrong(app).await?;
         }
+        self.keep(&answer).await?;
+        self.tx.commit().await?;
+        app.publish().await;
+        Ok(answer)
+    }
+
+    async fn keep(&mut self, answer: &Answer) -> Result<()> {
         if let Some((who, key)) = &self.key {
             sqlx::query("UPDATE platform.request_key SET status_code = $3, etag = $4, response = $5 WHERE caller = $1 AND key = $2")
                 .bind(who)
@@ -340,9 +347,7 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
-        self.tx.commit().await?;
-        app.publish().await;
-        Ok(answer)
+        Ok(())
     }
 }
 

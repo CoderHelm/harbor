@@ -10,6 +10,7 @@ import { addDays } from "../../ui/dates";
 import { useCan } from "../billing/shared";
 import { WhoPays } from "./apart";
 import { GetFile } from "./get-file";
+import { Held, HeldNow, LastOnes, usePayers } from "./held";
 import { failure, match, type Move, other, type Turn, underWay, useDo } from "./use";
 import { StillToSettle, UnderWay } from "./under-way";
 import { Why } from "./why";
@@ -22,6 +23,7 @@ export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string
   if (!t) return <Empty title="There is no such switch" action={<Button onClick={() => go(`/move/club/${m.id}/switch`)}>Go to the switch</Button>} />;
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";
+  const waits = ["switched", "closed"].includes(t.state) && !t.rehearsal && t.what !== "classes" && t.confirmed_at !== null;
   const title = `${t.rehearsal ? "Rehearsal" : what}: ${underWay(t.state, lost)?.replace(/^./, (first) => first.toLowerCase())}`;
   if (["switching", "returning"].includes(t.state)) return <UnderWay move={m} turn={t} label="Where it stands" title={title} lost={lost} />;
   return (
@@ -36,7 +38,9 @@ export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string
         {t.state === "stopped" && m.state === "preparing" && <StillToSettle move={m} />}
         {bills && !t.confirmed_at && <p><Problem>{t.off_at ? "Harbor charges none of them until an export made after your current system stopped agrees with it." : "Harbor charges none of them until your current system has stopped."}</Problem></p>}
         {bills && t.confirmed_at && <p>{t.off_by} said that your current system bills none of them, and {t.confirmed_by} let Harbor charge them {ago(t.confirmed_at)}.</p>}
+        {waits && <HeldNow move={m.id} turn={t.id} />}
       </Now>
+      {waits && <Held move={m} turn={t} />}
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
       {bills && !t.confirmed_at && <WhoPays move={m} turn={t.id} />}
@@ -90,7 +94,7 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
 }
 
 function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
-  const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
+  const q = usePayers(m.id, t.id);
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState(false);
   const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/off", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
@@ -128,6 +132,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const [asking, setAsking] = useState(false);
   const [day, setDay] = useState<string | null>(null);
   const [time, setTime] = useState("");
+  const [settled, setSettled] = useState("");
   const [itself, setItself] = useState(true);
   const club = useCan(null)("settings.manage") && t.what === "club";
   const begin = useDo((body: Schemas["Confirm"], key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params, headers: key, body })), () => setAsking(false));
@@ -137,7 +142,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!payers.data || (unsaid && (!day || !time))) return;
-    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null, bills_by_itself: club ? itself : null });
+    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null, settled: settled.trim() || null, bills_by_itself: club ? itself : null });
   };
   return (
     <Section title="Final comparison before charging">
@@ -162,6 +167,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
                 <div className="two"><DateField label="Made on" value={day} onChange={setDay} known error={failure(begin.error, "made_at")} /><Field label="At" type="time" required value={time} onChange={(e) => setTime(e.target.value)} /></div>
               </>
             )}
+            {payers.data && <LastOnes payers={payers.data} value={settled} onChange={setSettled} error={failure(begin.error, "settled")} />}
             {other(begin.error, "made_at") !== undefined && <Failed error={begin.error} again={() => { begin.reset(); apart.refetch(); payers.refetch(); }} />}
             <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button type="submit" kind="blue" busy={begin.isPending}>Start charging in Harbor</Button></div>
           </form>

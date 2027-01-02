@@ -47,6 +47,11 @@ const FREE: &[&str] = &[
     "POST /v1/enrolments/{id}/cancel",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
+    // The version stands in If-Match, and a request ends once.
+    "PUT /v1/clubs/{id}/front",
+    "POST /v1/clubs/{id}/front/compared/{request}/look",
+    "POST /v1/requests/{id}/settle",
+    "POST /v1/requests/{id}/told",
     "POST /v1/me/bookings",
     "DELETE /v1/me/bookings/{id}",
     // Each code and each refresh token works once.
@@ -73,6 +78,7 @@ const FREE: &[&str] = &[
     "PUT /v1/moves/{id}/sheet/{line}",
     "PUT /v1/moves/{id}/staff",
     "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/last-charges",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
     "POST /v1/moves/{id}/who-pays",
     "PUT /v1/feeds/{source}",
@@ -82,6 +88,12 @@ const FREE: &[&str] = &[
     "POST /v1/feeds/{source}/connection",
     "PUT /v1/feeds/{source}/connection",
     "POST /v1/imports/{id}/never-billed",
+    "DELETE /v1/feeds/{source}/app",
+    "POST /v1/feeds/{source}/app",
+    "PUT /v1/feeds/{source}/app",
+    // A club that is connected stays so, and is not connected twice.
+    "PUT /v1/feeds/{source}/clubs",
+    "POST /v1/feeds/{source}/connect",
     "POST /v1/imports/{id}/nobody-shares",
     // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
     "POST /v1/billing/provider-accounts/{id}/test",
@@ -133,6 +145,7 @@ const FREE: &[&str] = &[
     "DELETE /v1/apps/{id}",
     "DELETE /v1/help",
     "DELETE /v1/me/sessions/{id}",
+    "POST /v1/me/entry-cards",
     "DELETE /v1/people/{id}/sign-ins",
     "PATCH /v1/me",
     "POST /v1/apps",
@@ -149,6 +162,15 @@ const FREE: &[&str] = &[
     "POST /v1/me/sign-links",
     "POST /v1/oauth/revoke",
     "PUT /v1/apps/{id}",
+    "PUT /v1/apps/{id}/proof",
+    "POST /v1/apps/{id}/secret",
+    "PUT /v1/apps/{id}/own-sign-in",
+    "DELETE /v1/apps/{id}/own-sign-in",
+    "PUT /v1/member-sign-in",
+    "POST /v1/member-sign-in/providers",
+    "DELETE /v1/member-sign-in/providers/{id}",
+    "POST /v1/email-changes/{id}/settle",
+    "POST /v1/me/identity",
     "PUT /v1/people/{id}/adult",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
@@ -199,6 +221,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/people/{id}",
     "POST /v1/people/{id}/blocks",
     "POST /v1/people/{id}/notes",
+    "POST /v1/prices-for-new-members/publish",
     "POST /v1/programs",
     "PUT /v1/programs/{id}",
     // What the next person pays. Nobody who has a place owes anything else.
@@ -256,6 +279,7 @@ const FREE: &[&str] = &[
     "PUT /v1/sign-in/settings",
     "POST /v1/spaces",
     "PUT /v1/spaces/{id}",
+    "PUT /v1/spaces/{id}/parts",
     "POST /v1/staff",
     "PATCH /v1/staff/{id}",
     "DELETE /v1/staff/{id}/passkeys/{passkey}",
@@ -367,9 +391,19 @@ const NO_SECRET: &[(&str, &str)] = &[
     // Where a member pays. A repeat gets the same page again, so nobody pays on two.
     ("JoinedPlan", "pay_url"),
     ("Page", "url"),
+    // The answer with the codes for a door is never kept.
+    ("EntryCard", "code"),
+    // An address of Harbor's own that only answers the member who is signed in.
+    ("MyRequest", "url"),
     // The answer with a member's tokens is never kept.
     ("Tokens", "access_token"),
     ("Tokens", "refresh_token"),
+    // Neither is the answer with a new secret for an app.
+    ("AppSecret", "secret"),
+    // Whether there is one, and whether passwords are used.
+    ("AppProof", "has_secret"),
+    ("MemberSignInSettings", "old_password"),
+    ("MemberSignInSettings", "password"),
     ("HomeAddress", "postal_code"),
     ("LedgerAccount", "code"),
     ("LedgerAccount", "export_code"),

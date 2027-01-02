@@ -20,15 +20,15 @@ Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. U
 
 ## Install from a browser
 
-1. Open [Install Harbor on AWS](https://harborforclubs.com/install/) and answer the questions: region, address, size, standby copy and updates. The page shows what the fixed parts cost in a month. Nothing you choose is sent to us.
+1. Open [Install Harbor on AWS](https://harborforclubs.com/install/) and answer the questions: region, address, size, standby copy and updates. Nothing you choose is sent to us.
 2. Press **Launch stack**. AWS opens with the template, the name of the stack and every setting filled in.
 3. Type your email in **AdminEmail**.
 4. Tick **I acknowledge that AWS CloudFormation might create IAM resources with custom names**, and press **Create stack**.
 5. Follow the link in the email **AWS Notification - Subscription Confirmation**. Until you do, no alarm reaches you.
-6. When the stack says **CREATE_COMPLETE**, open **Outputs** and follow **Address**. Another email has your first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
+6. When the stack says **CREATE_COMPLETE**, open **Outputs** and follow **Address**. Another email, from no-reply@verificationemail.com, has your first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
 7. If your domain is not in Route 53, add a CNAME record for your address where it is managed. Its value is the output **HostnameTarget**.
 
-![The questions of the install page, with the cost of a month and the button Launch stack beside them](images/install-page-wide-light.webp)
+![The questions of the install page, with what was chosen and the button Launch stack beside them](images/install-page-wide-light.webp)
 
 If the stack says **ROLLBACK_COMPLETE**, see [When the install stops](running/when-the-install-stops.md).
 
@@ -37,6 +37,24 @@ If the stack says **ROLLBACK_COMPLETE**, see [When the install stops](running/wh
 After your first sign-in, Harbor opens **Set up Harbor**. It has four parts: your AWS account, your people, your club and your front desk. Harbor checks each step against your install while the page is open, says what to do, and shows what you have to copy. A step can be left for later. Until all are done, the top bar shows how many are left, and you find the page under **Settings**, **Set up Harbor**.
 
 ![Set up Harbor, with the steps that are done, the one that is open and what it checks](images/set-up-wide-light.webp)
+
+## How staff sign in
+
+Your staff sign in through Amazon Cognito in your own AWS account. The install makes the user pool, and there is nothing to set up. Everyone needs a second step: an authenticator app, which they set up at their first sign-in, or a passkey, which they can add after that.
+
+You can connect Microsoft, Okta, Google or another company directory afterwards. [How sign-in works](sign-in.md#connect-a-directory) has the steps.
+
+## Email
+
+Harbor uses three AWS services for email. The first two work without more setup than one link.
+
+| What | Who sends it | What you do |
+| --- | --- | --- |
+| Invitations and first passwords for staff | Amazon Cognito, from `no-reply@verificationemail.com` | Nothing. If one is missing, look in the spam folder |
+| Alarms | Amazon SNS | Follow the link in **AWS Notification - Subscription Confirmation** |
+| Messages to members | Amazon SES, from your own domain | [Set up email to members](messages/email.md). Begin early, because AWS has to approve it |
+
+Cognito sends [at most 50 emails a day for the whole AWS account](https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html), and counts again from 09:00 UTC. Codes for a forgotten password count too. If you have more staff than that, invite them over several days, or [connect your company directory](sign-in.md#connect-a-directory) first. People who sign in with the directory need no email from Cognito.
 
 ## Check the signature
 

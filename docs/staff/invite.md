@@ -16,7 +16,9 @@ also: add user staff employee account invite remove offboarding leave
 
 ![Inviting a colleague: the name, the work email, how they sign in, and the role](../images/invite-wide-light.webp)
 
-If you choose a password, Harbor emails them a temporary one and asks for an authenticator app. With your company's directory, tell your colleague to open Harbor and sign in as usual.
+If you choose a password, Harbor emails them a temporary one and asks for an authenticator app. If it doesn't arrive, look in the spam folder for an email from `no-reply@verificationemail.com`. In your own AWS account, Amazon Cognito sends [at most 50 of these emails a day](../install.md#email).
+
+With your company's directory, tell your colleague to open Harbor and sign in as usual.
 
 Without a role, a person can sign in but doesn't see anything.
 

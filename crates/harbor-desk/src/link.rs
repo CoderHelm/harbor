@@ -6,8 +6,8 @@ use harbor_core::access::{EntriesTaken, MachineAnswer, MachineCheck, MachineEntr
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Somebody is standing at the door, so a slow answer is no answer.
-const AT_THE_DOOR: Duration = Duration::from_millis(1500);
+/// Somebody is standing at the door, so a slow answer is no answer. A link that is down is noticed this soon too.
+pub const AT_THE_DOOR: Duration = Duration::from_millis(1500);
 const OTHERWISE: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
@@ -38,7 +38,12 @@ pub struct Link {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().http_status_as_error(false).user_agent(concat!("harbor-desk/", env!("CARGO_PKG_VERSION"))).build().into()
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(AT_THE_DOOR))
+        .user_agent(concat!("harbor-desk/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
 }
 
 fn read<T: DeserializeOwned>(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<T, Trouble> {
@@ -78,8 +83,8 @@ impl Link {
                 .send_json(body),
         )
     }
-    pub fn check(&self, text: &str) -> Result<MachineAnswer, Trouble> {
-        self.post("/v1/machine/check", &MachineCheck { text: text.into() }, AT_THE_DOOR)
+    pub fn check(&self, text: &str, within: Duration) -> Result<MachineAnswer, Trouble> {
+        self.post("/v1/machine/check", &MachineCheck { text: text.into() }, within)
     }
     pub fn send(&self, entries: &[MachineEntry]) -> Result<EntriesTaken, Trouble> {
         self.post("/v1/machine/entries", &entries, OTHERWISE)

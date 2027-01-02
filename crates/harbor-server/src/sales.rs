@@ -800,6 +800,32 @@ async fn close_page(app: &App, caller: &Caller, body: &NewDeskPayment) -> Result
     }
 }
 
+/// The bill that money pays while another system bills this payer too. Without one it would go to what is owed there
+/// first, and Harbor's own bill would stay open. None where nobody else bills them, and for what was put on their
+/// account at the desk, which has no bill.
+pub(crate) async fn bill_here(tx: &mut PgConnection, account: Uuid, amount: i64, currency: &str) -> Result<Option<Uuid>> {
+    let Some(most): Option<i64> = sqlx::query_scalar("SELECT platform.owes_here($1)").bind(account).fetch_one(&mut *tx).await? else { return Ok(None) };
+    let bills: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT id, open_minor FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number")
+            .bind(account)
+            .fetch_all(&mut *tx)
+            .await?;
+    if let Some((bill, _)) = bills.iter().find(|b| b.1 >= amount) {
+        return Ok(Some(*bill));
+    }
+    let without = most - bills.iter().map(|b| b.1).sum::<i64>();
+    if amount > without {
+        let bills = bills.iter().map(|b| b.1).chain((without > 0).then_some(without));
+        let parts: Vec<String> = bills.map(|b| harbor_core::money::format(b, currency)).collect();
+        return Err(Error::conflict(format!(
+            "Their current system bills them too, so take this as one payment for each debt here: {} {currency}.",
+            parts.join(", ")
+        )));
+    }
+    sqlx::query("SELECT set_config('harbor.at_desk', 'on', true)").execute(tx).await?;
+    Ok(None)
+}
+
 /// Take money toward what someone owes. Never more than they owe. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/payments", operation_id = "takeDeskPayment", tag = "Desk sales", request_body = NewDeskPayment,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -845,11 +871,16 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
             .fetch_all(&mut **tx)
             .await?;
     for (part, how, amount, reference, card_move) in parts {
+        // A bill that staff named is the one that is paid.
+        let invoice = match body.invoice_id {
+            Some(bill) => Some(bill),
+            None => bill_here(tx, account, amount, &club.currency).await?,
+        };
         if let Some(moved) = card_move {
-            accounts::card_paid(tx, &billing, &payer, moved, (amount, body.invoice_id), &actor).await?;
+            accounts::card_paid(tx, &billing, &payer, (moved, amount), invoice, &actor).await?;
             continue;
         }
-        let h = ByHand { how: &how, amount, invoice: body.invoice_id, reference: reference.as_deref(), received_on: None, cause: "staff" };
+        let h = ByHand { how: &how, amount, invoice, reference: reference.as_deref(), received_on: None, cause: "staff" };
         let payment = by_hand(tx, &billing, &payer, &h, &actor).await?;
         sqlx::query("INSERT INTO desk.balance_payment (sale_payment_id, payment_id) VALUES ($1, $2)").bind(part).bind(payment).execute(&mut **tx).await?;
     }

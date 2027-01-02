@@ -1,7 +1,7 @@
-import { type CSSProperties, memo, type ReactNode, useMemo, useRef } from "react";
+import { type CSSProperties, memo, type ReactNode, useCallback, useMemo, useRef } from "react";
 import type { Schemas } from "../../api";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, plainClock, type Session, startOf, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, hourOf, hoursOf, elsewhere, lanes, localOf, minutesOf, type Elsewhere, type Place, plainClock, type RoomNames, type Session, startOf, type Timetable } from "./plan";
 
 /** One column: a day, and when the grid is about rooms or coaches, which one. */
 export type Column = { key: string; head: ReactNode; label: string; day: string; space?: string | null; coach?: string };
@@ -13,7 +13,7 @@ type Props = {
   /** The heads are links. */
   linked?: boolean;
   timetable: Timetable;
-  rooms: Map<string, string>;
+  rooms: RoomNames;
   may: (s: Session) => boolean;
   open?: string;
   onOpen: (s: Session) => void;
@@ -31,13 +31,15 @@ const px = (minutes: number) => minutes * TALL;
 /** Sessions in columns, drawn to scale. They are moved and made longer with the pointer or with the keys. */
 export function Grid({ columns, linked, timetable: t, rooms, may, open, onOpen, onMove, onEmpty, onHold, say }: Props) {
   const body = useRef<HTMLDivElement>(null);
+  const others = useMemo(() => elsewhere(t, rooms), [t, rooms]);
   const inside = useMemo(() => columns.map((c) => ({
+    others: (c.space ? others.get(c.space) ?? [] : []).filter((x) => dayOf(x.starts_local) === c.day),
     sessions: t.sessions.filter((s) => dayOf(s.starts_local) === c.day && (c.space === undefined || (s.space_id ?? null) === c.space) && (!c.coach || s.staff.some((x) => x.instructor_id === c.coach))),
     holds: t.holds.filter((h) => dayOf(h.starts_local) === c.day && (c.space === undefined ? false : h.space_id === c.space)),
-  })), [columns, t]);
+  })), [columns, t, others]);
   const [from, to] = useMemo(() => hoursOf(inside.flatMap((c) => [
     ...c.sessions.map((s) => ({ start: startOf(s), minutes: s.minutes })),
-    ...c.holds.map((h) => ({ start: minutesOf(h.starts_local), minutes: h.minutes })),
+    ...[...c.holds, ...c.others].map((h) => ({ start: minutesOf(h.starts_local), minutes: h.minutes })),
   ])), [inside]);
 
   const into = (place: Place, c: Column, session: Session): Place => ({
@@ -67,6 +69,7 @@ export function Grid({ columns, linked, timetable: t, rooms, may, open, onOpen, 
       return c ? into(p, c, t.sessions.find((s) => s.id === held?.session.id)!) : p;
     },
   });
+  const other = useCallback((x: Elsewhere) => { const s = t.sessions.find((s) => s.id === x.id); if (x.hold) onHold(x.hold); else if (s) onOpen(s); }, [t, onHold, onOpen]);
   const target = held ? columnOf(held.to) : -1;
   const now = minutesOf(t.now_local) % 1440;
   const today = dayOf(t.now_local);
@@ -83,7 +86,7 @@ export function Grid({ columns, linked, timetable: t, rooms, may, open, onOpen, 
               const minutes = Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / TALL / 30) * 30 + from * 60;
               onEmpty({ local: `${c.day}T${plainClock(minutes)}`, space: c.space, coach: c.coach });
             }} />}
-            <Blocks sessions={inside[n]!.sessions} holds={inside[n]!.holds} from={from} grip={grip} may={may} lifted={held?.session.id} clashing={held?.clash?.with ?? undefined} open={open} now={t.now_local} rooms={c.space === undefined} onOpen={onOpen} onHold={onHold} />
+            <Blocks sessions={inside[n]!.sessions} holds={inside[n]!.holds} others={inside[n]!.others} from={from} grip={grip} may={may} lifted={held?.session.id} clashing={held?.clash?.with ?? undefined} open={open} now={t.now_local} rooms={c.space === undefined} onOpen={onOpen} onHold={onHold} onOther={other} />
             {held && target === n && <Ghost held={held} from={from} />}
             {c.day === today && now >= from * 60 && now < to * 60 && <i className="tt-now" style={{ top: px(now - from * 60) }} />}
           </section>
@@ -110,12 +113,12 @@ export function trouble(s: Session): string | null {
 }
 export const places = (s: Session) => `${s.taken} of ${s.capacity}${s.waiting ? `, ${s.waiting} waiting` : ""}`;
 
-type BlocksProps = { sessions: Session[]; holds: Hold[]; from: number; grip: Grip; may: (s: Session) => boolean; lifted?: string; clashing?: string; open?: string; now: string; rooms: boolean; onOpen: (s: Session) => void; onHold: (h: Hold) => void };
+type BlocksProps = { sessions: Session[]; holds: Hold[]; others: Elsewhere[]; from: number; grip: Grip; may: (s: Session) => boolean; lifted?: string; clashing?: string; open?: string; now: string; rooms: boolean; onOpen: (s: Session) => void; onHold: (h: Hold) => void; onOther: (x: Elsewhere) => void };
 
 /** Kept apart, so that while something is dragged only the ghost is drawn again. */
-const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, clashing, open, now, rooms, onOpen, onHold }: BlocksProps) {
-  const lane = useMemo(() => lanes([...sessions, ...holds] as (Session | Hold)[], (x) => minutesOf(x.starts_local), (x) => minutesOf(x.starts_local) + x.minutes), [sessions, holds]);
-  const box = (x: Session | Hold): CSSProperties => {
+const Blocks = memo(function Blocks({ sessions, holds, others, from, grip, may, lifted, clashing, open, now, rooms, onOpen, onHold, onOther }: BlocksProps) {
+  const lane = useMemo(() => lanes([...sessions, ...holds, ...others] as (Session | Hold | Elsewhere)[], (x) => minutesOf(x.starts_local), (x) => minutesOf(x.starts_local) + x.minutes), [sessions, holds, others]);
+  const box = (x: Session | Hold | Elsewhere): CSSProperties => {
     const l = lane.get(x)!;
     return { top: px((minutesOf(x.starts_local) % 1440) - from * 60), height: px(x.minutes) - 2, left: `calc(${(100 * l.lane) / l.of}% + 2px)`, width: `calc(${100 / l.of}% - 4px)` };
   };
@@ -124,6 +127,7 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
       {holds.map((h) => (
         <button type="button" key={h.id} className="tt-hold" title={h.title} style={box(h)} onClick={() => onHold(h)}><b>{h.title}</b><span>{h.kind_name}</span></button>
       ))}
+      {others.map((x) => <button type="button" key={x.id} className="tt-hold tt-other" title={`${x.room}: ${x.name}`} style={box(x)} onClick={() => onOther(x)}><b>{x.room}</b><span>{x.name}</span></button>)}
       {sessions.map((s) => {
         const wrong = trouble(s);
         const past = endOf(s) <= minutesOf(now);

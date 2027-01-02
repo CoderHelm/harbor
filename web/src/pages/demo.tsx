@@ -213,6 +213,7 @@ export function Welcome() {
         const after = sessionStorage.getItem(AFTER) ?? "/";
         sessionStorage.removeItem(AFTER);
         left = "/";
+        phone.at = MEMBER;
         if (by === "member") return go(isMember(after) ? after : MEMBER, { replace: true });
         return go(await landing(after, as).catch(() => as.first), { replace: true });
       }

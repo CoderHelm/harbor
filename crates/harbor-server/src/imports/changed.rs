@@ -11,7 +11,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::Links;
-use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, ArrivalPrice, Found, LaterPrice, Listed, Refusal, in_words};
+use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, ArrivalPrice, Found, LaterPrice, Listed, PaidPart, Refusal, in_words, percent, shared_in_words};
+use crate::db::fixed;
 use crate::error::Result;
 use crate::memberships::words::amount;
 
@@ -38,6 +39,10 @@ struct Stands {
     ended: bool,
     billed_through: Option<NaiveDate>,
     later: Value,
+    /// What others pay of it.
+    shared: Value,
+    /// Its freezes that came from the files and were not changed here since.
+    frozen: Value,
     new_club: Option<String>,
     new_payer: Option<String>,
     new_plan: Option<String>,
@@ -46,8 +51,9 @@ struct Stands {
 }
 
 const CADENCE: &str = "This changes how often memberships would be charged. Say on the import that it should. Until then the plan stays as it is.";
+const OVER: &str = "This freeze is over and no longer in the files. It stays in Harbor, so those days are not charged.";
 const FOLLOWS: &str = "This changes a membership. Harbor does not charge it yet, so it follows the files.";
-const CHANGE: &str = "This changes what Harbor charges for a membership. Say on the import that it should. Until then it stays as it is.";
+pub(super) const CHANGE: &str = "This changes what Harbor charges for a membership. Say on the import that it should. Until then it stays as it is.";
 
 /// The club, the payer and the plan of a row, where they are in Harbor.
 type Places = (Option<Uuid>, Option<Uuid>, Option<Uuid>);
@@ -56,8 +62,10 @@ type Places = (Option<Uuid>, Option<Uuid>, Option<Uuid>);
 fn brought_by(file: &str, what: &str) -> bool {
     match file {
         "plans" => what == "cadence",
-        "price_changes" => what == "later_prices",
-        _ => what != "later_prices",
+        "price_changes" | "membership_people" => what == "later_prices",
+        "freezes" => ["later_prices", "freezes"].contains(&what),
+        "membership_payers" => what == "shared",
+        _ => !["later_prices", "freezes", "shared"].contains(&what),
     }
 }
 
@@ -132,7 +140,7 @@ impl Listed {
                 }
                 Ok(found)
             }
-            "price_changes" => {
+            "price_changes" | "membership_people" | "freezes" => {
                 let mut found = Found::default();
                 let mut by: HashMap<String, Vec<&str>> = HashMap::new();
                 let mut there: HashMap<String, Uuid> = HashMap::new();
@@ -143,6 +151,9 @@ impl Listed {
                     there.insert(number.into(), id);
                 }
                 for (d, charged) in self.differ(db, source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), file).await? {
+                    if !charged && file != "price_changes" {
+                        continue;
+                    }
                     self.say(&mut found, &d, charged, by.get(&d.number).map(Vec::as_slice).unwrap_or_default());
                 }
                 Ok(found)
@@ -151,26 +162,55 @@ impl Listed {
         }
     }
 
-    /// Prices for a time that a complete export no longer has. Those that Harbor goes by stay until a person says otherwise.
-    pub async fn look_at_gone(&self, db: &mut PgConnection, checked: &Checked, batch: Option<Uuid>, links: &Links) -> Result<(BTreeSet<String>, Found)> {
+    /// Memberships that others share after these files, and that wait for a person because Harbor charges them. All of them are asked
+    /// about at once, since a part that is gone has no row.
+    pub async fn shares_that_wait(&self, db: &mut PgConnection, source: &str, batch: Option<Uuid>, links: &Links) -> Result<Vec<Arrival>> {
+        let Some(here) = links.0.get("memberships").filter(|_| !self.shared_anew.is_empty()) else { return Ok(Vec::new()) };
+        let there: Vec<(String, Uuid)> = here.iter().filter(|(_, id)| self.shared_anew.contains(id)).map(|(number, id)| (number.clone(), *id)).collect();
+        let all = self.differ(db, source, batch, links, &there, &HashMap::new(), "membership_payers").await?;
+        Ok(all.into_iter().filter(|(d, charged)| *charged && !self.agreed_to(d)).map(|(d, _)| self.asked(d)).collect())
+    }
+
+    /// Prices for a time and freezes that a complete export no longer has. Those that Harbor goes by stay until a person says otherwise.
+    pub async fn look_at_gone(
+        &self,
+        db: &mut PgConnection,
+        checked: &Checked,
+        batch: Option<Uuid>,
+        links: &Links,
+        file: &str,
+    ) -> Result<(BTreeSet<String>, Found)> {
         let mut found = Found::default();
         let mut stay = BTreeSet::new();
-        if !self.whole || self.later.is_empty() {
+        let freezes = file == "freezes";
+        if !self.whole || if freezes { self.freezes.is_empty() } else { self.later.is_empty() } {
             return Ok((stay, found));
         }
-        let kept: Vec<&str> = self.later.values().flatten().map(|l| l.0.as_str()).chain(self.unread.iter().map(String::as_str)).collect();
-        let gone: Vec<(String, String, Uuid)> = sqlx::query_as(
-            "SELECT r.source_key, coalesce(x.source_key, b.membership_id::text), b.membership_id FROM platform.import_record r JOIN memberships.brought_price b ON b.id = r.target_id
+        let kept: Vec<&str> = if freezes {
+            self.freezes.values().flat_map(HashMap::keys).chain(&self.unread_freezes).map(String::as_str).collect()
+        } else {
+            self.later.values().flatten().map(|l| &l.0).chain(&self.unread).map(String::as_str).collect()
+        };
+        if freezes {
+            found.told = over(db, &checked.source, &kept).await?;
+        }
+        let sql = format!(
+            "SELECT r.source_key, coalesce(x.source_key, b.membership_id::text), b.membership_id FROM platform.import_record r JOIN {} b ON b.id = r.target_id
              LEFT JOIN platform.import_record x ON x.source = r.source AND x.file = 'memberships' AND x.target_id = b.membership_id
-             WHERE r.source = $1 AND r.file = 'price_changes' AND r.gone_at IS NULL AND r.source_key <> ALL($2)",
-        )
-        .bind(&checked.source)
-        .bind(kept)
-        .fetch_all(&mut *db)
-        .await?;
+             WHERE r.source = $1 AND r.file = $3 AND r.gone_at IS NULL AND r.source_key <> ALL($2){}",
+            super::table(file),
+            if freezes { THEIRS } else { "" }
+        );
+        let gone: Vec<(String, String, Uuid)> = sqlx::query_as(fixed(sql)).bind(&checked.source).bind(kept).bind(file).fetch_all(&mut *db).await?;
         let there: HashMap<String, Uuid> = gone.iter().map(|(_, number, id)| (number.clone(), *id)).collect();
-        for (d, charged) in self.differ(db, &checked.source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), "price_changes").await? {
-            let rows: Vec<&str> = gone.iter().filter(|g| g.1 == d.number).map(|g| g.0.as_str()).collect();
+        for (d, charged) in self.differ(db, &checked.source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), file).await? {
+            if freezes && !charged {
+                continue;
+            }
+            let rows: Vec<&str> = gone.iter().filter(|g| g.1 == d.number).map(|g| g.0.as_str()).filter(|key| !found.told.contains_key(*key)).collect();
+            if rows.is_empty() {
+                continue;
+            }
             if charged && !self.agreed_to(&d) {
                 stay.extend(rows.iter().map(|r| r.to_string()));
             }
@@ -194,21 +234,16 @@ impl Listed {
             return;
         }
         let d = self.asked(d.clone());
-        let mut message = format!(
-            "This changes what Harbor charges for {}: {}. Say on this import that it should. Until then it stays as it is.",
-            d.person,
-            in_words(&d.differs)
-        );
-        if !d.changed.is_empty() {
-            message = format!("Somebody answered for this before it changed: {}. {message}", in_words(&d.changed));
-        }
+        let message = why(&d);
         found.refused.extend(rows.iter().map(|r| (r.to_string(), Refusal { column: column(&d), message: message.clone(), kind: CHANGE })));
         found.waiting.push(d);
     }
 
     /// A person said yes to exactly this. What was written of it since no longer differs.
     fn agreed_to(&self, d: &Arrival) -> bool {
-        let shown = |was: &Arrival| d.since(was).is_empty() && d.differs.iter().all(|c| was.differs.contains(c));
+        // A load that was cut off has taken the old parts away and written some of the new ones, so only what comes is compared.
+        let same = |was: &ArrivalChange, c: &ArrivalChange| was == c || c.what == "shared" && (&was.what, &was.now) == (&c.what, &c.now);
+        let shown = |was: &Arrival| d.since(was).is_empty() && d.differs.iter().all(|c| was.differs.iter().any(|w| same(w, c)));
         // The prices for a time that came with a new membership were shown with it.
         let with_it =
             || d.differs.iter().all(|c| c.what == "later_prices") && self.said.get(&d.number).is_some_and(|s| !s.same && s.of.later_prices == d.later_prices);
@@ -259,6 +294,14 @@ impl Listed {
                a.currency::text AS currency, m.starts_on, m.ends_on, m.state = 'ended' AS ended, m.billed_through,
                coalesce((SELECT jsonb_agg(jsonb_build_object('key', x.source_key, 'starts_on', b.starts_on, 'ends_on', b.ends_on, 'amount_minor', b.amount_minor))
                  FROM memberships.brought_price b LEFT JOIN platform.import_record x ON x.source = $3 AND x.file = 'price_changes' AND x.target_id = b.id WHERE b.membership_id = m.id), '[]') AS later,
+               coalesce((SELECT jsonb_agg(jsonb_build_object('name', s.name, 'number', '', 'amount_minor', s.amount_minor, 'currency', CASE WHEN s.amount_minor IS NOT NULL THEN a.currency END, 'ppm', s.ppm,
+                   'starts_on', nullif(s.starts_on, m.starts_on), 'ends_on', s.ends_on) ORDER BY s.made_at NULLS FIRST, s.id)
+                 FROM (SELECT coalesce(h.first_name || ' ' || h.last_name, o.name) AS name, s.amount_minor, CASE WHEN NOT s.rest THEN s.share_ppm END AS ppm, s.starts_on, s.ends_on, s.created_at AS made_at, s.id
+                     FROM billing.split s JOIN billing.account y ON y.id = s.account_id LEFT JOIN people.person h ON h.id = y.person_id LEFT JOIN people.company o ON o.id = y.company_id WHERE s.membership_id = m.id
+                   UNION ALL SELECT o.name, NULL, s.basis_points * 100, s.starts_on, s.ends_on, NULL, s.id FROM memberships.membership_share s JOIN people.company o ON o.id = s.company_id WHERE s.membership_id = m.id) s), '[]') AS shared,
+               coalesce((SELECT jsonb_agg(jsonb_build_object('key', x.source_key, 'starts_on', f.starts_on, 'ends_on', f.ends_on) ORDER BY f.starts_on, f.id)
+                 FROM memberships.membership_freeze f JOIN platform.import_record x ON x.source = $3 AND x.file = 'freezes' AND x.target_id = f.id AND x.target_version = f.version
+                 WHERE f.membership_id = m.id AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id)), '[]') AS frozen,
                (SELECT name FROM platform.club WHERE id = r.club_id) AS new_club, (SELECT first_name || ' ' || last_name FROM people.person WHERE id = r.payer) AS new_payer,
                n.name AS new_plan, n.billing_cadence AS new_cadence,
                -- A plan that was changed in Harbor stays as it is there. Any other one becomes what the files say.
@@ -285,6 +328,30 @@ impl Listed {
         }
         out.sort_by_key(|(d, _)| self.rows.get(&d.number).map(|b| b.at));
         Ok(out)
+    }
+
+    /// The freezes that lose days with these files, as they are and as they would be. Harbor charges for those days then. One that is
+    /// new or goes on longer only makes it charge less. One that is over stays when the files no longer have it.
+    fn shorter(&self, number: &str, here: &Value, today: NaiveDate) -> Result<(String, String)> {
+        let (mut before, mut now) = (Vec::new(), Vec::new());
+        let words = |from: NaiveDate, to: Option<NaiveDate>| format!("{from} to {}", to.map_or("open".into(), |d| d.to_string()));
+        for f in here.as_array().into_iter().flatten() {
+            let Some(key) = f["key"].as_str() else { continue };
+            let (was_from, was_to): (NaiveDate, Option<NaiveDate>) = serde_json::from_value(json!([f["starts_on"], f["ends_on"]]))?;
+            let Some(&(from, to)) = self.freezes.get(number).and_then(|f| f.get(key)) else {
+                let gone = self.whole && !self.freezes.is_empty() && !self.unread_freezes.contains(key) && !self.freezes.values().any(|f| f.contains_key(key));
+                if gone && was_to.is_none_or(|to| to >= today) {
+                    before.push(words(was_from, was_to));
+                    now.push("none".into());
+                }
+                continue;
+            };
+            if from > was_from || to.is_some_and(|to| was_to.is_none_or(|was| to < was)) {
+                before.push(words(was_from, was_to));
+                now.push(words(from, to));
+            }
+        }
+        Ok((before.join(", "), now.join(", ")))
     }
 
     fn as_it_would_be(&self, s: &Stands, to: Option<Places>, billed: Option<NaiveDate>, plans: &HashMap<Uuid, &String>) -> Result<Arrival> {
@@ -337,6 +404,7 @@ impl Listed {
                     ends_on: s.ends_on,
                     billed_through: s.billed_through,
                     payer: payer.clone(),
+                    shared: self.shared.get(&s.number).cloned().unwrap_or_default(),
                     numbers: ArrivalNumbers {
                         club: s.club_id.to_string(),
                         payer: s.payer_id.map(|p| p.to_string()).unwrap_or_default(),
@@ -364,6 +432,13 @@ impl Listed {
         };
         let moved = |to: Option<Option<Uuid>>, from: Option<Uuid>| to.is_some_and(|to| to != from);
         let ended = b.map_or(s.ended, |b| b.ended);
+        let sharing = s.shared.as_array().into_iter().flatten().map(|p| {
+            let mut part: PaidPart = serde_json::from_value(p.clone())?;
+            part.percent = p["ppm"].as_i64().map(percent);
+            Ok(part)
+        });
+        let sharing = sharing.collect::<Result<Vec<_>>>()?;
+        let (frozen, freezes) = self.shorter(&s.number, &s.frozen, s.today)?;
         // Harbor charges nobody for one that has ended, before and after.
         if s.ended && ended {
             return Ok(d);
@@ -377,6 +452,8 @@ impl Listed {
             ("later_prices", was != d.later_prices, later(&was, &s.currency), later(&d.later_prices, &d.currency)),
             ("plan", moved(to.map(|t| t.2), Some(s.plan_id)), s.plan.clone(), d.plan.clone()),
             ("payer", moved(to.map(|t| t.1), s.payer_id), payer, d.payer.clone()),
+            ("shared", self.shared_anew.contains(&s.id), shared_in_words(&sharing), shared_in_words(&d.shared)),
+            ("freezes", !freezes.is_empty(), frozen, freezes),
             ("club", moved(to.map(|t| t.0), Some(s.club_id)), s.club.clone(), club),
             ("starts_on", s.starts_on != d.starts_on, s.starts_on.to_string(), d.starts_on.to_string()),
             ("ends_on", longer, day(s.ends_on), day(d.ends_on)),
@@ -393,12 +470,46 @@ impl Listed {
     }
 }
 
+/// What the other system still runs of a brought freeze.
+const THEIRS: &str = " AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = b.membership_id)
+  AND (SELECT platform.runner(m.club_id, 'memberships', a.person_id) FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = b.membership_id) IS DISTINCT FROM 'here'";
+
+/// Freezes that are over and no longer in the files. Where Harbor charges they stay, and that is said once.
+async fn over(db: &mut PgConnection, source: &str, kept: &[&str]) -> Result<HashMap<String, (String, Option<&'static str>)>> {
+    let sql = format!(
+        "SELECT r.source_key, coalesce(p.first_name || ' ' || p.last_name, c.name, 'a member'), b.starts_on, b.ends_on
+         FROM platform.import_record r JOIN memberships.membership_freeze b ON b.id = r.target_id JOIN memberships.membership m ON m.id = b.membership_id
+         JOIN billing.account a ON a.id = m.account_id LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company c ON c.id = a.company_id
+         WHERE r.source = $1 AND r.file = 'freezes' AND r.gone_at IS NULL AND r.source_key <> ALL($2) AND b.ends_on < platform.today(m.club_id)
+           AND platform.billed_by_harbor(m.club_id, a.person_id){THEIRS}"
+    );
+    let all: Vec<(String, String, NaiveDate, NaiveDate)> = sqlx::query_as(fixed(sql)).bind(source).bind(kept).fetch_all(db).await?;
+    let told = |who: String, from, to| {
+        format!("The freeze of {who} from {from} to {to} is over and no longer in your files. It stays in Harbor, so those days are not charged.")
+    };
+    Ok(all.into_iter().map(|(key, who, from, to)| (key, (told(who, from, to), Some(OVER)))).collect())
+}
+
+/// Why a change of a membership waits.
+pub(super) fn why(d: &Arrival) -> String {
+    let message = format!(
+        "This changes what Harbor charges for {}: {}. Say on this import that it should. Until then it stays as it is.",
+        d.person,
+        in_words(&d.differs)
+    );
+    if d.changed.is_empty() {
+        return message;
+    }
+    format!("Somebody answered for this before it changed: {}. {message}", in_words(&d.changed))
+}
+
 /// The column the reason belongs to.
 fn column(d: &Arrival) -> &'static str {
     match d.differs.first().map(|c| c.what.as_str()) {
         Some("price" | "later_prices") => "amount",
         Some("plan" | "cadence") => "plan_id",
         Some("payer") => "payer_person_id",
+        Some("shared" | "freezes") => "membership_id",
         Some("club") => "club_id",
         Some("starts_on") => "starts_on",
         Some("ends_on") => "ends_on",

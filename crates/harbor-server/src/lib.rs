@@ -24,6 +24,8 @@ pub mod club_page;
 pub mod club_sets;
 pub mod companies;
 pub mod company_find;
+pub mod connected;
+pub mod connectors;
 pub mod content;
 pub mod copy;
 pub mod db;

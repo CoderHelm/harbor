@@ -33,7 +33,7 @@ You don't need to turn any of this on. Only the alarms need you once: press the 
 4. **Keep a record of who did what in AWS.** AWS keeps [90 days of changes](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html) for each region without any setup. To keep it longer, [make a trail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-create-a-trail-using-the-console-first-time.html), if possible with its bucket in another account.
 5. **Let AWS watch for strange behavior.** Turn on [GuardDuty](https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_settingup.html) in the region of your install and in `us-east-1`. It looks for stolen credentials and unusual access. The price depends on how much it reads, and the first 30 days are free.
 6. **Have the settings checked.** [Security Hub CSPM](https://docs.aws.amazon.com/securityhub/latest/userguide/what-is-securityhub.html) compares your account with a list of best practices and shows what is different. AWS charges for this too.
-7. **Get notified about an unusual bill.** Set [a budget](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) a little above [what your install costs](../costs.md). A sudden rise is often the first sign that something is wrong.
+7. **Get notified about an unusual bill.** Set [a budget](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html) a little above [what you pay in a normal month](../costs.md#set-a-budget). A sudden rise is often the first sign that something is wrong.
 
 Once a year, check who can still sign in to the account, and [restore a backup](../backups.md#test-a-restore) to make sure it works.
 

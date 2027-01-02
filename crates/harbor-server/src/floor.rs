@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::check_in_screens::{self, NoPhoto};
+use crate::connected::door;
 use crate::desk::{Guest, Loan, day_start, guests_of, photo_first, without_photo};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::machines::{self, NotWorking};
@@ -178,9 +179,14 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     // Whoever has paid or signed since they were refused is not shown with the old reason.
     let (now, ids) = (Utc::now(), waiting.iter().map(|w| w.person_id).collect::<Vec<_>>());
     let (facts, faceless) = (facts(&mut db, &club, &ids, now).await?, without_photo(&mut db, &club, &ids, now).await?);
+    let elsewhere = door::decides_there(&mut db, club.id).await?;
     for w in waiting.iter_mut().filter(|w| w.reason != "card_ended") {
+        // What the other system said stays said until it is asked again. A photo that was missing after its yes is Harbor's to see.
+        if elsewhere && (door::is_theirs(&w.reason) || (w.reason == "photo" && faceless.contains(&w.person_id))) {
+            continue;
+        }
         if let Some(f) = facts.get(&w.person_id) {
-            let d = photo_first(harbor_core::access::decide(f, club.clock(now)), faceless.contains(&w.person_id));
+            let d = photo_first(harbor_core::access::decide(f, club.clock(now)), !elsewhere && faceless.contains(&w.person_id));
             (w.reason, w.words) = (d.reason, d.words);
         }
     }

@@ -2,7 +2,7 @@
 menu: Errors
 description: Every kind of refusal the API can answer with, why it comes, and what your program should do.
 order: 40
-also: error status code problem json 400 401 403 404 409 412 422 428 500 rate limit too many requests failure
+also: error status code problem json 400 401 403 404 409 412 422 428 429 500 rate limit too many requests failure
 ---
 
 # Errors
@@ -80,11 +80,13 @@ A `403` that is not JSON comes from the firewall on AWS, because the request loo
 
 ## 500
 
-`broken`: a fault in Harbor. Nothing was changed. Try again after a few seconds, with the same `Idempotency-Key`. If it stays, [open an issue](https://github.com/CoderHelm/harbor/issues) with the time and the route, and without any member's data.
+`broken`: a fault in Harbor. Send the same request again after a few seconds, with the same `Idempotency-Key`, and it is done once at most. If it stays, [open an issue](https://github.com/CoderHelm/harbor/issues) with the time and the route, and without any member's data.
 
 ## 503
 
-`busy`: every connection to the database is taken. Nothing was done. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
+`busy`: every connection to the database is taken. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`. It is done once at most.
+
+`still_checking`: the club's current system may have done it, and Harbor is finding out. Do not ask with a new `Idempotency-Key`. The old one tells how it stands. The same type comes with `409` when somebody asks for something else about the same person or booking in the meantime.
 
 `too_long`: the database stopped a question after 25 seconds. Ask for less at once, such as fewer days. A change may be sent again as it is, with the same `Idempotency-Key`.
 

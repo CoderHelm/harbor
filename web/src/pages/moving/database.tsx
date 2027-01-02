@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, moment } from "../../format";
 import { Area, Aside, Button, Choose, Columns, Dialog, Facts, Failed, Field, List, Loading, Now, Problem, Section, TextButton, toast } from "../../ui";
-import { useMay } from "../../session";
+import { useMay, useSession } from "../../session";
 import { failure, match, type Move, other, useDo } from "./use";
 
 type Connection = Schemas["SourceConnection"];
@@ -200,12 +200,14 @@ function Address() {
   useEffect(() => { if (!asked) return; const t = setTimeout(() => setAsked(false), 60_000); return () => clearTimeout(t); }, [asked]);
   const q = useQuery({ queryKey: ["feeds", "address"], queryFn: () => ask(api.GET("/v1/connections/address")), refetchInterval: (x) => (x.state.data?.changing ? 15_000 : asked ? 3000 : false) });
   const may = useMay("settings.manage");
+  const shared = useSession().data?.team;
   const [asking, setAsking] = useState(false);
   const fix = useDo((on: boolean, key) => sure(() => api.PUT("/v1/connections/address", { headers: key, body: { on } })), () => { setAsking(false); setAsked(true); });
   const a = q.data;
   if (!a) return null;
   let says: ReactNode = "Your provider has to let in the computer Harbor runs on.";
-  if (a.changing) says = "AWS is changing the address. It takes up to half an hour.";
+  if (shared && !a.address) says = "Harbor calls from a different address each time. If your provider only lets in known addresses, send files instead.";
+  else if (a.changing) says = "AWS is changing the address. It takes up to half an hour.";
   else if (asked && !a.problem) says = "Harbor asked for the change. The answer comes within a minute.";
   else if (a.address) says = <>Your provider has to let in <strong>{a.address}</strong>.{a.can && " It goes away by itself two weeks after nothing uses it."}</>;
   else if (a.can) says = "Harbor calls from a different address each time. If your provider only lets in known addresses, Harbor needs one of its own.";
@@ -216,7 +218,7 @@ function Address() {
       {a.can && !a.changing && !(asked && !a.problem) && may && <p className="links"><TextButton onClick={() => setAsking(true)}>{a.address ? "Release address" : "Get an address"}</TextButton></p>}
       {asking && (
         <Dialog title={a.address ? "Release the address" : "Get an address"} onClose={() => setAsking(false)}>
-          <p>{a.address ? "Harbor calls from other addresses again. If you want one later, it will not be the same." : "It costs about $37 a month on your AWS bill, from now until it is released. Harbor releases it by itself two weeks after nothing uses it."}</p>
+          <p>{a.address ? "Harbor calls from other addresses again. If you want one later, it will not be the same." : <>AWS charges for it by the hour for as long as you have it. Harbor releases it by itself two weeks after nothing uses it. <a className="link" href="https://harborforclubs.com/docs/costs/#only-while-you-read-another-system" target="_blank" rel="noreferrer">What AWS charges for</a></>}</p>
           {fix.error !== null && <Failed error={fix.error} />}
           <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={fix.isPending} onClick={() => fix.mutate(!a.address)}>{a.address ? "Release address" : "Get address"}</Button></div>
         </Dialog>

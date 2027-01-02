@@ -8,6 +8,7 @@ import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading, Page, PersonField, Problem, type Someone, Views } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
 import { HoldForm, NewHold } from "./hold-form";
+import { Blocker } from "./parts";
 import { dayOf, shift, span } from "./plan";
 import "../schedule.css";
 
@@ -73,7 +74,7 @@ function Answer({ r, onClose }: { r: Rental; onClose: () => void }) {
   return (
     <Dialog title={`${r.person}, ${r.space}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!send.isPending) send.mutate(no ? "declined" : "approved"); }} noValidate>
-        {loose(send.error, "answer") && <Failed error={send.error} />}
+        {loose(send.error, "answer") && <><Failed error={send.error} /><Blocker error={send.error} /></>}
         <p>{r.purpose}. {longDay(dayOf(r.starts_local))}, {span(r)}{r.people ? `, for ${many(r.people, "person", "people")}` : ""}.</p>
         <p><Link className="link" to={`/members/${r.person_id}`}>See {r.person}</Link></p>
         {!waiting && <p className="quiet">{answers[r.state] ?? "Not answered yet"}{r.answer && `. ${r.answer}`}</p>}

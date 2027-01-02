@@ -39,9 +39,17 @@ async fn club_of(db: &mut PgConnection, caller: &Caller, permission: &str, space
     row.map(|r| r.0).filter(|club| caller.need_at(permission, *club).is_ok()).ok_or_else(|| Error::invalid("space_id", "There is no such space."))
 }
 
-async fn hold(tx: &mut PgConnection, site: &Site, space: Uuid, kind: &str, title: &str, starts: DateTime<Utc>, ends: DateTime<Utc>) -> Result<Uuid> {
+async fn hold(
+    tx: &mut PgConnection,
+    by: &By,
+    site: &Site,
+    space: Uuid,
+    kind: &str,
+    title: &str,
+    (starts, ends): (DateTime<Utc>, DateTime<Utc>),
+) -> Result<Uuid> {
     if let Some(why) = sessions::space_taken(tx, site, space, starts, ends, Uuid::nil()).await? {
-        return Err(Error::conflict(why));
+        return Err(why.refusal(by, site));
     }
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO bookings.space_hold (id, space_id, kind, title, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5, $6)")
@@ -66,14 +74,14 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let title = filled("title", &body.title)?;
     within("minutes", body.minutes, 5, 60 * 24 * 60)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/holds");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let club = club_of(tx, &caller, "schedule.write", body.space_id).await?;
     let known: Option<(String,)> = sqlx::query_as("SELECT code FROM bookings.hold_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::invalid("kind", "There is no such kind of hold."))?;
     lock_schedule(tx, club).await?;
     let site = site(tx, club).await?;
     let starts = time::moment(site.zone, time::read("starts_local", &body.starts_local)?);
-    let id = hold(tx, &site, body.space_id, &body.kind, &title, starts, starts + Duration::minutes(body.minutes.into())).await?;
+    let id = hold(tx, &actor, &site, body.space_id, &body.kind, &title, (starts, starts + Duration::minutes(body.minutes.into()))).await?;
     audit(
         tx,
         &actor,
@@ -95,7 +103,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/schedule/holds/{id}/remove");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
         "SELECT h.space_id, s.club_id, h.title FROM bookings.space_hold h JOIN bookings.space s ON s.id = h.space_id WHERE h.id = $1 AND h.removed_at IS NULL",
     )
@@ -135,7 +143,7 @@ pub struct Rental {
 
 const RENTAL: &str = "SELECT r.id, r.space_id, s.name AS space, s.club_id, c.name AS club, r.person_id, p.first_name || ' ' || p.last_name AS person, r.purpose, r.people,
      to_char(r.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM r.ends_at - r.starts_at) / 60)::int AS minutes, r.state, r.answer,
-     r.created_at, r.state = 'asked' AND EXISTS (SELECT 1 FROM bookings.space_use u WHERE u.live AND u.space_id = r.space_id AND u.during && tstzrange(r.starts_at, r.ends_at)) AS taken
+     r.created_at, r.state = 'asked' AND EXISTS (SELECT 1 FROM bookings.space_use u WHERE u.live AND u.space_id = ANY (ARRAY(SELECT spaces.touching(r.space_id))) AND u.during && tstzrange(r.starts_at, r.ends_at)) AS taken
    FROM bookings.rental_request r JOIN bookings.space s ON s.id = r.space_id JOIN platform.club c ON c.id = s.club_id JOIN people.person p ON p.id = r.person_id";
 
 async fn rental(db: &mut PgConnection, id: Uuid) -> Result<Rental> {
@@ -181,7 +189,7 @@ pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderM
         within("people", n, 1, 100_000)?;
     }
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/rentals");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let club = club_of(tx, &caller, "bookings.write", body.space_id).await?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     let site = site(tx, club).await?;
@@ -238,7 +246,7 @@ pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Pat
         _ => return Err(Error::invalid("state", "Answer with approved, declined or withdrawn.")),
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/rentals/{id}/answer"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let club = rental(tx, id).await?.club_id;
     caller.need_of("schedule.write", club, "request")?;
     lock_schedule(tx, club).await?;
@@ -251,7 +259,7 @@ pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Pat
     let mut kept: Option<Uuid> = None;
     if body.state == "approved" {
         let site = site(tx, club).await?;
-        kept = Some(hold(tx, &site, r.space_id, "rental", &format!("{}, {}", r.purpose, r.person), starts, ends).await?);
+        kept = Some(hold(tx, &actor, &site, r.space_id, "rental", &format!("{}, {}", r.purpose, r.person), (starts, ends)).await?);
     }
     sqlx::query("UPDATE bookings.rental_request SET state = $2, answer = $3, hold_id = $4, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)

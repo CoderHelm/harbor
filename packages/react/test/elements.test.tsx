@@ -26,7 +26,7 @@ test("the schedule shows a day, moves to another and is easy to read out", async
   expect(await screen.findByRole("heading", { name: "Monday, January 7" })).toBeTruthy();
   const rows = screen.getAllByRole("row").slice(1);
   expect(rows.map((r) => r.textContent)).toEqual([
-    expect.stringMatching(/^06:0045 minRide 45Cycling.*4 of 20 left/), expect.stringContaining("FullWaitlist open"), expect.stringContaining("Opens Jan 5"), expect.stringContaining("Cancelled"),
+    expect.stringMatching(/^06:0045 minRide 45Cycling.*4 of 20 left/), expect.stringContaining("FullWaitlist open"), expect.stringContaining("Opens Jan 5 at 09:00"), expect.stringContaining("Cancelled"),
   ]);
   await clean(container);
   press("Tuesday January 8");
@@ -73,6 +73,71 @@ test("a member books, sees it, and cancels after being told the cost", async () 
   expect(await screen.findByText(/^You are on the waitlist for Yoga flow/)).toBeTruthy();
 });
 
+test("nobody reads that they are booked before the club has said so", async () => {
+  const w = world({ signedIn: true });
+  w.state.slow = {};
+  const { container } = render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  fireEvent.click(await screen.findByRole("button", { name: "Book Ride 45, 06:00" }));
+  expect(await screen.findByText(/^The club is checking your booking of Ride 45/)).toBeTruthy();
+  expect(screen.queryByText(/is booked/)).toBeNull();
+  // It cannot be asked for twice meanwhile.
+  expect(screen.queryByRole("button", { name: "Book Ride 45, 06:00" })).toBeNull();
+  expect(screen.getByText("Checking")).toBeTruthy();
+  await clean(container);
+  const made = { id: "b9", person_id: "ada", class_id: "c1", name: "Ride 45", club_id: "club-1", time_zone: "America/New_York", starts_at: w.state.classes[0]?.starts_at, ends_at: w.state.classes[0]?.ends_at, coach: null, room: null, state: "booked", in_line: null, free_until: null, late_cost: null, can_cancel: true };
+  w.state.bookings.push(made);
+  w.state.slow = { ...w.state.slow, state: "done", detail: "It is done.", booking: made };
+  expect(await screen.findByText(/^Ride 45 is booked, Mon/, {}, { timeout: 4000 })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Cancel Ride 45/ })).toBeTruthy();
+  expect(w.asked("POST /v1/me/bookings")).toHaveLength(1);
+}, 10_000);
+
+test("a page that is opened again still says what the club has not answered", async () => {
+  const w = world({ signedIn: true });
+  const open = { id: "q1", url: "/v1/me/requests/q1", what: "book", state: "checking", person_id: "ada", class_id: "c1", result_id: "b1", asked_at: new Date().toISOString(), detail: "", booking: null };
+  w.state.slow = open;
+  render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  expect(await screen.findByText(/^The club is checking your booking of Ride 45/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Book Ride 45, 06:00" })).toBeNull();
+  cleanup();
+  // After two minutes the member has to know what to do.
+  const later = world({ signedIn: true });
+  later.state.slow = { ...open, asked_at: new Date(Date.now() - 180_000).toISOString() };
+  render(<later.Wrap hour12={false}><Schedule /></later.Wrap>);
+  expect(await screen.findByText("The club has not answered yet. Please see the front desk before you come.")).toBeTruthy();
+});
+
+test("a no that comes late is said where it happened, and the class can be booked again", async () => {
+  const w = world({ signedIn: true });
+  w.state.slow = {};
+  render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  fireEvent.click(await screen.findByRole("button", { name: "Book Ride 45, 06:00" }));
+  await screen.findByText("Checking");
+  w.state.slow = { ...w.state.slow, state: "refused", detail: "This class is full." };
+  expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toBe("This class is full.");
+  expect(screen.getByRole("button", { name: "Book Ride 45, 06:00" })).toBeTruthy();
+}, 10_000);
+
+test("the account says when a place in line has no number, and when a cancellation is still being checked", async () => {
+  const w = world({ signedIn: true });
+  const one = { person_id: "ada", club_id: "club-1", time_zone: "America/New_York", starts_at: w.state.classes[0]?.starts_at, ends_at: w.state.classes[0]?.ends_at, coach: null, room: null, free_until: null, late_cost: null };
+  w.state.bookings.push(
+    { ...one, id: "b1", class_id: "c1", name: "Ride 45", state: "booked", in_line: null, can_cancel: true },
+    { ...one, id: "b2", class_id: "c2", name: "Yoga flow", state: "waiting", in_line: null, can_cancel: false },
+    { ...one, id: "b3", class_id: "c5", name: "Swim", state: "waiting", in_line: 2, can_cancel: false },
+    { ...one, id: "b5", class_id: "c6", name: "Mat", state: "waiting", in_line: 3, in_line_at: "2030-01-31T17:14:00Z", can_cancel: false },
+    { ...one, id: "b4", class_id: "c4", name: "Row 45", state: "cancelled", in_line: null, can_cancel: false },
+  );
+  render(<w.Wrap hour12={false}><Account /></w.Wrap>);
+  for (const text of ["On the waitlist", "Number 2 on the waitlist", "Number 3 on the waitlist as of Thu, Jan 31, 12:14", "Cancelled by the club"]) expect(await screen.findByText(text)).toBeTruthy();
+  w.state.slow = {};
+  press(/^Cancel Ride 45/);
+  press("Cancel the booking");
+  expect(await screen.findByText("The club is checking your cancellation of Ride 45. You do not need to ask again.")).toBeTruthy();
+  w.state.slow = { ...w.state.slow, state: "refused", detail: "It is too late to change this online. Please ask the club." };
+  expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toBe("It is too late to change this online. Please ask the club.");
+}, 10_000);
+
 test("with children it asks who the class is for", async () => {
   const w = world({ signedIn: true, children: true });
   const { container } = render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
@@ -94,7 +159,7 @@ test("a refusal is said in words, where it happened", async () => {
 
 test("somebody not signed in is sent to sign in, and comes back to the same day", async () => {
   const w = world();
-  const start = vi.spyOn(w.harbor.signIn, "start").mockResolvedValue();
+  const start = vi.spyOn(w.harbor.signIn, "start").mockResolvedValue(false);
   render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
   await screen.findByRole("heading", { name: "Monday, January 7" });
   press("Tuesday January 8");
