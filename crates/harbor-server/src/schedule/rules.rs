@@ -260,7 +260,7 @@ pub async fn papers(db: &mut PgConnection, club: Uuid, person: Uuid, name: &str,
 pub fn refused(stop: &[&Refusal]) -> Error {
     let detail = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
     let kind = if stop.iter().all(|r| r.code == "document") { "sign_first" } else { "invalid" };
-    Error::Told(Box::new(Problem { kind: kind.into(), status: 422, detail, field: Some("person_id".into()) }))
+    Error::Told(Box::new(Problem { kind: kind.into(), status: 422, detail, field: Some("person_id".into()), blocked_by: None }))
 }
 
 /// Whether one person holds the right to book for another.
