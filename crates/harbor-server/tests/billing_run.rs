@@ -157,15 +157,7 @@ async fn many_workers_on_one_run_charge_nobody_twice(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["good"; 20]).await;
     let run = w.started().await;
-    let workers: Vec<_> = (0..4)
-        .map(|_| {
-            let app = app.clone();
-            tokio::spawn(async move { runs::bill(&crate::common::program(&app).await, run, None).await })
-        })
-        .collect();
-    for worker in workers {
-        assert!(worker.await.unwrap().unwrap());
-    }
+    w.four_at_a_run(run).await;
     payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     w.sound().await;
     assert_eq!(w.provider_took().await, PRICE * 20);
