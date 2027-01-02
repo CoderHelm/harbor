@@ -87,6 +87,9 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.payout", "arrived_on created_at"),
     ("billing.payout_report", "arrived_at read_at"),
     ("billing.payout_usual", "first"),
+    ("billing.place", "sold_at"),
+    ("billing.place_end", "decided_at ended_at"),
+    ("billing.price", "created_at ended_at"),
     ("billing.proof_item", "asked_at"),
     ("billing.proof_run", "created_at finished_at updated_at"),
     ("billing.provider_account", "created_at payouts_to updated_at"),
@@ -110,7 +113,8 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.write_off", "created_at decided_at"),
 ];
 
-/// Days of the calendar: the months that are billed and the hour they are billed at, how long a card can be used, and since when a tax is asked for.
+/// Days of the calendar: the months that are billed and the hour they are billed at, how long a card can be used, since when a tax is asked for,
+/// the days of a program somebody has a place in, and the days a price is for sale.
 /// What another system says it did has the days that system gave.
 /// How far a provider's list has been read is about the provider, and the demo asks none.
 pub const STAYS: &[(&str, &str)] = &[
@@ -125,6 +129,8 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.old_payment", "created_at decided_at paid_on period_from period_to taken_at updated_at"),
     ("billing.owing", "method_until"),
     ("billing.payment_method", "expires_on"),
+    ("billing.place", "first_on last_on"),
+    ("billing.price", "sold_from sold_to"),
     ("billing.proof_run", "next_run"),
     ("billing.provider_look", "created_at listed_to read_to updated_at worked_at"),
     ("billing.run", "due_at period_end period_start"),

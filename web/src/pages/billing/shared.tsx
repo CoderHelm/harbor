@@ -20,7 +20,7 @@ export type Sum = Schemas["Sum"];
 export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void, failed?: (e: Error) => void) {
   const client = useQueryClient();
   return useKept(act, async (result: R) => {
-    await Promise.all(["billing", "person", "people", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
+    await Promise.all(["billing", "person", "people", "schedule", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
     done?.(result);
   }, failed);
 }
