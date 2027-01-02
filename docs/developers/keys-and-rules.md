@@ -44,7 +44,7 @@ A key gets only what you tick. With `people.write` alone it can add people and n
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
 | `desk.use` | See the front desk: who came in, sales and stock. Count the stock, write down deliveries, and make guest passes |
-| `access.manage` | See entry rules, desks, doors, machines and what a desk sells, and add a door |
+| `access.manage` | See entry rules, doors and machines, and add a door. With `desk.use` as well, a key can list the desks and what they sell |
 | `documents.read` | See signed papers |
 | `documents.write` | Ask for signatures, and add or take off files |
 | `messages.send` | Write and send messages |

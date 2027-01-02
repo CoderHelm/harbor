@@ -8,6 +8,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::access::desks_seen_by;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Problem, Result};
@@ -66,7 +67,7 @@ pub struct ListedItems {
 #[utoipa::path(get, path = "/v1/stock/page", operation_id = "pageStock", tag = "Stock", params(Ask),
     responses((status = 200, body = ListedItems), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedItems>> {
-    let asked = STOCK.read(&mut *app.pool.acquire().await?, &ask, caller.clubs_of(crate::access::SETS)?).await?;
+    let asked = STOCK.read(&mut *app.pool.acquire().await?, &ask, desks_seen_by(&caller)?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
     let rows = rows(&mut *app.pool.acquire().await?, &ids).await?;
     Ok(Json(ListedItems { rows, place }))
@@ -97,6 +98,6 @@ pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result
 #[utoipa::path(get, path = "/v1/stock/marks", operation_id = "markStock", tag = "Stock", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
-    let asked = STOCK.read(&mut *app.pool.acquire().await?, &ask, caller.clubs_of(crate::access::SETS)?).await?;
+    let asked = STOCK.read(&mut *app.pool.acquire().await?, &ask, desks_seen_by(&caller)?).await?;
     Ok(Json(asked.marks(&app.pool).await?))
 }

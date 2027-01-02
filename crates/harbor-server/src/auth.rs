@@ -667,6 +667,11 @@ pub fn seen_with(permission: &str) -> &'static [&'static str] {
     SEEN_WITH.iter().find(|(p, _)| *p == permission).map_or(&[], |(_, reads)| reads)
 }
 
+/// The same for a key. A person who sets up desks sees them and what they sell, and a key does not without this.
+pub fn key_seen_with(permission: &str) -> &'static [&'static str] {
+    if permission == "access.manage" { &["desk.use"] } else { seen_with(permission) }
+}
+
 /// Whether a key can be given these, for this long.
 pub fn fit_for_a_key(permissions: &[String], expires: Option<DateTime<Utc>>) -> Result<()> {
     known(permissions)?;

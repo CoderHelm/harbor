@@ -731,8 +731,11 @@ pub async fn save_plan_access(
     change.finish(&app, answer).await
 }
 
-/// Who sees the desks and doors and what is sold there: whoever works at them, and whoever sets them up.
-pub(crate) const SETS: &[&str] = &["desk.use", "access.manage"];
+/// Where a caller sees the desks and doors and what is sold there: whoever works at them, and a person who sets them up. A key
+/// sees them only with the permission of the desk.
+pub(crate) fn desks_seen_by(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
+    if caller.is_key() { caller.clubs("desk.use") } else { caller.clubs_of(&["desk.use", "access.manage"]) }
+}
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Point {
@@ -753,7 +756,7 @@ pub struct MaybeClub {
 /// The desks and doors people come in by.
 #[utoipa::path(get, path = "/v1/access/points", operation_id = "listPoints", tag = "Access", params(MaybeClub), responses((status = 200, body = Vec<Point>)))]
 pub async fn points(State(app): State<App>, caller: Caller, Query(q): Query<MaybeClub>) -> Result<Json<Vec<Point>>> {
-    let clubs = caller.clubs_of(SETS)?;
+    let clubs = desks_seen_by(&caller)?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, club_id, name, kind, version FROM access.point

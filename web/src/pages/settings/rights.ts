@@ -20,7 +20,7 @@ const forKeys: Record<string, string> = {
   "export.read": "Take a copy of everything",
   "billing.write": "Send bills, and record cash, checks and wires",
   "desk.use": "See the front desk, count the stock and make guest passes",
-  "access.manage": "See doors, entry rules and what the desk sells",
+  "access.manage": "See doors and entry rules",
   "settings.manage": "See API keys and sign-in",
 };
 /** What a key with a right cannot see of what it changes. Some need no more, such as a form that only adds people. */
@@ -31,6 +31,7 @@ const unseen: Record<string, string> = {
   "bookings.write": "This key can book for members but not see the schedule.",
   "content.write": "This key can write drafts but not see them.",
   "content.publish": "This key can publish drafts but not see them.",
+  "access.manage": "This key can add a door but not see the desks or what they sell.",
   "documents.write": "This key can collect signatures but not see signed documents.",
 };
 export const unseenBy = (permission: string) => unseen[permission] ?? "This key can change this but not see it.";

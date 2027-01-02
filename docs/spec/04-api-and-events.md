@@ -29,7 +29,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `schedule.away` | For a coach: saying that they are away, and asking others to take their classes. For a person only: no key can be given it |
 | `desk.use` | Checking people in, selling, counting the stock and the drawer they opened themselves. A key reads, counts the stock, writes down deliveries and makes guest passes |
-| `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid. It includes reading the lists of desks and of items, without sales, stock movements or entries. A key reads them and adds a door |
+| `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid. A person with it also reads the lists of desks and of items, without sales, stock movements or entries. A key reads entry rules, cards and machines and adds a door, and needs `desk.use` for those lists |
 | `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
 | `messages.send` | Sending messages, and choosing what is sent and when |
 | `webhooks.manage` | Webhook addresses, their secrets and their deliveries |

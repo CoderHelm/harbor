@@ -572,7 +572,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (/^membership-changes\/change-\d+\/undo$/.test(path)) return ok(method === "GET" ? { currency: "USD", outlook: { moments: [], commitment_ends_on: null, ends_on: null, next_payment: { on: "2027-01-01", amount_minor: 12_900, parts: [] } } } : {});
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
   if (path === "roles") return ok({ roles: roleRows, permissions: every_, seen_with: Object.entries(reads).map(([permission, all]) => ({ permission, reads: all })) });
-  if (path === "keys/permissions") return ok(every_.filter((p) => !forPeople.includes(p)).map((name) => ({ name, sensitive: !name.endsWith(".read"), needs_last_day: !name.endsWith(".read"), seen_with: reads[name] ?? [] })));
+  if (path === "keys/permissions") return ok(every_.filter((p) => !forPeople.includes(p)).map((name) => ({ name, sensitive: !name.endsWith(".read"), needs_last_day: !name.endsWith(".read"), seen_with: name === "access.manage" ? ["desk.use"] : (reads[name] ?? []) })));
   const one_ = path.match(/^staff\/(staff-\d+)$/) && staff.find((s) => s.id === path.slice(6));
   if (one_ && method === "GET") return ok(employee(one_));
   if (path === "schedule/setup") return ok(setup);

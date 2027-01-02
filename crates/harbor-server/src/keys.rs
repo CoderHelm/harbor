@@ -77,7 +77,7 @@ pub async fn permissions(caller: Caller) -> Result<Json<Vec<KeyPermission>>> {
                 name: p.to_string(),
                 sensitive: auth::SENSITIVE.contains(p),
                 needs_last_day: auth::needs_a_last_day(p),
-                seen_with: auth::seen_with(p).iter().map(|r| r.to_string()).collect(),
+                seen_with: auth::key_seen_with(p).iter().map(|r| r.to_string()).collect(),
             })
             .collect(),
     ))

@@ -383,7 +383,7 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
     assert_eq!(said, all);
     for p in r.body.as_array().unwrap() {
         let name = p["name"].as_str().unwrap();
-        assert_eq!((&p["needs_last_day"], &p["seen_with"]), (&json!(auth::needs_a_last_day(name)), &json!(auth::seen_with(name))), "{p}");
+        assert_eq!((&p["needs_last_day"], &p["seen_with"]), (&json!(auth::needs_a_last_day(name)), &json!(auth::key_seen_with(name))), "{p}");
     }
 }
 
@@ -932,6 +932,13 @@ async fn whoever_sets_up_the_desks_sees_them_at_their_clubs(pool: PgPool) {
         "/v1/people".into(),
     ] {
         assert_eq!(ben.get(&path).await.status, 403, "{path}");
+    }
+
+    // A key is not a person who sets up a desk. It sees the lists with the permission of the desk, as it always did.
+    let (sets, works) = (common::with_key(app, &["access.manage"]).await, common::with_key(app, &["desk.use"]).await);
+    for path in ["/v1/access/points", "/v1/stock/page", "/v1/stock/marks"] {
+        assert_eq!(sets.get(path).await.status, 403, "{path}");
+        assert_eq!(works.get(path).await.status, 200, "{path}");
     }
 }
 

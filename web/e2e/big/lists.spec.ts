@@ -905,6 +905,12 @@ test("a key that can only add says what it cannot see, and nothing is added to i
   await expect(unseen).toHaveCount(0);
   await see.uncheck();
   await expect(unseen).toBeVisible();
+  const desk = page.getByRole("group", { name: "Front desk", exact: true }), lists = desk.getByText("This key can add a door but not see the desks or what they sell.");
+  await desk.getByRole("checkbox", { name: /^Doors/ }).check();
+  await expect(lists).toBeVisible();
+  await desk.getByRole("checkbox", { name: /^Desk/ }).check();
+  await expect(lists).toHaveCount(0);
+  await desk.getByRole("checkbox", { name: /^Desk/ }).uncheck();
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await problems(page), `${width}`).toEqual([]);
