@@ -8,13 +8,13 @@ use std::sync::Arc;
 use aws_lc_rs::rand::SystemRandom;
 use axum::body::Body;
 use axum::http::Request;
-use chrono::{DateTime, Days, Duration, SubsecRound, Utc};
+use chrono::{DateTime, Days, Duration, NaiveDate, SubsecRound, Utc};
 use common::front::{Front, followed_with};
 use common::members::{Device, HOME, Reply, World};
 use common::program;
 use harbor::app::behind;
 use harbor::connected::command::due;
-use harbor::developer::parts::{CancelOption, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, Later, MemberBooking, Money, Parts};
+use harbor::developer::parts::{Asker, CancelOption, ChangeAsk, ChangeEffect, ChangeOptions, EarlyOption, FreezeOption, Later, MemberBooking, Money, Parts};
 use harbor::error::Error;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, Session, System};
@@ -40,23 +40,49 @@ struct Row {
 }
 
 impl Parts for OnlyReads {
-    fn options<'a>(&'a self, _: &'a mut PgConnection, _: Uuid) -> Later<'a, ChangeOptions> {
+    fn options<'a>(&'a self, _: &'a mut PgConnection, _: Asker<'a>, _: Uuid, _: Option<NaiveDate>) -> Later<'a, ChangeOptions> {
         let fee = Some(Money { amount_minor: 1500, currency: "USD".into() });
-        let freeze = Some(FreezeOption { first_day: common::day(), least_days: 7, most_days: 60, fee, fee_once: false });
-        let cancel = Some(CancelOption { first_last_day: common::day() + Days::new(30), notice_days: 30 });
-        Box::pin(async move { Ok(ChangeOptions { freeze, cancel, note: None }) })
+        let freeze = FreezeOption {
+            kind: "ordinary".into(),
+            name: "Freeze".into(),
+            first_day: common::day(),
+            least_days: 7,
+            most_days: 60,
+            fee,
+            fee_once: false,
+            days_left: None,
+            times_left: None,
+            needs_document: None,
+            ask_desk: false,
+            no: None,
+            pay_first: None,
+        };
+        let early = Some(EarlyOption { last_day: common::day() + Days::new(3), fee: Money { amount_minor: 9000, currency: "USD".into() } });
+        let cancel = CancelOption {
+            first_last_day: common::day() + Days::new(30),
+            notice_days: 30,
+            commitment_ends_on: None,
+            early,
+            offer: vec!["freeze".into()],
+            reasons: vec![],
+            free_for: vec![],
+            ask_desk: false,
+        };
+        Box::pin(async move { Ok(ChangeOptions { freezes: vec![freeze.clone()], freeze: Some(freeze), cancel: Some(cancel), ..ChangeOptions::default() }) })
     }
-    fn preview_change<'a>(&'a self, _: &'a mut PgConnection, _: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn preview_change<'a>(&'a self, _: &'a mut PgConnection, _: Asker<'a>, _: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
         let from = match ask {
             ChangeAsk::Freeze { from, .. } => *from,
-            ChangeAsk::Cancel { last_day } => last_day.unwrap_or(common::day() + Days::new(30)),
+            ChangeAsk::Cancel { last_day, .. } => last_day.unwrap_or(common::day() + Days::new(30)),
+            _ => common::day(),
         };
         let soon = matches!(ask, ChangeAsk::Cancel { .. }) && from < common::day() + Days::new(30);
         Box::pin(async move {
             if soon {
                 return Err(Error::invalid("last_day", "The plan asks for 30 days of notice."));
             }
-            Ok(ChangeEffect { says: vec!["Harbor's own words.".into()], from, fee: Some(Money { amount_minor: 1500, currency: "USD".into() }) })
+            let fee = Some(Money { amount_minor: 1500, currency: "USD".into() });
+            Ok(ChangeEffect { says: vec!["Harbor's own words.".into()], from, fee, sign_first: vec![], seen: format!("as of {from}") })
         })
     }
     fn class_club<'a>(&'a self, db: &'a mut PgConnection, class: Uuid) -> Later<'a, Option<Uuid>> {
@@ -427,6 +453,11 @@ async fn a_code_the_phone_makes_opens_harbors_reader_before_and_after_the_switch
     assert_eq!(scan(4).await.0, json!(true));
 }
 
+fn with(mut ask: Value, seen: &str) -> Value {
+    ask["seen"] = json!(seen);
+    ask
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_something(pool: PgPool) {
     let p = phone(pool).await;
@@ -446,6 +477,15 @@ async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_someth
         "the price there is not Harbor's: {}",
         may.text
     );
+    assert_eq!((&may.body["cancel"]["early"], &may.body["cancel"]["offer"]), (&Value::Null, &json!([])), "only a last day can be asked for: {}", may.text);
+    for other in [
+        json!({ "kind": "leave_early" }),
+        json!({ "kind": "unfreeze" }),
+        json!({ "kind": "freeze", "from": common::day(), "until": common::day() + Days::new(20), "freeze_kind": "medical" }),
+    ] {
+        assert_eq!(p.ada("POST", &format!("{changes}/preview"), Some(other.clone())).await.status, 409, "{other}");
+        assert_eq!(p.ada("POST", &changes, Some(other.clone())).await.status, 409, "{other}");
+    }
     let shown = p.ada("POST", &format!("{changes}/preview"), Some(freeze.clone())).await;
     assert_eq!(
         (&shown.body["says"][1], &shown.body["fee"]),
@@ -455,8 +495,10 @@ async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_someth
     );
     assert_eq!(p.f.system().await.other.memberships["MP1"].frozen, None, "looking asks for nothing");
 
+    assert_eq!(p.ada("POST", &changes, Some(freeze.clone())).await.status, 422, "nobody looked at it first");
+    assert_eq!(p.ada("POST", &changes, Some(with(freeze.clone(), "older"))).await.body["type"], "changed_since");
     p.f.next(&[Fault::AnswerLost]).await;
-    let asked = p.ada("POST", &changes, Some(freeze)).await;
+    let asked = p.ada("POST", &changes, Some(with(freeze, shown.body["seen"].as_str().unwrap()))).await;
     assert_eq!((asked.status, &asked.body["state"], &asked.body["what"]), (202, &json!("checking"), &json!("freeze")), "{}", asked.text);
     let url = asked.body["url"].as_str().unwrap();
     assert_eq!(p.send(&p.other, "x", "GET", url, None).await.status, 404);
@@ -467,7 +509,9 @@ async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_someth
 
     let soon = p.ada("POST", &changes, Some(json!({ "kind": "cancel", "last_day": common::day() + Days::new(3) }))).await;
     assert_eq!(soon.status, 422, "the plan's notice holds here too: {}", soon.text);
-    let left = p.ada("POST", &changes, Some(json!({ "kind": "cancel", "last_day": null }))).await;
+    let leave = json!({ "kind": "cancel", "last_day": null });
+    let seen = p.ada("POST", &format!("{changes}/preview"), Some(leave.clone())).await.body["seen"].as_str().unwrap().to_string();
+    let left = p.ada("POST", &changes, Some(with(leave, &seen))).await;
     assert_eq!((left.status, &left.body["state"]), (202, &json!("done")), "{}", left.text);
     assert_eq!(p.f.system().await.other.memberships["MP1"].ends_on, Some(common::day() + Days::new(30)));
     let theirs = p.send(&p.other, "y", "POST", &changes, Some(json!({ "kind": "cancel", "last_day": null }))).await;
@@ -492,7 +536,12 @@ async fn a_class_there_has_no_cover_and_no_cost_by_harbors_rules(pool: PgPool) {
     let covers = p.ada("GET", &format!("/v1/me/classes/{}/cover", p.class), None).await;
     let ada: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ada'").fetch_one(&p.f.pool).await.unwrap();
     let hers = covers.body.as_array().unwrap().iter().find(|c| c["person_id"] == json!(ada)).cloned();
-    assert_eq!(hers, Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null, "late_cost": null, "missed_cost": null })), "{}", covers.text);
+    assert_eq!(
+        hers,
+        Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null, "late_cost": null, "missed_cost": null, "sign_first": [] })),
+        "{}",
+        covers.text
+    );
 
     sqlx::query("UPDATE bookings.booking_rule SET late_cancel = 'fee', no_show = 'fee', fee_minor = 1000").execute(&p.f.pool).await.unwrap();
     let (today, last) = (common::day(), common::day() + Days::new(7));

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import type { Schemas } from "../../api";
 import { money } from "../../format";
 import { useKeptEach } from "../../kept";
@@ -65,6 +66,8 @@ export function CardSheet({ balance: b, onClose }: { balance: Schemas["Balance"]
 }
 
 export function PayButton({ bill, small, word }: { bill: ToPay; small?: boolean; /** In a row it is a word. */ word?: boolean }) {
-  const [open, setOpen] = useState(false), sum = money(bill.amount_minor, bill.currency);
-  return <>{word ? <button type="button" className="m-word" aria-label={`Pay ${sum}`} onClick={() => setOpen(true)}>Pay</button> : <Button kind="main" small={small} aria-label={`Pay ${sum}`} onClick={() => setOpen(true)}>Pay</Button>}{open && <PaySheet bill={bill} onClose={() => setOpen(false)} />}</>;
+  const [open, setOpen] = useState(false), sum = money(bill.amount_minor, bill.currency), go = useNavigate();
+  // Something else waited for this payment, so it goes on there.
+  const then = (useLocation().state as { then?: string } | null)?.then;
+  return <>{word ? <button type="button" className="m-word" aria-label={`Pay ${sum}`} onClick={() => setOpen(true)}>Pay</button> : <Button kind="main" small={small} aria-label={`Pay ${sum}`} onClick={() => setOpen(true)}>Pay</Button>}{open && <PaySheet bill={bill} onPaid={(state) => { if (then && state === "paid") void go(then, { replace: true }); }} onClose={() => setOpen(false)} />}</>;
 }

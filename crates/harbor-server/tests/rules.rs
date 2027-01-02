@@ -79,6 +79,11 @@ async fn outcomes(c: &Club, ids: &[String; 2], health: &str) -> Value {
             out.push(if r.status == 200 { json!([r.body["fee_minor"], r.body["terms"], r.body["after"], r.body["second_person"]]) } else { r.body });
         }
     }
+    let mut db = c.pool.acquire().await.unwrap();
+    for (id, who) in ids.iter().zip([ADA, BEN]) {
+        let o = harbor::developer::changing::options(&mut db, who.parse().unwrap(), id.parse().unwrap(), None).await.unwrap();
+        out.push(json!([o.freezes.iter().map(|f| f.ask_desk).collect::<Vec<_>>(), o.plans.len(), o.plans_note, o.cancel.map(|c| c.ask_desk)]));
+    }
     out.push(ok(c.desk.get("/v1/membership-choices").await)["reasons"].clone());
     let mut tx = c.pool.begin().await.unwrap();
     let asked = serde_json::from_value(json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(0), "until": day(9), "reason_id": health })).unwrap();
@@ -141,7 +146,8 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
         ("freeze_policy", "notice_days") => json!(10),
         ("freeze_policy", "begins") => json!("month"),
         ("freeze_policy", "not_first_days") => json!(300),
-        ("freeze_policy", "not_while_owing" | "not_after_notice" | "fee_once") => json!(true),
+        ("freeze_policy", "not_while_owing" | "not_after_notice" | "fee_once" | "desk_only") => json!(true),
+        ("cancel_policy" | "plan_change", "desk_only") => json!(true),
         ("freeze_policy", "paper") => json!("A letter from the employer"),
         ("freeze_policy", "monthly_fee") => json!({ "amount_minor": 1500, "currency": "USD" }),
         ("freeze_policy", "extends_commitment") => json!(false),
@@ -204,7 +210,7 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
             seen += 1;
         }
     }
-    assert!(seen >= 43, "{seen}");
+    assert!(seen >= 46, "{seen}");
 }
 
 /// What was set before the rules were published ones is what holds after, to the cent and to the day.

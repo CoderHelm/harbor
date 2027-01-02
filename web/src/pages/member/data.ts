@@ -4,11 +4,11 @@ import { date as asDate, local as asLocal } from "../../format";
 import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
-import { dayAt, dayWord, hour, shortDay, whole } from "./days";
+import { dated, dayAt, dayWord, hour, shortDay, whole } from "./days";
 
 export const date = (day: string) => whole(asDate(day));
-/** What the server says, with its days and sums as they are read here. */
-export const local = (text: string) => asLocal(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, date));
+/** What the server says, with its days and sums as they are read here. With `today` a day of this year has no year. */
+export const local = (text: string, today?: string) => asLocal(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (day) => (today ? dated(day, today) : date(day))));
 
 export * from "./days";
 

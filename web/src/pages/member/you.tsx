@@ -39,7 +39,7 @@ export function Ahead({ all, balance }: { all: Membership[]; balance: Schemas["B
 export function Plan({ m, more }: { m: Membership; more?: ReactNode }) {
   return (
     <dl className="m-dl">
-      <Fact name="State">{states[m.state]}</Fact>
+      <Fact name="Status">{states[m.state]}</Fact>
       {m.price && <Fact name="Price">{money(m.price.amount_minor, m.price.currency)} {every[m.billing_cadence]}</Fact>}
       <Fact name="Covers">{m.covers.join(", ")}</Fact>
       {more}

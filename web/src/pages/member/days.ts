@@ -27,6 +27,8 @@ const fullDay = (day: string) => cut("UTC", { weekday: "long" }).format(utc(day)
 /** A day is never broken over two lines. */
 export const whole = (text: string) => text.replaceAll(" ", "\u00a0");
 export const longDay = (day: string) => whole(cut("UTC", { month: "long", day: "numeric" }).format(utc(day)));
+/** January 31, and the year when it is not this one. */
+export const dated = (day: string, today: string) => (day.slice(0, 4) === today.slice(0, 4) ? longDay(day) : whole(cut("UTC", { year: "numeric", month: "long", day: "numeric" }).format(utc(day))));
 /** Jan 18 */
 export const dayMonth = (day: string) => whole(cut("UTC", { month: "short", day: "numeric" }).format(utc(day)));
 /** Today, Tomorrow, or Friday, January 18. */

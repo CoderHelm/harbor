@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod bills;
+pub mod changing;
 pub mod classes;
 pub mod demo;
 pub mod describe;

@@ -17,12 +17,12 @@ use super::command::{self, Command};
 use super::{About, Way, classes, members, way};
 use crate::app::App;
 use crate::change::{Answer, Change};
+use crate::developer::changing::{ORDINARY, agreed};
 use crate::developer::door::Member;
 use crate::developer::me::{acts_for, may};
-use crate::developer::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, MemberBooking, Shared};
+use crate::developer::parts::{AgreedChange, Asker, CancelOption, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, MemberBooking, Shared};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::changes::{NewChange, Wanted};
-use crate::memberships::freezing::BY_THEMSELVES;
 use crate::memberships::store::{self, Row};
 use crate::schedule::bookings::{self, CancelBooking, NewBooking};
 use crate::schedule::full;
@@ -187,39 +187,54 @@ pub async fn options(tx: &mut PgConnection, me: Uuid, id: Uuid, plan: ChangeOpti
     let about = match membership(tx, me, id).await {
         Ok(None) => return Ok(plan),
         Ok(Some((link, _))) => link.connector.about(),
-        Err(Error::Told(_)) => return Ok(ChangeOptions { note: Some(ASK_THE_CLUB.into()), ..ChangeOptions::default() }),
+        Err(Error::Told(_)) => return Ok(ChangeOptions { note: Some(ASK_THE_CLUB.into()), club: plan.club, ..ChangeOptions::default() }),
         Err(broken) => return Err(broken),
     };
     let freeze = plan.freeze.filter(|_| about.passes(Kind::Freeze)).map(|f| FreezeOption { fee: None, ..f });
-    let cancel = plan.cancel.filter(|_| about.passes(Kind::CancelMembership));
+    // A last day is all that can be asked for there. Leaving early for a fee, and why somebody leaves, are for the club.
+    let cancel = plan.cancel.filter(|c| !c.ask_desk && about.passes(Kind::CancelMembership));
+    let cancel = cancel.map(|c| CancelOption { early: None, offer: Vec::new(), reasons: Vec::new(), free_for: Vec::new(), ..c });
     let note = if freeze.is_some() || cancel.is_some() { MAY_COST } else { ASK_THE_CLUB };
-    Ok(ChangeOptions { freeze, cancel, note: Some(note.into()) })
+    Ok(ChangeOptions { freezes: freeze.clone().into_iter().collect(), freeze, cancel, note: Some(note.into()), club: plan.club, ..ChangeOptions::default() })
 }
 
 /// What the member reads before asking for it. Harbor does not know the other system's price.
 pub async fn effect(tx: &mut PgConnection, me: Uuid, id: Uuid, ask: &ChangeAsk, here: ChangeEffect) -> Result<ChangeEffect> {
     Ok(match membership(tx, me, id).await? {
-        Some(_) => ChangeEffect { says: vec![asks_for(ask, here.from), MAY_COST.into()], from: here.from, fee: None },
+        Some(_) => {
+            let asks = asks_for(ask, here.from).ok_or_else(|| refused(""))?;
+            ChangeEffect { says: vec![asks, MAY_COST.into()], from: here.from, fee: None, sign_first: Vec::new(), seen: here.seen }
+        }
         None => here,
     })
 }
 
-fn asks_for(ask: &ChangeAsk, day: NaiveDate) -> String {
+/// Nothing for what cannot be asked for there.
+fn asks_for(ask: &ChangeAsk, day: NaiveDate) -> Option<String> {
     match ask {
-        ChangeAsk::Freeze { from, until } => format!("This asks for a freeze from {} to {}.", from.format("%B %-d"), until.format("%B %-d")),
-        ChangeAsk::Cancel { .. } => format!("This asks to end the membership. Its last day would be {}.", day.format("%B %-d, %Y")),
+        ChangeAsk::Freeze { from, until, freeze_kind } if ordinary(freeze_kind) => {
+            Some(format!("This asks for a freeze from {} to {}.", from.format("%B %-d"), until.format("%B %-d")))
+        }
+        ChangeAsk::Cancel { .. } => Some(format!("This asks to end the membership. Its last day would be {}.", day.format("%B %-d, %Y"))),
+        _ => None,
     }
 }
 
+fn ordinary(kind: &Option<String>) -> bool {
+    kind.as_deref().is_none_or(|k| k == ORDINARY)
+}
+
 /// Asks for a freeze or a last day there, when the current system decides about this membership.
-pub async fn change(tx: &mut PgConnection, by: &Asker<'_>, id: Uuid, ask: &ChangeAsk, last_day: NaiveDate) -> Result<Option<Command>> {
+pub async fn change(tx: &mut PgConnection, by: &Asker<'_>, id: Uuid, body: &AgreedChange, here: &ChangeEffect) -> Result<Option<Command>> {
     let Some((link, row)) = membership(tx, by.person, id).await? else { return Ok(None) };
-    let (on, change) = match ask {
-        ChangeAsk::Freeze { from, until } => {
-            (Some(*from), Wanted::Freeze { freeze_kind: BY_THEMSELVES.into(), until: Some(*until), fee_minor: None, paper_seen: false })
+    let (on, change) = match &body.ask {
+        ChangeAsk::Freeze { from, until, freeze_kind } if ordinary(freeze_kind) => {
+            (Some(*from), Wanted::Freeze { freeze_kind: ORDINARY.into(), until: Some(*until), fee_minor: None, paper_seen: false })
         }
-        ChangeAsk::Cancel { .. } => (None, Wanted::Cancel { last_day: Some(last_day) }),
+        ChangeAsk::Cancel { .. } => (None, Wanted::Cancel { last_day: Some(here.from) }),
+        _ => return Err(refused("")),
     };
+    agreed(body, here)?;
     let new = NewChange { on, reason: "The member asked for it online.".into(), reason_id: None, waive: false, change };
     own(members::change(tx, &link, &row, Some(by.person), &new, by.actor, Some(by.person)).await.map_err(told)?, by.person).map(Some)
 }

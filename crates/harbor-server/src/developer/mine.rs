@@ -5,8 +5,6 @@ use axum::extract::{Query, State};
 use axum::http::HeaderName;
 use axum::http::header::CACHE_CONTROL;
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::What;
-use harbor_core::money;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -16,106 +14,14 @@ use uuid::Uuid;
 use super::door::Member;
 use super::me::{acts_for, size};
 use super::parts::*;
-use super::{bills, classes, papers, shelf};
+use super::{bills, changing, classes, papers, shelf};
 use crate::access::{self, EntryCode};
 use crate::app::App;
 use crate::change::looked;
 use crate::connected::door;
 use crate::error::{Error, Problem, Result};
-use crate::memberships::changes::{self, Alone, NewChange, Wanted};
-use crate::memberships::freezing::{BY_THEMSELVES, FreezeWay};
 
 pub struct Mine;
-
-const REASON: &str = "Asked for by the member";
-
-fn wanted(ask: &ChangeAsk) -> NewChange {
-    let (on, change) = match ask {
-        ChangeAsk::Freeze { from, until } => {
-            (Some(*from), Wanted::Freeze { freeze_kind: BY_THEMSELVES.into(), until: Some(*until), fee_minor: None, paper_seen: false })
-        }
-        ChangeAsk::Cancel { last_day } => (None, Wanted::Cancel { last_day: *last_day }),
-    };
-    NewChange { on, reason: REASON.into(), reason_id: None, waive: false, change }
-}
-
-/// The effect in the words a member needs: the days, what it costs, and the next payment.
-fn told(ask: &ChangeAsk, done: &Alone) -> ChangeEffect {
-    let Alone { effect, what, last_payment } = done;
-    let sum = |minor: i64| format!("{} {}", money::format(minor, &effect.currency), effect.currency);
-    let mut says = Vec::new();
-    let (mut from, mut fee) = (effect.on, None);
-    match ask {
-        ChangeAsk::Freeze { from: first, until } => {
-            from = *first;
-            says.push(format!("Frozen from {first} to {until}."));
-            if let What::Freeze { fee_minor, once_on, .. } = what
-                && *fee_minor > 0
-            {
-                says.push(format!("The freeze costs {}{}.", sum(*fee_minor), if once_on.is_some() { "" } else { " a month" }));
-                fee = Some(Money { amount_minor: *fee_minor, currency: effect.currency.clone() });
-            }
-        }
-        ChangeAsk::Cancel { .. } => {
-            if let Some(last) = effect.after.ends_on {
-                says.push(format!("Your last day is {last}."));
-            }
-        }
-    }
-    match (&effect.after.next_payment, last_payment) {
-        (Some(p), Some((on, amount))) if p.on == *on => says.push(format!("Your last payment is {} on {on}.", sum(*amount))),
-        (Some(p), last) => {
-            says.push(format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on));
-            says.extend(last.map(|(on, amount)| format!("Your last payment is {} on {on}.", sum(amount))));
-        }
-        (None, _) => says.push("There is nothing more to pay.".into()),
-    }
-    if effect.paid_ahead_minor > 0 {
-        says.push(format!("{} that you have paid ahead comes off it.", sum(effect.paid_ahead_minor)));
-    }
-    ChangeEffect { says, from, fee }
-}
-
-async fn changed(tx: &mut PgConnection, actor: &serde_json::Value, id: Uuid, ask: &ChangeAsk, keep: bool) -> Result<ChangeEffect> {
-    if let ChangeAsk::Freeze { from, .. } = ask {
-        let offers = changes::offers(tx, id).await?;
-        if *from <= offers.today {
-            return Err(Error::invalid("from", "Choose a day after today."));
-        }
-    }
-    Ok(told(ask, &changes::alone(tx, actor, id, &wanted(ask), keep).await?))
-}
-
-async fn options(db: &mut PgConnection, id: Uuid) -> Result<ChangeOptions> {
-    let o = changes::offers(db, id).await?;
-    if let Some(ends) = o.ends_on {
-        return Ok(ChangeOptions { freeze: None, cancel: None, note: Some(format!("This membership ends on {ends}. To keep it, please see the front desk.")) });
-    }
-    if !o.started {
-        return Ok(ChangeOptions { note: Some("This membership has not started yet. To change it, please see the front desk.".into()), ..Default::default() });
-    }
-    let (freeze, note) = match o.freeze {
-        _ if o.frozen.is_some() => (None, Some("To change this freeze, please see the front desk.".into())),
-        None => (None, Some("To freeze this membership, please see the front desk.".into())),
-        Some(FreezeWay { no: Some(no), .. }) => (None, Some(format!("This membership can't be frozen now. {no}"))),
-        Some(way) => {
-            let long = |last: NaiveDate| ((last - way.first_day).num_days() + 1).clamp(1, 365) as i32;
-            let fee = Some(way.terms.fee_minor).filter(|f| *f > 0).map(|amount_minor| Money { amount_minor, currency: o.currency.clone() });
-            let least = long(way.shortest);
-            (
-                Some(FreezeOption {
-                    first_day: way.first_day,
-                    least_days: least,
-                    most_days: way.longest.map_or(365, long).max(least),
-                    fee,
-                    fee_once: way.terms.fee_once,
-                }),
-                None,
-            )
-        }
-    };
-    Ok(ChangeOptions { freeze, cancel: Some(CancelOption { first_last_day: o.first_last_day, notice_days: o.notice_days as i32 }), note })
-}
 
 /// Joining a plan and the provider's own page are left out, so asking for them answers that they are not there.
 impl Parts for Mine {
@@ -144,14 +50,14 @@ impl Parts for Mine {
         Box::pin(classes::cancel(tx, by, booking))
     }
 
-    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, ChangeOptions> {
-        Box::pin(options(db, membership))
+    fn options<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, on: Option<NaiveDate>) -> Later<'a, ChangeOptions> {
+        Box::pin(changing::options(db, by.person, membership, on))
     }
-    fn preview_change<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
-        Box::pin(async move { changed(db, &serde_json::Value::Null, membership, ask, false).await })
+    fn preview_change<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+        Box::pin(changing::preview(db, by, membership, ask))
     }
-    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
-        Box::pin(changed(tx, by.actor, membership, ask, true))
+    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a AgreedChange) -> Later<'a, ChangeEffect> {
+        Box::pin(changing::make(tx, by, membership, ask))
     }
 
     fn papers<'a>(&'a self, db: &'a mut PgConnection, signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
@@ -159,6 +65,9 @@ impl Parts for Mine {
     }
     fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Option<Uuid>) -> Later<'a, Page> {
         Box::pin(papers::link(tx, by, person, class))
+    }
+    fn sign_for_plan<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, plan: Uuid) -> Later<'a, Page> {
+        Box::pin(papers::link_for_plan(tx, by, membership, plan))
     }
 
     fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {

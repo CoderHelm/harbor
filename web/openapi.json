@@ -31726,7 +31726,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Freeze or cancel, where the plan allows it.",
+        "summary": "Make a change that was shown, where the club's rules allow it.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMyMembership",
         "parameters": [
@@ -31744,7 +31744,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChangeAsk"
+                "$ref": "#/components/schemas/AgreedChange"
               }
             }
           },
@@ -31846,7 +31846,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "See what a freeze or a cancellation does. Nothing is saved.",
+        "summary": "See what a change does. Nothing is saved.",
         "operationId": "previewMyChange",
         "parameters": [
           {
@@ -31955,7 +31955,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "What the member may change about a membership by themselves. The plan decides.",
+        "summary": "What the member may change about a membership by themselves. The club's rules decide.",
         "operationId": "readMembershipOptions",
         "parameters": [
           {
@@ -31965,6 +31965,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "The day a freeze or another plan would begin. Limits and prices are given for it. Leave out for the first possible day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -61800,6 +61810,26 @@
           }
         }
       },
+      "AgreedChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChangeAsk"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "seen": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The `seen` of the preview. When anything in it is no longer so, nothing is saved."
+              }
+            }
+          }
+        ],
+        "description": "What to change, as it was shown."
+      },
       "Agreement": {
         "type": "object",
         "required": [
@@ -65277,17 +65307,65 @@
         "type": "object",
         "required": [
           "first_last_day",
-          "notice_days"
+          "notice_days",
+          "offer",
+          "reasons",
+          "free_for",
+          "ask_desk"
         ],
         "properties": {
+          "ask_desk": {
+            "type": "boolean",
+            "description": "Only staff can end it."
+          },
+          "commitment_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of the minimum term, while there is one."
+          },
+          "early": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EarlyOption",
+                "description": "Leaving before the minimum term is over, for a fee."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "first_last_day": {
             "type": "string",
             "format": "date",
-            "description": "The first last day the plan allows."
+            "description": "The first last day that costs nothing."
+          },
+          "free_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasons for which leaving early can cost nothing. Staff decide that."
           },
           "notice_days": {
             "type": "integer",
             "format": "int32"
+          },
+          "offer": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the club would like the member to look at first: `freeze` and `plan`."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasonOption"
+            },
+            "description": "Why somebody leaves. Saying it is up to the member."
           }
         }
       },
@@ -65568,6 +65646,13 @@
               "kind"
             ],
             "properties": {
+              "freeze_kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "One of the kinds in the options. Leave out for the ordinary one."
+              },
               "from": {
                 "type": "string",
                 "format": "date"
@@ -65586,7 +65671,54 @@
           },
           {
             "type": "object",
-            "description": "Leave. Without `last_day` it is the first one the plan allows.",
+            "description": "Come back before the freeze is over. Without `on` it is the first day that is possible.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unfreeze"
+                ]
+              },
+              "on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Go to another plan.",
+            "required": [
+              "plan_id",
+              "on",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "change_plan"
+                ]
+              },
+              "on": {
+                "type": "string",
+                "format": "date"
+              },
+              "plan_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave. Without `last_day` it is the first one the rules allow at no cost.",
             "required": [
               "kind"
             ],
@@ -65603,6 +65735,62 @@
                   "null"
                 ],
                 "format": "date"
+              },
+              "reason_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave before the minimum term is over, for the fee in the options.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "leave_early"
+                ]
+              },
+              "last_day": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "reason_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Take back what this member decided earlier.",
+            "required": [
+              "change_id",
+              "kind"
+            ],
+            "properties": {
+              "change_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "take_back"
+                ]
               }
             }
           }
@@ -65690,7 +65878,9 @@
         "description": "What a change does, before or after it is made.",
         "required": [
           "says",
-          "from"
+          "from",
+          "sign_first",
+          "seen"
         ],
         "properties": {
           "fee": {
@@ -65717,6 +65907,17 @@
               "Frozen from 2030-01-03 to 2030-01-31.",
               "Your next payment is $145.00 USD on 2030-02-01."
             ]
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send it back to save."
+          },
+          "sign_first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Paper"
+            },
+            "description": "What the new plan asks to be signed first. Until then it is not saved."
           }
         }
       },
@@ -65771,28 +65972,46 @@
       },
       "ChangeOptions": {
         "type": "object",
-        "description": "What a member may change about a membership by themselves.",
+        "description": "What a member may change about a membership by themselves, by the club's published rules.",
+        "required": [
+          "freezes",
+          "plans",
+          "take_back",
+          "club"
+        ],
         "properties": {
           "cancel": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/CancelOption"
+                "$ref": "#/components/schemas/CancelOption",
+                "description": "Leaving. Null when it ends already."
               },
               {
                 "type": "null"
               }
             ]
           },
+          "club": {
+            "$ref": "#/components/schemas/ClubContact",
+            "description": "Where to ask for what is not possible here."
+          },
           "freeze": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreezeOption",
-                "description": "Null when the plan does not allow it here."
+                "description": "The ordinary freeze, when it can be made here now. It is one of `freezes`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "freezes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreezeOption"
+            },
+            "description": "The kinds of freeze there are. Empty when it is frozen, or ends already."
           },
           "note": {
             "type": [
@@ -65800,6 +66019,38 @@
               "null"
             ],
             "description": "Why something is missing, in words, when there is a reason to give."
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanOption"
+            },
+            "description": "The plans it can change to, by name."
+          },
+          "plans_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is no plan, or not every one, in words."
+          },
+          "take_back": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TakeBackOption"
+            },
+            "description": "What this member decided earlier, that has not happened yet."
+          },
+          "unfreeze": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnfreezeOption",
+                "description": "Ending the freeze that is on now."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -66228,7 +66479,8 @@
         "description": "Whether somebody could have a place in a class, however full it is.",
         "required": [
           "person_id",
-          "covered"
+          "covered",
+          "sign_first"
         ],
         "properties": {
           "by": {
@@ -66260,6 +66512,13 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sign_first": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The documents this member has to sign for them before the place can be booked."
           },
           "why": {
             "type": [
@@ -67024,6 +67283,29 @@
               "$ref": "#/components/schemas/ClubChoice"
             },
             "description": "One for every club that the test found."
+          }
+        }
+      },
+      "ClubContact": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -72544,6 +72826,22 @@
           }
         }
       },
+      "EarlyOption": {
+        "type": "object",
+        "required": [
+          "last_day",
+          "fee"
+        ],
+        "properties": {
+          "fee": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "Effect": {
         "type": "object",
         "description": "Exactly what a change would do.",
@@ -74639,6 +74937,23 @@
           }
         }
       },
+      "ForPlan": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "plan_id"
+        ],
+        "properties": {
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ForgetRequest": {
         "type": "object",
         "description": "Somebody asked for their papers to be deleted.",
@@ -74854,13 +75169,29 @@
       },
       "FreezeOption": {
         "type": "object",
+        "description": "One kind of freeze.",
         "required": [
+          "kind",
+          "name",
           "first_day",
           "least_days",
           "most_days",
-          "fee_once"
+          "fee_once",
+          "ask_desk"
         ],
         "properties": {
+          "ask_desk": {
+            "type": "boolean",
+            "description": "Only staff can make it."
+          },
+          "days_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many days are left in the year, when there is a limit."
+          },
           "fee": {
             "oneOf": [
               {
@@ -74879,6 +75210,11 @@
             "type": "string",
             "format": "date"
           },
+          "kind": {
+            "type": "string",
+            "description": "Send this as `freeze_kind`.",
+            "example": "ordinary"
+          },
           "least_days": {
             "type": "integer",
             "format": "int32"
@@ -74886,6 +75222,42 @@
           "most_days": {
             "type": "integer",
             "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs_document": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A document staff have to see first. Such a freeze is made at the front desk."
+          },
+          "no": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there can be none of this kind now."
+          },
+          "pay_first": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is late and has to be paid before there can be one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "times_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many freezes are left in the year, when there is a limit."
           }
         }
       },
@@ -74906,6 +75278,7 @@
           "not_after_notice",
           "back_days",
           "extends_commitment",
+          "desk_only",
           "rule_id",
           "rule",
           "why"
@@ -74935,6 +75308,10 @@
             ],
             "format": "int64",
             "description": "The most days in a year. Missing when there is no limit."
+          },
+          "desk_only": {
+            "type": "boolean",
+            "description": "Members ask for it at the front desk and cannot do it by themselves."
           },
           "extends_commitment": {
             "type": "boolean",
@@ -78431,12 +78808,17 @@
           "ends_with_month",
           "free_for",
           "offer",
-          "cooling_days"
+          "cooling_days",
+          "desk_only"
         ],
         "properties": {
           "cooling_days": {
             "type": "integer",
             "format": "int64"
+          },
+          "desk_only": {
+            "type": "boolean",
+            "description": "Members leave at the front desk and cannot do it by themselves."
           },
           "early": {
             "type": "string",
@@ -91896,6 +92278,68 @@
           }
         }
       },
+      "PlanOption": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "name",
+          "from",
+          "price",
+          "billing_cadence",
+          "people_covered"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string",
+            "description": "`monthly` or `yearly`."
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "first_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "A lower price at the beginning, and its last day."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_price_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the prices are for: the one that was asked for, or the first one after it that the rules allow."
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_covered": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What each period costs, once it is no longer lower for a while."
+          }
+        }
+      },
       "PlanPrice": {
         "type": "object",
         "description": "What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and\nsaving sends it back, so that nobody is charged a price that was not on the screen.",
@@ -94196,6 +94640,23 @@
           }
         ],
         "description": "Something known about a membership that rightly makes the two differ."
+      },
+      "ReasonOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Moving away"
+          }
+        }
       },
       "Receipt": {
         "type": "object",
@@ -101413,6 +101874,17 @@
             "format": "uuid",
             "description": "A class that could not be booked because of `sign_first`. The page then shows what it asks for too."
           },
+          "for_plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForPlan",
+                "description": "For what another plan asks to be signed first: the membership that changes, and the plan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "person_id": {
             "type": [
               "string",
@@ -103589,6 +104061,37 @@
           }
         }
       },
+      "TakeBackOption": {
+        "type": "object",
+        "description": "A change that can still be taken back.",
+        "required": [
+          "change_id",
+          "kind",
+          "on"
+        ],
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cancel`, `change_plan`, `freeze` or `unfreeze`."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it happens. For `cancel` it is the last day."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The other plan, for a change of plan."
+          }
+        }
+      },
       "TakeCover": {
         "type": "object",
         "required": [
@@ -105267,6 +105770,32 @@
           },
           "outlook": {
             "$ref": "#/components/schemas/Outlook"
+          }
+        }
+      },
+      "UnfreezeOption": {
+        "type": "object",
+        "required": [
+          "frozen_from",
+          "first_day"
+        ],
+        "properties": {
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day on which the membership can go on."
+          },
+          "frozen_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "frozen_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day. Null when it has no end yet."
           }
         }
       },

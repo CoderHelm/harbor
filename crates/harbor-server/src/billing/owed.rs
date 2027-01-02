@@ -281,6 +281,10 @@ pub(super) async fn coming(db: &mut PgConnection, k: &Known, club: &Club, since:
     // A far day stands for one that is not known yet.
     let from_day = harbor_from(db, &[k.membership_id]).await?.remove(&k.membership_id).filter(|d| since == Since::LastBilled || d.year() < 9999);
     let mut month = month_of(club.today.max(k.life.starts_on)).0;
+    // After the run for this month, what is new in it comes with the next one.
+    if since == Since::LastBilled && month <= club.today && run_is_over(db, club.id, month, k.membership_id).await? {
+        month = month + Months::new(1);
+    }
     let mut found = Vec::new();
     // Two years ahead is past the next payment of anything that still has one.
     for _ in 0..25 {
@@ -297,6 +301,14 @@ pub(super) async fn coming(db: &mut PgConnection, k: &Known, club: &Club, since:
         month = month + Months::new(1);
     }
     Ok(found)
+}
+
+/// Whether the run for a month is over for a membership: it was billed for days of it, or was not put off.
+async fn run_is_over(db: &mut PgConnection, club: Uuid, month: NaiveDate, membership: Uuid) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = $1 AND r.period_start = $2 AND r.kind = 'bill' AND r.state = 'done' AND (
+           EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = $3 AND d.billed_by = 'harbor' AND daterange(d.first_day, d.last_day, '[]') && daterange(r.period_start, r.period_end, '[]'))
+           OR NOT ($3 = ANY(r.left_who) OR EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'held' AND $3 = ANY(i.memberships)))))";
+    Ok(sqlx::query_scalar(sql).bind(club).bind(month).bind(membership).fetch_one(db).await?)
 }
 
 pub(super) async fn names(db: &mut PgConnection, all: &[Known]) -> Result<HashMap<Uuid, String>> {

@@ -2,7 +2,7 @@
 description: Set the terms for a break, for leaving and for changing plan. What each costs, how long it can last, and when it can begin.
 order: 80
 who: Any role that can change content. Publishing needs a role that can publish, and somebody else to approve it.
-also: rules policy terms fee days cooling off early leaving reasons commitment notice
+also: rules policy terms fee days cooling off early leaving reasons commitment notice members online by themselves front desk only
 ---
 
 # Set the rules for freezes and leaving
@@ -51,6 +51,20 @@ The sentence at the top of each form says the whole rule, and changes as you typ
 | Fee | For each month, or once for the whole freeze on its first day. |
 
 A cost that is paid once stays when the freeze is ended early.
+
+## What members do by themselves
+
+Members see the same rules on their membership page. There they can freeze, end a freeze, change to another plan, leave, and take back what they decided, as long as its day has not come. They read what it does and costs before they say yes, and get a message with what they agreed to. If a price or a rule changed while they were reading, nothing is saved until they have looked again.
+
+To keep one of these for the front desk, tick **Only at the front desk** in its rule. A member who wants to leave then still sees the last day, what it costs, and the phone number and address of the club.
+
+These always go through staff:
+
+- A freeze that needs a document
+- Leaving early at no cost for one of the reasons in the rule
+- An exception to a rule
+- A plan where **People can join on the website** is off
+- Taking a purchase back
 
 ## What leaving early can cost
 

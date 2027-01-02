@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::effect::{self, Effect, Says};
 use super::exceptions::{self, Given};
-use super::freezing::{self, FreezeWay};
+use super::freezing;
 use super::rules::{LeavingTerms, Rules};
 use super::store::{self, Record};
 use super::terms::{self, PlanPrice};
@@ -787,7 +787,7 @@ pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, i
 }
 
 /// With the reason that was chosen, whose name stands where nothing else was written.
-async fn explained(db: &mut PgConnection, record: Record, before: Built, worked: Worked, ask: &NewChange, actor: &Value) -> Result<Prepared> {
+pub(super) async fn explained(db: &mut PgConnection, record: Record, before: Built, worked: Worked, ask: &NewChange, actor: &Value) -> Result<Prepared> {
     let chosen = chosen(db, ask).await?;
     let text = match &chosen {
         Some((_, name)) if ask.reason.trim().is_empty() => name.as_str(),
@@ -839,67 +839,6 @@ async fn passed_on(tx: &mut PgConnection, caller: &Caller, right: &str, id: Uuid
     caller.need_of(right, row.club_id, "membership")?;
     let payer = connected::members::payer(tx, row.account_id).await?;
     Ok(connected::members::passed_on(tx, row.club_id, payer).await?.map(|link| (link, row, payer)))
-}
-
-/// What came of a change that somebody made alone.
-pub(crate) struct Alone {
-    pub effect: Effect,
-    pub what: What,
-    /// The day and the sum of the last bill, for a membership that ends.
-    pub last_payment: Option<(NaiveDate, i64)>,
-}
-
-/// A change a member makes without staff, as far as the terms allow it. What would need a term set aside is refused in its words.
-/// Nothing is saved without `keep`.
-pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, keep: bool) -> Result<Alone> {
-    let record = store::open(tx, id).await?;
-    may_touch(&record)?;
-    let before = record.built()?;
-    let worked = work_out(tx, &record, &before.life, ask).await?;
-    if let Some(no) = worked.says.iter().find(|s| !s.ok).map(|s| &s.text).or(worked.too_much.as_ref()) {
-        return Err(Error::conflict(no.clone()));
-    }
-    let p = place(tx, record, before, worked, &ask.reason, actor).await?;
-    let ahead = (ahead::of(tx, &p.record.known_as(&p.before.life)).await?, ahead::of(tx, &p.record.known_as(&p.after.life)).await?);
-    let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says.clone(), ahead);
-    let last_payment = ahead::last(tx, &p.record.known_as(&p.after.life)).await?;
-    if keep {
-        save(tx, actor, &p, None).await?;
-    }
-    Ok(Alone { effect, what: p.worked.what, last_payment })
-}
-
-/// What decides which changes a member is offered.
-pub(crate) struct Offers {
-    /// At the club.
-    pub today: NaiveDate,
-    pub started: bool,
-    pub ends_on: Option<NaiveDate>,
-    /// The first day of a freeze that is on now or planned.
-    pub frozen: Option<NaiveDate>,
-    /// The first last day for somebody who leaves today.
-    pub first_last_day: NaiveDate,
-    pub notice_days: u32,
-    pub currency: String,
-    /// The freeze the rules offer. Nothing when none is offered without staff.
-    pub freeze: Option<FreezeWay>,
-}
-
-pub(crate) async fn offers(db: &mut PgConnection, id: Uuid) -> Result<Offers> {
-    let record = store::open(db, id).await?;
-    let (life, today) = (record.built()?.life, record.today);
-    let term = life.term_on(today);
-    let leaving = Rules::of(db, &record, term.plan_id, term.club_id, &term.currency, today).await?.leaving();
-    Ok(Offers {
-        today,
-        started: life.starts_on <= today,
-        ends_on: life.ends_on,
-        frozen: life.freezes.iter().find(|f| f.to.is_none_or(|to| to >= today)).map(|f| f.from),
-        first_last_day: earliest_end(&life, today, &leaving),
-        notice_days: term.notice_days,
-        currency: term.currency.clone(),
-        freeze: freezing::by_themselves(db, &record, &life).await?,
-    })
 }
 
 /// Whether somebody else's card is charged after this than by the life it is held against. Moving club keeps the payer.
@@ -1107,12 +1046,19 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
         "membership.change_made",
         ("membership", r.row.id),
         version,
-        json!({ "change_id": p.id, "kind": kind, "effective_on": on, "state": state }),
+        json!({ "change_id": p.id, "kind": kind, "effective_on": on, "state": state, "by": actor["kind"] }),
     )
     .await?;
     if state == "done" {
-        event(tx, actor, "membership.change_applied", ("membership", r.row.id), version, json!({ "change_id": p.id, "kind": kind, "effective_on": on }))
-            .await?;
+        event(
+            tx,
+            actor,
+            "membership.change_applied",
+            ("membership", r.row.id),
+            version,
+            json!({ "change_id": p.id, "kind": kind, "effective_on": on, "by": actor["kind"] }),
+        )
+        .await?;
     }
     tell_state(tx, actor, r, &p.after.life, version).await?;
     Ok(Made { id: p.id, membership_id: r.row.id, version, on, state: state.into(), title, text })
@@ -1163,12 +1109,12 @@ pub(super) async fn on_no_bill(db: &mut PgConnection, memberships: &[Uuid]) -> R
     Ok(found.into_iter().collect())
 }
 
-struct Undo {
-    record: Record,
-    names: Names,
-    undone: store::Stored,
-    before: Built,
-    after: Built,
+pub(super) struct Undo {
+    pub record: Record,
+    pub names: Names,
+    pub undone: store::Stored,
+    pub before: Built,
+    pub after: Built,
 }
 
 /// A membership as it is without one of its changes. Nothing is written. Without a version somebody only looks.
@@ -1176,14 +1122,20 @@ async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Opt
     let found: Option<(Uuid,)> =
         sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
-    let mut r = store::open(db, membership).await?;
-    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
-    let undone = r.changes[at].clone();
+    let r = store::open(db, membership).await?;
+    let undone = r.changes.iter().find(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
     let may = if expected.is_some() { right_to_undo(&undone.details.0) } else { "memberships.read" };
     caller.need_of(may, r.row.club_id, "change")?;
     if expected.is_some_and(|v| v != r.row.version) {
         return Err(Error::stale());
     }
+    taken_out(db, r, id).await
+}
+
+/// The same for whoever may do it. It says why when it is too late for that.
+pub(super) async fn taken_out(db: &mut PgConnection, mut r: Record, id: Uuid) -> Result<Undo> {
+    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
+    let undone = r.changes[at].clone();
     if undone.state == "undone" {
         return Err(Error::conflict("This was undone already."));
     }
@@ -1196,7 +1148,7 @@ async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Opt
             ));
         }
     }
-    if !can_undo(&r, &undone, &on_no_bill(db, &[membership]).await?) {
+    if !can_undo(&r, &undone, &on_no_bill(db, &[r.row.id]).await?) {
         return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));
     }
     let names = Names::load(db, std::slice::from_ref(&r)).await?;
@@ -1236,49 +1188,55 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let Undo { record: r, names, undone, before, after } = without(tx, &caller, id, Some(expected)).await?;
-    if other_payer(&r, &after.life, undone.effective_on, &undone.details.0) {
+    let u = without(tx, &caller, id, Some(expected)).await?;
+    if other_payer(&u.record, &u.after.life, u.undone.effective_on, &u.undone.details.0) {
         caller.proved_person()?;
     }
-    let actor = caller.actor();
+    let made = take_back(tx, &caller.actor(), &u).await?;
+    let answer = Answer::new(StatusCode::OK, made.version, &made)?;
+    change.finish(&app, answer).await
+}
+
+/// Writes that a change is taken back, with its audit entry and its event.
+pub(super) async fn take_back(tx: &mut PgConnection, actor: &Value, u: &Undo) -> Result<Made> {
+    let Undo { record: r, names, undone, before, after } = u;
+    let id = undone.id;
     sqlx::query("UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = $2 WHERE id = $1")
         .bind(id)
-        .bind(&actor)
-        .execute(&mut **tx)
+        .bind(actor)
+        .execute(&mut *tx)
         .await?;
-    let version = rewrite(tx, &r, &after, &[]).await?;
+    let version = rewrite(tx, r, after, &[]).await?;
     if may_open(&before.life, &after.life, r.today) {
         opened(tx, &r.known_as(&after.life)).await?;
     }
-    let (title, text) = describe(&undone.details.0, &r, &names);
+    let (title, text) = describe(&undone.details.0, r, names);
     let kind = undone.details.0.kind();
-    let mut now = facts(&r, &after.life, undone.effective_on);
+    let mut now = facts(r, &after.life, undone.effective_on);
     now["change"] = json!(kind);
     now["on"] = json!(undone.effective_on);
     now["says"] = json!(text);
     audit(
         tx,
-        &actor,
+        actor,
         "membership.change_undone",
         ("membership", r.row.id),
-        holder(&r, &after.life),
-        Some(facts(&r, &before.life, undone.effective_on)),
+        holder(r, &after.life),
+        Some(facts(r, &before.life, undone.effective_on)),
         Some(now),
     )
     .await?;
     event(
         tx,
-        &actor,
+        actor,
         "membership.change_undone",
         ("membership", r.row.id),
         version,
         json!({ "change_id": id, "kind": kind, "effective_on": undone.effective_on }),
     )
     .await?;
-    tell_state(tx, &actor, &r, &after.life, version).await?;
-    let made = Made { id, membership_id: r.row.id, version, on: undone.effective_on, state: "undone".into(), title, text };
-    let answer = Answer::new(StatusCode::OK, version, &made)?;
-    change.finish(&app, answer).await
+    tell_state(tx, actor, r, &after.life, version).await?;
+    Ok(Made { id, membership_id: r.row.id, version, on: undone.effective_on, state: "undone".into(), title, text })
 }
 
 /// Stops a company's part of a membership, when the agreement or the job ends.

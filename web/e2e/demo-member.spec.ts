@@ -828,11 +828,77 @@ test("a freeze says what it does before it is saved", async () => {
   await works("freeze");
   await save.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText("To change this freeze, please see the front desk.")).toBeVisible();
-  await page.getByRole("button", { name: /^End membership/ }).click();
-  await expect(dialog.getByRole("button", { name: /^End on/ })).toBeEnabled();
-  await works("end");
+  await page.getByRole("button", { name: /^Call off the freeze/ }).click();
+  await dialog.getByRole("button", { name: "Call off the freeze" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Freeze/ })).toBeVisible();
+});
+
+test("another plan and leaving say what they cost, and can be taken back", async () => {
+  await go("/my/membership", "Membership");
+  const dialog = page.getByRole("dialog"), another = page.getByRole("button", { name: /^Change plan/ });
+  // The family's plan covers three, and the others are for one.
+  await expect(page.getByText(/^The other plans are for fewer people/)).toBeVisible();
+  await expect(another).toHaveCount(0);
+
+  // The desk takes everybody else off from tomorrow on, and the member has other plans to choose from.
+  const asks = { "x-harbor-request": "1" }, post = async (path: string, data: object, more: object = {}) => {
+    const r = await page.request.post(path, { headers: { ...asks, "idempotency-key": crypto.randomUUID(), ...more }, data });
+    expect(r.ok(), `${path}: ${await r.text()}`).toBe(true);
+    return await r.json();
+  };
+  const visit = await post("/v1/demo/member", {}), token = { ...asks, authorization: `Bearer ${visit.access_token}` };
+  const [held] = await (await page.request.get("/v1/demo/me/memberships", { headers: token })).json() as { id: string }[];
+  const { freeze } = await (await page.request.get(`/v1/demo/me/memberships/${held!.id}/options`, { headers: token })).json() as { freeze: { first_day: string } };
+  const at = `/v1/memberships/${held!.id}`, kept = await (await page.request.get(at, { headers: asks })).json() as { version: number; people: { person_id: string; role: string }[] };
+  let version = kept.version;
+  const off: string[] = [];
+  for (const one of kept.people.filter((o) => o.role !== "holder")) {
+    const made = await post(`${at}/changes`, { kind: "remove_person", person_id: one.person_id, on: freeze.first_day, reason: "Asked at the desk" }, { "if-match": `"${version}"` }) as { id: string; version: number };
+    version = made.version;
+    off.push(made.id);
+  }
+  await go("/my/membership", "Membership");
+  await another.click();
+  await dialog.getByRole("radio").first().check();
+  await expect(dialog.getByText(/^You are on .+ from /)).toBeVisible();
+  await works("plan");
   await page.keyboard.press("Escape");
+  for (const id of off.reverse()) version = (await post(`/v1/membership-changes/${id}/undo`, {}, { "if-match": `"${version}"` }) as { version: number }).version;
+  await go("/my/membership", "Membership");
+  await expect(another).toHaveCount(0);
+  await page.getByRole("button", { name: /^End membership/ }).click();
+  const end = dialog.getByRole("button", { name: /^End on/ });
+  await expect(end).toBeEnabled();
+  // A day of one's own is asked for only by who wants one.
+  const own = dialog.getByLabel("Last day", { exact: true });
+  await expect(own).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "Another day" }).check();
+  await expect(own).toBeVisible();
+  await expect(end).toHaveCount(0);
+  await dialog.getByRole("radio").first().check();
+  await expect(end).toBeEnabled();
+  await works("end");
+  await end.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Keep my membership/ })).toBeVisible();
+
+  // Staff see it with the member's name.
+  const me = await member();
+  await side("Run the club").click();
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await page.goto(`/members/${me.id}/history`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(me.last_name);
+  await expect(page.getByRole("row").filter({ hasText: "Asked for by the member" }).filter({ hasText: `${me.first_name} ${me.last_name}` }).first()).toBeVisible();
+  await side("Member").click();
+  await expect(page).toHaveURL("/my");
+  await go("/my/membership", "Membership");
+
+  await page.getByRole("button", { name: /^Keep my membership/ }).click();
+  await works("keep");
+  await dialog.getByRole("button", { name: "Keep my membership" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^End membership/ })).toBeVisible();
 });
 
 /** Signs every paper of the page that is open. */
