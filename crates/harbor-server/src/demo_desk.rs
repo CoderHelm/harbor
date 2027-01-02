@@ -262,7 +262,7 @@ async fn papers(db: &PgPool) -> anyhow::Result<Uuid> {
 }
 
 fn signed(title: &str, club: &str, body: &str, print: &str, name: &str, at: DateTime<Utc>) -> anyhow::Result<Vec<u8>> {
-    pdf::write(&Paper {
+    Ok(pdf::write(&Paper {
         title,
         club,
         body,
@@ -275,7 +275,8 @@ fn signed(title: &str, club: &str, body: &str, print: &str, name: &str, at: Date
         signature: Some((name, None)),
         made_at: at,
         foot: &format!("Text fingerprint {print}"),
-    })
+        large: pdf::Large::default(),
+    })?)
 }
 
 /// The file of an invented paper, as it was first written.

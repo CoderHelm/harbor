@@ -3,3 +3,5 @@ Copyright The Harbor Authors
 
 The PDF writer carries Noto Sans, licensed under the SIL Open Font License 1.1.
 Its license is in crates/harbor-server/fonts/OFL.txt.
+The fonts of Chinese, Japanese and Korean stand beside the program, under the same license.
+Theirs is in crates/harbor-server/fonts/large/OFL.txt.

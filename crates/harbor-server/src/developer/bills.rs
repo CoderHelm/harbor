@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::documents::{self, long};
 use crate::error::{Error, Problem, Result};
 use crate::messages::facts::money;
-use crate::pdf::{self, BillPaper, Sum};
+use crate::pdf::{self, BillPaper, Large, Sum};
 
 #[derive(FromRow)]
 struct Row {
@@ -238,9 +238,10 @@ pub async fn written(db: &mut PgConnection, payer: Uuid, id: Uuid) -> Result<(St
          LEFT JOIN billing.club_settings s ON s.club_id = i.club_id CROSS JOIN LATERAL (SELECT i.bill_from ->> 'name' IS NOT NULL AS sent) w WHERE i.id = $1",
     )
     .bind(id)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
-    Ok((format!("{}-{}.pdf", bill.title(), bill.number), paper(&bill, names, Utc::now())?))
+    let large = Large::read_by(db, Some(payer), Some(bill.club_id)).await?;
+    Ok((format!("{}-{}.pdf", bill.title(), bill.number), paper(&bill, names, large, Utc::now())?))
 }
 
 impl MemberBill {
@@ -296,7 +297,7 @@ fn percent(ppm: i32) -> String {
     format!("{}%", text.trim_end_matches('0').trim_end_matches('.'))
 }
 
-fn paper(b: &MemberBill, n: Names, now: DateTime<Utc>) -> Result<Vec<u8>> {
+fn paper(b: &MemberBill, n: Names, large: Large, now: DateTime<Utc>) -> Result<Vec<u8>> {
     let zone = Zone::of_club(&b.time_zone);
     let day = |at: DateTime<Utc>| long(at.with_timezone(&zone).date_naive());
     let sum = |minor: i64| money(minor, &b.currency);
@@ -318,7 +319,7 @@ fn paper(b: &MemberBill, n: Names, now: DateTime<Utc>) -> Result<Vec<u8>> {
     let put = b.put.iter().map(|p| row(said(p), day(p.at), p.amount_minor, false));
     let title = b.title();
     let foot = format!("{title} {}, as it stood on {}", b.number, day(now));
-    let bytes = pdf::write_bill(&BillPaper {
+    pdf::write_bill(&BillPaper {
         title,
         number: &b.number,
         from: [Some(n.from_name), n.from_address, tax(n.from_tax)].into_iter().flatten().collect(),
@@ -331,8 +332,8 @@ fn paper(b: &MemberBill, n: Names, now: DateTime<Utc>) -> Result<Vec<u8>> {
         note: n.note.as_deref().unwrap_or_default(),
         made_at: now,
         foot: &foot,
-    })?;
-    Ok(bytes)
+        large,
+    })
 }
 
 #[cfg(test)]

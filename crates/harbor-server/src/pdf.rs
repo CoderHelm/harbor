@@ -1,7 +1,7 @@
 //! A document as a PDF, made here in Rust. The words are the ones that were signed, in a font
 //! that travels with the program, so a name in any of these alphabets is always readable: Latin, Greek, Cyrillic, Hebrew,
 //! Arabic, Armenian, Georgian, Thai and Devanagari. Hebrew and Arabic are read from the right, and an amount or a phone
-//! number between them from the left.
+//! number between them from the left. Chinese, Japanese and Korean have their fonts in files beside the program.
 
 use std::cell::OnceCell;
 
@@ -18,6 +18,11 @@ use krilla::text::{Font, TextDirection};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
+
+use crate::error::{Error, Result};
+
+mod large;
+pub use large::Large;
 
 const REGULAR: &[u8] = include_bytes!("../fonts/NotoSans-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../fonts/NotoSans-Bold.ttf");
@@ -50,6 +55,8 @@ pub struct Paper<'a> {
     pub signature: Option<(&'a str, Option<&'a [Line]>)>,
     pub made_at: DateTime<Utc>,
     pub foot: &'a str,
+    /// Which large font comes first, for a paper that has Chinese, Japanese or Korean letters.
+    pub large: Large,
 }
 
 struct Letters {
@@ -107,7 +114,7 @@ fn only_turns(c: char) -> bool {
 /// Letters that are drawn in one go: one font, one weight and one direction.
 #[derive(Debug, PartialEq)]
 struct Run {
-    /// None for the usual font, or which one of `OTHERS`.
+    /// None for the usual font, or which one of `OTHERS` and after them of the large ones.
     font: Option<usize>,
     bold: bool,
     from_right: bool,
@@ -230,6 +237,9 @@ struct Sheet {
     regular: Letters,
     bold: Letters,
     others: OnceCell<Vec<[Letters; 2]>>,
+    /// The large fonts that were needed. None for one that could not be read, and then there is no paper.
+    large: [OnceCell<Option<Letters>>; 4],
+    first: Large,
     pages: Vec<Vec<Mark>>,
     y: f32,
     /// Whether a text that is read from the right starts at the right edge.
@@ -237,9 +247,9 @@ struct Sheet {
 }
 
 impl Sheet {
-    fn new() -> anyhow::Result<Self> {
+    fn new(first: Large) -> anyhow::Result<Self> {
         let (regular, bold) = (Letters::load(REGULAR, false)?, Letters::load(BOLD, false)?);
-        Ok(Self { regular, bold, others: OnceCell::new(), pages: vec![Vec::new()], y: TOP - 16.0, turns: false })
+        Ok(Self { regular, bold, others: OnceCell::new(), large: [const { OnceCell::new() }; 4], first, pages: vec![Vec::new()], y: TOP - 16.0, turns: false })
     }
     fn others(&self) -> &[[Letters; 2]] {
         self.others.get_or_init(|| {
@@ -250,8 +260,23 @@ impl Sheet {
             })
         })
     }
+    fn large(&self, n: usize) -> Option<&Letters> {
+        let one = self.large[n].get_or_init(|| {
+            let font = large::ALL[n].read().and_then(|bytes| Letters::load(bytes, true));
+            font.inspect_err(|e| tracing::error!("a large font of a paper: {e:#}")).ok()
+        });
+        one.as_ref()
+    }
+    /// The large font for a letter: the first one that has it, beginning with the one that the reader writes.
+    fn large_for(&self, c: char) -> Option<usize> {
+        let first = if large::hangul(c) { Large::Korean } else { self.first };
+        let order = std::iter::once(first).chain(large::ALL.into_iter().filter(|l| *l != first));
+        order.map(|l| l as usize).find(|n| self.large(*n).is_some_and(|f| f.has(c))).map(|n| OTHERS.len() + n)
+    }
+    /// The large fonts have one weight, which also stands where the words around it are bold.
     fn letters(&self, font: Option<usize>, bold: bool) -> &Letters {
         match font {
+            Some(n) if n >= OTHERS.len() => self.large(n - OTHERS.len()).unwrap_or(&self.regular),
             Some(n) => &self.others()[n][usize::from(bold)],
             None if bold => &self.bold,
             None => &self.regular,
@@ -260,10 +285,13 @@ impl Sheet {
     /// The font for a letter. The one before is kept for a space and for the signs that join letters.
     fn font_for(&self, c: char, before: Option<usize>) -> Option<usize> {
         let stays = c.is_whitespace() || matches!(c, '\u{200c}' | '\u{200d}' | '\u{25cc}');
-        if let Some(n) = before.filter(|n| stays && self.others()[*n][0].has(c)) {
+        if let Some(n) = before.filter(|n| stays && self.letters(Some(*n), false).has(c)) {
             return Some(n);
         }
-        if c < '\u{530}' || self.regular.has(c) { None } else { self.others().iter().position(|f| f[0].has(c)) }
+        if c < '\u{530}' || self.regular.has(c) {
+            return None;
+        }
+        if large::is_large(c) { self.large_for(c) } else { self.others().iter().position(|f| f[0].has(c)) }
     }
     /// A line in the order in which it is drawn, from the left to the right.
     fn runs(&self, line: &[(bool, String)], right: bool) -> Vec<Run> {
@@ -272,7 +300,9 @@ impl Sheet {
         if !right && text.chars().all(|c| c < '\u{530}') {
             return line.iter().map(|(bold, text)| Run { font: None, bold: *bold, from_right: false, text: text.clone() }).collect();
         }
-        let mut weights: Vec<bool> = line.iter().flat_map(|(bold, t)| std::iter::repeat_n(*bold, t.len())).collect();
+        // The large fonts have one weight, so words in them have no number that is bolder than the rest.
+        let weight = |bold: bool, t: &str| bold && !t.chars().any(large::is_large);
+        let mut weights: Vec<bool> = line.iter().flat_map(|(bold, t)| std::iter::repeat_n(weight(*bold, t), t.len())).collect();
         let mut text = text;
         // Signs that are not drawn keep each number in one piece that is read from the left, and each name in one that is not.
         let (apart, before, after) = if right { (numbers(&text), "\u{2066}\u{202d}", "\u{202c}\u{2069}") } else { (names(&text), "\u{2067}", "\u{2069}") };
@@ -367,19 +397,27 @@ impl Sheet {
     }
     /// Lines no wider than this. A word that is too long on its own is cut.
     fn wrap(&self, text: &[(bool, &str)], size: f32, wide: f32) -> Vec<Pieces> {
-        let mut words: Vec<Pieces> = vec![Pieces::new()];
+        // Each with whether a space stands before it.
+        let mut words: Vec<(bool, Pieces)> = vec![(false, Pieces::new())];
+        let mut before = None;
         for (bold, c) in text.iter().flat_map(|(bold, t)| t.chars().map(|c| (*bold, c))) {
             if c.is_whitespace() {
-                words.push(Pieces::new());
-            } else if let Some(word) = words.last_mut() {
-                add(word, bold, c);
+                words.push((true, Pieces::new()));
+            } else {
+                if before.is_some_and(|b: char| !b.is_whitespace() && large::may_part(b, c)) {
+                    words.push((false, Pieces::new()));
+                }
+                if let Some(word) = words.last_mut() {
+                    add(&mut word.1, bold, c);
+                }
             }
+            before = Some(c);
         }
         let mut out = vec![Pieces::new()];
-        for word in words.into_iter().filter(|w| !w.is_empty()) {
+        for (space, word) in words.into_iter().filter(|w| !w.1.is_empty()) {
             let line = out.last().cloned().unwrap_or_default();
             let mut longer = line.clone();
-            if let (Some((before, _)), Some((after, _))) = (line.last(), word.first()) {
+            if let (true, Some((before, _)), Some((after, _))) = (space, line.last(), word.first()) {
                 add(&mut longer, *before && *after, ' ');
             }
             word.iter().for_each(|(bold, t)| t.chars().for_each(|c| add(&mut longer, *bold, c)));
@@ -496,8 +534,8 @@ fn ink(quiet: bool) -> Fill {
     Fill { paint: color.into(), opacity: NormalizedF32::ONE, rule: Default::default() }
 }
 
-pub fn write(paper: &Paper) -> anyhow::Result<Vec<u8>> {
-    let mut sheet = Sheet::new()?;
+pub fn write(paper: &Paper) -> Result<Vec<u8>> {
+    let mut sheet = Sheet::new(paper.large)?;
     sheet.turns = true;
     sheet.text(paper.club, 9.5, false, true, 0.0);
     sheet.y += 4.0;
@@ -555,10 +593,11 @@ pub struct BillPaper<'a> {
     pub note: &'a str,
     pub made_at: DateTime<Utc>,
     pub foot: &'a str,
+    pub large: Large,
 }
 
-pub fn write_bill(bill: &BillPaper) -> anyhow::Result<Vec<u8>> {
-    let mut sheet = Sheet::new()?;
+pub fn write_bill(bill: &BillPaper) -> Result<Vec<u8>> {
+    let mut sheet = Sheet::new(bill.large)?;
     sheet.text(bill.title, 19.0, true, false, 0.0);
     sheet.text(bill.number, 10.5, false, true, 0.0);
     sheet.y += 10.0;
@@ -591,8 +630,12 @@ pub fn write_bill(bill: &BillPaper) -> anyhow::Result<Vec<u8>> {
     finish(&sheet, &format!("{} {}", bill.title, bill.number), bill.foot, bill.made_at)
 }
 
-fn finish(sheet: &Sheet, title: &str, foot: &str, at: DateTime<Utc>) -> anyhow::Result<Vec<u8>> {
+fn finish(sheet: &Sheet, title: &str, foot: &str, at: DateTime<Utc>) -> Result<Vec<u8>> {
     let lacking = sheet.lacking(foot);
+    // Boxes in the place of a name would stand on the paper for good.
+    if sheet.large.iter().any(|f| matches!(f.get(), Some(None))) {
+        return Err(Error::because(503, "no_font", "Harbor could not write this paper right now. Nothing was changed. Try again in a minute."));
+    }
     if lacking > 0 {
         tracing::warn!(letters = lacking, "a paper has letters that its font does not have");
     }
@@ -646,7 +689,7 @@ fn finish(sheet: &Sheet, title: &str, foot: &str, at: DateTime<Utc>) -> anyhow::
         on.finish();
         page.finish();
     }
-    document.finish().map_err(|e| anyhow::anyhow!("a PDF could not be written: {e:?}"))
+    Ok(document.finish().map_err(|e| anyhow::anyhow!("a PDF could not be written: {e:?}"))?)
 }
 
 #[cfg(test)]
@@ -666,6 +709,7 @@ mod tests {
             signature: Some(("Zoë Şahin", Some(&[line]))),
             made_at: Utc::now(),
             foot: "Fingerprint",
+            large: Large::default(),
         };
         let bytes = write(&paper).unwrap();
         assert!(bytes.starts_with(b"%PDF") && bytes.len() < 200_000, "{}", bytes.len());
@@ -694,7 +738,7 @@ mod tests {
             "आरव शर्मा, क्षत्रिय, श्री, १२",
             "“quoted”, it’s 5 – 6 — 7 … 8\u{a0}000\u{202f}1 −2 № 3",
         ];
-        let sheet = Sheet::new().unwrap();
+        let sheet = Sheet::new(Large::default()).unwrap();
         for text in has {
             assert_eq!(sheet.lacks(text), Vec::<char>::new(), "{text}");
             for run in [false, true].iter().flat_map(|bold| sheet.runs(&[(*bold, text.into())], from_right(text))) {
@@ -702,15 +746,23 @@ mod tests {
                 assert!(run.text.chars().all(|c| letters.has(c)), "{run:?}");
             }
         }
-        for text in ["王小明", "さくら", "김민준"] {
-            assert_eq!(sheet.lacks(text).len(), text.chars().count(), "{text}");
+        assert!(sheet.large.iter().all(|f| f.get().is_none()));
+        for first in large::ALL {
+            let sheet = Sheet::new(first).unwrap();
+            for text in ["王小明", "陳大文", "佐々木 さくら", "ﾊﾅｺ", "김민준", "（株）５％"] {
+                assert_eq!(sheet.lacks(text), Vec::<char>::new(), "{first:?} {text}");
+            }
+            // A sign that all four have is drawn the way the reader writes it, and a Korean name in the Korean font.
+            assert_eq!(sheet.font_for('海', None), Some(OTHERS.len() + first as usize));
+            assert_eq!(sheet.font_for('김', None), Some(OTHERS.len() + Large::Korean as usize));
         }
+        assert_eq!(sheet.lacks("😀").len(), 1);
     }
 
     /// An amount, a phone number and a name in Latin letters are read from the left wherever they stand.
     #[test]
     fn a_line_in_two_directions_is_drawn_in_the_right_order() {
-        let sheet = Sheet::new().unwrap();
+        let sheet = Sheet::new(Large::default()).unwrap();
         // From the left to the right as it is seen. What is read from the right stands between two stars.
         let drawn = |text: &str| {
             let mut out: Vec<(bool, String)> = Vec::new();
@@ -752,7 +804,7 @@ mod tests {
     /// Whatever somebody writes, nothing is lost and nothing stops.
     #[test]
     fn no_text_stops_a_paper() {
-        let sheet = Sheet::new().unwrap();
+        let sheet = Sheet::new(Large::default()).unwrap();
         let signs: Vec<char> = "דa م1 (+-)٣.,/:$USD ก้े्\u{200f}\u{202e}\u{2067}\u{2069}\u{200d}\u{301}\u{a0}😀王".chars().collect();
         let mut seed = 7usize;
         for _ in 0..400 {
@@ -779,7 +831,7 @@ mod tests {
     /// Joined letters are narrower than the same ones apart, and no line is wider than its place.
     #[test]
     fn letters_that_are_joined_are_measured_and_cut_as_they_are_drawn() {
-        let sheet = Sheet::new().unwrap();
+        let sheet = Sheet::new(Large::default()).unwrap();
         let wide = |t: &str| sheet.width(&[(false, t.into())], 10.0);
         let apart = |t: &str| t.chars().map(|c| wide(&c.to_string())).sum::<f32>();
         assert!(wide("محمد") != apart("محمد") && wide("क्षत्रिय") < apart("क्षत्रिय") * 0.6);
@@ -811,7 +863,7 @@ mod tests {
             sum: format!("${n}.00"),
             strong: false,
         };
-        let mut sheet = Sheet::new().unwrap();
+        let mut sheet = Sheet::new(Large::default()).unwrap();
         sheet.sums(&(0..120).map(sum).collect::<Vec<_>>());
         assert!(sheet.pages.len() > 2);
         let marks: Vec<(usize, f32, &str)> = sheet
@@ -839,12 +891,64 @@ mod tests {
         assert_eq!(parts("**All of it**"), [(true, "All of it")]);
         assert_eq!(parts("5 * 3"), [(false, "5 * 3")]);
 
-        let sheet = Sheet::new().unwrap();
+        let sheet = Sheet::new(Large::default()).unwrap();
         let text = "Nobody dives **at the shallow end** or runs**.** ".repeat(20);
         let lines = sheet.wrap(&parts(&text), 10.0, 200.0);
         assert!(lines.len() > 5 && lines.iter().all(|l| sheet.width(l, 10.0) <= 200.0));
         let said: Vec<String> = lines.iter().map(|l| l.iter().map(|(_, t)| t.as_str()).collect()).collect();
         assert_eq!(said.join(" "), text.replace("**", "").trim());
         assert!(lines.iter().flatten().any(|(bold, t)| *bold && t.contains("at the shallow")));
+    }
+
+    #[test]
+    fn the_language_says_which_large_font_comes_first_and_then_the_country() {
+        for (language, country, want) in [
+            (Some("ja"), Some("TW"), Large::Japanese),
+            (Some("ko"), Some("US"), Large::Korean),
+            (Some("zh-HK"), Some("US"), Large::Traditional),
+            (Some("zh-CN"), Some("TW"), Large::Simplified),
+            (Some("zh"), Some("TW"), Large::Traditional),
+            (Some("zh"), Some("JP"), Large::Simplified),
+            (Some("en"), Some("JP"), Large::Japanese),
+            (None, Some("KR"), Large::Korean),
+            (None, Some("HK"), Large::Traditional),
+            (None, None, Large::Simplified),
+        ] {
+            assert_eq!(Large::of(language, country), want, "{language:?} {country:?}");
+        }
+    }
+
+    /// Chinese and Japanese have no spaces, and their signs stay with the word before or after them.
+    #[test]
+    fn a_line_ends_between_two_signs_where_it_may() {
+        let sheet = Sheet::new(Large::Japanese).unwrap();
+        let text = "Hello 水泳教室「はじめて」は、毎週月曜日です。（６才から）".repeat(4);
+        for wide in [60.0, 97.0, 131.0, 200.0] {
+            let lines: Vec<String> = sheet.wrap(&[(false, &text)], 10.5, wide).iter().map(|l| l.iter().map(|p| p.1.as_str()).collect()).collect();
+            let bare = |t: &str| t.replace(' ', "");
+            assert_eq!(bare(&lines.concat()), bare(&text));
+            for line in &lines {
+                assert!(sheet.width(&[(false, line.clone())], 10.5) <= wide, "{line}");
+                assert!(!line.starts_with(['、', '。', '」', '）', 'ー', 'っ']) && !line.ends_with(['「', '（']), "{line}");
+            }
+            // No line is left half empty.
+            assert!(lines.len() as f32 <= (sheet.width(&[(false, text.clone())], 10.5) / (wide - 35.0)).ceil(), "{wide} {}", lines.len());
+        }
+        assert!(sheet.runs(&[(true, "2027年".into())], false).iter().all(|r| !r.bold));
+        // Korean has spaces, and its words stay whole.
+        assert_eq!(sheet.wrap(&[(false, "수영 교실 안내")], 10.5, 24.0).len(), 3);
+    }
+
+    /// Without its font there is no paper, rather than one with boxes.
+    #[test]
+    fn a_paper_without_its_large_font_is_refused() {
+        let mut sheet = Sheet::new(Large::Korean).unwrap();
+        sheet.large = [const { OnceCell::new() }; 4];
+        let _ = sheet.large[Large::Korean as usize].set(None);
+        sheet.text("김민준", 10.5, false, false, 0.0);
+        assert!(finish(&sheet, "Receipt", "", Utc::now()).is_err());
+        let mut plain = Sheet::new(Large::Korean).unwrap();
+        plain.text("Kai Tanaka", 10.5, false, false, 0.0);
+        assert!(finish(&plain, "Receipt", "", Utc::now()).is_ok() && plain.large.iter().all(|f| f.get().is_none()));
     }
 }

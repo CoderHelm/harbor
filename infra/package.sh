@@ -16,10 +16,15 @@ cargo zigbuild --locked --release --features aws --target aarch64-unknown-linux-
 cp target/aarch64-unknown-linux-musl/release/harbor "$work/bootstrap"
 curl --proto =https -fsSL --retry 5 -o "$work/rds.pem" https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
 echo "$RDS_CA_SHA256  $work/rds.pem" | shasum -a 256 -c -
-chmod 755 "$work/bootstrap" && chmod 644 "$work/rds.pem"
+# The fonts that are too large to be a part of the program. Harbor reads them from the folder beside it.
+mkdir "$work/fonts"
+cp crates/harbor-server/fonts/large/* "$work/fonts/"
+chmod 755 "$work/bootstrap" "$work/fonts" && chmod 644 "$work/rds.pem" "$work"/fonts/*
 # The same files always make the same zip.
-TZ=UTC touch -t 202001010000 "$work/bootstrap" "$work/rds.pem"
-(cd "$work" && TZ=UTC zip -qX9 harbor.zip bootstrap rds.pem)
+TZ=UTC touch -t 202001010000 "$work/bootstrap" "$work/rds.pem" "$work"/fonts/*
+(cd "$work" && TZ=UTC zip -qX9 harbor.zip bootstrap rds.pem fonts/*)
+# An install and an update each stop at 150 MB, so a release has to stay well below.
+[ "$(wc -c < "$work/harbor.zip")" -lt 100000000 ] || { echo "harbor.zip is too large to be installed." >&2; exit 1; }
 
 node infra/build.mjs --version "$version" --program "$work/harbor.zip" --out "$out" ${notes:+--notes "$notes"}
 cp install.sh "$out/"

@@ -1276,6 +1276,7 @@ pub async fn file_letters(
             signature: None,
             made_at: now,
             foot: &format!("Text fingerprint {print}"),
+            large: pdf::Large::read_by(&mut *tx, Some(person), club.as_ref().map(|c| c.id)).await?,
         };
         let bytes = pdf::write(&paper)?;
         let key = format!("documents/letters/{id}.pdf");

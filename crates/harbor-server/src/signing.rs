@@ -1127,6 +1127,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
         signature: Some((&name, body.drawn.as_deref())),
         made_at: now,
         foot: &format!("Text fingerprint {}", paper.text_sha256),
+        large: pdf::Large::read_by(&mut tx, Some(link.signer_person_id), item.club_id).await?,
     })?;
     let key = format!("documents/signed/{id}.pdf");
     let until = locked_until(&mut tx, body.template_version_id, now).await?;
