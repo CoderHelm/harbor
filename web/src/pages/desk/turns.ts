@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const LEAST = 800;
 /** After this the screen says that it is still asking. */
 const SLOW = 1_500;
+/** So long an answer stays for the next one, which then takes its place. After that the screen waits, since a yes must not stand for somebody who is still asked about. */
+const NEXT = 400;
 
-export type Turn<A> = { id: number; /** Empty while it is asked. */ answer?: A; slow?: boolean };
+export type Turn<A> = { id: number; /** Empty while it is still asked after some time. Before that nothing is shown of it. */ answer?: A };
 
 /**
  * One scan after another. All are asked at once and shown in the order they came, each with its own answer, whichever is answered first.
@@ -21,14 +23,14 @@ export function useTurns<A>({ ask, stays, onShow }: { ask: (text: string) => Pro
     clearTimeout(timer.current);
     const at = performance.now(), next = line.current[0], stands = shown.current;
     const later = (ms: number) => { timer.current = window.setTimeout(step, Math.max(0, ms)); };
-    if (stands && at < (next ? stands.at + LEAST : stands.until)) return later((next ? stands.at + LEAST : stands.until) - at);
+    const until = !stands ? 0 : !next ? stands.until : Math.max(stands.at + LEAST, next.answer === undefined ? next.at + NEXT : 0);
+    if (at < until) return later(until - at);
     shown.current = undefined;
     if (!next) return setNow(undefined);
     if (next.answer === undefined) {
-      const slow = at - next.at >= SLOW;
-      setNow({ id: next.id, slow });
-      if (!slow) later(next.at + SLOW - at);
-      return;
+      if (at - next.at >= SLOW) return setNow({ id: next.id });
+      setNow(undefined);
+      return later(next.at + SLOW - at);
     }
     line.current.shift();
     shown.current = { id: next.id, at, until: at + its.current.stays(next.answer) };

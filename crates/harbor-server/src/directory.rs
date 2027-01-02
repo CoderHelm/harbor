@@ -347,6 +347,8 @@ impl Directory {
             .timeout(Duration::from_secs(8))
             // A provider that sends us elsewhere is not the one that was checked.
             .redirect(reqwest::redirect::Policy::none())
+            // A provider closes a connection that was quiet for a while. A code sent over it at that moment is lost, and is not sent again.
+            .pool_max_idle_per_host(0)
             .user_agent("harbor");
         if !local {
             http = http.https_only(true).dns_resolver(Arc::new(PublicOnly));
@@ -864,8 +866,62 @@ pub async fn seal(files: &Files, team: Option<Uuid>, provider: Uuid, secret: &st
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::sync::Mutex;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
+
+    /// A provider that gives one answer on each connection, and closes it when something more comes. Also gives back what it was sent.
+    pub(crate) async fn answers_once(answer: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let all = sent.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut line, _) = listener.accept().await.unwrap();
+                let all = all.clone();
+                tokio::spawn(async move {
+                    let Some(first) = request(&mut line).await else { return };
+                    all.lock().unwrap().push(first);
+                    let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}", answer.len());
+                    line.write_all(reply.as_bytes()).await.unwrap();
+                    if let Some(second) = request(&mut line).await {
+                        all.lock().unwrap().push(second);
+                    }
+                });
+            }
+        });
+        (address, sent)
+    }
+
+    /// A whole request with its body.
+    async fn request(line: &mut tokio::net::TcpStream) -> Option<String> {
+        let (mut bytes, mut part) = (Vec::new(), [0; 4096]);
+        loop {
+            let n = line.read(&mut part).await.ok().filter(|n| *n > 0)?;
+            bytes.extend_from_slice(&part[..n]);
+            let text = String::from_utf8_lossy(&bytes);
+            let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+            let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
+            if body.len() >= length {
+                return Some(text.into_owned());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_code_arrives_when_the_provider_closes_the_connection_from_before() {
+        let it = Directory::new(Keep::Folder("x".into()), Accounts::None, None, true).unwrap();
+        let (address, sent) = answers_once("{}").await;
+        it.read(it.http.get(&address)).await.unwrap_or_else(|t| panic!("{}", t.text));
+        // Long enough for the connection to be kept, if it is.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        it.read(it.http.post(&address).form(&[("code", "1")])).await.unwrap_or_else(|t| panic!("{}", t.text));
+        assert_eq!(sent.lock().unwrap().iter().filter(|r| r.ends_with("code=1")).count(), 1);
+    }
 
     #[test]
     fn a_range_that_leads_inside_is_refused_from_its_first_to_its_last_address() {

@@ -2,8 +2,9 @@
 //! again by the regular work, and waits for a person after a few tries that came no further.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::{Connection, FromRow, PgConnection};
@@ -23,8 +24,15 @@ use crate::zones::UNSURE;
 /// So often Harbor tries by itself.
 pub(super) const MOST: i32 = 5;
 
+/// How many minutes it waits after each of them, so that a run outlives more than an hour of trouble.
+const WAITS: [i32; 4] = [1, 5, 15, 60];
+
+/// After a try that found somebody else at the run, or no database.
+pub(super) const SOON: Duration = Duration::from_secs(60);
+
 const STOPPED: &str = "Harbor itself stopped before the end each time.";
 const CUT_OFF: &str = "The connection to the database was lost.";
+const CLOCK: &str = "Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.";
 
 /// A try that left somebody out.
 #[derive(Clone, Copy)]
@@ -53,7 +61,7 @@ pub(super) fn words(e: &Error) -> &'static str {
     match e {
         Error::Told(p) if p.kind == super::payments::BEING_ASKED => "A payment of somebody here was being asked for at that moment.",
         Error::Told(p) if p.detail == BUSY => "Somebody else was changing the same thing for too long.",
-        Error::Told(p) if p.kind == UNSURE => "Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.",
+        Error::Told(p) if p.kind == UNSURE => CLOCK,
         _ => "Something went wrong in Harbor, and its log says what.",
     }
 }
@@ -63,6 +71,8 @@ pub(super) struct Mine {
     run: Uuid,
     held_by: PgConnection,
     tries: i32,
+    /// How many payers were left when this try began.
+    waiting: i32,
 }
 
 fn key(run: Uuid) -> i64 {
@@ -78,7 +88,7 @@ pub(super) async fn take(app: &App, run: Uuid) -> Result<Option<Mine>> {
         .execute(&mut held_by)
         .await?;
     match sqlx::query("SELECT pg_advisory_lock($1)").bind(key(run)).execute(&mut held_by).await {
-        Ok(_) => Ok(Some(Mine { run, held_by, tries: 0 })),
+        Ok(_) => Ok(Some(Mine { run, held_by, tries: 0, waiting: 0 })),
         Err(e) if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("55P03") => {
             held_by.close().await?;
             Ok(None)
@@ -100,6 +110,18 @@ async fn left(db: &mut PgConnection, run: Uuid) -> sqlx::Result<(i32, i32)> {
         .await
 }
 
+/// When a run is to be tried again, as long as that is still to come.
+pub(super) async fn waits_until(app: &App, run: Uuid) -> Result<Option<DateTime<Utc>>> {
+    let sql = "SELECT w.next_at FROM billing.run_work w JOIN billing.run r ON r.id = w.run_id WHERE r.id = $1 AND r.state = 'running' AND w.next_at > now()";
+    Ok(sqlx::query_scalar(sql).bind(run).fetch_optional(&app.pool).await?)
+}
+
+/// Whether a run still goes on and has somebody to bill or charge.
+pub(super) async fn somebody_left(app: &App, run: Uuid) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id WHERE r.id = $1 AND r.state = 'running' AND i.state IN ('new', 'invoiced'))";
+    Ok(sqlx::query_scalar(sql).bind(run).fetch_one(&app.pool).await?)
+}
+
 impl Mine {
     /// Counts this try. False when there is nothing to do, or when it was tried too often.
     pub async fn begin(&mut self, app: &App) -> Result<bool> {
@@ -113,7 +135,7 @@ impl Mine {
         // Coming back only to ask about a payment is no new try.
         let counts = waiting > 0 || charging == 0;
         self.tries = sqlx::query_scalar(
-            "INSERT INTO billing.run_work AS w (run_id, tries, waiting) VALUES ($1, 1, $2) ON CONFLICT (run_id) DO UPDATE SET waiting = excluded.waiting, updated_at = now(),
+            "INSERT INTO billing.run_work AS w (run_id, tries, waiting) VALUES ($1, 1, $2) ON CONFLICT (run_id) DO UPDATE SET waiting = excluded.waiting, updated_at = now(), next_at = NULL,
                tries = CASE WHEN NOT $3 THEN w.tries WHEN excluded.waiting < w.waiting THEN 1 ELSE w.tries + 1 END RETURNING tries",
         )
         .bind(self.run)
@@ -122,6 +144,7 @@ impl Mine {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.waiting = waiting;
         if self.tries > MOST {
             self.not_done(app, Missed { why: STOPPED, often: true }).await?;
             return Ok(false);
@@ -137,15 +160,20 @@ impl Mine {
 
     /// Time ran out, which is no trouble.
     pub async fn late(&self, app: &App) -> Result<()> {
-        sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(self.run).execute(&app.pool).await?;
+        sqlx::query("UPDATE billing.run_work SET tries = 0, next_at = NULL, updated_at = now() WHERE run_id = $1").bind(self.run).execute(&app.pool).await?;
         Ok(())
     }
 
-    /// Says on the run what went wrong, and pauses it when it was tried often enough.
-    pub async fn not_done(&self, app: &App, missed: Missed) -> Result<()> {
-        let pause = missed.often || self.tries >= MOST;
+    /// Says on the run what went wrong, and when it is tried again. Pauses it when it was tried often enough. A try that brought
+    /// somebody further begins the count anew, so that small troubles in a large run do not add up. A clock that is not certain is
+    /// no failed try: the run waits until it is, however long that takes, and nobody has to let it go on.
+    pub async fn not_done(&self, app: &App, missed: Missed) -> Result<Option<DateTime<Utc>>> {
         let mut tx = app.pool.begin().await?;
-        let who = match left(&mut tx, self.run).await?.0 {
+        let waiting = left(&mut tx, self.run).await?.0;
+        let clock = missed.why == CLOCK;
+        let tries = if waiting < self.waiting { 0 } else { self.tries - i32::from(clock) };
+        let pause = !clock && (missed.often || tries >= MOST);
+        let who = match waiting {
             0 => "nobody is waiting, but the run did not reach its end".to_string(),
             1 => "1 payer is not done yet".into(),
             n => format!("{n} payers are not done yet"),
@@ -154,7 +182,7 @@ impl Mine {
             format!("Harbor tried {MOST} times, and {who}. {} See who is waiting, and then go on.", missed.why)
         } else {
             let who = who.replacen("nobody", "Nobody", 1);
-            format!("{who}. {} Harbor tries again within a few minutes.", missed.why)
+            format!("{who}. {}", missed.why)
         };
         let version: Option<i32> = sqlx::query_scalar(
             "UPDATE billing.run SET failure = $2, state = CASE WHEN $3 THEN 'paused' ELSE state END, updated_at = CASE WHEN $3 THEN now() ELSE updated_at END, version = version + 1
@@ -169,8 +197,21 @@ impl Mine {
             tracing::warn!(run = %self.run, "a billing run paused after several tries");
             event(&mut tx, &harbor(), "billing_run.trouble", ("billing_run", self.run), version, json!({})).await?;
         }
+        // One payer may have had more tries than the run since it last came further.
+        let next = sqlx::query_scalar(
+            "UPDATE billing.run_work SET tries = $2, waiting = $3, updated_at = now(), next_at = CASE WHEN NOT $4 THEN now() + make_interval(mins => ($5::int[])[
+               least(cardinality($5::int[]), greatest(1, $2, (SELECT max(tries) FROM billing.run_item WHERE run_id = $1 AND state IN ('new', 'invoiced'))))]) END WHERE run_id = $1 RETURNING next_at",
+        )
+        .bind(self.run)
+        .bind(tries)
+        .bind(waiting)
+        .bind(pause)
+        .bind(if clock { &WAITS[..1] } else { &WAITS[..] })
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
         tx.commit().await?;
-        Ok(())
+        Ok(next)
     }
 
     pub async fn let_go(self) {
