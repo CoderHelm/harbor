@@ -63,7 +63,7 @@ export function Classes() {
       : <Day {...shown} day={day} today={today} now={now} />;
   return (
     <>
-      <Ways />
+      <Ways on="/my/classes" />
       <header className="m-head">
         <h1 tabIndex={-1}>{people.length < 2 ? "Classes" : <Choose name={`Classes for ${person?.name ?? "everyone"}`} all={[["", "Everyone"], ...people.map((p) => [p.id, p.name] as [string, string])]} value={person?.id ?? ""} onChoose={(v) => at.put({ for: v || undefined, kinds: undefined })} />}</h1>
         {wide ? club && <><span className="m-note">{days7(from)}</span>{clubs!.length > 1 && <span><Clubs club={club} clubs={clubs!} onChoose={(c) => at.put({ club: c, kinds: undefined })} /></span>}<button type="button" className="m-tool" onClick={() => at.put({ day: from === today ? second : undefined })}>{from === today ? "Next week" : "This week"}</button></>
@@ -76,11 +76,16 @@ export function Classes() {
   );
 }
 
-/** What can be booked: classes, and courts and fields where a club has some for its members. Who it is for, the day and the club go along. */
-export function Ways({ spaces }: { /** These are the courts and fields. */ spaces?: boolean }) {
-  const some = useClubs().data?.some((c) => c.spaces), at = useChosen(), go = useNavigate();
+/** What can be booked, in this order, and whether a club has it. */
+const ways: [to: string, name: string, has: (club: NonNullable<ReturnType<typeof useClubs>["data"]>[number]) => boolean][] = [
+  ["/my/classes", "Classes", () => true],
+  ["/my/spaces", "Courts and fields", (c) => c.spaces],
+];
+/** The words on top that lead from one to the other, where a club has more than classes. Who it is for, the day and the club go along. */
+export function Ways({ on }: { /** The address of the page it stands on. */ on: string }) {
+  const clubs = useClubs().data ?? [], at = useChosen(), go = useNavigate(), some = ways.filter(([, , has]) => clubs.some(has));
   const to = (page: string) => { const with_ = new URLSearchParams(at.search); with_.delete("kinds"); go(`${page}${with_.size ? `?${with_}` : ""}`); };
-  return some && <div className="m-names" role="group" aria-label="What to book"><button type="button" aria-pressed={!spaces} onClick={() => to("/my/classes")}>Classes</button><button type="button" aria-pressed={Boolean(spaces)} onClick={() => to("/my/spaces")}>Courts and fields</button></div>;
+  return some.length > 1 && <div className="m-names" role="group" aria-label="What to book">{some.map(([page, name]) => <button key={page} type="button" aria-pressed={page === on} onClick={() => to(page)}>{name}</button>)}</div>;
 }
 
 /** Words that open a short list to choose from. */

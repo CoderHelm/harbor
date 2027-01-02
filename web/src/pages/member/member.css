@@ -72,7 +72,7 @@
 .m-days button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; min-height: 56px; padding: 5px 0 0; border-radius: 8px; font-size: var(--low); line-height: 1.3; color: var(--mute); } .m-days span { font-size: min(var(--low), 4.3vw); } .m-days b { font-size: var(--part); line-height: 1.35; color: var(--ink); } .m-days i { width: 5px; height: 5px; margin-top: 2px; border-radius: 50%; } .m-days .m-has i { background: currentColor; }
 .m-days [aria-pressed="true"] { background: var(--ink); color: var(--page); } .m-days [aria-pressed="true"] b { color: inherit; } .m-days .m-has:not([aria-pressed="true"]) i { background: var(--ink); } .m-days .m-turn { flex: 0 0 32px; justify-content: center; padding: 0; color: var(--ink); }
 
-.m-times button { min-width: 44px; color: var(--ink); text-align: left; }
+.m-times { flex-wrap: wrap; gap: 0 14px; } .m-times button { min-width: 44px; color: var(--ink); text-align: left; }
 
 /* A class */
 .m-class > h1 { font-size: 1.875rem; line-height: 1.2; } .m-lead { margin: 4px 0 18px; font-size: var(--part); line-height: 1.4; } .m-class > .m-dl { border-top: 1px solid var(--line); } .m-class > h2 { margin: 24px 0 4px; } .m-class > .m-note { margin-top: 16px; }

@@ -68,7 +68,7 @@ export function Spaces({ club: its }: { /** Leave out for the one in the address
   );
   return (
     <>
-      <Ways spaces />
+      <Ways on="/my/spaces" />
       {/* The words above say it already, where there are some */}
       <h1 className={clubs?.some((c) => c.spaces) ? "hidden" : undefined} tabIndex={-1}>Courts and fields</h1>
       {where}
@@ -129,7 +129,7 @@ function SpacePage({ space: s, club, clubs, day, who, people, note, own, onWho, 
         <h2>Which time?</h2>
         {parts.map(([name, a, b]) => {
           const its = times.filter((t) => { const h = hourThere(t.starts_at, zone); return h >= a && h < b; }), word = name[0]!.toUpperCase() + name.slice(1);
-          return its.length > 0 && <div key={name}><h3>{word}</h3><div className="m-names m-kinds m-times" role="group" aria-label={word}>{its.map((t) => <button key={t.starts_local} type="button" aria-label={hour(t.starts_at, zone)} aria-pressed={t === time} onClick={() => choose(() => setStart(t.starts_local))}>{clock(t.starts_at, zone).time}</button>)}</div></div>;
+          return its.length > 0 && <div key={name}><h3>{word}</h3><div className="m-names m-times" role="group" aria-label={word}>{its.map((t) => <button key={t.starts_local} type="button" aria-label={hour(t.starts_at, zone)} aria-pressed={t === time} onClick={() => choose(() => setStart(t.starts_local))}>{clock(t.starts_at, zone).time}</button>)}</div></div>;
         })}
       </>}
       <div className="m-foot">
