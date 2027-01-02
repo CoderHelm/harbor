@@ -1034,3 +1034,42 @@ async fn a_parent_books_for_several_one_by_one(pool: PgPool) {
     assert_eq!(places().await, 1);
     end(&main).await;
 }
+
+/// Only to measure: it ends red and says the times.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_fits_with_forty_classes_a_day(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let place = a.place(&main).await;
+    let start = a.get(&format!("/classes?club_id={club}")).await["from"].as_str().unwrap().parse::<chrono::NaiveDate>().unwrap();
+    let to = start + chrono::Days::new(13);
+    sqlx::query(
+        "INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, waitlist_size, state, published_at)
+         SELECT gen_random_uuid(), x.activity_id, x.club_id, x.starts_at + (d.day - x.on_date) * interval '24 hours', x.ends_at + (d.day - x.on_date) * interval '24 hours', d.day, x.capacity, x.waitlist_size, 'published', now()
+         FROM (SELECT g::date AS day, 40 - (SELECT count(*) FROM bookings.session s WHERE s.club_id = $1 AND s.on_date = g::date AND s.state = 'published' AND s.offering_id IS NULL) AS missing
+               FROM generate_series($2::date, $3::date, interval '1 day') g) d
+         CROSS JOIN LATERAL (SELECT s.* FROM bookings.session s WHERE s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND s.on_date BETWEEN $2 AND $3 ORDER BY s.id LIMIT greatest(d.missing, 0)) x",
+    )
+    .bind(uuid(&json!(club)))
+    .bind(start)
+    .bind(to)
+    .execute(&place.pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE bookings.session").execute(&place.pool).await.unwrap();
+    let span = format!("club_id={club}&from={start}&to={to}");
+    let all = a.get(&format!("/classes?{span}")).await["classes"].as_array().unwrap().len();
+    let people: Vec<Value> = a.get("/entry-code").await["people"].as_array().unwrap().clone();
+    let mut times = Vec::new();
+    for _ in 0..10 {
+        for p in &people {
+            let began = std::time::Instant::now();
+            let n = a.get(&format!("/classes/fits?{span}&person_id={}", p.as_str().unwrap())).await["class_ids"].as_array().unwrap().len();
+            times.push((began.elapsed().as_millis(), n));
+        }
+    }
+    panic!("MEASURED {all} classes in 14 days, (milliseconds, how many fit): {times:?}");
+}
