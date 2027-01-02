@@ -487,7 +487,7 @@ async fn unread_about(app: &App, accounts: &[Uuid], of: &[Gone], since: Option<D
     for account in accounts {
         let unread = app.files.list(&format!("{}/{account}", provider::UNREAD)).await?;
         // With no more room the next ones are not kept, so what is there does not say what came.
-        full += if unread.len() >= provider::KEEPS && unread.iter().any(|f| late(f)) { unread.len() } else { 0 };
+        full += if unread.len() >= provider::KEEPS { unread.len() } else { 0 };
         files.extend(unread);
     }
     let waits = app.files.list("payments/asks").await?;
