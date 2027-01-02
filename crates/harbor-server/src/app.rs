@@ -136,6 +136,8 @@ pub enum Job {
     Remind,
     /// Reads what the domain of a sender says about it.
     Sender(Uuid),
+    /// Looks whether the records of a domain for email are there.
+    Domain(Uuid),
     /// Deletes papers whose time is up.
     Keep,
     /// Look stored ways to pay up at their provider.
@@ -349,7 +351,7 @@ impl App {
     fn work_on(&self, job: Job, deadline: Option<Instant>) -> Step<'_> {
         match job {
             // In a copy of the demo nothing is sent, nobody is reminded and nothing outside is asked.
-            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => Box::pin(async { Ok(()) }),
+            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) | Job::Domain(_) if self.place.is_some() => Box::pin(async { Ok(()) }),
             Job::Check(id) => Box::pin(imports::check(self, id)),
             Job::Load(id) => Box::pin(async move { self.or_later(job, imports::load(self, id, deadline).await?).await }),
             Job::Export(id) => Box::pin(async move { self.or_later(job, jobs::export(self, id).await?).await }),
@@ -368,6 +370,7 @@ impl App {
             Job::Word(id) => Box::pin(routing::take_word(self, id)),
             Job::Remind => Box::pin(messages::remind::run(self)),
             Job::Sender(id) => Box::pin(routing::check_sender(self, id)),
+            Job::Domain(id) => Box::pin(routing::look_for_records(self, id)),
             Job::Preview(id) => Box::pin(async move {
                 billing::runs::preview(self, id).await?;
                 billing::by_itself::worked_out(self, id).await
@@ -409,7 +412,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 13] = [
+        let steps: [Step<'_>; 14] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -430,6 +433,7 @@ impl App {
                 seen
             }),
             Box::pin(setup::keep(self)),
+            Box::pin(messages::domains::keep(self)),
         ];
         let mut done = Ok(());
         for step in steps {
@@ -1106,6 +1110,9 @@ fn message_routes() -> OpenApiRouter<App> {
         .routes(routes!(messages::approve_links))
         .routes(routes!(messages::setup::word).layer(DefaultBodyLimit::max(messages::setup::MAX_WORD)))
         .routes(routes!(messages::setup::read_check, messages::setup::check))
+        .routes(routes!(messages::domains::list, messages::domains::add))
+        .routes(routes!(messages::domains::check))
+        .routes(routes!(messages::domains::add_records))
         .routes(routes!(messages::setup::read, messages::setup::save))
         .routes(routes!(messages::setup::read_rule, messages::setup::save_rule))
         .routes(routes!(messages::prices::waiting, messages::prices::answer))

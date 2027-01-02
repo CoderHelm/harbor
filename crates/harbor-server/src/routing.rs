@@ -512,17 +512,32 @@ pub enum Word {
         adapter: Uuid,
         found: Vec<messages::records::SenderRecord>,
     },
+    /// Which records of a domain are there.
+    Seen {
+        domain: Uuid,
+        seen: std::collections::BTreeMap<String, String>,
+    },
 }
 
 /// Looks up the records of a sender's domain, or asks the function that can.
 pub async fn check_sender(app: &App, adapter: Uuid) -> Result<()> {
-    let (domain, dkim, ses) = messages::setup::sender(&mut *app.pool.acquire().await?, adapter).await?;
+    let (domain, dkim, ses, signs) = messages::setup::sender(&mut *app.pool.acquire().await?, adapter).await?;
     if app.calls_out() {
-        let found = messages::setup::look_up(domain, dkim, ses).await;
+        let found = messages::setup::look_up(domain, dkim, ses, signs).await;
         return messages::setup::save_check(app, adapter, &found).await;
     }
-    app.files.put(&format!("outgoing/look-{adapter}.json"), serde_json::to_vec(&Lookup { adapter, domain, dkim, ses })?).await?;
+    app.files.put(&format!("outgoing/look-{adapter}.json"), serde_json::to_vec(&Lookup { adapter, domain, dkim, ses, signs, names: None })?).await?;
     Ok(())
+}
+
+/// The same for the records of a domain that Amazon SES waits for.
+pub async fn look_for_records(app: &App, id: Uuid) -> Result<()> {
+    let (domain, names) = messages::domains::wanted(&mut *app.pool.acquire().await?, id).await?;
+    if app.calls_out() {
+        return messages::domains::save_seen(app, id, &messages::domains::look_up(domain, names).await).await;
+    }
+    let ask = Lookup { adapter: id, domain, dkim: None, ses: true, signs: None, names: Some(names) };
+    Ok(app.files.put(&format!("outgoing/look-{id}.json"), serde_json::to_vec(&ask)?).await?)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -531,6 +546,11 @@ pub struct Lookup {
     pub domain: String,
     pub dkim: Option<String>,
     pub ses: bool,
+    #[serde(default)]
+    pub signs: Option<bool>,
+    /// The records of a domain, when it is about those and not about a sender.
+    #[serde(default)]
+    pub names: Option<Vec<String>>,
 }
 
 /// Reads what the function outside wrote.
@@ -544,6 +564,7 @@ pub async fn take_word(app: &App, word: Uuid) -> Result<()> {
                 messages::setup::heard(app, "email", &word).await?;
             }
             Word::Looked { adapter, found } => messages::setup::save_check(app, adapter, &found).await?,
+            Word::Seen { domain, seen } => messages::domains::save_seen(app, domain, &seen).await?,
         }
         app.files.remove(&key).await?;
     }

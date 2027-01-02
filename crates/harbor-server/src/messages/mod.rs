@@ -21,6 +21,7 @@ use crate::people;
 use crate::schedule::time;
 
 pub mod coaches;
+pub mod domains;
 pub mod editor;
 pub mod facts;
 pub mod kinds;

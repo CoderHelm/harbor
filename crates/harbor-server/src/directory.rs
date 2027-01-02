@@ -48,11 +48,26 @@ pub enum Question {
     /// Throw a provider's secret away.
     Forget { provider: Uuid },
     /// Change a password account.
-    Account { act: Act, username: String, name: String },
+    Account {
+        act: Act,
+        username: String,
+        name: String,
+        /// How a first invitation goes out, where the club has a verified domain. Without it AWS sends its own email.
+        #[serde(default)]
+        letter: Option<Letter>,
+    },
     /// Make the password accounts of a team, which are its own. Asked again, it finds what it made.
     Open { origin: String, name: String },
     /// Throw away the password accounts of a team and every secret it has.
     Close,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Letter {
+    /// The sender, such as "Tidewater <hello@example.com>".
+    pub from: String,
+    /// Where Harbor is opened.
+    pub address: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +292,8 @@ pub enum Accounts {
     Cognito {
         client: aws_sdk_cognitoidentityprovider::Client,
         pool: String,
+        /// Sends the first invitations of a club that has a verified domain.
+        mail: Option<aws_sdk_sesv2::Client>,
     },
     /// Each team has a pool of its own, made when the team is.
     #[cfg(feature = "aws")]
@@ -422,7 +439,7 @@ impl Directory {
             }
             Question::Reach { way } => self.reach(&way).await?,
             Question::Forget { provider } => self.keep.remove(&provider.to_string()).await?,
-            Question::Account { act, username, name } => self.account(act, &username, &name).await?,
+            Question::Account { act, username, name, letter } => self.account(act, &username, &name, letter.as_ref()).await?,
             Question::Open { origin, name } => {
                 self.ready(files).await?;
                 answer.page = self.open_accounts(&origin, &name).await?;
@@ -703,12 +720,12 @@ impl Directory {
         }
     }
 
-    async fn account(&self, act: Act, username: &str, name: &str) -> Told<()> {
+    async fn account(&self, act: Act, username: &str, name: &str, letter: Option<&Letter>) -> Told<()> {
         #[cfg(feature = "aws")]
         let accounts = match &self.accounts {
             Accounts::Each(pools) => {
                 let own = self.own().await?.ok_or_else(|| trouble(TroubleKind::Setup, "The password accounts of this team are not made yet."))?;
-                Accounts::Cognito { client: pools.client.clone(), pool: own.pool }
+                Accounts::Cognito { client: pools.client.clone(), pool: own.pool, mail: None }
             }
             other => other.clone(),
         };
@@ -718,16 +735,19 @@ impl Directory {
             #[cfg(feature = "aws")]
             Accounts::Each(_) => Err(trouble(TroubleKind::Setup, "The password accounts of this team are not made yet.")),
             Accounts::None => {
-                let _ = (act, username, name);
+                let _ = (act, username, name, letter);
                 Err(trouble(TroubleKind::Setup, "This copy of Harbor has no password accounts. Make a sign-in link for them instead."))
             }
             #[cfg(feature = "aws")]
-            Accounts::Cognito { client, pool } => {
+            Accounts::Cognito { client, pool, mail } => {
                 use aws_sdk_cognitoidentityprovider::error::ProvideErrorMetadata;
                 use aws_sdk_cognitoidentityprovider::types::SoftwareTokenMfaSettingsType;
                 let code = |e: &dyn ProvideErrorMetadata| e.code().unwrap_or("NoAnswer").to_string();
                 let done = match act {
-                    Act::Invite | Act::InviteAgain => return invite(client, pool, username, name, act == Act::InviteAgain).await,
+                    Act::Invite | Act::InviteAgain => {
+                        let letter = mail.as_ref().zip(letter).filter(|_| act == Act::Invite);
+                        return invite(client, pool, username, name, act == Act::InviteAgain, letter).await;
+                    }
                     Act::Off => match client.admin_disable_user().user_pool_id(pool).username(username).send().await {
                         Ok(_) => client.admin_user_global_sign_out().user_pool_id(pool).username(username).send().await.map(|_| ()).map_err(|e| code(&e)),
                         Err(e) => Err(code(&e)),
@@ -760,10 +780,17 @@ impl Directory {
 /// What somebody reads when an invitation may have gone out and may not.
 pub(crate) const UNSURE: &str = "We could not tell whether the invitation was sent. Ask them to look for it, or send it again.";
 
-/// Makes the password account and lets AWS send the first password, or a new one. Each email is asked for once: a second
+/// Makes the password account and has the first password sent, or a new one. Each email is asked for once: a second
 /// try after an answer that was lost would send a second email.
 #[cfg(feature = "aws")]
-async fn invite(client: &aws_sdk_cognitoidentityprovider::Client, pool: &str, username: &str, name: &str, again: bool) -> Told<()> {
+async fn invite(
+    client: &aws_sdk_cognitoidentityprovider::Client,
+    pool: &str,
+    username: &str,
+    name: &str,
+    again: bool,
+    letter: Option<(&aws_sdk_sesv2::Client, &Letter)>,
+) -> Told<()> {
     use aws_sdk_cognitoidentityprovider::config::{Config, retry::RetryConfig};
     use aws_sdk_cognitoidentityprovider::error::ProvideErrorMetadata;
     use aws_sdk_cognitoidentityprovider::types::{AttributeType, DeliveryMediumType, MessageActionType};
@@ -779,6 +806,35 @@ async fn invite(client: &aws_sdk_cognitoidentityprovider::Client, pool: &str, us
     }
     let field = |n: &str, v: &str| AttributeType::builder().name(n).value(v).build().map_err(|e| Trouble::from(anyhow::Error::from(e)));
     let ask = ask().user_attributes(field("email", username)?).user_attributes(field("email_verified", "true")?).user_attributes(field("name", name)?);
+    if let Some((mail, letter)) = letter {
+        // It is made here, goes into the account and into the email, and is kept nowhere.
+        let first = first_password();
+        let made = ask.message_action(MessageActionType::Suppress).temporary_password(&first).customize().config_override(once()).send().await;
+        match made {
+            Ok(_) => {}
+            // No email leaves with this question, so it is certain that none did.
+            Err(e) if e.code().is_none_or(|c| c == "InternalErrorException") => {
+                return Err(trouble(TroubleKind::Unreachable, "The invitation was not sent, because AWS did not answer. Send it again."));
+            }
+            Err(e) => return Err(not_invited(e.code(), again)),
+        }
+        return match write_to(mail, letter, username, &first).await {
+            Mailed::Sent => Ok(()),
+            Mailed::Unsure => Err(trouble(TroubleKind::Unreachable, UNSURE)),
+            // SES turned it down, so nobody has this password. AWS makes another one and sends it from its own address.
+            Mailed::Refused => {
+                let resend = client.admin_create_user().user_pool_id(pool).username(username).desired_delivery_mediums(DeliveryMediumType::Email);
+                resend
+                    .message_action(MessageActionType::Resend)
+                    .customize()
+                    .config_override(once())
+                    .send()
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| not_invited(e.code(), true))
+            }
+        };
+    }
     ask.customize().config_override(once()).send().await.map(|_| ()).map_err(|e| not_invited(e.code(), again))
 }
 
@@ -787,6 +843,50 @@ async fn invite(client: &aws_sdk_cognitoidentityprovider::Client, pool: &str, us
 fn counted_again(now: DateTime<Utc>) -> DateTime<Utc> {
     let hour = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc() + chrono::TimeDelta::hours(9);
     if hour > now { hour } else { hour + chrono::TimeDelta::days(1) }
+}
+
+#[cfg(feature = "aws")]
+enum Mailed {
+    Sent,
+    Refused,
+    Unsure,
+}
+
+/// Sends the first password once. What SES says is never written down with it.
+#[cfg(feature = "aws")]
+async fn write_to(mail: &aws_sdk_sesv2::Client, letter: &Letter, to: &str, first: &str) -> Mailed {
+    use aws_sdk_sesv2::config::{Config, retry::RetryConfig};
+    use aws_sdk_sesv2::error::ProvideErrorMetadata;
+    use aws_sdk_sesv2::types::{Body, Content, Destination, EmailContent, Message};
+    let address = &letter.address;
+    let text = format!(
+        "Harbor is ready at {address}\n\nSign in as {to} with this first password: {first}\n\nIt works for seven days. You then choose your own password and set up an authenticator app.\n"
+    );
+    let content = |t: &str| Content::builder().data(t).charset("UTF-8").build();
+    let (Ok(subject), Ok(text)) = (content("Your Harbor sign in"), content(&text)) else { return Mailed::Refused };
+    let message = Message::builder().subject(subject).body(Body::builder().text(text).build()).build();
+    let ask = mail.send_email().from_email_address(crate::aws::sender(&letter.from, None)).destination(Destination::builder().to_addresses(to).build());
+    let once = Config::builder().retry_config(RetryConfig::disabled());
+    match ask.content(EmailContent::builder().simple(message).build()).customize().config_override(once).send().await {
+        Ok(_) => Mailed::Sent,
+        Err(e) => {
+            let status = e.raw_response().map(|r| r.status().as_u16());
+            tracing::warn!(code = e.code().unwrap_or("NoAnswer"), status, "Amazon SES did not say that an invitation was sent");
+            match status {
+                Some(400..=499) => Mailed::Refused,
+                _ if matches!(e, aws_sdk_sesv2::error::SdkError::ConstructionFailure(_)) => Mailed::Refused,
+                _ => Mailed::Unsure,
+            }
+        }
+    }
+}
+
+/// 20 letters and digits nobody mixes up, and one sign of each kind for a pool that asks for them.
+#[cfg(feature = "aws")]
+fn first_password() -> String {
+    const FROM: &[u8] = b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let letters: String = (0..20).map(|_| FROM[rand::random_range(0..FROM.len())] as char).collect();
+    format!("{letters}-hB7")
 }
 
 /// Why no invitation went out, or that nobody can tell.
@@ -984,10 +1084,11 @@ pub(crate) mod tests {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let left = Arc::new(std::sync::Mutex::new(answers.iter().map(|(s, c)| (*s, c.to_string())).rev().collect::<Vec<_>>()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let here = format!("http://{}", listener.local_addr().unwrap());
         let config = aws_sdk_cognitoidentityprovider::Config::builder()
             .behavior_version(aws_sdk_cognitoidentityprovider::config::BehaviorVersion::latest())
             .region(aws_sdk_cognitoidentityprovider::config::Region::new("us-east-1"))
-            .endpoint_url(format!("http://{}", listener.local_addr().unwrap()))
+            .endpoint_url(&here)
             .allow_no_auth()
             .build();
         let heard = asked.clone();
@@ -1004,7 +1105,14 @@ pub(crate) mod tests {
         });
         tokio::spawn(async move { axum::serve(listener, app).await });
         let dir = tempfile::tempdir().unwrap().keep();
-        let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::from_conf(config), pool: "pool".into() };
+        let ses = aws_sdk_sesv2::Config::builder()
+            .behavior_version(aws_sdk_sesv2::config::BehaviorVersion::latest())
+            .region(aws_sdk_sesv2::config::Region::new("us-east-1"))
+            .endpoint_url(&here)
+            .allow_no_auth()
+            .build();
+        let mail = Some(aws_sdk_sesv2::Client::from_conf(ses));
+        let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::from_conf(config), pool: "pool".into(), mail };
         (Directory::new(Keep::Folder(dir.join("secrets")), accounts, None, true).unwrap(), Files::Folder(dir), asked)
     }
 
@@ -1013,7 +1121,7 @@ pub(crate) mod tests {
     async fn invites(act: Act, answers: &[(u16, &str)]) -> (String, Vec<String>) {
         let (directory, files, asked) = accounts(answers).await;
         let id = Uuid::now_v7();
-        send(&files, id, &Question::Account { act, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into() }).await.unwrap();
+        send(&files, id, &Question::Account { act, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into(), letter: None }).await.unwrap();
         for _ in 0..2 {
             directory.act_on_file(&files, &super::request(id)).await.unwrap();
         }
@@ -1085,13 +1193,88 @@ pub(crate) mod tests {
         let (directory, files, asked) = accounts(&[]).await;
         let id = Uuid::now_v7();
         directory
-            .act(&files, id, Question::Account { act: Act::Invite, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into() })
+            .act(&files, id, Question::Account { act: Act::Invite, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into(), letter: None })
             .await
             .unwrap();
         // AWS makes the first password itself and is told none.
         assert!(asked.lock().unwrap()[0].get("TemporaryPassword").is_none());
         let kept = files.get(&reply(id)).await.unwrap().unwrap();
         assert!(!String::from_utf8_lossy(&kept).contains("iris"));
+    }
+
+    /// Invites with the domain of the club. Gives what somebody reads, what was asked of AWS, and all that was kept in files.
+    #[cfg(feature = "aws")]
+    async fn writes(act: Act, answers: &[(u16, &str)]) -> (String, Vec<Value>, String) {
+        let (directory, files, asked) = accounts(answers).await;
+        let id = Uuid::now_v7();
+        let letter = Some(Letter { from: "Tidewater <hello@tidewater.example.com>".into(), address: "https://harbor.tidewater.example.com".into() });
+        send(&files, id, &Question::Account { act, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into(), letter }).await.unwrap();
+        let mut kept = String::from_utf8(files.get(&super::request(id)).await.unwrap().unwrap()).unwrap();
+        for _ in 0..2 {
+            directory.act_on_file(&files, &super::request(id)).await.unwrap();
+        }
+        let answer = files.get(&reply(id)).await.unwrap().unwrap();
+        kept.push_str(&String::from_utf8(answer.clone()).unwrap());
+        let says = serde_json::from_slice::<Answer>(&answer).unwrap().trouble.map(|t| t.text).unwrap_or_default();
+        let asked = asked.lock().unwrap().clone();
+        (says, asked, kept)
+    }
+
+    #[cfg(feature = "aws")]
+    #[tokio::test]
+    async fn the_first_password_goes_out_from_the_clubs_domain_and_is_kept_nowhere() {
+        let logs = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        struct Into(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Into {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let to = logs.clone();
+        let log = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_writer(move || Into(to.clone())).finish();
+        let _on = tracing::subscriber::set_default(log);
+        let mut before = String::new();
+        // It went out, SES turned it down, and its answer was lost.
+        for answers in [&[][..], &[(200, ""), (400, "MessageRejected")], &[(200, ""), (500, "")]] {
+            let (_, asked, kept) = writes(Act::Invite, answers).await;
+            let first = asked[0]["TemporaryPassword"].as_str().unwrap().to_string();
+            assert_eq!(asked[0]["MessageAction"], "SUPPRESS");
+            assert!(first.len() > 20 && first != before, "another one each time");
+            let sent = &asked[1];
+            assert!(sent["Content"]["Simple"]["Body"]["Text"]["Data"].as_str().unwrap().contains(&first));
+            assert!(sent["FromEmailAddress"].as_str().unwrap().contains("hello@tidewater.example.com"));
+            assert!(!kept.contains(&first), "it is in a file");
+            assert!(!String::from_utf8_lossy(&logs.lock().unwrap()).contains(&first), "it is in the log");
+            before = first;
+        }
+        assert!(String::from_utf8_lossy(&logs.lock().unwrap()).contains("Amazon SES did not say"), "the log was looked at");
+    }
+
+    #[cfg(feature = "aws")]
+    #[tokio::test]
+    async fn a_lost_answer_of_ses_sends_no_second_invitation() {
+        let kinds = |asked: &[Value]| asked.iter().map(|a| a["MessageAction"].as_str().unwrap_or("mail").to_string()).collect::<Vec<_>>();
+        let (says, asked, _) = writes(Act::Invite, &[]).await;
+        assert_eq!((says.as_str(), kinds(&asked)), ("", vec!["SUPPRESS".into(), "mail".into()]));
+        for lost in [(500, ""), (503, "ServiceUnavailable")] {
+            let (says, asked, _) = writes(Act::Invite, &[(200, ""), lost]).await;
+            assert_eq!((says.as_str(), kinds(&asked)), (UNSURE, vec!["SUPPRESS".into(), "mail".into()]));
+        }
+        // Turned down for certain, so AWS sends another password from its own address.
+        let (says, asked, _) = writes(Act::Invite, &[(200, ""), (400, "MessageRejected")]).await;
+        assert_eq!((says.as_str(), kinds(&asked)), ("", vec!["SUPPRESS".into(), "mail".into(), "RESEND".into()]));
+        // Without an account there is no email.
+        let (says, asked, _) = writes(Act::Invite, &[(500, "InternalErrorException")]).await;
+        assert!(says.contains("was not sent") && asked.len() == 1, "{says}");
+        let (says, asked, _) = writes(Act::Invite, &[(400, "UsernameExistsException")]).await;
+        assert!(says.contains("already have a password account") && asked.len() == 1, "{says}");
+        // Send again always goes through AWS, which makes a new password.
+        let (says, asked, _) = writes(Act::InviteAgain, &[]).await;
+        assert_eq!((says.as_str(), kinds(&asked)), ("", vec!["RESEND".into()]));
     }
 
     #[test]

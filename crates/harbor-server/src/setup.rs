@@ -18,6 +18,7 @@ use crate::auth::Caller;
 use crate::billing::provider::{PRETEND, refused};
 use crate::change::audit;
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::domains::{self, SendingDomain};
 
 /// Written by the updater function, which is the only one that can ask AWS and see this install from outside.
 const FOUND: &str = "updates/install.json";
@@ -711,7 +712,7 @@ async fn messages(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
     // Files on this machine reach nobody, which is right only where Harbor is tried out.
     let sends: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages.adapter WHERE switched_on AND channel = 'email' AND (kind <> 'outbox' OR $1))")
         .bind(app.work != Work::Queue)
-        .fetch_one(db)
+        .fetch_one(&mut *db)
         .await?;
     let missing = without(clubs, |c| c.sends);
     let how = "Write the address of the club and its quiet hours, and press Start. If another system still writes to these members, switch it off first.";
@@ -719,6 +720,10 @@ async fn messages(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
         seen("todo", "Add a club first. Every club begins to send on its own day.", how).part("club")
     } else if !sends && missing.len() < clubs.len() {
         seen("wrong", "Messages have no way out, so no email reaches a member.", "Switch on a way to send email, or add one.")
+    } else if !sends && domains::can(app) {
+        before_sending(domains::all(app).await?)
+    } else if let Some(held) = held_up(app, db).await? {
+        held
     } else if !sends {
         let add = if app.team.is_some() {
             "Add one with the email your members can answer to. Harbor sends from its own address under your name. Then start sending at each club."
@@ -734,6 +739,55 @@ async fn messages(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
             if clubs.len() == 1 { format!("{} writes to its members.", clubs[0].name) } else { format!("{} clubs write to their members.", clubs.len()) },
             "",
         )
+    })
+}
+
+/// How far the domain of the club is, while nothing can be sent yet.
+fn before_sending(all: Vec<SendingDomain>) -> Seen {
+    let at = |state: &str| all.iter().find(|d| d.state == state);
+    if let Some(d) = at("verified") {
+        let add = format!("Under Set up messages, add a way to send with an address at {}. Then start sending at each club.", d.domain);
+        return seen("todo", format!("{} can send email.", d.domain), add);
+    }
+    if let Some(d) = at("waiting").or_else(|| at("asking")) {
+        let found = format!("Amazon SES has not found the records of {} yet.", d.domain);
+        return seen("waiting", found, "Add the records under Set up messages where your domain is managed. Harbor looks again by itself.")
+            .takes("Minutes up to three days");
+    }
+    if let Some(d) = all.into_iter().next() {
+        return seen("wrong", format!("{} cannot send email.", d.domain), d.problem.unwrap_or_else(|| "Look at it under Set up messages.".into()));
+    }
+    seen(
+        "todo",
+        "There is no way to send email yet.",
+        "Enter the domain of the club under Set up messages. Harbor sets it up in Amazon SES and shows the records it needs.",
+    )
+}
+
+/// AWS does not let this account write to everybody, and nothing else sends the email of the club.
+async fn held_up(app: &App, db: &mut PgConnection) -> Result<Option<Seen>> {
+    let only_ses: bool =
+        sqlx::query_scalar("SELECT coalesce(bool_and(kind = 'ses'), false) FROM messages.adapter WHERE switched_on AND channel = 'email' AND kind <> 'outbox'")
+            .fetch_one(db)
+            .await?;
+    if !only_ses || !domains::can(app) {
+        return Ok(None);
+    }
+    let Some(account) = domains::all(app).await?.into_iter().find_map(|d| d.account) else { return Ok(None) };
+    Ok(if !account.sending {
+        Some(seen(
+            "wrong",
+            "AWS has stopped email from this account.",
+            "An administrator of the AWS account can see why in Amazon SES, under Reputation metrics.",
+        ))
+    } else if account.everyone {
+        None
+    } else if account.review.as_deref() == Some("PENDING") {
+        let mend = "AWS answers the administrator of the account by email. Until then email reaches only addresses that are verified in Amazon SES.";
+        Some(seen("waiting", "AWS is looking at the request to write to anybody.", mend))
+    } else {
+        let mend = "An administrator of the AWS account asks AWS for production access. The link is under Set up messages.";
+        Some(seen("wrong", "Email reaches only addresses that are verified in Amazon SES.", mend))
     })
 }
 
@@ -891,6 +945,9 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>>
     let me = staff_only(&caller)?;
     // The step about administrators says what became of their invitations.
     crate::staff::settle(&app, None).await?;
+    if domains::can(&app) {
+        domains::settle(&app).await?;
+    }
     Ok(Json(look(&app, Some((&caller, me))).await?))
 }
 

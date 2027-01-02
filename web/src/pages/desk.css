@@ -161,3 +161,7 @@
 
 /* What can be done with the open row, below its facts */
 .panel-body > .full { margin-top: 12px; }
+/* The domain of the club for email. */
+.sending-domain { display: grid; gap: 12px; } .sending-domain + .sending-domain { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--edge); } .sending-domain .records { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; } .sending-domain .records li { display: grid; gap: 8px; min-width: 0; } .sending-domain .two { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sending-domain .doings { display: flex; flex-wrap: wrap; gap: 10px; }
+.names { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; } .names code { overflow-wrap: anywhere; }
+@media (max-width: 720px) { .sending-domain .two { grid-template-columns: minmax(0, 1fr); } }

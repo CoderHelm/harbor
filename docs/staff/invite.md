@@ -16,7 +16,7 @@ also: add user staff employee account invite remove offboarding leave
 
 ![Inviting a colleague: the name, the work email, how they sign in, and the role](../images/invite-wide-light.webp)
 
-If you choose a password, Harbor emails them a temporary one and asks for an authenticator app. If it doesn't arrive, look in the spam folder for an email from `no-reply@verificationemail.com`. In your own AWS account, Amazon Cognito sends [at most 50 of these emails a day](../install.md#email).
+If you choose a password, Harbor emails them a temporary one and asks for an authenticator app. The first email comes from your club when [your domain is set up](../messages/email.md), and from Amazon Cognito until then. If it doesn't arrive, look in the spam folder for an email from `no-reply@verificationemail.com`. In your own AWS account, Amazon Cognito sends [at most 50 of these emails a day](../install.md#email).
 
 With your company's directory, tell your colleague to open Harbor and sign in as usual.
 
@@ -48,7 +48,7 @@ If they signed in with your company's directory and are removed there, they lose
 | That way to sign in is for addresses at your company's domain. | Use the work email, or choose a password. |
 | Staff sign in with the company directory only. Choose that. | Choose the directory. [Signing in](../sign-in.md#require-the-company-directory) explains this setting. |
 | We could not tell whether the invitation was sent. | Ask your colleague to look for it. If it isn't there, press **Send again**. |
-| Amazon Cognito sends at most 50 emails a day for an AWS account, and today's are used up. | Press **Send again** after the time shown beside it. |
+| Amazon Cognito sends at most 50 emails a day for an AWS account, and today's are used up. | Press **Send again** after the time shown beside it. With [your own domain](../messages/email.md) the first invitation to each person no longer counts. **Send again** still does. |
 | They have already chosen a password, so no invitation was sent. | Ask them to sign in with it. |
 | You cannot take away your own access. Ask another administrator. | Harbor keeps you from locking yourself out. |
 | This needs a sign in from the last ten minutes. | Sign in again, and continue where you left off. |

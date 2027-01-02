@@ -1934,6 +1934,11 @@ async fn a_team_sets_up_what_is_its_own_and_nothing_of_the_server(pool: PgPool) 
     }
     assert_eq!((&r.body["next"], &r.body["can_look"]), (&json!("administrator"), &json!(false)));
     assert_eq!(a.post("/v1/setup/look", json!({})).await.status, 409);
+    // All teams send from the address of the server, so a team has no domain to set up in Amazon SES.
+    assert_eq!(a.get("/v1/sending-domains").await.body, json!({ "can": false, "domains": [] }));
+    let r = a.post("/v1/sending-domains", json!({ "domain": "tidewater.example.com" })).await;
+    assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("no Amazon SES of its own"), "{}", r.body);
+    assert!(s.app("tidewater").await.files.put("updates/requests/x.json", vec![]).await.is_err());
     s.end().await;
 }
 
