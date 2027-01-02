@@ -29,6 +29,8 @@ pub enum About {
     Day,
     /// Classes that go from one coach to another.
     Cover,
+    /// A court, lane or field somebody booked.
+    Space,
     /// Several classes of one person that changed at once.
     Classes,
 }
@@ -248,6 +250,10 @@ pub static KINDS: &[Kind] = &[
     kind("coach_off", BOOKINGS, "No coach", "When the coach is taken off and no other is chosen yet", "booking.session_changed", About::Booking)
         .needs(&["class", "starts"])
         .only(|d| d["waiting"] != true && only_coach(d) && d["has_coach"] == false),
+    kind("space_cancelled", BOOKINGS, "Court or field cancelled", "When the club cancels a booking of one", "space_booking.cancelled", About::Space)
+        .needs(&["space", "starts"])
+        .only(|d| is(d, "by", "club"))
+        .urgent(),
     kind(
         "classes_changed",
         BOOKINGS,
@@ -363,6 +369,12 @@ const CLASS: &[Word] = &[
     w("note", "Note on the class", "Bring goggles"),
     w("reason", "Reason it was cancelled", "The pool is being repaired"),
 ];
+const SPACE: &[Word] = &[
+    w("for_whom", "Who it is for", "Leo"),
+    w("space", "Court, lane or field", "Half field A"),
+    w("starts", "Day and time", "Thursday, March 4 at 4:30 PM"),
+    w("reason", "Why the club cancelled it", "The floor is being repaired"),
+];
 const CLASSES: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
     w("what", "What changed, in a few words", "Junior swim is now every Thursday at 4:30 PM"),
@@ -442,6 +454,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Staff => &[STAFF_WORDS],
         About::Day => &[DAY],
         About::Cover => &[COVER],
+        About::Space => &[SPACE],
         About::Classes => &[CLASSES],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
@@ -454,6 +467,7 @@ pub fn about(event: &str) -> About {
         "membership" => About::Membership,
         "booking" => About::Booking,
         "enrolment" => About::Course,
+        "space_booking" => About::Space,
         "sale" => About::Sale,
         "guest" => About::Guest,
         _ => About::Person,

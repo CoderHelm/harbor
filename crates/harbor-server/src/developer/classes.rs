@@ -232,14 +232,18 @@ pub struct MemberClub {
     id: Uuid,
     name: String,
     time_zone: String,
+    /// Whether members can book a court, a lane or a field there.
+    spaces: bool,
 }
 
 /// The clubs whose classes a member can look at.
 #[utoipa::path(get, path = "/v1/me/clubs", operation_id = "listMyClubs", tag = "Me", responses((status = 200, body = [MemberClub]), (status = 401, body = Problem)))]
 pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<MemberClub>>> {
     me.asks("bookings")?;
-    let clubs =
-        sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' AND ($1::uuid[] IS NULL OR id = ANY($1)) ORDER BY lower(name), id");
+    let clubs = sqlx::query_as(
+        "SELECT c.id, c.name, c.time_zone, EXISTS (SELECT 1 FROM spaces.online o JOIN bookings.space s ON s.id = o.space_id WHERE s.club_id = c.id AND o.members AND s.state = 'open') AS spaces
+         FROM platform.club c WHERE c.state = 'open' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY lower(c.name), c.id",
+    );
     Ok(Json(clubs.bind(&me.site.clubs).fetch_all(&app.pool).await?))
 }
 

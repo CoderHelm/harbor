@@ -54,6 +54,9 @@ const FREE: &[&str] = &[
     "POST /v1/requests/{id}/told",
     "POST /v1/me/bookings",
     "DELETE /v1/me/bookings/{id}",
+    "POST /v1/me/space-bookings",
+    "DELETE /v1/me/space-bookings/{id}",
+    "POST /v1/space-bookings/{id}/cancel",
     // Each code and each refresh token works once.
     "POST /v1/oauth/token",
     // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
@@ -277,6 +280,7 @@ const FREE: &[&str] = &[
     "PUT /v1/sign-in/settings",
     "POST /v1/spaces",
     "PUT /v1/spaces/{id}",
+    "PUT /v1/spaces/{id}/online",
     "PUT /v1/spaces/{id}/parts",
     "POST /v1/staff",
     "PATCH /v1/staff/{id}",

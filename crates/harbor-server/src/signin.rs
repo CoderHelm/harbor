@@ -21,7 +21,7 @@ use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
-use crate::developer::limits;
+use crate::developer::{limits, open};
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::list_kinds::KINDS;
@@ -1136,7 +1136,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
         _ => vec![],
     };
     let team = app.team.as_ref().map(|t| t.name.clone());
-    let has = ["bulk", "views"].map(String::from).to_vec();
+    let has = ["bulk", "views"].into_iter().chain(open::members(&app).then_some("members")).map(String::from).collect();
     let kept = KINDS.iter().filter(|k| caller.person().is_ok() && k.mine(&caller).is_ok());
     let lists = kept.map(|k| (k.list)().name.to_string()).collect();
     match caller {
