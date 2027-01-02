@@ -24,6 +24,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "person.adult_said": return `${after.adult_said == null ? "Took back whether they are an adult" : after.adult_said ? "Said they are an adult" : "Said they are a child"}. ${after.reason}${own ? "" : ":"}`;
     case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";
+    case "entry_code.shown": return own ? "Showed their door code" : "Showed the door code of";
     case "member.signed_in": return own ? "Signed in" : "Member sign-in:";
     case "member.hand_over_refused": return `Did not sign in a phone from the current system, because ${after.reason}`;
     case "hand_over.switched_on": return `Let members of ${after.system} sign in with its app at ${after.address}`;

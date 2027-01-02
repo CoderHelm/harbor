@@ -278,6 +278,7 @@ const FREE: &[&str] = &[
     "PUT /v1/sign-in/settings",
     "POST /v1/spaces",
     "PUT /v1/spaces/{id}",
+    "PUT /v1/spaces/{id}/parts",
     "POST /v1/staff",
     "PATCH /v1/staff/{id}",
     "DELETE /v1/staff/{id}/passkeys/{passkey}",

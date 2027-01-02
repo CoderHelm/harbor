@@ -131,6 +131,8 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 
 - **The app keeps its sign-in with Harbor.** When the current system does not answer, a member gets Harbor's entry code, 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
 - **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked. `GET /v1/me/requests` lists what is still open, so a page that is opened again shows it.
+- **A member always sees what is open.** A request has the name of the class or the plan, and when the class starts. Harbor's pages show it on the first page, at the class and with the bookings. After two minutes they say to see the front desk before coming. A refusal stays in sight until the member has read it, and says whether the booking still stands.
+- **Before a club connects or switches,** `GET /v1/me` has `not_yet`, and the member's pages say to keep using the app or website of today. Nothing can be pressed there that would not work.
 - **A refusal is in Harbor's words.** Staff see what the current system answered.
 
 ## Memberships and people

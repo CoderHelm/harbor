@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event, looked};
 use crate::developer::limits::{self, Limit};
-use crate::documents::{self, FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
+use crate::documents::{self, FILES, ForClass, Question, club_for, download, fill, locked_file, needed, needed_for_classes, print_of, values};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::messages;
 use crate::messages::facts::{self, Facts, Happened, To, tame};
@@ -54,7 +54,13 @@ impl FromRequestParts<App> for SignLink {
 }
 
 fn no_link() -> Error {
-    Error::Told(Box::new(Problem { kind: "link_over".into(), status: 401, detail: "This link has expired. Ask the club for a new one.".into(), field: None }))
+    Error::Told(Box::new(Problem {
+        kind: "link_over".into(),
+        status: 401,
+        detail: "This link has expired. Ask the club for a new one.".into(),
+        field: None,
+        blocked_by: None,
+    }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -181,6 +187,10 @@ pub(crate) struct Covered {
     pub title: String,
     pub renew_months: Option<i32>,
     pub signed_as: &'static str,
+    /// Whoever it is about is not let in without it.
+    pub at_door: bool,
+    /// The class that asks for it, when nothing else does.
+    pub before: Option<ForClass>,
     says: String,
 }
 
@@ -198,9 +208,15 @@ pub(crate) async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, clu
     .await?;
     people.sort_by_key(|p| *p != first);
     let mut needs = needed(&mut *db, club, &people, None, today).await?;
-    let mut out = Vec::new();
+    let mut classes = needed_for_classes(&mut *db, club, &people, today).await?;
+    let mut out: Vec<Covered> = Vec::new();
     for person in people {
-        for n in needs.remove(&person).unwrap_or_default() {
+        let always = needs.remove(&person).unwrap_or_default().into_iter().map(|n| (n, None));
+        let theirs = classes.extract_if(.., |(n, _)| n.person_id == person).map(|(n, class)| (n, Some(class)));
+        for (n, before) in always.chain(theirs).collect::<Vec<_>>() {
+            if out.iter().any(|o| o.person == person && o.version == n.template_version_id) {
+                continue;
+            }
             if let Some(signed_as) = standing(&mut *db, signer, person, &n.signer, today).await? {
                 let name: String =
                     sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
@@ -209,6 +225,8 @@ pub(crate) async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, clu
                     version: n.template_version_id,
                     renew_months: n.renew_months,
                     signed_as,
+                    at_door: n.stops_entry && before.is_none(),
+                    before,
                     says: format!("{} for {name}", n.title),
                     title: n.title,
                 });
@@ -726,6 +744,7 @@ async fn proven_link(app: &App, db: &mut PgConnection, link: &SignLink) -> Resul
             status: 401,
             detail: "First enter the code that was sent to you.".into(),
             field: None,
+            blocked_by: None,
         })));
     }
     Ok(row)

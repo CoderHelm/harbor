@@ -2,12 +2,12 @@
 //! No other file here reads their tables.
 
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
+use harbor_core::zone::Zone;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::sessions::Session;
-use super::time;
-use crate::access::plan_opens;
+use super::{day, time};
+use crate::access::{Opens, opens, plan_opens};
 use crate::error::Result;
 
 /// The booking rule of one activity at one club.
@@ -76,53 +76,158 @@ pub enum Cover {
     },
 }
 
-/// The plan by which somebody is a member at the club of a session as it begins, or nothing. With `needs` it must cover that too.
-/// The sentence says why the plan somebody has does not open the club.
-pub async fn plan_for(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<String>, Option<String>)> {
-    let plans: Vec<(String, Uuid, bool, String)> = sqlx::query_as(
-        "SELECT p.name, p.id, m.club_id = $4, c.time_zone FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.club c ON c.id = $4
-         WHERE mp.person_id = $1 AND mp.starts_on <= $3 AND (mp.ends_on IS NULL OR mp.ends_on >= $3) AND m.state IN ('active', 'pending', 'frozen')
-           AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $3)
-           -- a freeze counts on the date of the session and not on the day of booking
-           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND (f.ends_on IS NULL OR f.ends_on >= $3))
-           AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM bookings.entitlement WHERE code = $2 AND every_plan)
-             OR $2 = 'coaching' AND p.coaching)
-         ORDER BY m.starts_on",
-    )
-    .bind(person)
-    .bind(needs)
-    .bind(s.on_date)
-    .bind(s.club_id)
-    .fetch_all(&mut *db)
-    .await?;
-    let mut closed = None;
-    for (name, plan, own, zone) in plans {
-        match plan_opens(db, &name, plan, own, time::local(time::zone(&zone)?, s.starts_at)).await? {
-            None => return Ok((Some(name), None)),
-            Some(why) => closed = closed.or(Some(why)),
-        }
-    }
-    Ok((None, closed))
+/// A membership somebody is on, for the days both it and their place on it last.
+struct Held {
+    plan: String,
+    plan_id: Uuid,
+    /// Sold for the club that is asked about.
+    own: bool,
+    coaching: bool,
+    from: NaiveDate,
+    to: Option<NaiveDate>,
+    freezes: Vec<(NaiveDate, Option<NaiveDate>)>,
 }
 
-/// The membership or pack that covers a session, or nothing, and why the plan somebody has does not.
-pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<Cover>, Option<String>)> {
-    let Some(needs) = needs else { return Ok((Some(Cover::Open), None)) };
-    let (plan, closed) = plan_for(db, person, Some(needs), s).await?;
-    if let Some(name) = plan {
-        return Ok((Some(Cover::Membership(name)), None));
+#[derive(FromRow)]
+struct Pack {
+    id: Uuid,
+    name: String,
+    entitlement: String,
+    left: i32,
+    expires_on: Option<NaiveDate>,
+}
+
+/// What one person could book with at one club, read once for any number of classes.
+pub struct Holds {
+    plans: Vec<Held>,
+    packs: Vec<Pack>,
+    every_plan: Vec<String>,
+    opens: Opens,
+    zone: Zone,
+}
+
+/// What a class asks of whoever books it.
+pub struct Asks<'a> {
+    pub who: &'a str,
+    pub entitlement: Option<&'a str>,
+    pub on: NaiveDate,
+    pub starts_at: DateTime<Utc>,
+}
+
+/// What covers a class, or the code and the sentence that say why nothing does.
+pub type Covers = (Option<Cover>, Option<(&'static str, String)>);
+
+impl Holds {
+    pub async fn read(db: &mut PgConnection, person: Uuid, club: Uuid) -> Result<Self> {
+        type Row = (Uuid, String, Uuid, bool, bool, NaiveDate, Option<NaiveDate>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT m.id, p.name, p.id, m.club_id = $2, p.coaching, greatest(m.starts_on, mp.starts_on), least(m.ends_on, mp.ends_on)
+             FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id
+             WHERE mp.person_id = $1 AND m.state IN ('active', 'pending', 'frozen') ORDER BY m.starts_on, m.id",
+        )
+        .bind(person)
+        .bind(club)
+        .fetch_all(&mut *db)
+        .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
+        let freezes: Vec<(Uuid, NaiveDate, Option<NaiveDate>)> =
+            sqlx::query_as("SELECT membership_id, starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = ANY($1)")
+                .bind(&ids)
+                .fetch_all(&mut *db)
+                .await?;
+        let plans = rows
+            .into_iter()
+            .map(|(id, plan, plan_id, own, coaching, from, to)| Held {
+                freezes: freezes.iter().filter(|f| f.0 == id).map(|f| (f.1, f.2)).collect(),
+                plan,
+                plan_id,
+                own,
+                coaching,
+                from,
+                to,
+            })
+            .collect();
+        // The pack that runs out first is used first.
+        let packs = sqlx::query_as(
+            "SELECT id, name, entitlement, sessions - used AS left, expires_on FROM bookings.pack WHERE person_id = $1 AND used < sessions ORDER BY expires_on NULLS LAST, id",
+        )
+        .bind(person)
+        .fetch_all(&mut *db)
+        .await?;
+        let every_plan = sqlx::query_scalar("SELECT code FROM bookings.entitlement WHERE every_plan").fetch_all(&mut *db).await?;
+        let zone: String = sqlx::query_scalar("SELECT time_zone FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut *db).await?;
+        Ok(Self { plans, packs, every_plan, opens: opens(db).await?, zone: time::zone(&zone)? })
     }
-    // The pack that runs out first is used first.
-    let pack: Option<(Uuid, String, i32)> = sqlx::query_as(
-        "SELECT id, name, sessions - used FROM bookings.pack
-         WHERE person_id = $1 AND entitlement = $2 AND used < sessions AND (expires_on IS NULL OR expires_on >= $3) ORDER BY expires_on NULLS LAST, id LIMIT 1",
-    )
-    .bind(person)
-    .bind(needs)
-    .bind(s.on_date)
-    .fetch_optional(db)
-    .await?;
-    Ok((pack.map(|(id, name, left)| Cover::Pack { id, name, left }), closed))
+
+    /// The plan by which they are a member as a class begins, or nothing. With `needs` it must cover that too.
+    /// The sentence says why the plan they have does not open the club.
+    fn plan(&self, needs: Option<&str>, on: NaiveDate, starts_at: DateTime<Utc>) -> (Option<&str>, Option<String>) {
+        let mut closed = None;
+        for p in &self.plans {
+            // A freeze counts on the date of the class and not on the day of booking.
+            let frozen = p.freezes.iter().any(|(from, to)| *from <= on && to.is_none_or(|to| to >= on));
+            let covers = needs.is_none_or(|n| self.every_plan.iter().any(|e| e == n) || (n == "coaching" && p.coaching));
+            if p.from > on || p.to.is_some_and(|to| to < on) || frozen || !covers {
+                continue;
+            }
+            match plan_opens(&self.opens, &p.plan, p.plan_id, p.own, time::local(self.zone, starts_at)) {
+                None => return (Some(&p.plan), None),
+                Some(why) => closed = closed.or(Some(why)),
+            }
+        }
+        (None, closed)
+    }
+
+    /// The membership or pack that covers a class. `name` is theirs, for the sentence that says why none does.
+    pub fn cover(&self, asks: &Asks<'_>, name: &str) -> Covers {
+        let Asks { who, entitlement, on, starts_at } = *asks;
+        let Some(needs) = entitlement else {
+            // Whoever has a membership or pack that covers the class was asked already.
+            if who != "members" {
+                return (Some(Cover::Open), None);
+            }
+            return match self.plan(None, on, starts_at) {
+                (Some(_), _) => (Some(Cover::Open), None),
+                (None, Some(why)) => (Some(Cover::Open), Some((PLAN_CLOSED, why))),
+                (None, None) => {
+                    (Some(Cover::Open), Some(("members_only", format!("This is for members, and {name} has no active membership on {}.", day(on)))))
+                }
+            };
+        };
+        let (plan, closed) = self.plan(Some(needs), on, starts_at);
+        if let Some(plan) = plan {
+            return (Some(Cover::Membership(plan.into())), None);
+        }
+        if let Some(p) = self.packs.iter().find(|p| p.entitlement == needs && p.expires_on.is_none_or(|e| e >= on)) {
+            return (Some(Cover::Pack { id: p.id, name: p.name.clone(), left: p.left }), None);
+        }
+        (
+            None,
+            Some(match closed {
+                Some(why) => (PLAN_CLOSED, why),
+                None => ("not_covered", format!("{name} has no membership or pack that covers this on {}.", day(on))),
+            }),
+        )
+    }
+}
+
+/// Their plan covers the class and does not open the club for it.
+pub const PLAN_CLOSED: &str = "plan_closed";
+
+/// Why somebody is too young or too old for a class on its day, as a code and a sentence.
+pub fn other_ages(min: Option<i32>, max: Option<i32>, born: Option<NaiveDate>, on: NaiveDate, name: &str) -> Option<(&'static str, String)> {
+    let range = match (min, max) {
+        (None, None) => return None,
+        (Some(a), Some(b)) => format!("ages {a} to {b}"),
+        (Some(a), None) => format!("ages {a} and up"),
+        (None, Some(b)) => format!("ages up to {b}"),
+    };
+    let Some(born) = born else {
+        return Some(("no_birth_date", format!("This session is for certain ages, and no birth date is recorded for {name}.")));
+    };
+    let age = on.years_since(born).unwrap_or(0) as i32;
+    let other = min.is_some_and(|m| age < m) || max.is_some_and(|m| age > m);
+    other.then(|| ("age", format!("This session is for {range}. {name} will be {age}.")))
 }
 
 /// Takes one session from a pack. Answers whether there was one left.
