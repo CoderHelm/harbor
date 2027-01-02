@@ -184,7 +184,7 @@ test("the member sees the hour the club goes by, also in a browser that knows ot
   });
   await go("/my/bookings", "Bookings");
   const hour = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: first.time_zone }).format(Date.parse(first.starts_at) + 1_800_000).split(/\s/)[0];
-  await expect(booked().filter({ hasText: first.name }).filter({ hasText: new RegExp(`(^|\\D)${hour}(\\D.*)? to `) }).first()).toBeVisible();
+  await expect(booked().filter({ hasText: first.name }).locator(".m-at").filter({ hasText: new RegExp(`^${hour}`) }).first()).toBeVisible();
   await page.unroute("**/v1/demo/member");
 });
 
