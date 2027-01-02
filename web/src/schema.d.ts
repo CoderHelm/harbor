@@ -17329,6 +17329,8 @@ export interface components {
             name: string;
             /** @description A key with it needs a last day, at most one year ahead. */
             needs_last_day: boolean;
+            /** @description What a key needs as well to see what it changes. Nothing adds it. */
+            seen_with: string[];
             /** @description Give it only to a program that needs it. */
             sensitive: boolean;
         };
@@ -24205,12 +24207,15 @@ export interface components {
         RoleTerms: {
             about?: string;
             name: string;
+            /** @description What `seen_with` names for them is added when it is missing. */
             permissions: string[];
         };
         Roles: {
             /** @description Every permission a role can have. */
             permissions: string[];
             roles: components["schemas"]["Role"][];
+            /** @description What saving a role adds to these permissions, because nobody can use them without seeing what they change. */
+            seen_with: components["schemas"]["SeenWith"][];
         };
         RollSeason: {
             /** @description Only say what would be made. */
@@ -25035,6 +25040,10 @@ export interface components {
         SecretAsk: {
             /** @description True when somebody else may have the secret in use now. */
             stop_old?: boolean;
+        };
+        SeenWith: {
+            permission: string;
+            reads: string[];
         };
         SendTo: {
             name: string;
