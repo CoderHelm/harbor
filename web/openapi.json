@@ -62823,7 +62823,14 @@
         "properties": {
           "about": {
             "type": "string",
-            "description": "What tells two of one name apart, such as `Front desk at Tidewater North` or `Member at Tidewater North, number P-00504`."
+            "description": "Where they work or are a member, such as `Front desk at Tidewater North`."
+          },
+          "also": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What else tells two apart who have the same name at the same place: an email, or a number."
           },
           "field": {
             "type": "string",
