@@ -1,6 +1,6 @@
 ---
 menu: What Harbor does
-description: What Harbor does for a club, what it costs and what you need to try it.
+description: What Harbor does for a club, what you pay for and what you need to try it.
 order: 5
 also: owner decide choose features price fit evaluate overview
 ---
@@ -28,7 +28,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 
 ## Costs
 
-Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $60 a month, and to about $56 from February 2027, plus what you use. See [AWS costs](../costs.md).
+Harbor is free, and there is no charge for each member. In your own AWS account, you pay AWS for what Harbor uses. [AWS costs](../costs.md) says what that is.
 
 ## Requirements
 
