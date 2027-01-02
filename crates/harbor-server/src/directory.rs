@@ -58,6 +58,8 @@ pub enum Question {
 #[serde(rename_all = "snake_case")]
 pub enum Act {
     Invite,
+    /// A new first password in a new email, also where the first email never went out.
+    InviteAgain,
     Off,
     On,
     /// Forget the authenticator app, so that the next sign in sets up a new one.
@@ -716,18 +718,10 @@ impl Directory {
             #[cfg(feature = "aws")]
             Accounts::Cognito { client, pool } => {
                 use aws_sdk_cognitoidentityprovider::error::ProvideErrorMetadata;
-                use aws_sdk_cognitoidentityprovider::types::{AttributeType, DeliveryMediumType, SoftwareTokenMfaSettingsType};
+                use aws_sdk_cognitoidentityprovider::types::SoftwareTokenMfaSettingsType;
                 let code = |e: &dyn ProvideErrorMetadata| e.code().unwrap_or("NoAnswer").to_string();
                 let done = match act {
-                    Act::Invite => {
-                        let field = |n: &str, v: &str| AttributeType::builder().name(n).value(v).build().map_err(|e| Trouble::from(anyhow::Error::from(e)));
-                        let ask = client.admin_create_user().user_pool_id(pool).username(username).desired_delivery_mediums(DeliveryMediumType::Email);
-                        let ask = ask
-                            .user_attributes(field("email", username)?)
-                            .user_attributes(field("email_verified", "true")?)
-                            .user_attributes(field("name", name)?);
-                        ask.send().await.map(|_| ()).map_err(|e| code(&e))
-                    }
+                    Act::Invite | Act::InviteAgain => return invite(client, pool, username, name, act == Act::InviteAgain).await,
                     Act::Off => match client.admin_disable_user().user_pool_id(pool).username(username).send().await {
                         Ok(_) => client.admin_user_global_sign_out().user_pool_id(pool).username(username).send().await.map(|_| ()).map_err(|e| code(&e)),
                         Err(e) => Err(code(&e)),
@@ -748,14 +742,61 @@ impl Directory {
                 };
                 match done {
                     Ok(()) => Ok(()),
-                    // A question asked twice, or an account that never was.
-                    Err(code) if act == Act::Invite && code == "UsernameExistsException" => Ok(()),
+                    // An account that never was.
                     Err(code) if act == Act::Off && code == "UserNotFoundException" => Ok(()),
                     Err(code) => Err(trouble(TroubleKind::Setup, format!("AWS did not change the password account ({code}). Try again."))),
                 }
             }
         }
     }
+}
+
+/// What somebody reads when an invitation may have gone out and may not.
+pub(crate) const UNSURE: &str = "We could not tell whether the invitation was sent. Ask them to look for it, or send it again.";
+
+/// Makes the password account and lets AWS send the first password, or a new one. Each email is asked for once: a second
+/// try after an answer that was lost would send a second email.
+#[cfg(feature = "aws")]
+async fn invite(client: &aws_sdk_cognitoidentityprovider::Client, pool: &str, username: &str, name: &str, again: bool) -> Told<()> {
+    use aws_sdk_cognitoidentityprovider::config::{Config, retry::RetryConfig};
+    use aws_sdk_cognitoidentityprovider::error::ProvideErrorMetadata;
+    use aws_sdk_cognitoidentityprovider::types::{AttributeType, DeliveryMediumType, MessageActionType};
+    let ask = || client.admin_create_user().user_pool_id(pool).username(username).desired_delivery_mediums(DeliveryMediumType::Email);
+    let once = || Config::builder().retry_config(RetryConfig::disabled());
+    if again {
+        match ask().message_action(MessageActionType::Resend).customize().config_override(once()).send().await {
+            Ok(_) => return Ok(()),
+            // The first email stopped the account from being made as well.
+            Err(e) if e.code() == Some("UserNotFoundException") => {}
+            Err(e) => return Err(not_invited(e.code(), again)),
+        }
+    }
+    let field = |n: &str, v: &str| AttributeType::builder().name(n).value(v).build().map_err(|e| Trouble::from(anyhow::Error::from(e)));
+    let ask = ask().user_attributes(field("email", username)?).user_attributes(field("email_verified", "true")?).user_attributes(field("name", name)?);
+    ask.customize().config_override(once()).send().await.map(|_| ()).map_err(|e| not_invited(e.code(), again))
+}
+
+/// Why no invitation went out, or that nobody can tell.
+#[cfg(feature = "aws")]
+fn not_invited(code: Option<&str>, again: bool) -> Trouble {
+    tracing::warn!(code = code.unwrap_or("NoAnswer"), again, "AWS did not say that an invitation was sent");
+    let text = match code {
+        None | Some("InternalErrorException") => return trouble(TroubleKind::Unreachable, UNSURE),
+        // AWS counts for the whole account, and begins again at this hour.
+        Some("LimitExceededException") => {
+            "The invitation was not sent. Amazon Cognito sends at most 50 emails a day for an AWS account, and today's are used up. Send it again after 09:00 UTC."
+        }
+        Some("UsernameExistsException") => {
+            "They already have a password account, so no new invitation was sent. Send it again if they cannot find the first one."
+        }
+        Some("UnsupportedUserStateException") => {
+            "They have already chosen a password, so no invitation was sent. Ask them to sign in with it, or to choose the link for a forgotten password there."
+        }
+        Some("CodeDeliveryFailureException") => "AWS could not deliver the invitation. Check the email address, and send it again.",
+        Some("TooManyRequestsException") => "The invitation was not sent, because AWS is busy. Send it again in a minute.",
+        Some(code) => return trouble(TroubleKind::Setup, format!("AWS did not send the invitation ({code}). Send it again.")),
+    };
+    trouble(TroubleKind::Setup, text)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -844,7 +885,8 @@ impl Directory {
         let question = serde_json::from_slice(&file)?;
         // Codes and passes work once. Trying one again would look like theft to the provider,
         // so these are given up when cut off, and the person simply asks again.
-        let once = matches!(question, Question::Exchange { .. } | Question::Still { .. });
+        // An invitation that was cut off may have gone out, and nobody gets a second one that nobody asked for.
+        let once = matches!(question, Question::Exchange { .. } | Question::Still { .. } | Question::Account { act: Act::Invite | Act::InviteAgain, .. });
         if once {
             files.remove(key).await?;
         }
@@ -866,6 +908,107 @@ pub async fn seal(files: &Files, team: Option<Uuid>, provider: Uuid, secret: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The password accounts of AWS, which answer what they are told to and keep what they were asked.
+    #[cfg(feature = "aws")]
+    async fn accounts(answers: &[(u16, &str)]) -> (Directory, Files, Arc<std::sync::Mutex<Vec<Value>>>) {
+        use axum::{Router, body::Bytes, http::StatusCode, response::IntoResponse};
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let left = Arc::new(std::sync::Mutex::new(answers.iter().map(|(s, c)| (*s, c.to_string())).rev().collect::<Vec<_>>()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = aws_sdk_cognitoidentityprovider::Config::builder()
+            .behavior_version(aws_sdk_cognitoidentityprovider::config::BehaviorVersion::latest())
+            .region(aws_sdk_cognitoidentityprovider::config::Region::new("us-east-1"))
+            .endpoint_url(format!("http://{}", listener.local_addr().unwrap()))
+            .allow_no_auth()
+            .build();
+        let heard = asked.clone();
+        let app = Router::new().fallback(move |body: Bytes| {
+            heard.lock().unwrap().push(serde_json::from_slice::<Value>(&body).unwrap());
+            let (status, code) = left.lock().unwrap().pop().unwrap_or((200, String::new()));
+            let body = match (status, code.as_str()) {
+                (200, _) => "{}".to_string(),
+                // Something between here and AWS that knows nothing of its errors.
+                (_, "") => String::new(),
+                _ => format!("{{\"__type\":\"{code}\",\"message\":\"x\"}}"),
+            };
+            async move { (StatusCode::from_u16(status).unwrap(), [("content-type", "application/x-amz-json-1.1")], body).into_response() }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let dir = tempfile::tempdir().unwrap().keep();
+        let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::from_conf(config), pool: "pool".into() };
+        (Directory::new(Keep::Folder(dir.join("secrets")), accounts, None, true).unwrap(), Files::Folder(dir), asked)
+    }
+
+    /// Asks for an invitation as the queue does, a second time too. Gives what somebody reads, and the kind of each email asked for.
+    #[cfg(feature = "aws")]
+    async fn invites(act: Act, answers: &[(u16, &str)]) -> (String, Vec<String>) {
+        let (directory, files, asked) = accounts(answers).await;
+        let id = Uuid::now_v7();
+        send(&files, id, &Question::Account { act, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into() }).await.unwrap();
+        for _ in 0..2 {
+            directory.act_on_file(&files, &request(id)).await.unwrap();
+        }
+        let says = answer_to(&files, id).await.unwrap().unwrap().trouble.map(|t| t.text).unwrap_or_default();
+        let kinds = asked.lock().unwrap().iter().map(|a| a["MessageAction"].as_str().unwrap_or("first").to_string()).collect();
+        (says, kinds)
+    }
+
+    #[cfg(feature = "aws")]
+    #[tokio::test]
+    async fn an_invitation_counts_as_sent_only_when_aws_sent_it() {
+        assert_eq!(invites(Act::Invite, &[]).await, (String::new(), vec!["first".into()]));
+        let (says, asked) = invites(Act::Invite, &[(400, "UsernameExistsException")]).await;
+        assert!(says.contains("no new invitation was sent"), "{says}");
+        assert_eq!(asked, ["first"]);
+        let (says, _) = invites(Act::Invite, &[(400, "LimitExceededException")]).await;
+        assert!(says.contains("50 emails a day") && says.contains("09:00 UTC"), "{says}");
+    }
+
+    #[cfg(feature = "aws")]
+    #[tokio::test]
+    async fn an_answer_that_is_lost_sends_no_second_invitation() {
+        for act in [Act::Invite, Act::InviteAgain] {
+            for lost in [(500, "InternalErrorException"), (500, ""), (503, "")] {
+                let (says, asked) = invites(act, &[lost]).await;
+                assert_eq!((says.as_str(), asked.len()), (UNSURE, 1), "{lost:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "aws")]
+    #[tokio::test]
+    async fn an_invitation_is_sent_again() {
+        assert_eq!(invites(Act::InviteAgain, &[]).await, (String::new(), vec!["RESEND".into()]));
+        // The daily limit stopped the first one, and the account with it.
+        assert_eq!(invites(Act::InviteAgain, &[(400, "UserNotFoundException")]).await, (String::new(), vec!["RESEND".into(), "first".into()]));
+        for (code, part) in [
+            ("LimitExceededException", "used up"),
+            ("UnsupportedUserStateException", "already chosen a password"),
+            ("CodeDeliveryFailureException", "Check the email address"),
+            ("TooManyRequestsException", "was not sent"),
+            ("InvalidParameterException", "InvalidParameterException"),
+        ] {
+            let (says, asked) = invites(Act::InviteAgain, &[(400, code)]).await;
+            assert!(says.contains(part), "{code}: {says}");
+            assert_eq!(asked.len(), 1);
+        }
+    }
+
+    #[cfg(feature = "aws")]
+    #[tokio::test]
+    async fn no_password_is_in_a_question_or_an_answer() {
+        let (directory, files, asked) = accounts(&[]).await;
+        let id = Uuid::now_v7();
+        directory
+            .act(&files, id, Question::Account { act: Act::Invite, username: "iris@tidewater.example.com".into(), name: "Iris Vale".into() })
+            .await
+            .unwrap();
+        // AWS makes the first password itself and is told none.
+        assert!(asked.lock().unwrap()[0].get("TemporaryPassword").is_none());
+        let kept = files.get(&reply(id)).await.unwrap().unwrap();
+        assert!(!String::from_utf8_lossy(&kept).contains("iris"));
+    }
 
     #[test]
     fn a_range_that_leads_inside_is_refused_from_its_first_to_its_last_address() {

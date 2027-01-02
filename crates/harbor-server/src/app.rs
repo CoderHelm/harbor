@@ -596,6 +596,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(staff::read, staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
+        .routes(routes!(staff::invite_again))
         .routes(routes!(staff_passkeys::list))
         .routes(routes!(staff_passkeys::list_waiting))
         .routes(routes!(staff_passkeys::allow))
