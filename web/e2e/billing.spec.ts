@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { own } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
@@ -14,7 +14,7 @@ const runs = (page: Page) => get<Run[]>(page, "/v1/billing/runs");
 const debts = async (page: Page) => (await get<{ debts: Debt[] }>(page, "/v1/billing/debts?limit=100")).debts;
 const billed = async (page: Page) => (await runs(page)).find((r) => r.state === "done")!;
 
-type Shares = { payer: string; opens_on: string; agreements: { company: string; ends_on: string | null }[]; parts: { ends_on: string | null }[]; bills: { total_minor: number }[]; changes: { what: string }[] };
+type Shares = { payer: string; opens_on: string; agreements: { company: string; ends_on: string | null }[]; parts: { ends_on: string | null }[]; bills: { on: string; total_minor: number; payers: { tax_minor: number }[] }[]; changes: { what: string }[] };
 const shares = (page: Page, id: string) => get<Shares>(page, `/v1/memberships/${id}/shares`);
 /** What of these still counts for a bill that comes. */
 const counts = <T extends { ends_on: string | null }>(s: Shares, all: T[]) => all.filter((x) => !x.ends_on || x.ends_on >= s.opens_on);
@@ -54,17 +54,30 @@ async function somebodyElse(page: Page, payer: string) {
   return people.map((p) => `${p.first_name} ${p.last_name}`).find((n) => n !== payer)!;
 }
 /** The same for a test that changes it. */
-async function ownShared(page: Page) {
+async function ownShared(page: Page, fits: (s: Shares) => boolean = () => true) {
   let found: { id: string; shares: Shares } | undefined;
   await own(await debts(page), async (d) => {
     for (const m of await get<{ id: string; state: string; price_minor: number }[]>(page, `/v1/people/${d.person_id}/memberships`)) {
       if (m.state !== "active" || m.price_minor <= 0) continue;
       const s = await shares(page, m.id);
-      if (s.bills.length && alone(s)) { found = { id: m.id, shares: s }; return true; }
+      if (s.bills.length && alone(s) && fits(s)) { found = { id: m.id, shares: s }; return true; }
     }
     return false;
   });
   return found!;
+}
+
+/** Tax is rounded on each bill, so the parts can come to a cent more or less than one bill. Each bill that is shown says so for itself. */
+async function saysWhatIsRounded(dialog: Locator, before: Shares["bills"]) {
+  const bills = dialog.locator(".outcome > .part");
+  await expect(bills).toHaveCount(before.length);
+  const says: boolean[] = [];
+  for (const [n, one] of before.entries()) {
+    const total = await bills.nth(n).locator(".sum > :last-child").innerText(), other = Math.round(Number(total.replace(/[^0-9.]/g, "")) * 100) !== one.total_minor;
+    await expect(bills.nth(n).getByText("Tax is rounded on each bill")).toHaveCount(other ? 1 : 0);
+    says.push(other);
+  }
+  return says;
 }
 
 async function sound(page: Page, name: string) {
@@ -619,9 +632,7 @@ for (const width of [1440, 390]) {
     await expect(save).toBeEnabled();
     await expect(dialog.locator(".sum").first()).toContainText(other);
     await expect(dialog.locator(".sum").first()).toContainText("Total");
-    // Tax is rounded on each bill, so the parts can come to a cent more or less than one bill.
-    const cents = async () => Math.round(Number((await dialog.locator(".sum > :last-child").first().innerText()).replace(/[^0-9.]/g, "")) * 100);
-    await expect(dialog.getByText("Tax is rounded on each bill")).toHaveCount((await cents()) === before.bills[0]!.total_minor ? 0 : 1);
+    await saysWhatIsRounded(dialog, before.bills);
     if (width === 1440) {
       const together = (await dialog.locator(".sum > :last-child").first().boundingBox())!, foot = (await dialog.locator("footer").boundingBox())!;
       expect(together.y + together.height, "the total can be seen without scrolling").toBeLessThanOrEqual(foot.y);
@@ -667,6 +678,46 @@ for (const width of [1440, 390]) {
     expect(after.bills).toEqual(before.bills);
   });
 }
+
+test("with a new price planned, each of the two bills says what its own parts come to", async ({ page }) => {
+  const m = await ownShared(page, (s) => s.bills.length === 1 && s.bills[0]!.payers.some((p) => p.tax_minor > 0));
+  const ask = async <T>(path: string, data: object, more = {}) => {
+    const answer = await page.request.post(path, { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), ...more }, data });
+    expect(answer.ok(), `${path}: ${await answer.text()}`).toBe(true);
+    return (await answer.json()) as T;
+  };
+  const from = new Date(Date.parse(m.shares.bills[0]!.on) + 86_400_000).toISOString().slice(0, 10), path = `/v1/memberships/${m.id}/changes`;
+  const change = { kind: "price", price_minor: 14_699, price_reason: "promotion", on: from, reason: "A new price" };
+  const { version } = await ask<{ version: number }>(`${path}/preview`, change);
+  await ask(path, change, { "If-Match": `"${version}"` });
+  const before = await shares(page, m.id);
+  expect(before.bills).toHaveLength(2);
+
+  // The percents at which both bills come to another sum, and at which only one of them does.
+  const { people } = await get<{ people: { id: string; first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
+  const other = people.find((p) => `${p.first_name} ${p.last_name}` !== before.payer)!, name = `${other.first_name} ${other.last_name}`;
+  const both: number[] = [], one: number[] = [];
+  for (let percent = 1; percent < 100 && !(both.length && one.length); percent++) {
+    const add = { membership_id: m.id, person_id: other.id, starts_on: before.opens_on, share_ppm: percent * 10_000 };
+    const shown = await ask<Shares>("/v1/billing/splits/preview", { add });
+    const apart = shown.bills.filter((b, n) => b.total_minor !== before.bills[n]!.total_minor).length;
+    if (apart) (apart === 2 ? both : one).push(percent);
+  }
+
+  await page.goto(`/billing/share/${m.id}`);
+  await page.getByRole("button", { name: "Add a payer" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Person", { exact: true }).fill(name);
+  await dialog.getByRole("option", { name }).first().click();
+  await dialog.getByLabel("How much").selectOption("percent");
+  for (const [percent, bills] of [[both[0], 2], [one[0], 1]]) {
+    expect(percent, `a percent at which the parts of ${bills} of the bills come to another sum`).toBeDefined();
+    await dialog.getByLabel("Percent", { exact: true }).fill(String(percent));
+    await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+    expect((await saysWhatIsRounded(dialog, before.bills)).filter(Boolean)).toHaveLength(bills!);
+    await page.screenshot({ path: `shots/billing-share-two-bills-${bills}.png` });
+  }
+});
 
 test("a bill that a company pays a part of is not shared as well", async ({ page }) => {
   const m = await sharedByCompany(page), other = await somebodyElse(page, m.shares.payer);

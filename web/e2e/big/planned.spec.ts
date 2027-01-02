@@ -167,10 +167,22 @@ async function choose(page: Page, label: string, words: string) {
 
 test("with 250 clubs a price is asked for once its club is known, in the currency of that club", async ({ page }) => {
   await world(page, { role: "administrator" });
-  await page.route("**/v1/plans", (r) => r.fulfill({ json: Array.from({ length: 40 }, (_, n) => ({ id: `plan-${n}`, name: `Swim ${n + 10}`, people_covered: 1, billing_cadence: "monthly", usual_minor: null, currency: null })) }));
+  let answer = () => {};
+  const answered = new Promise<void>((done) => { answer = done; });
+  await page.route("**/v1/plans", async (r) => { await answered; await r.fulfill({ json: Array.from({ length: 40 }, (_, n) => ({ id: `plan-${n}`, name: `Swim ${n + 10}`, people_covered: 1, billing_cadence: "monthly", usual_minor: null, currency: null })) }); });
   await page.goto("/price-increases");
   await page.getByRole("button", { name: "Add a price increase" }).click();
   const box = page.getByRole("dialog"), sum = box.getByLabel("New price", { exact: true });
+  // The field has its shape before the plans are here, and keeps it.
+  const plan = box.getByLabel("Plan", { exact: true });
+  await expect(plan).toBeDisabled();
+  await expect(plan).toHaveText("Loading");
+  await expect(plan).toHaveAttribute("aria-haspopup", "listbox");
+  const before = await plan.boundingBox();
+  answer();
+  await expect(plan).toBeEnabled();
+  await expect(plan).toHaveAttribute("aria-haspopup", "listbox");
+  expect(await plan.boundingBox()).toEqual(before);
   await expect(sum).toBeDisabled();
   await expect(box.getByText("Choose a plan or a club first.")).toBeVisible();
   await choose(page, "Plan", "Swim 31");
@@ -213,6 +225,7 @@ test("a fee of a policy, and one of a plan at some clubs, is written in the curr
     const kinds = [];
     for (const code of ["freeze_policy", "plan"]) kinds.push({ code, name: code, plural: code, section: code === "plan" ? "sell" : "rules", about: "", public: true, sold: false, needs_review: true, position: 1, title_from: "name", summary_from: [], fields: [] as object[] });
     kinds[1]!.fields = [own, { type: "lines", name: "at_clubs", label: "Other terms at some clubs", fields: [{ type: "clubs", name: "clubs", label: "At", required: true }, own] }];
+    kinds[0]!.fields = [{ type: "money", name: "monthly_fee", label: "Fee" }];
     await r.fulfill({ json: kinds });
   });
   await page.route("**/v1/content/rule-1", (r) => r.fulfill({ json: record("rule-1", "freeze_policy", { name: "Ordinary" }) }));
@@ -228,6 +241,21 @@ test("a fee of a policy, and one of a plan at some clubs, is written in the curr
   await fee.fill("15");
   await expect(page.locator(".money-field")).toContainText("\u00a3");
   expect(await problems(page)).toEqual([]);
+
+  // The clubs change and the amount stays, so it is said at the amount before anybody publishes it.
+  const dollars = clubs.find((c) => c.currency === "USD")!;
+  await page.locator(".rule").getByRole("button", { name: "Clubs", exact: true }).click();
+  for (const club of [london, dollars]) {
+    await page.getByRole("combobox", { name: "Find: Clubs" }).fill(club.name);
+    await page.getByRole("option").filter({ hasText: club.name }).first().click();
+  }
+  await page.getByRole("button", { name: "Done" }).click();
+  const late = page.locator('[data-field="monthly_fee"]').getByText("This amount is in GBP, and the clubs chosen use USD. Write the amount again.");
+  await expect(late).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+  await fee.fill("20");
+  await expect(late).toHaveCount(0);
+  await expect(page.locator(".money-field")).toContainText("$");
 
   await page.goto("/plans/plan/plan-1");
   const sums = page.getByLabel("Joining fee");

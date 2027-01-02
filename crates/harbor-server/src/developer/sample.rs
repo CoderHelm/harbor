@@ -140,9 +140,12 @@ impl Sample {
             room: c.room,
             state: if h.state == "booked" && !ahead { "attended".into() } else { h.state.into() },
             in_line: (h.state == "waiting").then_some(1),
+            in_line_at: None,
             free_until: Some(c.starts_at - Duration::hours(12)),
             late_cost: Some("You lose the session.".into()),
             can_cancel: ahead && h.state != "cancelled",
+            moved_from: None,
+            cancelled_by_club: false,
         })
     }
 }
@@ -441,7 +444,11 @@ impl Parts for Sample {
     fn papers<'a>(&'a self, _db: &'a mut PgConnection, _signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
         Box::pin(async move {
             let signed = open(&self.signed).clone();
-            Ok(people.iter().filter(|p| !signed.contains(p)).map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p }).collect())
+            Ok(people
+                .iter()
+                .filter(|p| !signed.contains(p))
+                .map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p, at_door: true, before: None })
+                .collect())
         })
     }
 
@@ -476,6 +483,8 @@ impl Parts for Sample {
                     what: format!("{plan}, {}", date.format("%B")),
                     total: Money { amount_minor, currency: currency.clone() },
                     state: "paid".into(),
+                    due_on: date,
+                    paid_on: Some(date),
                 })
                 .collect();
             let skip = after.and_then(|a| all.iter().position(|r| r.id == a)).map_or(0, |p| p + 1);

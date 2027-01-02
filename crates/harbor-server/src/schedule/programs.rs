@@ -13,11 +13,11 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::bookings::Refusal;
+use super::bookings::{self, Refusal};
 use super::patterns::{self, Gap, NewPattern, Pattern};
 use super::sessions::{self, Assign, Heard, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
-use crate::access::blocked;
+use crate::access::{Club, blocked, member_of};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -210,7 +210,7 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
     openings(body.returning_opens_at, body.members_open_at, body.everyone_opens_at)?;
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("seasons {id:?} {expected:?}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let before = match id {
         Some(id) => {
             sqlx::query("SELECT 1 FROM bookings.season WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -347,7 +347,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("programs {id:?} {expected:?}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let within_season = season(tx, body.season_id).await?;
     caller.need_of("schedule.write", within_season.club_id, "season")?;
     lock_schedule(tx, within_season.club_id).await?;
@@ -465,6 +465,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
 
 /// Ends everything about a program: its patterns, its sessions and its enrollments.
 async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str, tell_coaches: bool) -> Result<()> {
+    let actor = &actor.clone().at_once(Uuid::now_v7());
     sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, platform.today(club_id) - 1), version = version + 1 WHERE offering_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -481,6 +482,7 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str, tel
     if let Some(set) = set.filter(|_| !ahead.is_empty()) {
         event(tx, actor, "cover.settled", ("settling", set), 1, json!({ "part_of": set, "offering_id": id, "count": ahead.len() })).await?;
     }
+    bookings::tell_together(tx, actor, true).await?;
     let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
         "UPDATE bookings.enrolment SET state = 'cancelled', reason = $2, version = version + 1, updated_at = now() WHERE offering_id = $1 AND state <> 'cancelled' RETURNING id, person_id, version",
     )
@@ -518,7 +520,7 @@ pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         within("capacity", n, 1, 10_000)?;
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/parts"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let o = held(tx, id).await?;
     caller.need_of("schedule.write", o.club_id, "program")?;
     let part = Uuid::now_v7();
@@ -681,7 +683,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
             }
             None => false,
         };
-        let member = rules::is_member(db, person, today).await?;
+        let its = Club::read(db, o.club_id).await?;
+        let member = !member_of(db, person, &its).await?.is_empty();
         // Each opening left empty is the same as the next one.
         let members_at = season.members_open_at.or(season.everyone_opens_at);
         let returning_at = season.returning_opens_at.or(members_at);
@@ -854,7 +857,7 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     caller.need_any(&["bookings.write"])?;
     let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let o = held(tx, id).await?;
     caller.need_of("bookings.write", o.club_id, "program")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
@@ -923,7 +926,7 @@ pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): 
     caller.need_any(&["bookings.write"])?;
     let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/enrolments/{id}/cancel"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let program = enrolment(tx, id).await?.offering_id;
     let o = held(tx, program).await?;
     caller.need_of("bookings.write", o.club_id, "enrollment")?;
@@ -965,7 +968,7 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.need_any(&["bookings.write"])?;
     let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/levels"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let o = offering(tx, id).await?;
     caller.need_of("bookings.write", o.club_id, "program")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
@@ -1005,6 +1008,13 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, answer).await
 }
 
+/// Someone who teaches in a program.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ProgramCoach {
+    pub instructor_id: Uuid,
+    pub name: String,
+}
+
 /// A program with everyone and everything in it.
 #[derive(Serialize, ToSchema)]
 pub struct OfferingDetail {
@@ -1014,6 +1024,8 @@ pub struct OfferingDetail {
     pub enrolments: Vec<Enrolment>,
     pub waitlist: Vec<Enrolment>,
     pub next_sessions: Vec<Session>,
+    /// Everyone who teaches a session or game still to come.
+    pub coaches: Vec<ProgramCoach>,
     pub teams: Vec<teams::Team>,
     pub games: Vec<Session>,
 }
@@ -1040,10 +1052,17 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let coaches = sqlx::query_as(
+        "SELECT i.id AS instructor_id, i.name FROM bookings.instructor i WHERE EXISTS (SELECT 1 FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id
+           WHERE st.instructor_id = i.id AND st.removed_at IS NULL AND s.offering_id = $1 AND s.state <> 'cancelled' AND s.starts_at > now()) ORDER BY lower(i.name), i.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
     let teams = teams::of(&mut db, &o).await?;
     let version = o.version;
-    Ok(([(header::ETAG, change::etag(version)?)], Json(OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, teams, games }))
-        .into_response())
+    let detail = OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, coaches, teams, games };
+    Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1080,7 +1099,7 @@ pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/seasons/{id}/roll"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let old = season(tx, id).await?;
     caller.need_of("schedule.write", old.club_id, "season")?;
     if body.starts_on <= old.starts_on {

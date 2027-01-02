@@ -17,7 +17,7 @@ After each scan the whole screen shows one answer, with a sound. It can be read 
 
 This computer keeps the choice. The next time, scan mode begins at once. **Change** leads back to it.
 
-![The screen after a scan: a large photo, the word Welcome and a first name on dark green](../images/scan-mode-wide-light.webp)
+![The screen after a scan: a large photo, the word Welcome and a first name on green](../images/scan-mode-wide-light.webp)
 
 ## What the screen says
 
@@ -25,7 +25,7 @@ This computer keeps the choice. The next time, scan mode begins at once. **Chang
 | --- | --- |
 | **Welcome** and the first name, green | They are checked in. |
 | **Please see the front desk**, blue grey | They are not checked in. The desk knows why. |
-| **Scan again**, light grey | The card could not be read, or the code has expired. |
+| **Scan again**, grey | The card could not be read, or the code has expired. |
 
 Two short rising notes mean checked in, one soft low pair means please see the front desk, and one dull click means scan again.
 
@@ -34,6 +34,8 @@ When several people scan one after another, each answer stays for a moment, in t
 ## What the screen never says
 
 Everyone nearby can read this screen. It never shows a full name, a reason or an amount, whoever is signed in. **Please see the front desk** looks and sounds the same for an unpaid bill, a paper to sign, a restriction, a guest, an unknown card, and when Harbor doesn’t answer.
+
+While your current system decides who can come in, Harbor asks it at each scan. When it doesn’t respond, the screen sends the member to the front desk, also at a club that uses the data in Harbor then. The desk sees why, and can check them in.
 
 The photo is shown after a check-in, and only of adults. For a child, or without a birth date in Harbor, there is a check mark in its place. A member without a photo reads **Please stop by the front desk for a photo**.
 
@@ -57,6 +59,7 @@ This computer stays signed in as you, and one press leads to the front desk. Whe
 
 | What you see | What to do |
 | --- | --- |
+| A grey head and shoulders where a photo should be | Nothing. The photo didn’t load, and they are checked in all the same. |
 | A loudspeaker with a cross | Press it. After the page was loaded again, a browser is silent until the first scan or press. |
 | This browser lets the screen go dark | Turn off sleep for the screen in the settings of the computer. |
 | **Checking** stays for some seconds | Harbor is still asking. After ten seconds without an answer, the member is sent to the front desk. |
@@ -64,5 +67,6 @@ This computer stays signed in as you, and one press leads to the front desk. Whe
 
 ## Next steps
 
+- [Change the words, colors and sounds](check-in-screens.md)
 - [Check somebody in](let-somebody-in.md)
 - [Scan with a camera](scan-with-a-camera.md)

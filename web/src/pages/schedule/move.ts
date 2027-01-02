@@ -1,12 +1,12 @@
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Clash, clash, clock, dayOf, localOf, type Place, placeOf, type Session, samePlace, type Timetable } from "./plan";
+import { type Clash, clash, clock, dayOf, localOf, type Place, placeOf, type RoomNames, type Session, samePlace, type Timetable } from "./plan";
 
 /** Something picked up: with a pointer, by its lower edge to change how long it is, or with the keys. */
 export type Held = { session: Session; from: Place; to: Place; clash: Clash | null; by: "pointer" | "edge" | "keys"; x: number; y: number };
 
 type Options = {
   timetable: Timetable;
-  rooms: Map<string, string>;
+  rooms: RoomNames;
   may: (s: Session) => boolean;
   /** The place under a point. `grab` is how far below the top of the block it was taken. */
   under: (x: number, y: number, held: Held, grab: number) => Place | null;

@@ -69,14 +69,17 @@ This shows the same clubs to one invented member, who has a family membership at
 
 | Page | What a visitor can do |
 | --- | --- |
-| Classes | Find and book a class, for the member or for a child, and join a waitlist |
-| Bookings | Cancel a booking or leave a waitlist |
-| Door code | Show the member's code for the door |
+| Home | See what is on next, what there is to sign or pay, when the club is open today, what the family has booked, and the classes the member usually takes |
+| Classes | See the classes that fit the member or a child, book one for one person or several at once, and join a waitlist. What covers it and what cancelling late costs is said first |
+| Bookings | See every booking by day, for all or for one person, put one in a calendar, cancel it or leave a waitlist, and see when the club moved or cancelled a class |
+| You | See the membership and what is to pay, and go to everything below |
+| Door code | Show the member's code for the door, or a child's |
 | Family | See the children and what they have booked |
 | Membership | See the plan, freeze it or end it, with what that costs before it is saved |
 | Bills | See the bills, open one, pay it with an invented card and change the card on file |
 | Papers | Read and sign what is open, and download what was signed |
 | Messages | Read what the club wrote |
+| Your details | See the name, birth date and email the club has, and change the phone and the address |
 
 What is done on one side is there on the other. Nobody signs in for this: the page gets a pass for that one member of that one copy and keeps it in memory only. The pass opens nothing of the back office, and a sign-in to the back office opens nothing of the member's. A Harbor that is not a demo has none of these pages.
 
@@ -112,20 +115,22 @@ All of it can be tried, with the pretend provider. No real card is ever asked fo
 
 ## Costs
 
-AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left out unless named.
+You pay AWS for what a demo uses. Each row links to what AWS charges for it.
 
-| When nobody is there | A month |
+| Part | What AWS charges for |
 | --- | --- |
-| [Firewall](https://aws.amazon.com/waf/pricing/): $5 and seven rules at $1. From February 1, 2027 it is $7.30 | $12.00 |
-| [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
-| [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
-| [33 alarms](https://aws.amazon.com/cloudwatch/pricing/), which look at 39 numbers for $0.10 each. The first ten in an account are free | $3.90 |
+| Firewall, [AWS WAF](https://aws.amazon.com/waf/pricing/) | Having it, with its 7 rules, and every million requests |
+| A zone, [Amazon Route 53](https://aws.amazon.com/route53/pricing/) | The zone, which you may already have |
+| The database's password, [AWS Secrets Manager](https://aws.amazon.com/secrets-manager/pricing/) | The secret |
+| 36 alarms, [Amazon CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) | Each number an alarm looks at. They look at 43 |
+| Database, [Amazon Aurora](https://aws.amazon.com/rds/aurora/pricing/) | The hours it is awake, and what it stores |
+| Visits, [AWS Lambda](https://aws.amazon.com/lambda/pricing/) and [Amazon CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/) | What visitors use |
 
-On top come the database, at [$0.12 for each unit and hour](https://aws.amazon.com/rds/aurora/pricing/) it is awake and $0.10 for each GB it stores, and what visitors use of [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Set a budget with an alert.
+The first four are there when nobody visits. Set a budget with an alert.
 
 ## Start-up time
 
-A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`, for $43.80 a month. Set it again after each deploy, because the script puts it back to `0`.
+A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`. AWS then charges for the database at every hour of the day. Set it again after each deploy, because the script puts it back to `0`.
 
 ## Remove the demo
 

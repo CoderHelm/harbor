@@ -409,6 +409,7 @@ Each class on its day. Send at least every one ahead that people can book.
 | `coach_id` |  | Who teaches it that day | An `id` in `coaches.csv` |
 | `state` |  | `open` when left empty | One of `open`, `cancelled` |
 | `cancel_reason` |  | What members were told | Text, up to 500 characters |
+| `all_bookings` |  | `true` when `class_bookings` has everybody who is booked into this class or waits for it. A booking loaded before that is not there any more is then cancelled | `true` or `false` |
 
 ## class_bookings.csv
 

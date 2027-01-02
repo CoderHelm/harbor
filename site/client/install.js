@@ -1,14 +1,6 @@
 // The questions of /install/ and the link they make. Nothing is sent anywhere: the answers go into the
 // address of the AWS console, which only the visitor's own browser opens. test/install.test.mjs reads this file too.
 
-/** What AWS charges in us-east-1, as docs/costs.md works it out. The firewall has a new price from February 2027. */
-export const PRICE = { unit: 0.12, hours: 730, firewall: 11, firewallLater: 7.3, secrets: 0.8, alarms: 4.1 };
-/** A unit of the database for an hour where it costs more, from AWS's own price lists. Only in São Paulo do the alarms cost more too. */
-export const UNITS = {
-  "ca-central-1": 0.14, "eu-west-1": 0.14, "eu-west-2": 0.14, "eu-west-3": 0.14, "eu-central-1": 0.14, "eu-north-1": 0.14,
-  "ap-northeast-1": 0.15, "ap-south-1": 0.18, "ap-northeast-2": 0.2, "ap-southeast-1": 0.2, "ap-southeast-2": 0.2, "sa-east-1": 0.25,
-};
-const ALARMS = { "sa-east-1": 5.54 };
 const VERSION = /^v\d+\.\d+\.\d+$/;
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ZONE = /^Z[A-Z0-9]{1,31}$/;
@@ -53,12 +45,17 @@ export function launchLink(a, releases, version) {
   return `https://${a.region}.console.aws.amazon.com/cloudformation/home?region=${a.region}#/stacks/create/review?${query.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;
 }
 
-/** The fixed parts of a month, in dollars. */
-export function costs(a, now = Date.now()) {
-  const firewall = now < Date.UTC(2027, 1, 1) ? PRICE.firewall : PRICE.firewallLater;
-  const one = Number(a.size) * (UNITS[a.region] ?? PRICE.unit) * PRICE.hours;
-  const parts = [["Database", one], ...(a.standby === "on" ? [["Standby copy", one]] : []), ["Firewall", firewall], ["Secrets", PRICE.secrets], ["Alarms", ALARMS[a.region] ?? PRICE.alarms]];
-  return { parts, total: parts.reduce((sum, [, n]) => sum + n, 0) };
+const DAYS = { daily: "Every day", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+/** What was chosen, in the words beside the button. */
+export function summary(a, region) {
+  return [
+    ["Region", region],
+    ["Address", a.address === "aws" ? "From AWS" : a.host || "Not entered yet"],
+    ["Size", a.size === "1" ? "Many clubs" : "One club, or a few"],
+    ["Standby copy", a.standby === "on" ? "Yes" : "No"],
+    ["Updates", a.updates === "on" ? `${DAYS[a.day]} at ${a.hour.padStart(2, "0")}:00` : "When you press Update"],
+    ["Name", a.stage || "Not entered yet"],
+  ];
 }
 
 /** The newest release, or nothing. Only its number is taken, and only when it looks like one. */
@@ -72,8 +69,6 @@ export async function newest(releases, get = fetch) {
   }
 }
 
-const dollars = (n) => `$${n.toFixed(2)}`;
-
 function start(form) {
   const { releases } = form.dataset, at = (id) => document.getElementById(id), touched = new Set();
   let version, looked = false;
@@ -85,7 +80,7 @@ function start(form) {
   };
 
   function show() {
-    const a = read(), bad = wrong(a), { parts, total } = costs(a);
+    const a = read(), bad = wrong(a), region = form.elements.region.selectedOptions[0].text.replace(` (${a.region})`, "");
     for (const box of form.querySelectorAll("[data-when]")) { const [name, value] = box.dataset.when.split(" "); box.hidden = a[name] !== value; }
     for (const id of ["stage", "host", "zone", "certificate"]) {
       // Said once a field was left, or when it was sent with something else.
@@ -94,8 +89,7 @@ function start(form) {
       if (text) field.setAttribute("aria-invalid", "true"); else field.removeAttribute("aria-invalid");
     }
     at("elsewhere").hidden = a.region === FIRST;
-    at("parts").replaceChildren(...parts.map(([name, n]) => { const row = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = name; dd.textContent = dollars(n); row.append(dt, dd); return row; }));
-    at("total").textContent = dollars(total);
+    at("chosen").replaceChildren(...summary(a, region).map(([name, value]) => { const row = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = name; dd.textContent = value; row.append(dt, dd); return row; }));
     at("target").hidden = a.address !== "certificate";
     const ready = version && !Object.keys(bad).length, link = at("launch"), off = at("launch-off");
     link.hidden = !ready;

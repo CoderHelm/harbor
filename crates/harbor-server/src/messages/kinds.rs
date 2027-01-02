@@ -29,6 +29,8 @@ pub enum About {
     Day,
     /// Classes that go from one coach to another.
     Cover,
+    /// Several classes of one person that changed at once.
+    Classes,
 }
 
 pub struct Kind {
@@ -246,6 +248,16 @@ pub static KINDS: &[Kind] = &[
     kind("coach_off", BOOKINGS, "No coach", "When the coach is taken off and no other is chosen yet", "booking.session_changed", About::Booking)
         .needs(&["class", "starts"])
         .only(|d| d["waiting"] != true && only_coach(d) && d["has_coach"] == false),
+    kind(
+        "classes_changed",
+        BOOKINGS,
+        "Several classes changed",
+        "When several of their classes change or are cancelled at once",
+        super::together::ENDED,
+        About::Classes,
+    )
+    .needs(&["what", "classes"])
+    .urgent(),
     kind("booking_reminder", BOOKINGS, "Reminder", "A few hours before", "booking.starts_soon", About::Booking).needs(&["class", "starts"]).ahead(24),
     kind("course_joined", COURSES, "Course enrollment", "When someone is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
     kind("course_waiting", COURSES, "Course waitlist", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
@@ -351,6 +363,12 @@ const CLASS: &[Word] = &[
     w("note", "Note on the class", "Bring goggles"),
     w("reason", "Reason it was cancelled", "The pool is being repaired"),
 ];
+const CLASSES: &[Word] = &[
+    w("for_whom", "Who it is for", "Leo"),
+    w("what", "What changed, in a few words", "Junior swim is now every Thursday at 4:30 PM"),
+    w("classes", "The classes as they are now", "- Junior swim, every Thursday at 4:30 PM from March 4, 6 classes, Pool, was at 3:30 PM"),
+    w("reason", "Reason they were cancelled", "The pool is being repaired"),
+];
 const COURSE: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
     w("course", "Course or camp", "Summer camp"),
@@ -424,6 +442,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Staff => &[STAFF_WORDS],
         About::Day => &[DAY],
         About::Cover => &[COVER],
+        About::Classes => &[CLASSES],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
 }
@@ -431,6 +450,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
 /// What an event of a club's own choice is about, by its name.
 pub fn about(event: &str) -> About {
     match event.split('.').next().unwrap_or_default() {
+        _ if event == super::together::ENDED => About::Classes,
         "membership" => About::Membership,
         "booking" => About::Booking,
         "enrolment" => About::Course,

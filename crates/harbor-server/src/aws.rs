@@ -24,7 +24,7 @@ use crate::app::{App, Job, Later, Work, router};
 use crate::asking::Asking;
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
-use crate::error::Error;
+use crate::error::{Error, NotHere};
 use crate::events;
 use crate::files::{Files, KEPT, OUTBOX, TEAM_KINDS};
 use crate::hosted::front::{self, Demo};
@@ -58,6 +58,7 @@ pub async fn run() -> anyhow::Result<()> {
         "keeper" => keeper().await,
         "directory" => directory().await,
         "reader" => reader().await,
+        "carrier" => carrier().await,
         "courier" => courier().await,
         "operator" => operator().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
@@ -117,31 +118,34 @@ async fn files_of(config: &aws_config::SdkConfig, role: &str, [bucket, kept]: [S
     Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket, kept, lists: false }
 }
 
+/// What other functions write for a team. It reads these and takes them away.
+const ONLY_READ: &[&str] =
+    &["directory/answers", "directory/public", "reading/answers", "reading/public", "reading/partial", "reading/replies", "reading/started", "incoming"];
+
 fn only_its_own(bucket: &str, kept: &str, team: uuid::Uuid) -> Value {
     let place = |kind: &str| match kind {
         "directory/public" | "reading/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
         _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
     };
-    // The directory and the reader write these, and nobody else may answer for them.
-    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS
-        .iter()
-        .copied()
-        .filter(|k| ![KEPT, OUTBOX].contains(k))
-        .partition(|k| ["/answers", "/public", "incoming"].iter().any(|end| k.ends_with(end)));
+    // The directory, the reader and the carrier write these, and nobody else may answer for them.
+    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().filter(|k| ![KEPT, OUTBOX].contains(k)).partition(|k| ONLY_READ.contains(k));
     // AWS takes no policy of more than 2,048 characters, so names of one length share a place. A name is shorter than an id,
     // so no place reaches into another team's, and the role itself holds only these kinds.
-    let mut own: Vec<String> = Vec::new();
-    for k in &its {
-        let shared = its.iter().filter(|o| o.len() == k.len()).count() > 1 && !answers.iter().any(|a| a.len() == k.len());
-        let name = if shared { "?".repeat(k.len()) } else { k.to_string() };
-        if !own.contains(&name) {
-            own.push(name);
+    let shared = |kinds: &[&str], not: &[&str]| {
+        let mut all: Vec<String> = Vec::new();
+        for k in kinds {
+            let one = kinds.iter().filter(|o| o.len() == k.len()).count() > 1 && !not.iter().any(|a| a.len() == k.len());
+            let name = if one { "?".repeat(k.len()) } else { k.to_string() };
+            if !all.contains(&name) {
+                all.push(name);
+            }
         }
-    }
-    let places = |kinds: &[&str]| kinds.iter().map(|k| place(k)).collect::<Vec<_>>();
-    let own: Vec<&str> = own.iter().map(String::as_str).collect();
+        all
+    };
+    let (read, own) = (shared(&answers, &its), shared(&its, &answers));
+    let places = |kinds: &[String]| kinds.iter().map(|k| place(k)).collect::<Vec<_>>();
     json!({ "Version": "2012-10-17", "Statement": [
-        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(&answers) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(&read) },
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(&own) },
         // What it signed. The storage lets nobody change one, and lets it go only after its day.
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObjectVersion"], "Resource": format!("arn:aws:s3:::{kept}/{KEPT}/{team}/*") },
@@ -266,7 +270,8 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Some(answer) = answer {
                 response.headers_mut().insert(COUNTED_AS, answer);
             }
-            if let Some(line) = crate::watch::failed(&install, response.status()) {
+            let not_here = response.extensions().get::<NotHere>().is_some();
+            if let Some(line) = crate::watch::failed(&install, response.status(), not_here) {
                 println!("{line}");
             }
             response
@@ -429,6 +434,23 @@ async fn reader() -> Result<(), lambda_runtime::Error> {
         for key in keys(&event.payload)? {
             let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
             reader.act_on_file(files, &key, left.saturating_sub(Duration::from_secs(45))).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+/// Carries what people do in Harbor to the current systems of clubs. A function of its own, so that nobody waits for
+/// a long read to end. It cannot reach the database.
+async fn carrier() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true };
+    let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
+    let carrier = Outside::new(keep, std::env::temp_dir().join("carrying"), false);
+    let (files, carrier) = (&files, &carrier);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        for key in keys(&event.payload)? {
+            carrier.carry_file(files, &key).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
@@ -792,7 +814,6 @@ mod tests {
         let policy = only_its_own(&bucket, &kept, team);
         let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
         assert_eq!(places(0).len(), 5);
-        assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public") || p.contains("incoming")));
         assert!(!policy["Statement"][0]["Action"].to_string().contains("Put"));
         // As AWS reads them: `?` is any one letter, and `*` at the end is the rest.
         let fits = |place: &str, key: &str| {
@@ -803,7 +824,8 @@ mod tests {
         let other = uuid::Uuid::now_v7();
         let key = |kind: &str, of: uuid::Uuid| format!("arn:aws:s3:::{bucket}/{kind}/{of}/1.json");
         for kind in TEAM_KINDS.iter().filter(|k| ![KEPT, OUTBOX].contains(k)) {
-            let only_read = ["answers", "public", "incoming"].iter().any(|end| kind.ends_with(end));
+            let only_read = ONLY_READ.contains(kind);
+            assert!(!only_read || places(0).iter().any(|p| fits(p, &key(kind, team)) || p.ends_with(".json")), "{kind}");
             assert_eq!(places(1).iter().any(|p| fits(p, &key(kind, team))), !only_read, "{kind}");
             for theirs in
                 [key(kind, other), format!("arn:aws:s3:::{bucket}/{kind}/{other}/{team}/1.json"), format!("arn:aws:s3:::{bucket}/{kind}/{other}.json")]

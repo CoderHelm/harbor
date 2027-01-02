@@ -34,7 +34,7 @@ export const AREAS = [
     { name: "The eleven steps", folder: "docs/moving", waits: true, numbered: true, takes: [/^\d+-/, "run-sheet"], pages: [] },
     { name: "Payments and billing", folder: "docs/moving", waits: true, takes: ["payments", "billing-proof", "who-pays-what"], pages: [] },
     { name: "Classes and part of a club", folder: "docs/moving", waits: true, takes: ["classes", "some-people-first"], pages: [] },
-    { name: "Files and programs", folder: "docs/moving", waits: true, takes: ["connect", "by-a-program", "matching"], pages: [
+    { name: "Files and programs", folder: "docs/moving", waits: true, takes: ["your-app", "connect", "by-a-program", "matching"], pages: [
       { slug: "moving-in", file: "docs/moving-in.md", name: "Import data", about: "Send the files your current system exports, check every row, load them and see the proof." },
       { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Export data", about: "Members, memberships, balances and bookings as plain files, at any time." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
@@ -45,7 +45,7 @@ export const AREAS = [
   { name: "Run Harbor", sections: [
     { name: "On your own AWS account", folder: "docs/running", pages: [
       { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "One stack in your own account, from a browser or a terminal." },
-      { slug: "costs", file: "docs/costs.md", name: "AWS costs", about: "What AWS charges for, with the sums and where each price comes from." },
+      { slug: "costs", file: "docs/costs.md", name: "AWS costs", about: "What AWS charges for, what makes it more or less, and how to set a budget." },
       { slug: "alarms", file: "docs/alarms.md", name: "Alarms", about: "What each email from AWS means, and what to do first." },
       { slug: "speed", file: "docs/speed.md", name: "Speed and scaling", about: "What grows by itself, what holds it back, and how to measure how fast Harbor is." },
       { slug: "updating", file: "docs/updating.md", name: "Update Harbor", about: "One press, and it is taken back if requests start to fail." },

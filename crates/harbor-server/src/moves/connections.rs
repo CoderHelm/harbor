@@ -296,12 +296,12 @@ pub struct ConnectTo {
 }
 
 /// What is kept of a request to know a repeat by never holds the password.
-fn unsaid<S: Serializer>(_: &Option<String>, to: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn unsaid<S: Serializer>(_: &Option<String>, to: S) -> std::result::Result<S::Ok, S::Error> {
     to.serialize_none()
 }
 
 /// The usual refusal of a value of another kind repeats the value.
-fn hidden<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<String>, D::Error> {
+pub(crate) fn hidden<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<String>, D::Error> {
     match Value::deserialize(from)? {
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(text)),
@@ -325,20 +325,20 @@ fn host(text: &str) -> Result<String> {
     }
 }
 
-fn password(text: Option<&str>) -> Result<Option<&str>> {
+pub(crate) fn password(text: Option<&str>) -> Result<Option<&str>> {
     match text.filter(|t| !t.is_empty()) {
         Some(t) if t.len() > 1000 || t.contains('\0') => Err(Error::invalid("password", "That is too long for a password.")),
         given => Ok(given),
     }
 }
 
-fn admin(app: &App, caller: &Caller) -> Result<()> {
+pub(crate) fn admin(app: &App, caller: &Caller) -> Result<()> {
     caller.need("imports.run")?;
     not_the_demo(app)?;
     caller.proved_person()
 }
 
-fn not_the_demo(app: &App) -> Result<()> {
+pub(crate) fn not_the_demo(app: &App) -> Result<()> {
     if app.place.is_some() { Err(Error::conflict("The demo reads no other system.")) } else { Ok(()) }
 }
 
@@ -409,6 +409,16 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
         && expected_version(&headers)? != now.version
     {
         return Err(Error::stale());
+    }
+    let by_app: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.app_connection c JOIN platform.feed f ON f.id = c.feed_id WHERE f.source = $1)")
+            .bind(&source)
+            .fetch_one(&mut **tx)
+            .await?;
+    if by_app {
+        return Err(Error::conflict(
+            "Harbor already reads this system over the web. Remove that connection first, so that only one of them says who is a member.",
+        ));
     }
     // Whoever connects a system wants to follow it. How often can be changed after.
     sqlx::query(
@@ -535,7 +545,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(source): Path<S
 /// Where the reader calls from.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct ReaderAddress {
-    /// Only an install on AWS can have an address that never changes.
+    /// Only an install on AWS for one organization can have an address that never changes.
     pub can: bool,
     /// The address to let in. Nothing while it is another one each time.
     pub address: Option<String>,
@@ -576,6 +586,9 @@ pub async fn fix_address(State(app): State<App>, caller: Caller, headers: Header
     caller.proved_person()?;
     let Json(body) = body?;
     let now = address_now(&app).await?;
+    if app.team.is_some() {
+        return Err(Error::conflict("One team cannot change the address that all teams on this server are read from."));
+    }
     if !now.can {
         return Err(Error::conflict("This copy of Harbor is not installed on AWS, so it reads from the address of the computer it runs on."));
     }

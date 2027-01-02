@@ -22,7 +22,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result, Sent};
+use crate::error::{BlockedBy, Error, Problem, Result, Sent};
 use crate::moves::owner;
 
 /// Someone who teaches a session.
@@ -165,15 +165,45 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uui
     }
 }
 
-/// What already fills a space then, in words.
-pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<String>> {
-    type Taken = (String, String, DateTime<Utc>, DateTime<Utc>, i32);
+/// Something that fills a space, or another that shares a part of its floor.
+pub struct Fills {
+    /// The space that was asked for.
+    asked: String,
+    it: BlockedBy,
+    ends: DateTime<Utc>,
+    starts: DateTime<Utc>,
+    turnover: i32,
+}
+
+impl Fills {
+    /// The refusal. Whoever may not read the schedule of the club hears only that the space is not free.
+    pub fn refusal(self, by: &By, site: &Site) -> Error {
+        let Self { asked, it, starts, ends, turnover } = self;
+        if !by.reads(site.id) {
+            return Error::conflict(format!("{asked} is not free then. Choose another time or room."));
+        }
+        let when = time::say(site.zone, starts, ends);
+        let after = if turnover > 0 { format!(", and is kept free for {turnover} minutes after") } else { String::new() };
+        let detail = if it.space == asked {
+            format!("{asked} is taken by {}, {when}{after}.", it.name)
+        } else {
+            format!("{asked} is not free. {} is on {}, {when}{after}.", it.name, it.space)
+        };
+        Error::Told(Box::new(Problem { kind: "conflict".into(), status: StatusCode::CONFLICT.as_u16(), detail, field: None, blocked_by: Some(it) }))
+    }
+}
+
+/// What already fills a space then: something in it, in the whole it is part of, or in a part that overlaps it.
+pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<Fills>> {
+    type Taken = (String, Uuid, String, Option<String>, bool, Uuid, DateTime<Utc>, DateTime<Utc>, i32);
     let row: Option<Taken> = sqlx::query_as(
-        "SELECT sp.name, coalesce(s.title, o.name, a.name, h.title), lower(u.during), coalesce(s.ends_at, upper(u.during)), coalesce(s.turnover_minutes, 0)
+        "SELECT (SELECT name FROM bookings.space WHERE id = $1), sp.id, sp.name, coalesce(s.title, o.name, a.name, h.title), s.id IS NOT NULL, u.source_id, lower(u.during),
+           coalesce(s.ends_at, upper(u.during)), coalesce(s.turnover_minutes, 0)
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id
          LEFT JOIN bookings.session s ON s.id = u.source_id LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          LEFT JOIN bookings.space_hold h ON h.id = u.source_id
-         WHERE u.live AND u.space_id = $1 AND u.during && tstzrange($2, $3) AND u.source_id <> $4 ORDER BY lower(u.during) LIMIT 1",
+         WHERE u.live AND u.space_id = ANY (ARRAY(SELECT spaces.touching($1))) AND u.during && tstzrange($2, $3) AND u.source_id <> $4
+         ORDER BY u.space_id <> $1, lower(u.during), u.source_id LIMIT 1",
     )
     .bind(space)
     .bind(from)
@@ -181,9 +211,10 @@ pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: 
     .bind(except)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(space, what, a, b, turnover)| {
-        let after = if turnover > 0 { format!(", and is kept free for {turnover} minutes after") } else { String::new() };
-        format!("{space} is taken by {what}, {}{after}.", time::say(site.zone, a, b))
+    Ok(row.map(|(asked, space_id, space, name, is_session, id, starts, ends, turnover)| {
+        let kind = if is_session { "session" } else { "hold" };
+        let (starts_local, minutes) = (time::write(site.zone, starts), (ends - starts).num_minutes() as i32);
+        Fills { asked, it: BlockedBy { kind: kind.into(), id, name: name.unwrap_or_default(), space_id, space, starts_local, minutes }, starts, ends, turnover }
     }))
 }
 
@@ -372,7 +403,7 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
     if let Some(space) = m.space_id {
         space_here(tx, site, space).await?;
         if let Some(why) = space_taken(tx, site, space, m.starts_at, ends + Duration::minutes(turnover.into()), id).await? {
-            return Err(Error::conflict(why));
+            return Err(why.refusal(actor, site));
         }
     }
     for a in &m.staff {
@@ -448,7 +479,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/sessions");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     lock_schedule(tx, body.club_id).await?;
     let site = site(tx, body.club_id).await?;
     lock_instructors(tx, &body.staff.iter().map(|a| a.instructor_id).collect::<Vec<_>>()).await?;
@@ -558,7 +589,7 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
             space_here(tx, site, space).await?;
         }
         if let Some(why) = space_taken(tx, site, space, starts, ends + Duration::minutes(turnover.into()), id).await? {
-            return Err(Error::conflict(why));
+            return Err(why.refusal(actor, site));
         }
     }
     let kept: Vec<Assign> =
@@ -632,6 +663,9 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     }
     if new_room {
         bookings::reseat(tx, id).await?;
+    }
+    if starts != before.starts_at {
+        bookings::moved(tx, id, before.starts_at, starts).await?;
     }
     let after = one(tx, id).await?;
     let taught_by = |s: &Session| {
@@ -765,7 +799,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Json(mut body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let site = lock_for(tx, id, body.staff.as_deref()).await?;
     caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
@@ -838,7 +872,7 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Json(body) = body?;
     let reason = filled("reason", &body.reason)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let site = lock_for(tx, id, None).await?;
     caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
@@ -990,6 +1024,8 @@ pub struct SessionDetail {
     pub picks_spot: bool,
     pub roster: Vec<bookings::Place>,
     pub waitlist: Vec<bookings::Place>,
+    /// Another system keeps the waitlist and gives out the places that come free.
+    pub line_there: bool,
     pub spots: Vec<Spot>,
     /// When cancelling begins to cost, and when the waitlist stops moving by itself.
     pub free_until: DateTime<Utc>,
@@ -1005,8 +1041,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let session = one(&mut db, id).await?;
     super::need_session(&mut db, &caller, "schedule.read", session.club_id, id).await?;
     let terms = super::rules::terms(&mut db, session.activity_id, session.club_id).await?;
-    let (picks_spot, club): (bool, String) =
-        sqlx::query_as("SELECT a.picks_spot, c.name FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")
+    let (picks_spot, club, line_there): (bool, String, bool) =
+        sqlx::query_as("SELECT a.picks_spot, c.name, coalesce(platform.runner(c.id, 'classes', NULL, a.id) = 'there', false) FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")
             .bind(session.activity_id)
             .bind(session.club_id)
             .fetch_one(&mut *db)
@@ -1030,6 +1066,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         picks_spot,
         roster,
         waitlist,
+        line_there,
         spots,
     };
     Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())

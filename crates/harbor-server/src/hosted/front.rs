@@ -25,7 +25,7 @@ use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::developer::door::Invented;
 use crate::error::{Error, Result};
-use crate::{db, demo, demo_desk, signin, web};
+use crate::{connectors, db, demo, demo_desk, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -42,6 +42,9 @@ pub struct Demo {
 
 impl Demo {
     pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
+        if let Err(e) = connectors::add_the_pretend_one() {
+            tracing::error!(error = %e, "the invented app is not in the list");
+        }
         let places = Places::new(main.clone(), connections, open);
         Arc::new(Self { outside: outside(main.clone()), main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
     }
@@ -80,7 +83,6 @@ pub fn router(demo: Arc<Demo>) -> Router {
         .route("/v1/demo/staff", post(switch))
         .route("/v1/demo/old-system.zip", get(old_system))
         .route("/v1/demo/member", post(as_member))
-        .route("/v1/demo/pictures/{word}", get(member::picture))
         // Without a look at the database, so that asking does not wake it.
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
         // This one does look, once in a few seconds. A check from outside each minute keeps a sleeping database awake.
@@ -315,7 +317,7 @@ async fn of_member(demo: &Demo, mut request: Request) -> Result<Response> {
 
 /// Files as another system might write them, to try a move with. Nobody in them is real.
 async fn old_system() -> Result<Response> {
-    let zip = crate::imports::zip_up(&demo::old_system(Utc::now().date_naive()))?;
+    let zip = crate::imports::zip_up(&demo::old_system(demo::day_at(Utc::now())))?;
     let headers = [(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"saltmarsh-export.zip\"")];
     Ok((headers, zip).into_response())
 }

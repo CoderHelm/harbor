@@ -84,9 +84,10 @@ async fn totals(pool: &PgPool, mine: &Clubs) -> Result<Totals> {
     q.push(
         " AS households, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen,
            count(*) FILTER (WHERE state = 'pending') AS pending,
-           count(*) FILTER (WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30) AS ending_soon
-         FROM memberships.membership WHERE ",
+           (SELECT count(*) FROM (SELECT id, platform.local(now(), zone_moments, zone_offsets)::date AS today FROM platform.club) c
+             JOIN memberships.membership m ON m.club_id = c.id AND m.state = 'active' AND m.ends_on BETWEEN c.today AND c.today + 30 WHERE ",
     );
+    q.push_bind(mine).push("::uuid[] IS NULL OR c.id = ANY(").push_bind(mine).push(")) AS ending_soon FROM memberships.membership WHERE ");
     q.push_bind(mine).push("::uuid[] IS NULL OR club_id = ANY(").push_bind(mine).push(")");
     Ok(q.build_query_as().persistent(false).fetch_one(pool).await?)
 }
@@ -107,11 +108,13 @@ async fn standings(pool: &PgPool, mine: &Clubs, bills: &Clubs) -> Result<Vec<Clu
     .await?)
 }
 
+/// Up to the month it is where the day begins first. Each club counts to its own day.
 async fn months(pool: &PgPool, mine: &Clubs) -> Result<Vec<Month>> {
     Ok(sqlx::query_as(
-        "WITH m AS (SELECT generate_series(date_trunc('month', current_date) - interval '11 months', date_trunc('month', current_date), interval '1 month')::date AS month),
-           s AS (SELECT date_trunc('month', starts_on)::date AS month, count(*) AS n FROM memberships.membership
-             WHERE starts_on >= (SELECT min(month) FROM m) AND starts_on <= current_date AND ($1::uuid[] IS NULL OR club_id = ANY($1)) GROUP BY 1),
+        "WITH c AS MATERIALIZED (SELECT id, platform.local(now(), zone_moments, zone_offsets)::date AS today FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)),
+           m AS (SELECT (date_trunc('month', coalesce((SELECT max(today) FROM c), platform.today(NULL))) - n * interval '1 month')::date AS month FROM generate_series(0, 11) n),
+           s AS (SELECT date_trunc('month', starts_on)::date AS month, count(*) AS n FROM memberships.membership JOIN c ON c.id = club_id
+             WHERE starts_on >= (SELECT min(month) FROM m) AND starts_on <= c.today GROUP BY 1),
            e AS (SELECT date_trunc('month', ends_on)::date AS month, count(*) AS n FROM memberships.membership
              WHERE state = 'ended' AND ends_on >= (SELECT min(month) FROM m) AND ($1::uuid[] IS NULL OR club_id = ANY($1)) GROUP BY 1)
          SELECT m.month, coalesce(s.n, 0) AS started, coalesce(e.n, 0) AS ended FROM m LEFT JOIN s ON s.month = m.month LEFT JOIN e ON e.month = m.month ORDER BY m.month",

@@ -13,6 +13,12 @@ export async function signIn(page: Page, email?: string, name?: string) {
   await expect(page).not.toHaveURL((url) => url.pathname === "/sign-in");
 }
 
+/** Stops a story that needs the invented app, with the reason, when Harbor was started without it. */
+export async function needsTheInventedApp(page: Page) {
+  const all: { code: string }[] = await (await page.request.get("/v1/connectors")).json();
+  if (!all.some((c) => c.code === "harbour-cloud")) throw new Error("Harbor was started without the invented app. Start it from the top folder with HARBOR_CONNECTORS=crates/harbor-core/src/connectors/pretend, as .github/workflows/ci.yml does.");
+}
+
 /** Chooses a plan where it is sold: from the few that are shown, or by its name where there are many. */
 export async function choosePlan(page: Page, name: string) {
   const few = page.locator(".plans").getByText(name, { exact: true }), many = page.getByLabel("Plan", { exact: true });

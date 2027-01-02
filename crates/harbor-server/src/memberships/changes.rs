@@ -27,6 +27,8 @@ use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
 use crate::billing::owed::{may_open, opened};
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::connected::command::SentRequest;
+use crate::connected::{self, Link, reply};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
@@ -831,9 +833,25 @@ pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewCh
     save(tx, actor, &p, None).await
 }
 
+/// The link, when the club's current system decides about this membership and Harbor passes it on.
+async fn passed_on(tx: &mut PgConnection, caller: &Caller, right: &str, id: Uuid) -> Result<Option<(Box<Link>, store::Row, Option<Uuid>)>> {
+    let row = store::open(tx, id).await?.row;
+    caller.need_of(right, row.club_id, "membership")?;
+    let payer = connected::members::payer(tx, row.account_id).await?;
+    Ok(connected::members::passed_on(tx, row.club_id, payer).await?.map(|link| (link, row, payer)))
+}
+
+/// What came of a change that somebody made alone.
+pub(crate) struct Alone {
+    pub effect: Effect,
+    pub what: What,
+    /// The day and the sum of the last bill, for a membership that ends.
+    pub last_payment: Option<(NaiveDate, i64)>,
+}
+
 /// A change a member makes without staff, as far as the terms allow it. What would need a term set aside is refused in its words.
 /// Nothing is saved without `keep`.
-pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, keep: bool) -> Result<(Effect, What)> {
+pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, keep: bool) -> Result<Alone> {
     let record = store::open(tx, id).await?;
     may_touch(&record)?;
     let before = record.built()?;
@@ -844,10 +862,11 @@ pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &
     let p = place(tx, record, before, worked, &ask.reason, actor).await?;
     let ahead = (ahead::of(tx, &p.record.known_as(&p.before.life)).await?, ahead::of(tx, &p.record.known_as(&p.after.life)).await?);
     let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says.clone(), ahead);
+    let last_payment = ahead::last(tx, &p.record.known_as(&p.after.life)).await?;
     if keep {
         save(tx, actor, &p, None).await?;
     }
-    Ok((effect, p.worked.what))
+    Ok(Alone { effect, what: p.worked.what, last_payment })
 }
 
 /// What decides which changes a member is offered.
@@ -937,17 +956,27 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let Json(body) = body?;
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
-    let p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
+    let mut p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
+    let mut current_system = None;
+    if let Some((link, row, payer)) = passed_on(&mut tx, &caller, "memberships.read", id).await? {
+        // What cannot be asked for there is said now. Its terms count, and nobody here knows them for certain.
+        connected::members::change(&mut tx, &link, &row, payer, &body, &caller.actor(), None).await?;
+        current_system = Some(connected::members::may_charge(&link, &body));
+        p.worked.says = vec![Says { ok: true, text: "What you see here is worked out from Harbor's copy.".into() }];
+    }
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
     let no_way_to_pay = no_way_to_pay(&mut tx, &caller, &p).await?;
     let second_person = exceptions::needs_two(&mut tx, p.record.row.club_id, p.record.today, p.worked.given, &p.record.row.currency).await?;
     let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead);
-    Ok(Json(Effect { second_person, plan_price: p.worked.price, no_way_to_pay, ..effect }))
+    // Where another system decides, no second person here has a say, and no bill of Harbor waits.
+    let (second_person, no_way_to_pay) = if current_system.is_some() { (None, None) } else { (second_person, no_way_to_pay) };
+    Ok(Json(Effect { second_person, plan_price: p.worked.price, no_way_to_pay, current_system, ..effect }))
 }
 
 /// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
-    responses((status = 201, body = Made), (status = 202, description = "It waits for a second person", body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Made), (status = 202, description = "It waits for a second person, or the club's current system was asked and its answer is not here yet", body = NotYet),
+        (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewChange>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&[SELL, WRITE])?;
@@ -957,11 +986,15 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if body.reason_id.is_none() || !body.reason.trim().is_empty() {
         body.reason = reason(&body.reason)?;
     }
-    let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}")).await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    let mut change = reply::begin!(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}"));
     let tx = &mut change.tx;
+    if let Some((link, row, payer)) = passed_on(tx, &caller, body.change.right(), id).await? {
+        if row.version != expected {
+            return Err(Error::stale());
+        }
+        let asked = connected::members::change(tx, &link, &row, payer, &body, &caller.actor(), None).await?;
+        return reply::finish(&app, change, &[asked]).await;
+    }
     let p = prepare(tx, &caller, body.change.right(), id, &body).await?;
     if other_payer(&p.record, &p.before.life, p.worked.on, &p.worked.what) {
         caller.proved_person()?;
@@ -973,7 +1006,13 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         return Err(Error::invalid("fee_minor", text.clone()));
     }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
-        return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
+        return Err(Error::Told(Box::new(Problem {
+            kind: "terms".into(),
+            status: 409,
+            detail: no.text.clone(),
+            field: Some("waive".into()),
+            blocked_by: None,
+        })));
     }
     price_was_shown(&p, &body)?;
     let (status, made) = if p.worked.says.iter().any(|s| !s.ok) {
@@ -998,6 +1037,15 @@ pub struct Made {
     pub state: String,
     pub title: String,
     pub text: String,
+}
+
+/// A change that is not made yet.
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+#[schema(as = ChangeNotYet)]
+pub enum NotYet {
+    Waits(Made),
+    Asked(Box<SentRequest>),
 }
 
 pub(super) fn holder(r: &Record, life: &Life) -> Option<Uuid> {

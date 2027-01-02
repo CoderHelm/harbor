@@ -13,7 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{self, Assign, Heard, Make, SessionChange};
-use super::{By, Said, Site, begin, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
+use super::{By, Said, Site, begin, bookings, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -301,7 +301,7 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
 
 /// Keeps every pattern the asked number of weeks ahead. The one waiting longest goes first.
 pub async fn extend_all(app: &App, deadline: Option<Instant>) -> Result<bool> {
-    let actor = By::from(json!({ "kind": "system", "name": "Harbor" }));
+    let actor = By::harbor();
     let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT id, club_id FROM bookings.pattern WHERE makes AND (ends_on IS NULL OR (ends_on >= platform.today(club_id) AND made_through IS DISTINCT FROM ends_on)
            OR EXISTS (SELECT 1 FROM bookings.pattern_gap g WHERE g.pattern_id = pattern.id AND g.on_date >= platform.today(pattern.club_id)))
@@ -339,7 +339,7 @@ pub async fn create(State(app): State<App>, caller: Caller, mut headers: HeaderM
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/patterns");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     lock_schedule(tx, body.club_id).await?;
     lock_instructors(tx, &body.staff.iter().map(|a| a.instructor_id).collect::<Vec<_>>()).await?;
     let site = site(tx, body.club_id).await?;
@@ -383,7 +383,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
         .ok_or_else(|| Error::not_found("pattern"))?;
     caller.need_of("schedule.write", club, "pattern")?;
     lock_schedule(tx, club).await?;
-    sessions::may_write(tx, &By::from(caller.actor()), club, activity, Some(id)).await?;
+    sessions::may_write(tx, &By::of(caller), club, activity, Some(id)).await?;
     let p = one(tx, id).await?;
     let ids: Vec<Uuid> = p.staff.iter().map(|s| s.instructor_id).chain(staff.into_iter().flatten().map(|a| a.instructor_id)).collect();
     lock_instructors(tx, &ids).await?;
@@ -401,7 +401,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/patterns/{id} {expected}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let (site, before) = held(tx, &caller, id, body.staff.as_deref()).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -438,6 +438,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         set_staff(tx, id, staff).await?;
     }
     let from = body.from.max(time::today(site.zone));
+    let actor = actor.at_once(Uuid::now_v7());
     let part_of = (body.tell_coaches == Some(true)).then(Uuid::now_v7);
     let heard = part_of.map(|set| Heard { part_of: Some(set) });
     let mut out = PatternResult::default();
@@ -469,6 +470,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
+    bookings::tell_together(tx, &actor, true).await?;
     if let Some(part_of) = part_of {
         tell_coaches(tx, &actor, &before, &after, &out, from, part_of).await?;
     }
@@ -546,7 +548,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/patterns/{id}/end"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let (site, before) = held(tx, &caller, id, None).await?;
     if body.last_day < before.starts_on {
         return Err(Error::invalid("last_day", "This is before the pattern began."));
@@ -556,6 +558,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         .bind(body.last_day)
         .execute(&mut **tx)
         .await?;
+    let actor = actor.at_once(Uuid::now_v7());
     let part_of = (body.tell_coaches == Some(true)).then(Uuid::now_v7);
     let mut out = PatternResult::default();
     for (session, _) in upcoming(tx, id, body.last_day + Days::new(1)).await? {
@@ -568,6 +571,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
+    bookings::tell_together(tx, &actor, true).await?;
     if let Some(part_of) = part_of {
         end_set(tx, &actor, &after, part_of, json!({ "count": out.cancelled })).await?;
     }

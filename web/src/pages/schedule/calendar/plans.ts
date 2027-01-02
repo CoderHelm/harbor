@@ -1,5 +1,5 @@
 import { dayName, type Instructor, type Setup, shortDay } from "../data";
-import { type Clash, clash, endOf, localOf, minutesOf, type Place, placeOf, samePlace, type Session, startOf, type Timetable } from "../plan";
+import { type Clash, clash, endOf, localOf, minutesOf, type Place, placeOf, type RoomNames, samePlace, type Session, startOf, type Timetable } from "../plan";
 import { Failure, type Schemas } from "../../../api";
 
 /** One class and where it is to go. */
@@ -12,7 +12,7 @@ export function onceDone(t: Timetable, going: Going[], names: Map<string, string
 }
 
 /** What stands in the way of each, once all of them stand where they are to go. */
-export function inTheWay(t: Timetable, going: Going[], rooms: Map<string, string>, names: Map<string, string>): Map<string, Clash> {
+export function inTheWay(t: Timetable, going: Going[], rooms: RoomNames, names: Map<string, string>): Map<string, Clash> {
   const after = onceDone(t, going, names), out = new Map<string, Clash>();
   for (const g of going) {
     const hit = clash(after, { ...g.s, staff: staffAt(g.s, g.to, names) }, g.to, rooms);
