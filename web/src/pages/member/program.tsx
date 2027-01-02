@@ -54,6 +54,16 @@ export const usual = (p: Program) => { const all = [...new Set(p.meets.map(meets
 
 /** A free place, and until when it is kept. */
 export const kept = (p: Place, a = "A") => `${a} place is free${p.kept_until ? `, kept until ${until(p.kept_until, p.time_zone)}` : ""}`;
+/** What is paid for stays in sight: once the name above this has left the page, one small line of it stands at the top. */
+function Stays({ name }: { name: string }) {
+  const line = useRef<HTMLDivElement>(null), [on, setOn] = useState(false);
+  useEffect(() => {
+    const at = line.current!, seen = new IntersectionObserver(([e]) => setOn(!e!.isIntersecting), { rootMargin: `-${Number.parseFloat(getComputedStyle(at).top) || 0}px 0px 0px` });
+    seen.observe(at.previousElementSibling!);
+    return () => seen.disconnect();
+  }, []);
+  return <div ref={line} className="m-stays" data-on={on || undefined} aria-hidden="true"><b>{name}</b></div>;
+}
 /** Kai, Lena and Quinn. */
 const everyone = (names: string[]) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 /** One sentence stands beside a name as a few words do, without its full stop. */
@@ -123,8 +133,8 @@ export function ProgramPage({ id, zone, all }: { id: string; zone: string; /** T
   const pays = Boolean(q && !q.why_not && q.total_minor > 0);
   return (
     <div className="m-class">
-      {/* What is paid for stays in sight */}
-      <h1 ref={top} className="m-stays" tabIndex={-1}>{name}</h1>
+      <h1 ref={top} tabIndex={-1}>{name}</h1>
+      <Stays name={name} />
       <p className="m-lead">{p ? days(p.starts_on, p.ends_on, zone) : days(own[0]!.first_on, own[0]!.last_on, zone)}{when && <><br />{when}</>}</p>
       <div role="status">{state && whose && <p className="m-came"><Drawn name="tick" size={18} /><span>{came(state, alone ? "You have" : `${whose.name} has`, alone ? "You are" : `${whose.name} is`)}</span></p>}</div>
       {p && <dl className="m-dl">
