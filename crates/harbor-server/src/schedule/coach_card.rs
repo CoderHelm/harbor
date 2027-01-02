@@ -167,7 +167,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     };
     if body.agrees == Some(true) {
         if adult != Some(true) {
-            return Err(Error::conflict("Somebody who runs the schedule has to say first that you are 18 or older. Until then members see your name only."));
+            return Err(Error::conflict("Somebody who runs the schedule has to say first that you are 18 or older. Until then members see only your name."));
         }
         if text.is_none() && photo.is_none() {
             return Err(Error::invalid("text", "Write a few words, or show your photo."));

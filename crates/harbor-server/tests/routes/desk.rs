@@ -57,7 +57,7 @@ fn desk() -> Vec<Route> {
         ("saveCheckInScreens", person(Any(&["settings.manage", "access.manage"])), json!({ "club_id": NOBODY, "settings": {}, "version": 0 })),
         ("followCheckInScreens", person(Any(&["settings.manage", "access.manage"])), json!({ "club_id": NOBODY, "version": 0 })),
         ("readMembersLook", May("settings.manage", Named), at(NOBODY)),
-        ("tryMembersColor", May("settings.manage", Its), json!({ "color": "#0b57a4" })),
+        ("tryMembersColor", May("settings.manage", Its), json!("color=%230b57a4")),
         ("saveMembersLook", person(May("settings.manage", Named)), json!({ "club_id": NOBODY, "version": 0, "look": {} })),
         ("followMembersLook", person(May("settings.manage", Named)), json!({ "club_id": NOBODY, "version": 0 })),
         (

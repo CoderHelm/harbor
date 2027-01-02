@@ -211,6 +211,7 @@ const FREE: &[&str] = &[
     "PUT /v1/instructors/{id}",
     "POST /v1/instructors/{id}/away",
     "PUT /v1/instructors/{id}/hours",
+    "PUT /v1/instructors/{id}/members",
     "PUT /v1/instructors/{id}/photo",
     "POST /v1/instructors/{id}/qualifications",
     "POST /v1/instructors/{id}/rates",
@@ -379,6 +380,8 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Adapter", "url"),
     ("Endpoint", "url"),
     ("MessageBlock", "link"),
+    // A color.
+    ("MembersShade", "link"),
     ("PayMethod", "code"),
     // Whether a code has to be typed in, and what there is to do for somebody.
     ("SignPage", "asks_code"),

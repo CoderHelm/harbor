@@ -4,7 +4,7 @@
 mod common;
 
 use common::desk::{Place, place};
-use common::{Client, with_person};
+use common::{Client, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -109,13 +109,14 @@ async fn whoever_sets_one_club_changes_no_other_and_the_library_says_where_a_pic
     let p = place(pool).await;
     let picture = image(&p, "ready").await;
     assert_eq!(saves(&p.staff, None, 0, json!({ "picture": picture })).await.status, 200);
-    assert_eq!(p.staff.get("/v1/content/images").await.body["images"][0]["shown_by"], json!(["How members see the club"]));
+    let editor = with_person(&p.app, &["content.read"]).await;
+    assert_eq!(editor.get("/v1/content/images").await.body["images"][0]["shown_by"], json!(["How members see the club"]));
 
     let one = with_person(&p.app, &["settings.manage"]).await;
     let only = "UPDATE platform.role_grant SET clubs = ARRAY[$1] WHERE role_id IN (SELECT id FROM platform.role WHERE name LIKE 'person-%')";
     sqlx::query(only).bind(p.club).execute(&p.app.pool).await.unwrap();
     assert_eq!(saves(&one, None, 1, json!({})).await.status, 403);
-    assert_eq!(saves(&one, Some(p.other_club), 0, json!({})).await.status, 404);
+    assert_eq!(saves(&one, Some(p.other_club), 0, json!({})).await.status, 403);
     assert_eq!(saves(&one, Some(p.club), 0, json!({ "color": "#14532d" })).await.status, 200);
     assert_eq!(read(&p, None).await["look"]["picture"], json!(picture));
 }
@@ -162,9 +163,11 @@ async fn only_the_coach_can_agree_and_another_word_ends_it(pool: PgPool) {
     );
 
     // Neither somebody who runs the schedule, nor an administrator, nor a key can say yes for them.
-    let key = p.by_key().await;
-    for by in [&planner, &p.staff, &key.staff] {
-        assert_eq!(put(by, json!({ "version": 2, "text": "I teach yoga.", "agrees": true })).await.status, 403);
+    let (administrator, _) = person(harbor::auth::PERMISSIONS).await;
+    let key = with_key(&p.app, harbor::auth::PERMISSIONS).await;
+    for by in [&planner, &administrator, &key] {
+        let r = put(by, json!({ "version": 2, "text": "I teach yoga.", "agrees": true })).await;
+        assert_eq!((r.status.as_u16(), &r.body["detail"]), (403, &json!("Only the coach can agree to this, signed in as themself.")));
     }
     assert_eq!(put(&own, json!({ "version": 1, "text": "I teach yoga.", "agrees": true })).await.status, 412);
     assert_eq!(put(&own, json!({ "version": 2, "text": "a".repeat(241), "agrees": true })).await.status, 422);
@@ -198,7 +201,9 @@ async fn only_the_coach_can_agree_and_another_word_ends_it(pool: PgPool) {
     assert_eq!((&gone["agreed_at"], &gone["with_photo"]), (&Value::Null, &json!(false)));
     let again = put(&own, json!({ "version": gone["version"], "text": "I teach yoga.", "agrees": true })).await.body;
     let left = json!({ "name": "Ana de Brandt", "club_ids": [p.club], "left": true });
-    p.if_match(again["version"].as_i64().unwrap() as i32, "PUT", &format!("/v1/instructors/{coach}"), left).await;
+    let as_planner = Client { app: p.app.clone(), headers: planner.headers.clone() };
+    let gone = as_planner.with("if-match", &format!("\"{}\"", again["version"])).send("PUT", &format!("/v1/instructors/{coach}"), Some(left)).await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
     assert_eq!(planner.get(&path).await.body["agreed_at"], Value::Null);
 
     let kept: Vec<String> =
