@@ -62881,7 +62881,6 @@
           "club_id",
           "club",
           "kept_elsewhere",
-          "owes_minor",
           "undecided_minor",
           "currency"
         ],
@@ -80341,6 +80340,7 @@
           "tax_minor",
           "taxes",
           "open_minor",
+          "undecided",
           "lines",
           "put"
         ],
@@ -80406,6 +80406,10 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "undecided": {
+            "type": "boolean",
+            "description": "The place it is for has ended, and the club has not said yet what is owed. Nothing is to be paid until then."
           }
         }
       },
@@ -80664,7 +80668,8 @@
         "required": [
           "id",
           "name",
-          "time_zone"
+          "time_zone",
+          "programs"
         ],
         "properties": {
           "id": {
@@ -80673,6 +80678,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "programs": {
+            "type": "boolean",
+            "description": "Whether the club sells places in its programs to members."
           },
           "time_zone": {
             "type": "string"
