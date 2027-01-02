@@ -683,6 +683,13 @@ async fn a_member_buys_a_place_and_pays_it_once(pool: PgPool) {
         q["given_up"].as_str().unwrap().contains("the club decides") && q["payers"].as_array().unwrap().is_empty() && q["left_minor"].as_i64().unwrap() > 0,
         "{q}"
     );
+    // What is said before anybody is chosen agrees with it, and a club says whether there is something to buy.
+    let page = s.a.get(&format!("/programs/{}", s.program)).await;
+    assert_eq!(page["tax_added"], json!(q["tax_included"] == json!(false) && q["tax_minor"].as_i64().unwrap() > 0), "{page}");
+    for club in s.a.get("/clubs").await.as_array().unwrap() {
+        let all = s.a.get(&format!("/programs?club_id={}", club["id"].as_str().unwrap())).await;
+        assert_eq!(club["programs"], json!(!all.as_array().unwrap().is_empty()), "{club}");
+    }
     // Not without the yes, not for somebody else, and nothing that only staff may say.
     let mut no = s.yes(child).await;
     no["agreed"] = json!(false);
@@ -921,6 +928,17 @@ async fn why_somebody_cannot_go_is_told_for_ones_own_children_alone(pool: PgPool
     let why = |who: Uuid| page["people"].as_array().unwrap().iter().find(|p| p["person_id"] == json!(who)).unwrap()["why"].as_str().unwrap().to_string();
     assert!(why(me).contains("has not passed"), "{page}");
     assert!(why(child).contains("front desk") && !page.to_string().contains("Quillon"), "{page}");
+    // Of the age it is told for whom the program is, and nobody gets in by asking anyway.
+    sqlx::query("UPDATE bookings.offering SET min_age = 2, max_age = 3, level_needed_id = NULL WHERE id = $1")
+        .bind(program.parse::<Uuid>().unwrap())
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let page = s.a.get(&format!("/programs/{program}")).await;
+    let its = page["people"].as_array().unwrap().iter().find(|p| p["person_id"] == json!(me)).unwrap();
+    assert_eq!(its["why"], "For ages 2 to 3.", "{page}");
+    let no = s.a.mine("POST", &path, json!({ "person_id": me, "or_wait": true })).await;
+    assert!(no.status == 422 && no.body.to_string().contains("For ages 2 to 3."), "{:?}", no.body);
     // A child the member may see and not book for is not on it.
     sqlx::query("UPDATE people.relationship SET rights = '{view}' WHERE from_person_id = $1 AND to_person_id = $2")
         .bind(me)

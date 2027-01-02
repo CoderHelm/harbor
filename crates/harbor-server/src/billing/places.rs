@@ -337,6 +337,16 @@ impl Seller<'_> {
     }
 }
 
+/// Whether tax comes on top of what the club writes as the price.
+pub async fn adds_tax(db: &mut PgConnection, club: &Club, price: &ProgramPrice) -> Result<bool> {
+    if club.settings.prices_include_tax {
+        return Ok(false);
+    }
+    let category = price.tax_category.as_deref().unwrap_or(&club.settings.default_tax);
+    let rates = settings::rates(db, club.id, club.today).await?;
+    Ok(invoices::price(&[(price.amount_minor, category)], &rates, false).tax > 0)
+}
+
 /// The same for the member who would pay. Who else may pay is not told.
 pub async fn quote_for(db: &mut PgConnection, o: &Offering, person: Uuid, me: &Member) -> Result<PlaceQuote> {
     let club = settings::club(db, o.club_id).await?;

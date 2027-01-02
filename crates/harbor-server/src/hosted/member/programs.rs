@@ -42,6 +42,8 @@ pub struct Program {
     price_minor: i64,
     currency: String,
     tax_included: bool,
+    /// Tax comes on top of this price.
+    tax_added: bool,
     parts: Vec<Part>,
     meets: Vec<Met>,
 }
@@ -123,6 +125,7 @@ async fn seen(db: &mut PgConnection, o: &Offering) -> Result<Program> {
         price_minor: price.amount_minor,
         currency: price.currency.clone(),
         tax_included: club.settings.prices_include_tax,
+        tax_added: places::adds_tax(db, &club, price).await?,
         parts: o.parts.iter().map(Into::into).collect(),
         meets: o.meets.iter().map(Into::into).collect(),
     })

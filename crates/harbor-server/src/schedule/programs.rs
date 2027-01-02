@@ -153,6 +153,11 @@ pub async fn for_sale(db: &mut PgConnection, club: Uuid, today: NaiveDate) -> Re
     Ok(all.into_iter().filter(|o| o.price.is_some()).collect())
 }
 
+/// Whether `for_sale` has any for the club `c` today.
+pub const FOR_SALE: &str = "EXISTS (SELECT 1 FROM bookings.offering o JOIN bookings.season n ON n.id = o.season_id JOIN billing.price x ON x.offering_id = o.id
+   WHERE n.club_id = c.id AND n.state = 'published' AND o.state = 'published' AND o.money = 'here' AND n.ends_on >= platform.today(c.id) AND x.ended_at IS NULL AND x.covers = 'whole'
+     AND x.for_whom = 'everyone' AND NOT x.desk_only AND daterange(x.sold_from, x.sold_to, '[]') @> platform.today(c.id))";
+
 /// The first and the last day of all of it.
 pub fn dates(o: &Offering, season: &Season) -> (NaiveDate, NaiveDate) {
     let all: Vec<Uuid> = o.parts.iter().map(|p| p.id).collect();
@@ -162,7 +167,17 @@ pub fn dates(o: &Offering, season: &Season) -> (NaiveDate, NaiveDate) {
 /// Why somebody can't get a place in it now, for the member who asks. Empty when nothing is in the way.
 pub async fn why_not(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid) -> Result<Option<String>> {
     let refusals = ask(db, o, season, person, &[], true).await?;
-    Ok((!refusals.is_empty()).then(|| refusals.iter().map(Refusal::for_member).collect::<Vec<_>>().join(" ")))
+    Ok((!refusals.is_empty()).then(|| refusals.iter().map(|r| told(r, o)).collect::<Vec<_>>().join(" ")))
+}
+
+/// What a member reads. Of the age it is enough for whom the program is.
+fn told(r: &Refusal, o: &Offering) -> String {
+    match (r.code.as_str(), o.min_age, o.max_age) {
+        ("age", Some(min), Some(max)) => format!("For ages {min} to {max}."),
+        ("age", Some(min), None) => format!("For ages {min} and older."),
+        ("age", None, Some(max)) => format!("For ages up to {max}."),
+        _ => r.for_member().into(),
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -940,8 +955,7 @@ async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolm
         }
     }
     let member = sale.is_some_and(|s| s.0.is_member());
-    let stop: Vec<&str> =
-        refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).map(|r| if member { r.for_member() } else { r.text.as_str() }).collect();
+    let stop: Vec<String> = refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).map(|r| if member { told(r, o) } else { r.text.clone() }).collect();
     if !stop.is_empty() {
         return Err(Error::invalid("person_id", stop.join(" ")));
     }

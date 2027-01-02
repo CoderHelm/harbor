@@ -20,6 +20,7 @@ use crate::developer::public::club_today;
 use crate::error::{Error, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
+use crate::schedule::programs::FOR_SALE;
 use crate::schedule::rules::{self, Terms};
 use crate::schedule::sessions::{self, Session};
 
@@ -208,12 +209,15 @@ pub struct AClub {
     id: Uuid,
     name: String,
     time_zone: String,
+    /// Whether members can buy a place in a program there.
+    programs: bool,
 }
 
 /// The clubs whose classes a member can look at.
 pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<AClub>>> {
     me.asks("bookings")?;
-    Ok(Json(sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' ORDER BY lower(name), id").fetch_all(&app.pool).await?))
+    let sql = format!("SELECT c.id, c.name, c.time_zone, {FOR_SALE} AS programs FROM platform.club c WHERE c.state = 'open' ORDER BY lower(c.name), c.id");
+    Ok(Json(sqlx::query_as(fixed(sql)).fetch_all(&app.pool).await?))
 }
 
 #[derive(Deserialize)]
