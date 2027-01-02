@@ -1,10 +1,14 @@
-.line { display: block; } .on-phone { display: none; } .if-wide { font-style: normal; }
+.line { display: block; } .on-phone, .if-tight { display: none; } .if-wide { font-style: normal; }
 .season-line { padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--mute); } .season-line .button { margin-left: 10px; }
 .section > header + .season-line { margin-top: 0; } .season-line + p { margin-top: 12px; } .section > .season-line + .list { margin-top: 0; } .season-line + .list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .section > header + .with-heads { margin-top: 0; } .with-heads { --head: var(--line); } .with-heads thead th { padding-top: 14px; border-color: var(--line); }
-/* Tables under one another that share their columns */
-@media (min-width: 821px) { .even .list { table-layout: fixed; } .even .list thead th:first-child { width: 46%; } .even .season-line + .list thead th:first-child { width: 30%; } .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; } }
-@media (min-width: 1300px) { main.wide .even .list.few { thead tr::after { width: auto; border: 0; } thead th:nth-child(1) { width: clamp(300px, 25vw, 400px); } thead th:nth-child(2) { width: 300px; } thead th:nth-child(3) { width: 200px; } thead th:nth-child(4) { width: 160px; } } }
+/* Tables under one another that share their columns. They go by the room they have, which is not the window where a phone or a panel stands beside them */
+.even { container: even / inline-size; }
+@media (min-width: 821px) { .even .list { table-layout: fixed; } .even .list thead th:first-child { width: 46%; } .even .season-line + .list thead th:first-child { width: 28%; } .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; } }
+@container even (min-width: 960px) { main.wide .even .list.few { thead tr::after { width: auto; border: 0; } thead th:nth-child(1) { width: clamp(300px, 30cqw, 400px); } thead th:nth-child(2) { width: 300px; } thead th:nth-child(3) { width: 200px; } thead th:nth-child(4) { width: 160px; } } }
+@media (min-width: 821px) { .even .season-line + .list thead th { &:nth-child(2) { width: 27%; } &:nth-child(3) { width: 15%; } &:nth-child(4) { width: 17%; } } }
+/* The coach and the price go under the name where there is no room for them */
+@media (min-width: 821px) { @container even (max-width: 879px) { .even .season-line + .list { :is(td, thead th):is(:nth-child(3), :nth-child(4)) { display: none; } thead th { &:nth-child(1) { width: 46%; } &:nth-child(2) { width: 36%; } } .if-tight { display: block; } } } }
 .section > .season-line { max-width: none; }
 /* A table takes its widths from its first row, so the names of the columns stay in place and take no room */
 .section .even .list > thead, .even .section .list > thead { position: static; width: auto; height: auto; clip-path: none; } .even .section .list thead th { height: 0; padding-block: 0; border: 0; font-size: 0; line-height: 0; }
@@ -95,6 +99,6 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
   .agenda .time { grid-row: 1 / 4; } .agenda .booked { grid-column: 3; grid-row: 1 / 4; text-align: right; } .agenda :is(tbody th, .coach, .room) { grid-column: 2; } .agenda :is(.coach, .room) { font-size: .875rem; line-height: 1.25rem; } .agenda .room { color: var(--mute); } .agenda .act { display: none; }
   .hours-row { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); } .hours-row .field { flex: 1 1 40%; } .in-days { flex: 1 0 100%; } .in-days .field { flex: 1; } .in-days .date-field { width: 100%; } .in-days :is(input, .icon-button) { height: 44px; font-size: 1rem; }
   .roster .button { min-height: 44px; }
-  .on-phone { display: block; }
+  .on-phone, .if-tight { display: block; }
 }
 .sheet-facts + .field { margin-top: 16px; } .sheet-facts + p { margin-top: 16px; }

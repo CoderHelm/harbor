@@ -31,6 +31,25 @@ async function look(page: Page, name: string) {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
+/** No column of a list is cut, whatever stands beside it. Nothing scrolls sideways there, so a cut one could not be reached. */
+async function whole(page: Page, name: string) {
+  const check = async (at: string) => expect.soft(await page.evaluate(() => {
+    const end = document.querySelector("main")!.getBoundingClientRect().right;
+    return [...document.querySelectorAll("main .list :is(td, tbody th)")].filter((c) => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > end).map((c) => c.textContent);
+  }), `${name}: cut ${at}`).toEqual([]);
+  for (const width of [390, 821, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await check(`at ${width}`);
+  }
+  // The room that is left of a window of 1440 with the phone of a member beside the page, and less.
+  for (const room of [950, 800]) {
+    await page.evaluate((w) => { document.querySelector("main")!.style.width = `${w}px`; }, room);
+    await check(`with a room of ${room}`);
+    await page.screenshot({ path: `shots/prices-${name}-beside-${room}.png` });
+  }
+  await page.evaluate(() => { document.querySelector("main")!.style.width = ""; });
+}
+
 const dialog = (page: Page) => page.locator("dialog[open]");
 async function choose(page: Page, person: Person) {
   await page.getByRole("button", { name: "Enroll someone" }).click();
@@ -63,6 +82,13 @@ test("a program gets a price, and whoever is enrolled gets one bill", async ({ p
   await dialog(page).getByRole("button", { name: "Save price" }).click();
   await expect(page.getByText("Price saved.")).toBeVisible();
   await look(page, "programs");
+  await whole(page, "programs");
+  const listed = page.getByRole("row").filter({ hasText: name });
+  await expect(listed.getByText("$400.00").filter({ visible: true })).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(listed.getByRole("rowheader")).toContainText("$400.00");
+  await expect(listed.getByText("$400.00").filter({ visible: true })).toHaveCount(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name }).click();
   await expect(page.getByRole("complementary", { name: "Details" })).toContainText("$400.00");
   const program = page.url().split("/").at(-1)!;
