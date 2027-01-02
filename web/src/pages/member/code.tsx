@@ -40,7 +40,7 @@ export function Code() {
             {code.error && (!code.data || left < 0) ? <Failed error={code.error} again={() => code.refetch()} />
               : code.data ? <img src={`data:image/svg+xml,${encodeURIComponent(code.data.picture)}`} alt={`The door code of ${who?.name}. Hold it up to the reader.`} /> : <span className="hidden" role="status">Loading</span>}
           </div>
-          <dl>{b ? <><Fact name="Next">{b.name}</Fact><Fact name="Time">{when(b)}</Fact>{b.room && <Fact name="Where">{b.room}</Fact>}</> : <Fact name="Next">{bookings ? "Nothing booked" : "\u00a0"}</Fact>}</dl>
+          <dl className="m-goal">{b ? <><Fact name="Next">{b.name}</Fact><Fact name="Time"><span className="m-at-once">{when(b)}</span></Fact>{b.room && <Fact name="Where">{b.room}</Fact>}</> : <Fact name="Next">{bookings ? "Nothing booked" : "\u00a0"}</Fact>}</dl>
         </div>
         <p className="m-hold">Hold it up to the reader. It renews by itself.</p>
       </div>

@@ -7,6 +7,7 @@ pub mod front;
 pub mod limits;
 pub mod members;
 pub mod payer;
+pub mod pdf;
 pub mod phone;
 pub mod provider;
 #[cfg(feature = "aws")]
@@ -254,7 +255,8 @@ pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
             continue;
         }
         found.extend(area.copied());
-        let path = path.replace("{id}", &uuid::Uuid::nil().to_string()).replace("{width}", "320");
+        let nobody = uuid::Uuid::nil().to_string();
+        let path = path.replace("{id}", &nobody).replace("{connection}", &nobody).replace("{width}", "320");
         assert!(!path.contains('{'), "{path}");
         // Also with a method it does not have.
         all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));
