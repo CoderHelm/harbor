@@ -4,7 +4,7 @@
 
 use chrono::NaiveDate;
 use serde_json::{Value, json};
-use sqlx::{Acquire, PgConnection};
+use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::bills::{self, Card};
@@ -348,39 +348,57 @@ async fn usual(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
     Ok(free)
 }
 
-/// Two classes on two of the next days, and a place on the waitlist of one that is full.
+/// A place on the waitlist of a class that is full, and two classes on two other days, so nobody is at two places at once.
 async fn bookings(tx: &mut PgConnection, one: &One, actor: &Value, kept: &[Uuid]) -> Result<()> {
-    let near: Vec<(Uuid, Uuid, NaiveDate, bool)> = sqlx::query_as(
-        "SELECT s.id, s.activity_id, s.on_date, s.taken >= s.capacity FROM bookings.session s
+    let near: Vec<(Uuid, Uuid, NaiveDate, i32, bool)> = sqlx::query_as(
+        "SELECT s.id, s.activity_id, s.on_date, greatest(s.capacity - s.taken, 0), s.taken > 0 AND s.waiting < s.waitlist_size FROM bookings.session s
          WHERE s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND (s.taken < s.capacity OR s.waiting < s.waitlist_size)
            AND s.starts_at BETWEEN now() + interval '26 hours' AND now() + interval '6 days'
            AND NOT EXISTS (SELECT 1 FROM bookings.session t WHERE t.id = ANY($2) AND t.starts_at < s.ends_at AND t.ends_at > s.starts_at)
+           AND NOT EXISTS (SELECT 1 FROM bookings.booking b JOIN bookings.session t ON t.id = b.session_id WHERE b.person_id = $3 AND b.state <> 'cancelled' AND t.starts_at < s.ends_at AND t.ends_at > s.starts_at)
          ORDER BY s.starts_at, s.id LIMIT 90",
     )
     .bind(one.club_id)
     .bind(kept)
+    .bind(one.id)
     .fetch_all(&mut *tx)
     .await?;
-    // Each on a day of its own, the one they wait for as well, so nobody is at two places at once.
-    let (mut taken, mut booked, mut waits): (Vec<(Uuid, NaiveDate)>, usize, bool) = (Vec::new(), 0, false);
-    for (class, activity, day, full) in near {
-        if taken.iter().any(|b| b.0 == activity || b.1 == day) || if full { waits } else { booked >= 2 } {
-            continue;
-        }
+    // Few classes are full, and in some weeks none that this member may take. Then the one with the fewest places left is full.
+    let mut lines: Vec<_> = near.iter().filter(|c| c.4).collect();
+    lines.sort_by_key(|c| c.3);
+    let mut taken: Vec<(Uuid, NaiveDate)> = Vec::new();
+    for (class, activity, day, left, _) in lines {
         let mut this = tx.begin().await?;
-        match classes::book(&mut this, Asker { person: one.id, actor }, one.id, class, full).await {
-            Ok(_) => {
-                this.commit().await?;
-                taken.push((activity, day));
-                if full { waits = true } else { booked += 1 }
-            }
-            // Another plan, another age, another time. The next one may do.
-            Err(Error::Told(_)) => this.rollback().await?,
-            Err(e) => return Err(e),
+        if *left > 0 {
+            sqlx::query("UPDATE bookings.session SET capacity = taken WHERE id = $1").bind(class).execute(&mut *this).await?;
         }
-        if waits && booked >= 2 {
+        if takes(this, one, actor, *class, true).await? {
+            taken.push((*activity, *day));
             break;
         }
     }
+    let mut booked = 0;
+    for (class, activity, day, ..) in near.iter().filter(|c| c.3 > 0) {
+        if booked == 2 {
+            break;
+        }
+        if !taken.iter().any(|t| t.0 == *activity || t.1 == *day) && takes(tx.begin().await?, one, actor, *class, false).await? {
+            taken.push((*activity, *day));
+            booked += 1;
+        }
+    }
     if booked == 0 { Err(Error::conflict("No class of the next days can be booked for them.")) } else { Ok(()) }
+}
+
+/// Whether they got the place. Another plan, another age or another time is no error, because the next class may do.
+async fn takes(mut tx: Transaction<'_, Postgres>, one: &One, actor: &Value, class: Uuid, waits: bool) -> Result<bool> {
+    match classes::book(&mut tx, Asker { person: one.id, actor }, one.id, class, waits).await {
+        Ok(_) => tx.commit().await?,
+        Err(Error::Told(_)) => {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(true)
 }
