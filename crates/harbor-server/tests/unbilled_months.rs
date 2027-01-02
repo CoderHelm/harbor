@@ -7,6 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, ago, change, club, club_files, end_of, left_out, membership, month, send, world};
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, Utc};
+use common::club::Club;
 use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
 use harbor::app::Job;
 use harbor::billing::owed::{Before, billed_before};
@@ -447,7 +448,7 @@ async fn days_another_system_billed_never_wait(pool: PgPool) {
     };
     assert!(billed_before(&mut tx, days).await.unwrap());
     tx.commit().await.unwrap();
-    assert_eq!((listed(&w).await, waits(&w).await), (vec![], (0, vec![])));
+    assert_eq!((listed(&w).await, waits(&w).await), (vec![], (1, vec![])), "the other one waits for its last billed day");
     assert_eq!(every_day(&w).await, 0);
     let r = w.ask("POST", &address(&w, 2, then, "bill").await, json!({ "amount_minor": PRICE })).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
@@ -983,6 +984,197 @@ async fn a_file_with_the_last_billed_day_answers_what_nobody_knew(pool: PgPool) 
     assert_eq!(listed(&w).await.iter().map(|l| (l.0, l.2)).collect::<Vec<_>>(), [(ago(3), PRICE); 2]);
 }
 
+/// Loads the last billed day of everybody in the files, with a yes where it is asked for. Says what was asked about the first member and
+/// what the load did with the memberships and told of the day.
+async fn a_day_comes(w: &World, day: NaiveDate) -> (Value, Value, Vec<String>) {
+    let files = club_files("a", &["good", "good"], day, None);
+    let asked = run_folder(&w.app, &files, "a", true, &actor()).await.unwrap();
+    let waiting: Vec<_> = asked.counts.iter().flat_map(|c| &c.waiting).collect();
+    let about: Vec<Value> = waiting.iter().filter(|a| a.number == "Ma0").map(|a| json!(a.differs)).collect();
+    if !waiting.is_empty() {
+        let choices: Vec<_> = waiting.iter().map(|a| json!({ "number": a.number, "other": a.other, "same": false })).collect();
+        let boss = with_person(&w.app, &["imports.run"]).await;
+        let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", asked.id), Some(json!({ "choices": choices }))).await;
+        assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
+        program(&w.app).await.run(Job::Check(asked.id), None).await.unwrap();
+    }
+    let done = run_folder(&w.app, &files, "a", true, &actor()).await.unwrap();
+    let counts = done.counts.iter().find(|c| c.file == "memberships").unwrap();
+    let told = "SELECT message FROM platform.import_problem WHERE batch_id = $1 AND file = 'memberships' AND source_key = 'Ma0'";
+    let told = sqlx::query_scalar(told).bind(done.id).fetch_all(&w.pool).await.unwrap();
+    (json!(about), json!({ "updated": counts.updated, "kept": counts.kept }), told)
+}
+
+/// Somebody came without a last billed day, and a change was made in Harbor. No day of the plan is billed, so a file still gives the day.
+/// It brings nothing else, and the days after it are billed once.
+async fn the_day_still_comes(w: World, ask: Value) {
+    let (first, whole) = (ago(0), i64::from(end_of(ago(0)).day()));
+    through(&w, 0, None).await;
+    let id = membership(&w, 0).await;
+    let mut tx = w.pool.begin().await.unwrap();
+    let ask: NewChange = serde_json::from_value(ask).unwrap();
+    make_at(&mut tx, &actor(), id, &ask, first.and_time(NaiveTime::from_hms_opt(17, 0, 0).unwrap()).and_utc()).await.unwrap();
+    tx.commit().await.unwrap();
+    w.billed().await;
+    let before = w.provider_took().await;
+    assert_eq!(not_known(&w).await, [id]);
+    const HELD: &str = "SELECT jsonb_build_array(m.account_id, m.plan_id, m.ends_on, to_jsonb(s),
+        (SELECT jsonb_agg(c.details ORDER BY c.number) FROM memberships.membership_change c WHERE c.membership_id = m.id),
+        (SELECT jsonb_agg(l.amount_minor ORDER BY l.starts_on, l.id) FROM memberships.membership_price_line l WHERE l.membership_id = m.id))
+      FROM memberships.membership m JOIN memberships.membership_start s ON s.membership_id = m.id WHERE m.id = $1";
+    let held = async || sqlx::query_scalar::<_, Value>(HELD).bind(id).fetch_one(&w.pool).await.unwrap();
+    let ours = held().await;
+
+    let day = first + Days::new(9);
+    let what = json!([{ "what": "billed_through", "before": "none", "now": day.to_string() }]);
+    let (asked, did, _) = a_day_comes(&w, day).await;
+    assert_eq!((asked, &did["updated"]), (json!([what]), &json!(1)));
+    assert_eq!((not_known(&w).await, held().await == ours), (vec![], true), "the day is known, and all else stays as it is in Harbor");
+    assert_eq!(a_day_comes(&w, day).await, (json!([]), json!({ "updated": 0, "kept": 1 }), vec![]), "the same file again brings nothing");
+    another_run(&w).await;
+    assert_eq!(w.provider_took().await - before, PRICE - PRICE * 10 / whole);
+
+    // Harbor billed the plan by now, so another day is not followed.
+    for other in [end_of(first) + Days::new(5), first + Days::new(4)] {
+        let (asked, did, told) = a_day_comes(&w, other).await;
+        assert_eq!((asked, &did["kept"], told.len()), (json!([]), &json!(1), 1), "{told:?}");
+        assert!(told[0].contains(&format!("up to {}", end_of(first))) && told[0].contains(&format!("{other}, isn't followed")), "{told:?}");
+    }
+    assert_eq!(a_day_comes(&w, day).await.2, Vec::<String>::new(), "that day is known");
+    assert_eq!(another_run(&w).await, 0);
+    let billed: NaiveDate = sqlx::query_scalar("SELECT billed_through FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    assert_eq!(billed, end_of(first));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_billed_day_still_comes_after_an_extra_was_billed(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    the_day_still_comes(
+        w,
+        json!({ "kind": "add_addon", "on": ago(0), "reason": "Asked", "name": "Locker", "price_minor": 1_500, "cadence": "monthly", "while_frozen": true }),
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_billed_day_still_comes_after_a_freeze(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    the_day_still_comes(
+        w,
+        json!({ "kind": "freeze", "on": ago(0) + Months::new(1), "reason": "Asked", "freeze_kind": "ordinary", "fee_minor": 0, "waive": true }),
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_billed_day_still_comes_after_a_change_of_plan(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let other = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence, people_covered) VALUES ($1, 'Two Clubs', 'monthly', 1)")
+        .bind(other)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: with_person(&w.app, &[]).await };
+    club.price(&other.to_string(), &[], 15_900, -1).await;
+    let ask = json!({ "kind": "change_plan", "on": ago(0) + Months::new(1), "reason": "Asked", "plan_id": other, "price_minor": 15_900, "price_reason": "staff_override", "waive": true });
+    the_day_still_comes(w, ask).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_billed_day_still_comes_after_a_change_of_payer(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let other: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap();
+    the_day_still_comes(w, json!({ "kind": "change_payer", "on": ago(0) + Months::new(1), "reason": "Asked", "payer_id": other, "waive": true })).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_billed_day_still_comes_after_a_new_price(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let ask =
+        json!({ "kind": "price", "on": ago(0) + Months::new(1), "reason": "Asked", "price_minor": 13_900, "price_reason": "staff_override", "waive": true });
+    the_day_still_comes(w, ask).await;
+}
+
+/// What the page says each of them costs in the month it is about.
+async fn costs(w: &World) -> Vec<Value> {
+    let page = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    page["not_known"].as_array().unwrap().iter().map(|m| json!([m["month_minor"], m["currency"]])).collect()
+}
+
+/// Who a run names to look at, with the reason, the days and the amount.
+async fn looked_at(w: &World, run: Uuid) -> Vec<Value> {
+    let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let rows = check["listed"].as_array().unwrap().iter();
+    rows.map(|l| json!([l["membership_id"], l["reason"], l["days"], l["amount_minor"]])).collect()
+}
+
+/// One came with no last billed day. No run bills it anything, not even the run's own month, and the preview says that it waits. Harbor
+/// goes on from the day a file gives.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_billed_before_it_is_known_until_when_they_were(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    through(&w, 0, None).await;
+    sold_here(&w, 1, ago(0)).await;
+    let (run, id) = (w.looked_at(ago(0), false).await, membership(&w, 0).await);
+    let of_run = async || w.get(&format!("/v1/billing/runs/{run}")).await;
+    let before = of_run().await;
+    assert_eq!((before["no_last_day"].as_i64(), before["payers"].as_i64(), before["total_minor"].as_i64()), (Some(1), Some(2), Some(2 * PRICE)));
+    assert_eq!((not_known(&w).await, costs(&w).await), (vec![id], vec![json!([PRICE, "USD"])]), "before any run is done as well");
+    w.say_start(run).await;
+    assert!(harbor::billing::runs::bill(&program(&w.app).await, run, None).await.unwrap());
+    assert_eq!((w.provider_took().await, w.owes(0).await), (2 * PRICE, 0), "the one sold here is billed as ever");
+    assert_eq!((of_run().await["no_last_day"].as_i64(), not_known(&w).await, costs(&w).await), (Some(1), vec![id], vec![json!([PRICE, "USD"])]));
+    assert_eq!((waits(&w).await, listed(&w).await), ((1, vec![]), vec![]), "counted once");
+    let days = i64::from(end_of(ago(0)).day());
+    assert_eq!(looked_at(&w, run).await, [json!([id, "no_last_day", days, PRICE])]);
+    assert_eq!((every_day(&w).await, another_run(&w).await), (0, 0));
+
+    let known = harbor::memberships::known(&mut w.pool.acquire().await.unwrap(), &[id]).await.unwrap().remove(0);
+    let ahead = harbor::billing::ahead::of(&mut w.pool.acquire().await.unwrap(), &known).await.unwrap();
+    assert!(ahead.no_last_day && ahead.next.is_none(), "{:?}", ahead.next);
+
+    // The old system billed the first ten days of this month.
+    through(&w, 0, Some(ago(0) + Days::new(9))).await;
+    assert_eq!((not_known(&w).await, of_run().await["no_last_day"].as_i64(), another_run(&w).await), (vec![], Some(0), 1));
+    let whole = i64::from(end_of(ago(0)).day());
+    assert_eq!(w.provider_took().await, 3 * PRICE - PRICE * 10 / whole);
+    w.sound().await;
+}
+
+/// Whoever had left before the run's month costs nothing there, and no run waits for them. An extra that Harbor sold is billed meanwhile.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_extra_is_billed_while_the_last_billed_day_is_not_known(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    for n in 0..2 {
+        through(&w, n, None).await;
+    }
+    ends(&w, 1, end_of(ago(3))).await;
+    let locker = Wanted::AddAddon { name: "Locker".into(), price_minor: 1_500, cadence: "monthly".into(), until: None, while_frozen: true };
+    let ask = NewChange { on: Some(ago(0)), reason: "They want a locker".into(), reason_id: None, waive: false, change: locker };
+    let mut tx = w.pool.begin().await.unwrap();
+    make_at(&mut tx, &actor(), membership(&w, 0).await, &ask, ago(0).and_time(NaiveTime::from_hms_opt(17, 0, 0).unwrap()).and_utc()).await.unwrap();
+    tx.commit().await.unwrap();
+    let run = w.billed().await;
+    assert_eq!(w.provider_took().await, 1_500);
+    assert_eq!(w.get(&format!("/v1/billing/runs/{run}")).await["no_last_day"], 1);
+    let days = i64::from(end_of(ago(0)).day());
+    assert_eq!(looked_at(&w, run).await, [json!([membership(&w, 0).await, "no_last_day", days, PRICE])], "what the extra cost is paid");
+    // A member who leaves is told of the next bill for the extra, and of none as the last one.
+    let mut db = w.pool.acquire().await.unwrap();
+    let mut known = harbor::memberships::known(&mut db, &[membership(&w, 0).await]).await.unwrap().remove(0);
+    known.life.ends_on = Some(end_of(ago(0) + Months::new(2)));
+    let ahead = harbor::billing::ahead::of(&mut db, &known).await.unwrap();
+    assert_eq!((ahead.no_last_day, ahead.next.map(|p| p.amount_minor)), (true, Some(1_500)));
+    assert_eq!(harbor::billing::ahead::last(&mut db, &known).await.unwrap(), None);
+    drop(db);
+    let mut all = costs(&w).await;
+    all.sort_by_key(|c| c[0].as_i64());
+    assert_eq!(all, [json!([null, "USD"]), json!([PRICE, "USD"])]);
+    w.sound().await;
+}
+
 /// Somebody who is frozen since before the first bill owes the days until the freeze, and nothing for it.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_was_brought_and_froze_before_the_first_bill_owes_the_days_before(pool: PgPool) {
@@ -1000,7 +1192,7 @@ async fn whoever_was_brought_and_froze_before_the_first_bill_owes_the_days_befor
 async fn sold_here(w: &World, n: usize, on: NaiveDate) {
     through(w, n, None).await;
     let id = membership(w, n).await;
-    sqlx::query("DELETE FROM platform.import_record WHERE target_id = $1").bind(id).execute(&w.pool).await.unwrap();
+    w.made_here(id).await;
     sqlx::query("UPDATE memberships.membership SET starts_on = $2 WHERE id = $1").bind(id).bind(on).execute(&w.pool).await.unwrap();
 }
 

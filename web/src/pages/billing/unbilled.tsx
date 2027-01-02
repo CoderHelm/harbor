@@ -19,15 +19,15 @@ const clubs = {
 /** The months nobody was billed for, until each is billed or somebody decides not to. */
 export const Unbilled = () => <OneClub title="Months not billed" every={clubs}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
-/** Members another system had, when nobody knows until when it billed them. There is no amount to show and nothing to decide here. */
+/** Members another system had, when nobody knows until when it billed them. There is nothing to decide here. */
 const NotKnown = ({ rows }: { rows: Schemas["BilledUntilUnknown"][] }) => (
   <section className="unbilled-unknown">
     <h2>Not known until when the other system billed</h2>
-    <p className="quiet">These members came from another system without a last billed day, so Harbor can't tell what they owe for past months. Add the last billed day to your memberships file and load it again. If none of it was billed there, enter the day before the membership began.</p>
+    <p className="quiet">These members came from another system without a last billed day, so Harbor can't tell which days are still to be billed. It bills none of those days until you add the last billed day to your memberships file and load it again. If none of it was billed there, enter the day before the membership began.</p>
     <ul>
       {rows.map((m) => (
         <li key={m.membership_id}>
-          {m.person_id ? <Link className="link" to={`/members/${m.person_id}/payments`}>{m.person}</Link> : m.payer ?? "Unknown"}, {m.plan}, since {date(m.starts_on)}{m.ends_on && `, left on ${date(m.ends_on)}`}{m.payer && m.payer !== m.person && m.person_id && `, paid by ${m.payer}`}
+          {m.person_id ? <Link className="link" to={`/members/${m.person_id}/payments`}>{m.person}</Link> : m.payer ?? "Unknown"}, {m.plan}, since {date(m.starts_on)}{m.ends_on && `, left on ${date(m.ends_on)}`}{m.payer && m.payer !== m.person && m.person_id && `, paid by ${m.payer}`}{Boolean(m.month_minor) && `, ${money(m.month_minor!, m.currency)} for the month before tax`}
         </li>
       ))}
     </ul>
