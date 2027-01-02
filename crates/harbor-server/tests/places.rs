@@ -54,12 +54,12 @@ impl Club {
     }
     async fn ok(&self, method: &str, path: &str, body: Value) -> Value {
         let r = self.ask(method, path, body).await;
-        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
+        assert!(r.status.is_success(), "{method}: {}", r.status);
         r.body
     }
     async fn get(&self, path: &str) -> Value {
         let r = self.staff.get(path).await;
-        assert_eq!(r.status, 200, "{path}: {}", r.body);
+        assert_eq!(r.status, 200);
         r.body
     }
     async fn detail(&self) -> Value {
