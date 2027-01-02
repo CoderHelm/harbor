@@ -303,6 +303,7 @@ export const REFERENCE = [
     ] },
     { slug: "failed-payments", name: "Failed payments", object: "Failure", about: "Payments that did not work or came back, and what a person decides about them.", routes: [
       ["listPaymentFailures", "List failed payments", "Lists the latest 500 payments that did not work or came back, and what follows from each, the soonest deadline first."],
+      ["decideOnNotice", "Decide about an unread report", "Reads a report again once its account is corrected, or closes it with a reason. Harbor lists a report here when it is not at the provider's own address."],
       ["decideOnFailure", "Decide about a failed payment", "Records what a person decided about a failed payment. `allow` lets Harbor charge the payer automatically again."],
       ["listUnplacedNotices", "List unmatched provider notices", "Lists the latest 500 notices from a provider that fit no payment and no payer."],
       ["listReturnRates", "List bank debit return rates", "Lists how often bank debits came back, for each club that takes them."],
@@ -1243,6 +1244,7 @@ export const AFTER = {
   cancelPayment: { state: "unknown", paid: [] },
   foundPaymentAtProvider: { state: "unknown", paid: [], version: 3, found_ref: "example-payment-0117", look: "Somebody found this at the provider as example-payment-0117. Harbor waits for the provider's notice, and charges nothing else until then. Have the provider send the notice again." },
   letGoOfPayment: LET_GO,
+  decideOnNotice: { state: "reading" },
   decideOnFailure: { ...LET_GO, cause: "run" },
   payAtTerminal: { cause: "desk", settled_at: "2030-01-15T14:00:00Z" },
   pretendToPay: { cause: "link", provider: "demo", settled_at: "2030-01-15T14:00:00Z" },
