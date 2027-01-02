@@ -11935,6 +11935,7 @@ export interface components {
             /** Format: int64 */
             times: number;
         };
+        /** @description Something a line names, so that a page can link to it. */
         AuditLink: {
             /** Format: uuid */
             id: string;
@@ -11975,6 +11976,7 @@ export interface components {
             /** Format: int64 */
             seals: number;
         };
+        /** @description A name that fits more than one. */
         AuditUnsure: {
             choices: components["schemas"]["AuditChoiceOf"][];
             word: string;

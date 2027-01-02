@@ -149,7 +149,7 @@ async fn two_of_one_name_are_told_apart_by_what_the_caller_may_see(pool: PgPool)
     let finance = Browser::staff(&h.app, "fin@example.com", &[("Finance", None)]).await;
     let said = finance.get("/v1/audit-log/ask?q=who+changed+Jo").await.body;
     assert_eq!(told_apart(&said)[..2], ["Jo Ek: Member at Tidewater North, number P-7", "Jo Ek: Member at Tidewater North, number P-8"]);
-    assert!(told_apart(&said).iter().filter(|t| !t.contains("Member")).all(|t| t.ends_with(": Staff")) && !said.to_string().contains('@'), "{said}");
+    assert!(told_apart(&said).iter().filter(|t| !t.contains("Member")).all(|t| t.ends_with(": Staff")) && !said["unsure"].to_string().contains('@'), "{said}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -63025,7 +63025,6 @@
       },
       "AuditFind": {
         "type": "object",
-        "required": [],
         "properties": {
           "after": {
             "type": [
@@ -63158,6 +63157,7 @@
       },
       "AuditLink": {
         "type": "object",
+        "description": "Something a line names, so that a page can link to it.",
         "required": [
           "kind",
           "id",
@@ -63268,6 +63268,7 @@
       },
       "AuditUnsure": {
         "type": "object",
+        "description": "A name that fits more than one.",
         "required": [
           "word",
           "choices"
