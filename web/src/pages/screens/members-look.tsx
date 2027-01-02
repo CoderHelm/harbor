@@ -86,13 +86,13 @@ function Edit({ of, club, name }: { of: Of; club: string; name: string }) {
         </Group>
         {library && (
           <Group title="Logo and picture">
-            <Line label="Logo">{chosen("logo", "the logo", its.logo)}<p className="hint">It stands small beside the name of the club, so a mark without words works best.</p></Line>
+            <Line label="Logo">{chosen("logo", "the logo", its.logo)}<p className="hint">Shown small next to the club’s name. A mark without words works best.</p></Line>
             <Line label="Picture on Home">{chosen("picture", "the picture on Home", its.picture)}<p className="hint">A wide picture of your own rooms, on top of the first page. Use one in which no child can be recognized, and only people who agreed. Without one the page begins with the name of the club.</p></Line>
           </Group>
         )}
         <Group title="Coaches">
           <Tick label="Show members who the coach is" checked={its.coaches ?? false} onChange={(e) => set({ coaches: e.target.checked })} />
-          <p className="hint">The photo and a few words of each coach who agreed. Only coaches can agree, with a sign-in of their own, under What members see of you on their My day. Of everybody else members see the name.</p>
+          <p className="hint">Members see the photo and a few words of each coach who agreed. Coaches agree themselves, on My day under What members see of you. For everyone else, members see only the name.</p>
         </Group>
       </Form>
       <Preview name={name} shades={shades} logo={its.logo} picture={its.picture} coaches={its.coaches ?? false} />
@@ -132,13 +132,13 @@ function Preview({ name, shades, logo, picture, coaches }: { name: string; shade
                 <>
                   <Rooms picture={picture} />
                   <p className="m-top"><span className="m-club"><Mark logo={logo} /><b>{name}</b></span><span>Open until 10 PM</span></p>
-                  <section className="m-next"><p><strong>6:30 PM</strong><span>in 2 hours</span></p><div><b>Morning Flow</b>Studio 1, Ana B.</div><span className="button main"><Drawn name="code" size={18} />Show door code</span></section>
+                  <section className="m-next"><p><strong>6:30 PM</strong><span>in 2 hours</span></p><div><b>Evening Flow</b>Studio 1, Ana B.</div><span className="button main"><Drawn name="code" size={18} />Show door code</span></section>
                   <section className="m-part"><header><h2>To do</h2></header><ul><li><span className="m-row"><span className="m-what"><b>Guest pass, $25.00</b><small>Due tomorrow</small></span><span className="m-end"><u>Pay</u></span></span></li></ul></section>
                   <section className="m-part"><header><h2>You usually take</h2></header><ul>{row("7:00", "AM", "Strength Hour", "Tomorrow, Studio 2", <u>Book</u>)}{row("5:30", "PM", "Ride 45", "Tomorrow, Ride Room", <u>Waitlist</u>)}</ul></section>
                 </>
               ) : (
                 <div className="m-class">
-                  <h1>Morning Flow</h1><p className="m-lead">Today<br />6:30 to 7:15 PM</p>
+                  <h1>Evening Flow</h1><p className="m-lead">Today<br />6:30 to 7:15 PM</p>
                   <dl className="m-dl"><Fact name="Where">Studio 1</Fact><Fact name="Coach">Ana B.</Fact><Fact name="Places"><span className="m-red">2 left of 24</span></Fact></dl>
                   <h2>Who is going?</h2>
                   <ul>{[["June", "Family membership", true], ["Lena", "10 class pack, 4 left", false]].map(([who, by, ticked]) => <li key={String(who)} className="m-person"><span><b>{who}</b><small>{by}</small></span><i className={ticked ? "m-box m-ticked" : "m-box"}><Drawn name="tick" size={16} /></i></li>)}</ul>

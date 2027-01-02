@@ -113,7 +113,7 @@ test("a coach agrees to what members see, and staff can't do it for them", async
   await expect(page.getByRole("button", { name: "Agree and show it" })).toHaveCount(0);
   expect(await problems(page)).toEqual([]);
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Members see the name only").first()).toBeVisible();
+  await expect(page.getByText("Members see only the name").first()).toBeVisible();
   expect(sent[0]).toEqual({ text: null, with_photo: false, adult: true, version: 1 });
 
   card.yours = true;
@@ -132,7 +132,7 @@ test("a coach agrees to what members see, and staff can't do it for them", async
   expect(sent[1]).toEqual({ text: "I teach yoga and Pilates.", agrees: true, with_photo: false, version: 2 });
   expect(await problems(page)).toEqual([]);
   await page.getByRole("button", { name: "Stop showing it" }).click();
-  await expect(page.getByText("Members see the name only").first()).toBeVisible();
+  await expect(page.getByText("Members see only your name").first()).toBeVisible();
   expect(sent[2]).toMatchObject({ agrees: false });
 });
 

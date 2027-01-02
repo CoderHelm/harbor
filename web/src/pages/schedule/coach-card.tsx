@@ -38,7 +38,7 @@ function CardOf({ id }: { id: string }) {
   const title = q.data?.yours ? "What members see of you" : "What members see of this coach";
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="This coach doesn't exist" action={<LinkButton to="/coaches">Go to coaches</LinkButton>} /></Page>;
   return (
-    <Page title={title} about={q.data && (q.data.agreed_at ? `Members see this since ${date(dayOf(q.data.agreed_at))}` : "Members see the name only")}>
+    <Page title={title} about={q.data && (q.data.agreed_at ? `Members see this since ${date(dayOf(q.data.agreed_at))}` : `Members see only ${q.data.yours ? "your" : "the"} name`)}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : <Edit key={q.data.version} c={q.data} />}
     </Page>
   );
@@ -47,7 +47,7 @@ function CardOf({ id }: { id: string }) {
 /** What stands in the way of showing it, in the order in which it has to be done. */
 const waits = (c: Card) => [
   !c.signs_in && !c.yours && "Only the coach can agree to this, with a sign-in of their own. Add the email they sign in with under Edit details on their page.",
-  !c.adult && (c.yours ? "Somebody who runs the schedule has to say first that you are 18 or older. Until then members see your name only." : "Without the answer about their age, members see the name only."),
+  !c.adult && (c.yours ? "Somebody who runs the schedule has to say first that you are 18 or older. Until then members see only your name." : "Without the answer about their age, members see only the name."),
   !c.club_shows && (c.yours ? "Your club shows its members only the names of its coaches for now. What you agree to here counts once it shows more." : "The clubs of this coach show only names. That is set under Settings, How members see the club."),
 ].filter((x): x is string => Boolean(x));
 
@@ -57,7 +57,7 @@ function Edit({ c }: { c: Card }) {
   const save = useChange((agrees: boolean | undefined, key) => ask(api.PUT("/v1/instructors/{id}/members", {
     params: { path: { id: c.instructor_id } }, headers: key,
     body: { text: text.trim() || null, agrees, with_photo: withPhoto && c.has_photo, adult: !c.yours && adult !== (c.adult ?? false) ? adult : undefined, version: c.version },
-  })), (made) => (made.agreed_at ? (made.club_shows ? "Saved. Members see it now." : "Saved.") : "Saved. Members see the name only."));
+  })), (made) => (made.agreed_at ? (made.club_shows ? "Saved. Members see it now." : "Saved.") : `Saved. Members see only ${c.yours ? "your" : "the"} name.`));
   const photo = useChange(async (file: File) => {
     if (!(await sendPhoto(c.instructor_id, file))) throw new Failure("Use a JPEG, PNG or WebP picture of at most 1 MB.", 422);
   }, () => "Photo saved.");
@@ -70,12 +70,12 @@ function Edit({ c }: { c: Card }) {
         {all.map((w) => <p key={w} className="notice">{w}</p>)}
         {loose(save.error, "text") && <Failed error={save.error} />}
         <Area label={c.yours ? "A few words about you" : "A few words about them"} optional rows={4} value={text} error={wrong(save.error, "text") ?? (left < 0 ? `${-left} letters too many.` : undefined)} onChange={(e) => setText(e.target.value)}
-          hint={`One or two sentences for members. ${left >= 0 ? `${left} letters left. ` : ""}What colleagues read about ${c.yours ? "you" : "them"} is never shown here.`} />
-        <Field label="Photo" optional type="file" accept="image/jpeg,image/png,image/webp" error={bad ?? (photo.error ? photo.error.message : undefined)} hint={c.agreed_at ? `Another photo ends the yes, until ${c.yours ? "you agree" : "they agree"} again.` : "At most 1 MB."}
+          hint={`One or two sentences. ${left >= 0 ? `${left} letters left. ` : ""}Members never see what ${c.yours ? "is written about you" : "you wrote"} for colleagues.`} />
+        <Field label="Photo" optional type="file" accept="image/jpeg,image/png,image/webp" error={bad ?? (photo.error ? photo.error.message : undefined)} hint={c.agreed_at ? `If you change the photo, members see only ${c.yours ? "your name until you agree" : "the name until the coach agrees"} again.` : "At most 1 MB."}
           onChange={(e) => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 1_000_000) return setBad("This picture is larger than 1 MB."); setBad(undefined); photo.mutate(file); }} />
         {c.yours ? c.has_photo && <Tick label="Show my photo" checked={withPhoto} onChange={(e) => setWithPhoto(e.target.checked)} />
           : <Tick label="This coach is 18 or older" checked={adult} onChange={(e) => setAdult(e.target.checked)} />}
-        {ends && <p className="hint">They agreed to the words that stand here now. Other words are shown once they agree again.</p>}
+        {ends && <p className="hint">If you change the words, members see only the name until the coach agrees again.</p>}
         <footer>
           {c.agreed_at && <Button busy={save.isPending && save.variables === false} onClick={() => save.mutate(false)}>Stop showing it</Button>}
           {c.yours ? !(c.agreed_at && !changed) && <Button type="submit" kind="main" busy={save.isPending && save.variables !== false} disabled={!c.adult || left < 0 || !(text.trim() || (withPhoto && c.has_photo))}>Agree and show it</Button>
