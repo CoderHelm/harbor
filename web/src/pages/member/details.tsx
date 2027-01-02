@@ -19,7 +19,7 @@ export function Details() {
     <>
       <Back />
       <h1 tabIndex={-1}>Your details</h1>
-      <div className="m-two">
+      <div className="m-children">
         <Part title="How we reach you" asked={me} rows={4}>{me.data && <Reach me={me.data} again={() => me.refetch()} />}</Part>
         <Part title="Kept by the club" asked={me} rows={3}>
           {me.data && (

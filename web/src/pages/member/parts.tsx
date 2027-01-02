@@ -97,10 +97,10 @@ export function Row({ title, text, end, to, onOpen, on }: { title: ReactNode; te
 export const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{isolated(name)}</dt><dd>{typeof children === "string" ? isolated(children) : children}</dd></div>;
 
 /** A part of a page with its own heading. While it loads it holds its place, so nothing jumps. */
-export function Part({ title, end, rows = 2, asked, children }: { title: string; end?: ReactNode; rows?: number; asked?: Asked; children: ReactNode }) {
+export function Part({ title, end, rows = 2, asked, children }: { /** None where the page has one part and its own title says it. */ title?: string; end?: ReactNode; rows?: number; asked?: Asked; children: ReactNode }) {
   return (
     <section className="m-part">
-      <header><h2>{isolated(title)}</h2>{end}</header>
+      {title && <header><h2>{isolated(title)}</h2>{end}</header>}
       {asked?.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : asked?.isPending ? <Waits rows={rows} /> : children}
     </section>
   );
