@@ -254,7 +254,7 @@ pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
             continue;
         }
         found.extend(area.copied());
-        let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
+        let path = path.replace("{id}", &uuid::Uuid::nil().to_string()).replace("{width}", "320");
         assert!(!path.contains('{'), "{path}");
         // Also with a method it does not have.
         all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));

@@ -9,3 +9,16 @@
 .screen-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 @media (max-width: 1100px) { .screens { grid-template-columns: minmax(0, 720px); } .screens > .form { grid-row: auto; } .screens-look { position: static; grid-column: 1; padding-bottom: 20px; } }
 @media (max-width: 820px) { .screen-sound { flex-wrap: nowrap; align-items: end; } .screen-sound .segments:has(label:nth-child(3)) { flex: 1; grid-auto-flow: column; grid-auto-columns: 1fr; width: auto; label + label { border: 0; border-left: 1px solid var(--edge); } label:first-child span { border-radius: 5px 0 0 5px; } label:last-child span { border-radius: 0 5px 5px 0; } } .screen-sound .button { min-height: 44px; } }
+
+/* How members see the club */
+.look-color { display: flex; align-items: center; gap: 10px; } .look-color > input[type="text"] { width: 120px; } .look-color > input[type="color"] { flex: none; width: 44px; height: 36px; padding: 3px; border: 1px solid var(--edge); border-radius: 6px; background: none; cursor: pointer; }
+.look .field .hint { margin-top: 8px; }
+.look-chosen { display: flex; align-items: center; gap: 14px; } .look-chosen > img { width: 96px; height: 64px; border: 1px solid var(--line); border-radius: 6px; object-fit: cover; } .look-logo > img { width: 64px; padding: 8px; background: #fff; object-fit: contain; }
+/* A phone of its own size, that nothing of the page around it changes. It stays beside the fields for as long as both have room */
+.look > .screens-look { grid-row: 1; } .look > .screens-look > header { display: flex; flex-wrap: wrap; width: min(100%, 390px); } .look > .screens-look { justify-items: center; }
+.look-phone { width: min(100%, 390px); height: clamp(560px, 100dvh - 200px, 760px); border: 7px solid light-dark(#1b1b1e, #46464d); border-radius: 44px; overflow: hidden; } .look-phone .my { --side: 20px; position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; min-height: 0; }
+.look-phone .m-page { overflow: hidden; } .look-phone .m-tabs { position: static; padding: 6px 6px 14px; } .look-phone .m-class { min-height: 100%; } /* As in member.css, where the staff’s own headings are not around */ .frame .m-still .my h2 { font-size: var(--part); line-height: 1.38; } .frame .m-still .m-class > h1 { font-size: 1.875rem; line-height: 1.2; letter-spacing: -.015em; }
+/* By the room of the page and not of the window, since a phone can stand beside it in the demo */
+.look-room { container-type: inline-size; }
+@container (max-width: 1040px) { .look { grid-template-columns: minmax(0, 1fr) 320px; gap: 0 32px; } .look > .form { grid-row: 1; } .look > .screens-look { position: sticky; grid-column: 2; } .look .form .field { grid-template-columns: minmax(0, 1fr); gap: 6px; } .look .form .field > * { grid-column: 1; } .look-phone { width: 390px; zoom: .82; } }
+@container (max-width: 680px) { .look { grid-template-columns: minmax(0, 1fr); } .look > :is(.form, .screens-look) { grid-row: auto; grid-column: 1; } .look > .screens-look { position: static; } .look-phone { width: min(100%, 390px); zoom: 1; } }
