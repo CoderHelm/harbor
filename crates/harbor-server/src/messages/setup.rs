@@ -207,7 +207,7 @@ pub async fn person_language(State(app): State<App>, caller: Caller, Path(id): P
     Ok(Json(own.unwrap_or(PersonLanguage { language: None })))
 }
 
-/// Choose the language somebody is written to in.
+/// Choose the language somebody is written to in. For a child it is kept and not used while an adult gets the messages about them, who is written to in their own.
 #[utoipa::path(put, path = "/v1/people/{id}/language", operation_id = "changeLanguage", tag = "Messages", params(("id" = Uuid, Path)), request_body = PersonLanguage,
     responses((status = 200, body = PersonLanguage), (status = 422, body = Problem)))]
 pub async fn save_person_language(

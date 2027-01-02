@@ -312,6 +312,44 @@ async fn a_member_changes_how_the_club_reaches_them(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_no_that_staff_wrote_down_and_the_yes_after_it_both_stay(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let me = a.get("").await;
+    let id = uuid(&me["id"]);
+    let key = || [("idempotency-key", Uuid::now_v7().to_string())];
+    let said = json!({ "channel": "email", "purpose": "service", "agreed": false, "how": "Told staff" });
+    let no = a.ask_with("POST", &format!("/v1/people/{id}/consents"), Some(said), None, &key()).await;
+    assert_eq!(no.status, 201, "{:?}", no.body);
+    let ours = |all: &Value| all["choices"].as_array().unwrap().iter().find(|c| c["channel"] == "email" && c["purpose"] == "service").cloned().unwrap();
+    let now = ours(&a.get("/message-choices").await);
+    assert_eq!((&now["agreed"], &now["said"], &now["may_change"]), (&json!(false), &json!("club"), &json!(true)));
+
+    let token = a.token.clone();
+    let yes = json!({ "channel": "email", "purpose": "service", "agreed": true });
+    let done = a.ask_with("PUT", "/v1/demo/me/message-choices", Some(yes), token.as_deref(), &key()).await;
+    assert_eq!(done.status, 200, "{:?}", done.body);
+    assert_eq!(ours(&done.body)["said"], "you");
+
+    // Who did what, newest first, as staff read it.
+    let log = a.staff("GET", &format!("/v1/audit-log?person_id={id}"), Value::Null).await.body;
+    let both: Vec<&Value> = log["entries"].as_array().unwrap().iter().filter(|e| e["subject_type"] == "consent").collect();
+    assert_eq!(both.len(), 2, "{log}");
+    let member = format!("{} {}", me["first_name"].as_str().unwrap(), me["last_name"].as_str().unwrap());
+    for (entry, action, kind, name) in [(both[0], "consent.given", "member", member.as_str()), (both[1], "consent.refused", "staff", "Grace Lin")] {
+        assert_eq!((&entry["action"], &entry["actor"]["kind"], &entry["actor"]["name"]), (&json!(action), &json!(kind), &json!(name)));
+        assert_eq!((&entry["after"]["channel"], &entry["after"]["purpose"]), (&json!("email"), &json!("service")));
+        assert!(entry["occurred_at"].is_string());
+    }
+    let when = |e: &Value| e["occurred_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    assert!(when(both[0]) > when(both[1]));
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_sees_the_club_the_way_the_staff_set_it(pool: PgPool) {
     let main = app(pool);
     keep(&main, &limits(), true).await.unwrap();
