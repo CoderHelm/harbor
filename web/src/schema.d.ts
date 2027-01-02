@@ -11891,7 +11891,7 @@ export interface components {
              * Format: int64
              * @description Below zero when the club owes the member. Without what is in `undecided_minor`.
              */
-            owes_minor: number | null;
+            owes_minor?: number | null;
             /**
              * @description The card or bank account on file, as the provider names it.
              * @example Visa ending 4242
@@ -18133,6 +18133,8 @@ export interface components {
             time_zone: string;
             /** Format: int64 */
             total_minor: number;
+            /** @description The place it is for has ended, and the club has not said yet what is owed. Nothing is to be paid until then. */
+            undecided: boolean;
         };
         /** @description What was billed on one line, with its tax. */
         MemberBillLine: {
@@ -18238,6 +18240,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether the club sells places in its programs to members. */
+            programs: boolean;
             time_zone: string;
         };
         MemberEntryCode: {
