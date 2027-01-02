@@ -1599,7 +1599,9 @@ fn the_demo_and_an_install_have_the_same_routes_for_a_member() {
     const ONLY_INSTALL: [&str; 7] = ["/entry-cards", "/identity", "/memberships/quote", "/payment-pages", "/sessions", "/sessions/{id}", "/visits"];
     let install: BTreeSet<String> = described()
         .into_iter()
-        .filter_map(|r| r.path.strip_prefix("/v1/me").filter(|p| p.is_empty() || p.starts_with('/')).map(|p| p.replace(common::NOBODY, "{id}")))
+        .filter_map(|r| {
+            r.path.strip_prefix("/v1/me").filter(|p| p.is_empty() || p.starts_with('/')).map(|p| p.replace(common::NOBODY, "{id}").replace("/320", "/{width}"))
+        })
         .collect();
     let demo: BTreeSet<String> =
         include_str!("../src/hosted/member.rs").split(".route(\"/v1/demo/me").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect();

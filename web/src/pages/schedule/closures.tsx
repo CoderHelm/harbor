@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { many } from "../../format";
-import { useHas, useMay } from "../../session";
+import { useMay, useToMembers } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading, Page, PersonField, Problem, type Someone, Views } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
 import { HoldForm, NewHold } from "./hold-form";
@@ -23,7 +23,7 @@ export function Closures() {
   const today = useToday(id);
   const [adding, setAdding] = useState(false);
   const waiting = rentals.data?.filter((r) => r.state === "asked").length;
-  const asks = view === "requests", members = view === "members", online = useHas("members");
+  const asks = view === "requests", members = view === "members", online = useToMembers();
   const writes = useMay("schedule.write"), books = useMay("bookings.write");
   return (
     <Page title={asks ? "Requests to rent" : members ? "Booked by members" : "Closures"} about={asks ? undefined : members ? club && `Rooms at ${club.name} that members have booked in the next six weeks.` : club && `Rooms at ${club.name} that are closed or reserved in the next six weeks.`} actions={!members && (asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>

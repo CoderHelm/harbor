@@ -107,3 +107,9 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
   .on-phone { display: block; }
 }
 .sheet-facts + .field { margin-top: 16px; } .sheet-facts + p { margin-top: 16px; }
+
+/* What members see of a coach, beside the words themselves */
+.coach-card { display: grid; grid-template-columns: minmax(0, 560px) minmax(300px, 420px); gap: 32px 56px; align-items: start; padding-top: 16px; } .coach-card > form { display: grid; gap: 20px; } .coach-card footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.coach-card .notice { padding: 12px 14px; border-radius: 8px; background: var(--soft); } .coach-card .my { display: block; min-height: 0; margin-top: 12px; padding: 4px 20px; border: 1px solid var(--line); border-radius: 10px; } .coach-card .my h2 { margin-top: 20px; }
+@media (max-width: 1000px) { .coach-card { grid-template-columns: minmax(0, 560px); } }
+.day-links { display: flex; flex-wrap: wrap; gap: 4px 20px; }

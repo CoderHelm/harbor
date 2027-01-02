@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Failure } from "../../api";
 import { acrossFrom } from "../../beside";
 import { Button, Failed } from "../../ui";
+import { usePicture } from "./data";
 
 /** Whether these pages are the phone beside the staff's page. It stays a phone in a window of any width. */
 export const Small = createContext(false);
@@ -42,6 +43,23 @@ export type Drawing = keyof typeof drawn;
 export const Drawn = ({ name, size = 24 }: { name: Drawing; size?: number }) => (
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={drawn[name]} /></svg>
 );
+
+/** Where staff read a picture from while they choose it. A member has no library. */
+export const Library = createContext<((id: string, wide: number) => string) | undefined>(undefined);
+function useShown(id: string | null | undefined, wide: number) {
+  const own = useContext(Library), asked = usePicture(own ? undefined : id, wide).data;
+  return id ? (own ? own(id, wide) : asked) : undefined;
+}
+/** The logo of the club, small beside its name. Nothing when it has none. */
+export function Mark({ logo }: { logo?: string | null }) {
+  const src = useShown(logo, 320);
+  return src ? <img className="m-mark" src={src} alt="" /> : null;
+}
+/** The club's own rooms on top of the first page, for a club that chose a picture. Its place is kept while it is on its way. */
+export function Rooms({ picture }: { picture?: string | null }) {
+  const src = useShown(picture, 1600);
+  return picture ? <div className="m-rooms">{src && <img src={src} alt="" />}</div> : null;
+}
 
 /** One thing above the page: a class, a question, a way to pay. It comes from below on a phone and stands in the middle of a wide window. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
