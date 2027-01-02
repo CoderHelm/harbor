@@ -820,117 +820,7 @@ test.describe("while another system has not answered", () => {
   });
 });
 
-test("a freeze says what it does before it is saved", async () => {
-  await go("/my/membership", "Membership");
-  await page.getByRole("button", { name: /^Freeze/ }).click();
-  const dialog = page.getByRole("dialog"), save = dialog.getByRole("button", { name: /^Freeze from/ });
-  await expect(save).toBeEnabled();
-  await works("freeze");
-  await save.click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByText("To change this freeze, please see the front desk.")).toBeVisible();
-  await page.getByRole("button", { name: /^End membership/ }).click();
-  await expect(dialog.getByRole("button", { name: /^End on/ })).toBeEnabled();
-  await works("end");
-  await page.keyboard.press("Escape");
-});
-
-test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
-  await go("/my/papers", "Papers");
-  await loaded();
-  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
-  await page.getByRole("button", { name: /^Sign: / }).first().click();
-  await expect(page).toHaveURL("/my/sign");
-  const agree = page.getByRole("button", { name: "Agree and continue" });
-  await expect(agree.or(page.getByLabel("Your full name"))).toBeVisible();
-  await works("sign");
-  if (await agree.isVisible()) await agree.click();
-  const done = page.getByRole("heading", { level: 1, name: "Signed. Thank you." }), name = page.getByLabel("Your full name");
-  // Which paper it is: its title, whom it is for, and "1 of 2" when there are several.
-  const at = async () => (await page.locator(".sign > :is(h1, .quiet, .sign-for)").allTextContents()).join(" ");
-  for (let n = 0; n < 6; n++) {
-    await expect(name.or(done)).toBeVisible();
-    if (await done.isVisible()) break;
-    if (n === 0) await works("sign-paper");
-    const now = await at();
-    for (const ways of await page.locator("fieldset.ways").all()) await ways.getByRole("radio").last().check();
-    for (const field of await page.locator(".sign form :is(textarea, input:not([type=radio], [type=checkbox], [name=name]))").all()) if (!(await field.inputValue())) await field.fill("None");
-    await name.fill("Ana Moss");
-    for (const tick of await page.getByRole("checkbox").all()) await tick.check();
-    await page.locator(".sign form").getByRole("button", { name: /^Sign/ }).click();
-    await expect.poll(at).not.toBe(now);
-  }
-  await expect(done).toBeVisible();
-  await keepsNothing();
-  await page.getByRole("link", { name: "Back to papers" }).click();
-  await expect(page).toHaveURL("/my/papers");
-  await expect.poll(() => signed.count()).toBeGreaterThan(before);
-});
-
-test("the bar shows the member's side at once to somebody who never chose it", async () => {
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await page.goto("/?as=front-desk");
-    await expect(page).toHaveURL("/desk");
-    await expect(page.getByRole("main")).toBeVisible();
-    await expect(side("Member")).toBeInViewport();
-    await expect(side("Member")).toHaveAttribute("aria-pressed", "false");
-    await page.screenshot({ path: `shots/member-bar-${width}.png` });
-  }
-  await page.goto("/?as=administrator");
-  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
-  await expect(page).toHaveURL("/");
-  await expect(page.getByRole("main")).toBeVisible();
-});
-
-test("an answer about the last role that comes late does not bring that role back", async () => {
-  await page.goto("/?as=front-desk");
-  // The page has kept who this is, so it opens at once the next time.
-  await expect(bar().getByRole("button", { name: /^Viewing as Front desk/ })).toBeVisible();
-  let asked = 0;
-  const step = () => { let done = () => {}; const at = new Promise<void>((r) => { done = r; }); return { at, done }; };
-  const [read, turned, shown] = [step(), step(), step()];
-  // The page asks who is signed in, and the answer is on its way until the role has changed.
-  await page.route("**/v1/session", async (route) => {
-    const turn = ++asked;
-    if (turn === 1) {
-      const response = await route.fetch();
-      read.done();
-      await turned.at;
-      await route.fulfill({ response });
-      await page.waitForTimeout(300);
-      return shown.done();
-    }
-    if (turn === 2) await shown.at;
-    await route.continue();
-  });
-  await page.route("**/v1/demo/staff", async (route) => {
-    await read.at;
-    await route.fulfill({ response: await route.fetch() });
-    await page.waitForTimeout(100);
-    turned.done();
-  });
-  await page.goto("/?as=administrator");
-  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
-  await expect.poll(() => asked).toBeGreaterThan(2);
-  await expect(page).toHaveURL("/");
-  await page.unrouteAll({ behavior: "wait" });
-});
-
-test("without a copy the pages of the member lead to the door, and back", async () => {
-  // One address can hold only a few copies, and demo.spec.ts takes some, so this visitor gets their own back.
-  const cookies = await context.cookies();
-  await context.clearCookies();
-  await page.goto("/my/classes");
-  await expect(page).toHaveURL("/sign-in");
-  const door = page.getByRole("button", { name: /^Be a member/ });
-  await expect(door).toBeVisible();
-  await context.addCookies(cookies);
-  await door.click();
-  await expect(page.getByRole("heading", { level: 1, name: "Classes" })).toBeVisible();
-});
-
-/** Courts and fields, on a page of its own in the same copy. */
+/** Courts and fields, on a page of its own in the same copy. They come before the freeze, because nobody can book while the membership is frozen. */
 test.describe("courts and fields", () => {
   let shared: Page, day = "", room = "";
   test.beforeAll(async () => {
@@ -1048,4 +938,114 @@ test.describe("courts and fields", () => {
     await courts();
     await expect(row("Squash Court 1")).toHaveCount(0);
   });
+});
+
+test("a freeze says what it does before it is saved", async () => {
+  await go("/my/membership", "Membership");
+  await page.getByRole("button", { name: /^Freeze/ }).click();
+  const dialog = page.getByRole("dialog"), save = dialog.getByRole("button", { name: /^Freeze from/ });
+  await expect(save).toBeEnabled();
+  await works("freeze");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("To change this freeze, please see the front desk.")).toBeVisible();
+  await page.getByRole("button", { name: /^End membership/ }).click();
+  await expect(dialog.getByRole("button", { name: /^End on/ })).toBeEnabled();
+  await works("end");
+  await page.keyboard.press("Escape");
+});
+
+test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
+  await go("/my/papers", "Papers");
+  await loaded();
+  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
+  await page.getByRole("button", { name: /^Sign: / }).first().click();
+  await expect(page).toHaveURL("/my/sign");
+  const agree = page.getByRole("button", { name: "Agree and continue" });
+  await expect(agree.or(page.getByLabel("Your full name"))).toBeVisible();
+  await works("sign");
+  if (await agree.isVisible()) await agree.click();
+  const done = page.getByRole("heading", { level: 1, name: "Signed. Thank you." }), name = page.getByLabel("Your full name");
+  // Which paper it is: its title, whom it is for, and "1 of 2" when there are several.
+  const at = async () => (await page.locator(".sign > :is(h1, .quiet, .sign-for)").allTextContents()).join(" ");
+  for (let n = 0; n < 6; n++) {
+    await expect(name.or(done)).toBeVisible();
+    if (await done.isVisible()) break;
+    if (n === 0) await works("sign-paper");
+    const now = await at();
+    for (const ways of await page.locator("fieldset.ways").all()) await ways.getByRole("radio").last().check();
+    for (const field of await page.locator(".sign form :is(textarea, input:not([type=radio], [type=checkbox], [name=name]))").all()) if (!(await field.inputValue())) await field.fill("None");
+    await name.fill("Ana Moss");
+    for (const tick of await page.getByRole("checkbox").all()) await tick.check();
+    await page.locator(".sign form").getByRole("button", { name: /^Sign/ }).click();
+    await expect.poll(at).not.toBe(now);
+  }
+  await expect(done).toBeVisible();
+  await keepsNothing();
+  await page.getByRole("link", { name: "Back to papers" }).click();
+  await expect(page).toHaveURL("/my/papers");
+  await expect.poll(() => signed.count()).toBeGreaterThan(before);
+});
+
+test("the bar shows the member's side at once to somebody who never chose it", async () => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/?as=front-desk");
+    await expect(page).toHaveURL("/desk");
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(side("Member")).toBeInViewport();
+    await expect(side("Member")).toHaveAttribute("aria-pressed", "false");
+    await page.screenshot({ path: `shots/member-bar-${width}.png` });
+  }
+  await page.goto("/?as=administrator");
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("main")).toBeVisible();
+});
+
+test("an answer about the last role that comes late does not bring that role back", async () => {
+  await page.goto("/?as=front-desk");
+  // The page has kept who this is, so it opens at once the next time.
+  await expect(bar().getByRole("button", { name: /^Viewing as Front desk/ })).toBeVisible();
+  let asked = 0;
+  const step = () => { let done = () => {}; const at = new Promise<void>((r) => { done = r; }); return { at, done }; };
+  const [read, turned, shown] = [step(), step(), step()];
+  // The page asks who is signed in, and the answer is on its way until the role has changed.
+  await page.route("**/v1/session", async (route) => {
+    const turn = ++asked;
+    if (turn === 1) {
+      const response = await route.fetch();
+      read.done();
+      await turned.at;
+      await route.fulfill({ response });
+      await page.waitForTimeout(300);
+      return shown.done();
+    }
+    if (turn === 2) await shown.at;
+    await route.continue();
+  });
+  await page.route("**/v1/demo/staff", async (route) => {
+    await read.at;
+    await route.fulfill({ response: await route.fetch() });
+    await page.waitForTimeout(100);
+    turned.done();
+  });
+  await page.goto("/?as=administrator");
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await expect.poll(() => asked).toBeGreaterThan(2);
+  await expect(page).toHaveURL("/");
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("without a copy the pages of the member lead to the door, and back", async () => {
+  // One address can hold only a few copies, and demo.spec.ts takes some, so this visitor gets their own back.
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await page.goto("/my/classes");
+  await expect(page).toHaveURL("/sign-in");
+  const door = page.getByRole("button", { name: /^Be a member/ });
+  await expect(door).toBeVisible();
+  await context.addCookies(cookies);
+  await door.click();
+  await expect(page.getByRole("heading", { level: 1, name: "Classes" })).toBeVisible();
 });
