@@ -4,6 +4,7 @@
 //! no session is kept, and no route for staff takes what a visitor gets here.
 
 mod bills;
+mod programs;
 mod scene;
 
 use std::sync::Arc;
@@ -41,6 +42,12 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/bookings/{id}", delete(me::cancel_booking))
         .route("/v1/demo/me/requests", get(requests::all))
         .route("/v1/demo/me/requests/{id}", get(requests::one))
+        .route("/v1/demo/me/programs", get(programs::list))
+        .route("/v1/demo/me/programs/{id}", get(programs::read))
+        .route("/v1/demo/me/programs/{id}/quote", get(programs::quote))
+        .route("/v1/demo/me/programs/{id}/places", post(programs::take))
+        .route("/v1/demo/me/places", get(programs::places))
+        .route("/v1/demo/me/places/{id}", delete(programs::leave))
         .route("/v1/demo/me/entry-code", get(mine::entry_code))
         .route("/v1/demo/me/messages", get(mine::messages))
         .route("/v1/demo/me/documents", get(me::documents))

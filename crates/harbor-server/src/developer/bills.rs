@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::door::Member;
 use super::parts::{Money, Receipt};
 use crate::app::App;
+use crate::billing::places;
 use crate::error::{Error, Problem, Result};
 
 #[derive(FromRow)]
@@ -107,6 +108,8 @@ pub struct MemberBill {
     taxes: Vec<MemberBillTax>,
     /// What is still to be paid.
     open_minor: i64,
+    /// The place it is for has ended, and the club has not said yet what is owed. Nothing is to be paid until then.
+    undecided: bool,
     lines: Vec<MemberBillLine>,
     /// Oldest first.
     put: Vec<MemberBillPart>,
@@ -174,6 +177,7 @@ pub async fn bill(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> R
         tax_minor: h.tax_minor,
         taxes,
         open_minor: h.open_minor,
+        undecided: places::is_undecided(&mut db, id).await?,
         lines,
         put,
     }))

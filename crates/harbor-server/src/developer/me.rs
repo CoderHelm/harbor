@@ -548,8 +548,10 @@ pub struct Balance {
     pub club: String,
     /// The club's current system keeps the balance, so there is no number and no card here. Ask the club.
     pub kept_elsewhere: bool,
-    /// Below zero when the club owes the member.
+    /// Below zero when the club owes the member. Without what is in `undecided_minor`.
     pub owes_minor: Option<i64>,
+    /// Open on bills for places that ended, while the club decides what is owed for them. Nothing of it is to be paid until then.
+    pub undecided_minor: i64,
     pub currency: String,
     /// The card or bank account on file, as the provider names it.
     #[schema(example = "Visa ending 4242")]
@@ -563,11 +565,12 @@ pub async fn balance(State(app): State<App>, me: Member) -> Result<Json<Vec<Bala
     me.asks("billing")?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT a.club_id, c.name AS club, a.currency::text AS currency, NOT h.bills AS kept_elsewhere,
-               CASE WHEN h.bills THEN coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint END AS owes_minor,
+            "SELECT a.club_id, c.name AS club, a.currency::text AS currency, NOT h.bills AS kept_elsewhere, CASE WHEN h.bills THEN u.open ELSE 0 END AS undecided_minor,
+               CASE WHEN h.bills THEN (coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0) - u.open)::bigint END AS owes_minor,
                pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
              FROM billing.account a JOIN platform.club c ON c.id = a.club_id
              CROSS JOIN LATERAL (SELECT platform.billed_by_harbor(a.club_id, a.person_id) AS bills) h
+             CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0)::bigint AS open FROM billing.invoice_standing WHERE account_id = a.id AND open_minor > 0 AND billing.place_waits(id)) u
              LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default AND h.bills LIMIT 1) pm ON true
              WHERE a.person_id = $1 ORDER BY c.name, a.id",
         )

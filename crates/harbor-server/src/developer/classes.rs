@@ -21,6 +21,7 @@ use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
+use crate::schedule::programs::FOR_SALE;
 use crate::schedule::rules::{self, Asks, Cover, Holds, Terms};
 use crate::schedule::sessions::{self, Session};
 
@@ -232,15 +233,18 @@ pub struct MemberClub {
     id: Uuid,
     name: String,
     time_zone: String,
+    /// Whether the club sells places in its programs to members.
+    programs: bool,
 }
 
 /// The clubs whose classes a member can look at.
 #[utoipa::path(get, path = "/v1/me/clubs", operation_id = "listMyClubs", tag = "Me", responses((status = 200, body = [MemberClub]), (status = 401, body = Problem)))]
 pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<MemberClub>>> {
     me.asks("bookings")?;
-    let clubs =
-        sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' AND ($1::uuid[] IS NULL OR id = ANY($1)) ORDER BY lower(name), id");
-    Ok(Json(clubs.bind(&me.site.clubs).fetch_all(&app.pool).await?))
+    let sql = format!(
+        "SELECT c.id, c.name, c.time_zone, {FOR_SALE} AS programs FROM platform.club c WHERE c.state = 'open' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY lower(c.name), c.id"
+    );
+    Ok(Json(sqlx::query_as(fixed(sql)).bind(&me.site.clubs).fetch_all(&app.pool).await?))
 }
 
 #[derive(Deserialize, IntoParams)]
