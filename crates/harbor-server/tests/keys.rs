@@ -167,6 +167,7 @@ const FREE: &[&str] = &[
     "PUT /v1/apps/{id}/own-sign-in",
     "DELETE /v1/apps/{id}/own-sign-in",
     "PUT /v1/member-sign-in",
+    "PUT /v1/member-sign-in/hand-over/{connection}",
     "POST /v1/member-sign-in/providers",
     "DELETE /v1/member-sign-in/providers/{id}",
     "POST /v1/email-changes/{id}/settle",
@@ -225,6 +226,8 @@ const FREE: &[&str] = &[
     "POST /v1/prices-for-new-members/publish",
     "POST /v1/programs",
     "PUT /v1/programs/{id}",
+    // What the next person pays. Nobody who has a place owes anything else.
+    "PUT /v1/programs/{id}/price",
     "POST /v1/programs/{id}/games",
     "POST /v1/programs/{id}/levels",
     "POST /v1/programs/{id}/parts",
@@ -380,6 +383,7 @@ const FREE: &[&str] = &[
 
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
+    ("ProgramPrice", "ledger_code"),
     // Where a club sends things, which staff who may change it can read again, and where a button leads.
     ("Adapter", "url"),
     ("Endpoint", "url"),

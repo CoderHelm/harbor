@@ -55,6 +55,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
         .route("/v1/demo/me/receipts/{id}", get(receipts::bill))
+        .route("/v1/demo/me/receipts/{id}/file", get(receipts::file))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
@@ -123,5 +124,5 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
         needs_key: false,
         has_secret: false,
     };
-    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now() })
+    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now(), handed_over: false })
 }

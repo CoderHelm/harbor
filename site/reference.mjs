@@ -210,11 +210,13 @@ export const REFERENCE = [
       ["readProgram", "Get a program", "Returns a program with its roster, waitlist, classes, teams and games."],
       ["addProgram", "Create a program", "Adds a program to a season."],
       ["changeProgram", "Update a program", "Changes, publishes or cancels a program. Cancelling also cancels its classes and enrollments."],
+      ["setProgramPrice", "Set the price of a program", "Sets what the next person pays, or says that it is paid outside Harbor. A price of `0` is free. Nothing that was already billed changes. Only a person can do this."],
+      ["quoteProgram", "Get the price of a place", "Returns what a place costs a person today: the price, tax, account credit, who can pay, and the words the payer agrees to. Only a person can do this."],
       ["addProgramPart", "Add a part to a program", "Adds a part, such as a camp week, or an alternative to choose from."],
       ["addLevel", "Create a level", "Adds a level to its group, above the ones it has."],
     ] },
     { slug: "enrollments", name: "Enrollments", object: "Enrolment", about: "A person's place in a program.", routes: [
-      ["enroll", "Enroll a person", "Enrolls a person in a program, with a place in every one of its classes."],
+      ["enroll", "Enroll a person", "Enrolls a person in a program, with a place in every one of its classes. In a program with a price it bills the payer you name, and only a person can do that."],
       ["passLevel", "Record a passed level", "Records that a person passed a level."],
       ["cancelEnrollment", "Cancel an enrollment", "Ends an enrollment, or leaves the waitlist. The places in classes still to come go to the next person waiting."],
     ] },
@@ -244,6 +246,7 @@ export const REFERENCE = [
       ["readInvoice", "Get an invoice", "Returns one invoice or credit note, with every line and everything put against it."],
       ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership. A key can bill only an account that Harbor does not charge by itself."],
       ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit, and what was written off is never given back. Only a person can do this."],
+      ["keepInvoice", "Keep an invoice after a place ended", "Says that the bill for an ended place stays as it is. Until somebody says so or takes an amount off, nothing on it is charged automatically. Only a person can do this."],
       ["payInInstallments", "Split an invoice into installments", "Lets what is left on an invoice be paid in parts. Each part is charged on its day."],
     ] },
     { slug: "shared-bills", name: "Shared bills", object: "MembershipShares", about: "Several people who each pay a part of one membership.", routes: [
@@ -1099,6 +1102,8 @@ export const SAMPLES = {
   "ReportStaying.clubs": 1, "ReportStaying.after": [1, 3, 6, 12, 24], "ReportStaying.brought_in": 812, "ReportStayingRow.month": "2027-12-01", "ReportStayingRow.joined": 40, "ReportStayingRow.stayed": [38, 35, 31, 27, 21],
   "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,
   "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
+  "Offering.money": "here", "MayPay.name": "Ada Moss", "SetProgramPrice.money": "here", "SetProgramPrice.amount_minor": 40000, "ProgramPrice.amount_minor": 40000, "PlaceQuote.amount_minor": 40000, "PlaceQuote.total_minor": 40000, "PlaceQuote.credit_minor": 0, "PlaceQuote.left_minor": 40000, "PlaceQuote.why_not": null,
+  "SoldPlace.how": "billed", "SoldPlace.total_minor": 40000, "SoldPlace.open_minor": 40000, "BilledPlace.program": "Junior Sailing",
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
   "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1, "OfferedAgreement.name": "Staff membership", "OfferedAgreement.company": "Larkfield Studios",
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
@@ -1253,6 +1258,7 @@ const TAKEN_ON = { account_id: "01a2a01b-365b-7524-9e54-4ee67f35a849", membershi
 export const ALSO_SENT = {
   foundPaymentAtProvider: { provider_ref: "example-payment-0117" },
   openMethodLink: { agreed: CARD_WORDS.version },
+  setProgramPrice: { amount_minor: 40000 },
 };
 
 /**
@@ -1260,6 +1266,7 @@ export const ALSO_SENT = {
  * `commitPriceIncrease` the increase is no draft any more. Only for answers that are not recorded.
  */
 export const AFTER = {
+  setProgramPrice: { price: { id: "01a2a01b-365b-7524-9e54-4ee67f35a849", amount_minor: 40000, currency: "USD" } },
   makeDeliveryKey: { key: "example-delivery-key" },
   readReaderAddress: { changing: false, address: "203.0.113.24" },
   nextDelivery: { whole: false, since: "2030-01-15T05:00:00Z", seen: "2030-01-15T05:00:00Z" },

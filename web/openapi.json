@@ -22250,7 +22250,7 @@
         "tags": [
           "Programs"
         ],
-        "summary": "End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting.",
+        "summary": "End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting. A bill for the place stays, and nothing\nmore of it is charged automatically until somebody keeps it or takes an amount off.",
         "operationId": "cancelEnrollment",
         "parameters": [
           {
@@ -28906,6 +28906,77 @@
         ]
       }
     },
+    "/v1/invoices/{id}/keep": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Keep a bill as it is although the place it is for has ended. What is not paid of it is due as before. Only a person can.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "keepInvoice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/jobs": {
       "get": {
         "tags": [
@@ -32857,6 +32928,81 @@
         ]
       }
     },
+    "/v1/me/receipts/{id}/file": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "A bill to save: a receipt once it is paid, and the invoice before.",
+        "operationId": "downloadMyReceipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "billing"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/requests": {
       "get": {
         "tags": [
@@ -33458,6 +33604,176 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/hand-over": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The systems whose members can come over, and whether that is on.",
+        "operationId": "listHandOvers",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HandOver"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/hand-over/{connection}": {
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let members of the current system come over to Harbor by themselves, or stop it. It works while that system decides who comes in.",
+        "operationId": "saveHandOver",
+        "parameters": [
+          {
+            "name": "connection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandOverFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandOver"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -49045,7 +49361,7 @@
         "tags": [
           "Programs"
         ],
-        "summary": "Enroll a person in a program, with a place in every one of its sessions.",
+        "summary": "Enroll a person in a program, with a place in every one of its sessions. In a program with a price the place is billed in the same step, to the\npayer and at the price that the quote showed. Only a person can do that.",
         "operationId": "enroll",
         "parameters": [
           {
@@ -49371,6 +49687,213 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/programs/{id}/price": {
+      "put": {
+        "tags": [
+          "Programs"
+        ],
+        "summary": "Set what a program costs. Whoever has a place already keeps the price they got it for. Only a person can, and needs `If-Match`.",
+        "operationId": "setProgramPrice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProgramPrice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offering"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/programs/{id}/quote": {
+      "get": {
+        "tags": [
+          "Programs"
+        ],
+        "summary": "What a place in a program comes to for somebody, and who may pay for it. Nothing is billed. Only a person can.",
+        "operationId": "quoteProgram",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "payer_id",
+            "in": "query",
+            "description": "Who pays. Whoever is likely to when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceQuote"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -64087,6 +64610,36 @@
           }
         }
       },
+      "BilledPlace": {
+        "type": "object",
+        "description": "The place a bill is for.",
+        "required": [
+          "program_id",
+          "program",
+          "enrolment_id"
+        ],
+        "properties": {
+          "enrolment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "program": {
+            "type": "string"
+          },
+          "program_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "waits_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Set when the place has ended and nobody has decided yet what happens to its money. Until then nothing on this bill is charged\nautomatically and no reminder goes out for it."
+          }
+        }
+      },
       "BilledUntilUnknown": {
         "type": "object",
         "description": "A membership from another system for which nobody knows until when it was billed there.",
@@ -73460,6 +74013,17 @@
             "type": "string",
             "format": "uuid"
           },
+          "place": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SoldPlace",
+                "description": "What was agreed about the money. Only for whoever may read the billing of the club, and empty when Harbor asked for none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason": {
             "type": [
               "string",
@@ -75947,6 +76511,89 @@
           }
         }
       },
+      "HandOver": {
+        "type": "object",
+        "description": "Whether members who are signed in to the club's app with the current system can come over to Harbor by themselves.",
+        "required": [
+          "connection_id",
+          "system",
+          "hosts",
+          "signed_in",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the members' app asks that system.",
+            "example": "https://members.example.com"
+          },
+          "connection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hosts where that system can be asked as a member. No other is taken.",
+            "example": [
+              "members.example.com"
+            ]
+          },
+          "on_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is on. Empty while it is off."
+          },
+          "paused_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when nobody comes over, because that system did not know many sign-ins in a row. Members sign in by email then."
+          },
+          "signed_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Phones that are signed in by it now."
+          },
+          "system": {
+            "type": "string",
+            "description": "The plain name of the current system."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it in `If-Match` to change this. 0 before the first time."
+          }
+        }
+      },
+      "HandOverFields": {
+        "type": "object",
+        "required": [
+          "address",
+          "on"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Scheme and host, with nothing after them. A member's sign-in is shown to this address and to no other.",
+            "example": "https://members.example.com"
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Switching it off signs out every phone that came over."
+          }
+        }
+      },
       "HarborIsRight": {
         "type": "object",
         "required": [
@@ -77704,6 +78351,17 @@
                   "null"
                 ],
                 "format": "date"
+              },
+              "place": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BilledPlace",
+                    "description": "The place in a program this bill is for."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "reason": {
                 "type": [
@@ -80106,6 +80764,14 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "undecided_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day a place on it ended, while nobody has decided what happens to the money. Nothing of it is charged automatically until then."
           }
         }
       },
@@ -81000,6 +81666,23 @@
           }
         }
       },
+      "MayPay": {
+        "type": "object",
+        "description": "Somebody who may pay for this person.",
+        "required": [
+          "person_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Me": {
         "type": "object",
         "required": [
@@ -81304,7 +81987,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note."
+            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `refund_owed` for money that was given back and is to be paid again, `dispute` for a payment\nthe bank took back, `to_credit`, `write_off`, or `taken_off` for a credit note."
           },
           "label": {
             "type": [
@@ -81321,9 +82004,15 @@
         "required": [
           "name",
           "rate_ppm",
+          "base_minor",
           "tax_minor"
         ],
         "properties": {
+          "base_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it was worked out from."
+          },
           "name": {
             "type": "string"
           },
@@ -85163,6 +85852,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The one bill it is for. Without it what is due first is paid first."
+          },
           "method_id": {
             "type": "string",
             "format": "uuid",
@@ -85253,6 +85950,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The one bill it is for. Without it what is due first is paid first."
+          },
           "owed_minor": {
             "type": [
               "integer",
@@ -85319,6 +86024,10 @@
           "person_id"
         ],
         "properties": {
+          "agreed": {
+            "type": "boolean",
+            "description": "The payer agreed to what the quote says in `agreement`."
+          },
           "booked_by_id": {
             "type": [
               "string",
@@ -85331,12 +86040,24 @@
             "type": "boolean",
             "description": "Join the waitlist when it is full."
           },
+          "outside": {
+            "type": "boolean",
+            "description": "It is paid outside Harbor, so no bill is made. Needs the right to bill members, and a reason."
+          },
           "part_ids": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
             }
+          },
+          "payer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who pays, for a program with a price."
           },
           "person_id": {
             "type": "string",
@@ -85347,7 +86068,14 @@
               "string",
               "null"
             ],
-            "description": "Why staff let them in when the rules would not. Staff only."
+            "description": "Why staff let them in when the rules would not, or how it is paid outside Harbor. Staff only."
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `seen` of the quote that was shown. When the price has changed since, nobody is enrolled."
           }
         }
       },
@@ -88050,6 +88778,7 @@
           "meets",
           "sessions",
           "planned_sessions",
+          "money",
           "version"
         ],
         "properties": {
@@ -88135,6 +88864,10 @@
             ],
             "format": "int32"
           },
+          "money": {
+            "type": "string",
+            "description": "`here` when whoever gets a place pays in Harbor, or gets it for free. `outside` when Harbor asks for no money."
+          },
           "name": {
             "type": "string"
           },
@@ -88147,6 +88880,17 @@
           "planned_sessions": {
             "type": "integer",
             "format": "int64"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProgramPrice",
+                "description": "What the whole program costs today. Empty when Harbor asks for no money."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "season_id": {
             "type": "string",
@@ -92286,6 +93030,87 @@
           }
         }
       },
+      "PlaceQuote": {
+        "type": "object",
+        "description": "What a place comes to for one person and one payer, before anything is billed.",
+        "required": [
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "tax_included",
+          "currency",
+          "credit_minor",
+          "left_minor",
+          "due_on",
+          "payer_id",
+          "payers",
+          "seen"
+        ],
+        "properties": {
+          "agreement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the payer has to agree to. Empty when nothing is charged to them automatically."
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "As the club writes its prices."
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was paid ahead, or is there as account credit, and pays the bill at once."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "left_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is left to pay after that."
+          },
+          "payer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MayPay"
+            }
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send this back as `seen` to enroll at exactly this price."
+          },
+          "tax_included": {
+            "type": "boolean"
+          },
+          "tax_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the bill comes to."
+          },
+          "why_not": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor cannot bill this payer. Empty when it can."
+          }
+        }
+      },
       "PlaceThere": {
         "type": "object",
         "required": [
@@ -93266,6 +94091,43 @@
           "taken": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "ProgramPrice": {
+        "type": "object",
+        "description": "The price a program is sold for today.",
+        "required": [
+          "id",
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "As the club writes its prices, with or without tax. 0 is free."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ledger_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account for programs when empty."
+          },
+          "tax_category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The club's usual tax when empty."
           }
         }
       },
@@ -100211,6 +101073,38 @@
           }
         }
       },
+      "SetProgramPrice": {
+        "type": "object",
+        "required": [
+          "money"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The price for the whole program, as the club writes its prices. 0 is free. Needed with `here`."
+          },
+          "ledger_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "money": {
+            "type": "string",
+            "description": "`here` when whoever gets a place pays in Harbor, or gets it for free. `outside` when Harbor asks for no money."
+          },
+          "tax_category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Settings": {
         "type": "object",
         "required": [
@@ -102441,6 +103335,68 @@
           },
           "currency": {
             "type": "string"
+          }
+        }
+      },
+      "SoldPlace": {
+        "type": "object",
+        "description": "What was agreed for a place, and how its bill stands.",
+        "required": [
+          "how",
+          "total_minor",
+          "open_minor",
+          "currency"
+        ],
+        "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "how": {
+            "type": "string",
+            "description": "`billed`, `free` or `outside`, when it is paid outside Harbor."
+          },
+          "invoice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of the bill as it is printed."
+          },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "open_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to be paid."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -104851,6 +105807,13 @@
         "type": "object",
         "description": "Sent as `application/x-www-form-urlencoded`, as OAuth says.",
         "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `urn:harbor:token-type:current-system`: the id of the connection, where it is on for several."
+          },
           "client_id": {
             "type": [
               "string",
@@ -104908,19 +105871,26 @@
             ],
             "description": "For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for."
           },
+          "subject_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `urn:harbor:token-type:current-system`: the name that came with that token."
+          },
           "subject_token": {
             "type": [
               "string",
               "null"
             ],
-            "description": "For token exchange: the token your own sign-in signed."
+            "description": "For token exchange: the token your own sign-in signed, or what the system the club still uses gave the app."
           },
           "subject_token_type": {
             "type": [
               "string",
               "null"
             ],
-            "description": "For token exchange: always `urn:ietf:params:oauth:token-type:jwt`."
+            "description": "For token exchange: `urn:ietf:params:oauth:token-type:jwt` for your own sign-in, or `urn:harbor:token-type:current-system`."
           }
         }
       },

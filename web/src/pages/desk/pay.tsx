@@ -61,18 +61,19 @@ export function WayFields({ its, club, due, onCard = its.card?.left_minor ?? 0, 
 const ended: Record<string, string> = { declined: "The payment was declined", pending: "The payment is on its way", missed: "Nothing was taken" };
 
 /** What somebody owes, from the card on file or another way. Enter takes nothing here: money moves by its own button only. */
-export function DeskPayment({ club, atDesk, payer, onClose, onPaid }: { club: Club; atDesk: Here; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
+export function DeskPayment({ club, atDesk, payer, bill, onClose, onPaid }: { club: Club; atDesk: Here; payer: Schemas["Payer"]; /** Only this bill, instead of whatever is due first. */ bill?: { id: string; number: string; open_minor: number }; onClose: () => void; onPaid: () => void }) {
   // Another system bills the rest, and would charge it again.
-  const most = Math.min(payer.owes_minor, payer.takes_at_most_minor ?? payer.owes_minor), there = payer.owes_minor - most;
-  const [amount, setAmount] = useState<number | null>(Math.min(payer.overdue_minor || payer.owes_minor, most));
+  const here = Math.min(payer.owes_minor, payer.takes_at_most_minor ?? payer.owes_minor), there = payer.owes_minor - here;
+  const most = bill ? Math.min(bill.open_minor, here) : here;
+  const [amount, setAmount] = useState<number | null>(bill ? most : Math.min(payer.overdue_minor || payer.owes_minor, most));
   // A card that was just declined is not the first thing to try again.
   const [stored, setStored] = useState(Boolean(payer.method_id) && !payer.declined_on && payer.takes_at_most_minor == null);
   const its = useWay(club.id, [], { onAccount: false });
   const fresh = ["person", "people", "sales", "list", "drawers", "floor"];
-  const pay = useChange(async ({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again } })), {
+  const pay = useChange(async ({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, invoice_id: bill?.id, again } })), {
     fresh, done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
-  const charge = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/charges", { headers: key, body: { club_id: club.id, person_id: payer.person_id, method_id: payer.method_id!, amount_minor: sum, owed_minor: payer.owes_minor, again } })), {
+  const charge = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/charges", { headers: key, body: { club_id: club.id, person_id: payer.person_id, method_id: payer.method_id!, amount_minor: sum, owed_minor: payer.owes_minor, invoice_id: bill?.id, again } })), {
     fresh, done: (p) => { if (p.state === "paid") { toast(`${money(p.amount_minor, club.currency)} taken from ${payer.method}.`); onPaid(); } else setAsked(p); },
   });
   const [asked, setAsked] = useState<Schemas["Payment"]>();
@@ -95,14 +96,16 @@ export function DeskPayment({ club, atDesk, payer, onClose, onPaid }: { club: Cl
       </Dialog>
     );
   }
-  const elsewhere = there > 0 && <p className="problem">Take {money(there, club.currency)} in your current system. It bills this person, and would charge the same amount again.</p>;
-  if (most <= 0) return <Dialog title={`Payment from ${payer.name}`} onClose={close}>{elsewhere}<footer><Button data-first onClick={close}>Close</Button></footer></Dialog>;
+  const title = bill ? `Payment for ${bill.number}` : `Payment from ${payer.name}`;
+  // One bill of Harbor is not billed there, so nothing is said about the rest unless it stands in the way.
+  const elsewhere = there > 0 && (!bill || most <= 0) && <p className="problem">Take {money(there, club.currency)} in your current system. It bills this person, and would charge the same amount again.</p>;
+  if (most <= 0) return <Dialog title={title} onClose={close}>{elsewhere}<footer><Button data-first onClick={close}>Close</Button></footer></Dialog>;
   return (
-    <Dialog title={`Payment from ${payer.name}`} onClose={close}>
+    <Dialog title={title} onClose={close}>
       {elsewhere}
       <form onSubmit={(e) => e.preventDefault()} noValidate>
         {payer.declined_on && <p><Problem>{payer.method ?? "The last payment"} was declined on {date(payer.declined_on)}.</Problem>{payer.declined_why && <small>{payer.declined_why}</small>}</p>}
-        <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(most, club.currency)}{there > 0 && " here"}. {amount !== most && <TextButton onClick={() => setAmount(most)}>Full amount</TextButton>}</>} />
+        <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>{bill ? "Not paid:" : "Owes"} {money(most, club.currency)}{!bill && there > 0 && " here"}. {amount !== most && <TextButton onClick={() => setAmount(most)}>Full amount</TextButton>}</>} />
         {payer.method_id && payer.takes_at_most_minor == null && (
           <fieldset className="ways"><legend>From</legend>
             <label><input type="radio" name="from" checked={stored} onChange={() => setStored(true)} />{payer.method}, on file</label>

@@ -1,7 +1,7 @@
 //! Who comes in from another website: which origins are answered, which app a publishable key
 //! belongs to, and which member a token belongs to. Staff never come through here.
 
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::handed_over::may_call;
 use super::limits::{self, Slot};
 use super::proof::{self, Own};
 use crate::address::Address;
@@ -212,6 +213,8 @@ pub struct Member {
     pub scopes: Vec<String>,
     pub site: Site,
     pub proved_at: DateTime<Utc>,
+    /// The system before said who they are, and they never told Harbor. It is for this person alone, for entry and bookings.
+    pub handed_over: bool,
 }
 
 impl Member {
@@ -266,7 +269,7 @@ impl Member {
 
 /// Who a token is for: the person, the name, the sign-in, what it may be used for, the app, when they last proved who
 /// they are, and the key it is tied to.
-type Holder = (Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>);
+type Holder = (Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>, bool);
 
 /// The invented member of one visitor's copy of the demo, put on a request by `hosted::front` after it has checked the
 /// visitor's cookie and token. Nothing a caller sends becomes one, and outside a copy it counts for nothing.
@@ -288,14 +291,14 @@ impl FromRequestParts<App> for Member {
             return Err(Error::signed_out());
         }
         let row: Option<Holder> = sqlx::query_as(
-            "SELECT p.id, p.first_name || ' ' || p.last_name, s.id, s.scopes, s.app_id, s.proved_at, s.key_print
+            "SELECT p.id, p.first_name || ' ' || p.last_name, s.id, s.scopes, s.app_id, s.proved_at, s.key_print, 'handed_over' = ANY (s.ways)
              FROM members.token t JOIN members.session s ON s.id = t.session_id JOIN people.person p ON p.id = s.person_id
-             WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",
+             WHERE t.hash = $1 AND t.kind = CASE WHEN 'handed_over' = ANY (s.ways) THEN 'over_access' ELSE 'access' END AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",
         )
         .bind(auth::hash(token))
         .fetch_optional(&app.pool)
         .await?;
-        let (id, name, session, scopes, site, proved_at, print) = row.ok_or_else(Error::signed_out)?;
+        let (id, name, session, scopes, site, proved_at, print, handed_over) = row.ok_or_else(Error::signed_out)?;
         // A token that is tied to a key is never taken without it, however it is sent.
         match print {
             None if !tied => {}
@@ -311,6 +314,9 @@ impl FromRequestParts<App> for Member {
             }
             _ => return Err(Error::signed_out()),
         }
+        if handed_over && !parts.extensions.get::<MatchedPath>().is_some_and(|route| may_call(&parts.method, route.as_str())) {
+            return Err(Error::because(403, "sign_in_needed", "Sign in with a code by email to do this."));
+        }
         let site = Site::by_id(app, site).await?.ok_or_else(Error::signed_out)?;
         site.check_origin(&parts.headers)?;
         limits::count(&app.pool, parts.extensions.get::<Slot>(), &limits::MEMBER, &id.to_string()).await?;
@@ -318,6 +324,6 @@ impl FromRequestParts<App> for Member {
             .bind(session)
             .execute(&app.pool)
             .await?;
-        Ok(Member { id, name, session, scopes, site, proved_at })
+        Ok(Member { id, name, session, scopes, site, proved_at, handed_over })
     }
 }
