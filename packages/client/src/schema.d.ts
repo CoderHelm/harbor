@@ -5548,6 +5548,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/classes/fits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The classes of some days that are for one person: of their age, and covered by what they have. A class that is full, or cannot be
+         *     booked yet, is among them.
+         */
+        get: operations["listMyFittingClasses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/classes/{id}/cover": {
         parameters: {
             query?: never;
@@ -5674,7 +5694,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The member's own code for a door of Harbor. It is good for a short while, so the page asks again before it ends. */
+        /**
+         * The code for a door of Harbor: the member's own, or that of a child of theirs. It is good for a short while, so the page asks again
+         *     before it ends. A child is let in by the same rules as with a code of their own.
+         */
         get: operations["readMyEntryCode"];
         put?: never;
         post?: never;
@@ -12582,8 +12605,8 @@ export interface components {
             /**
              * @description The effect in plain sentences.
              * @example [
-             *       "Frozen from January 3 to January 31.",
-             *       "Your next payment is $145.00 on February 1."
+             *       "Frozen from 2030-01-03 to 2030-01-31.",
+             *       "Your next payment is $145.00 USD on 2030-02-01."
              *     ]
              */
             says: string[];
@@ -12812,6 +12835,13 @@ export interface components {
              */
             by?: string | null;
             covered: boolean;
+            /**
+             * @description What it costs this person to cancel late, by what the place goes on. Nothing when it costs them nothing.
+             * @example Cancelling late uses up a visit.
+             */
+            late_cost?: string | null;
+            /** @description The same for not coming, where that is not said with it. */
+            missed_cost?: string | null;
             /** Format: uuid */
             person_id: string;
             /** @description What stands in the way, and what to do about it. */
@@ -15749,6 +15779,9 @@ export interface components {
             /** Format: uuid */
             person_id?: string | null;
         };
+        FittingClasses: {
+            class_ids: string[];
+        };
         Fix: {
             /** Format: uuid */
             method_id: string;
@@ -17917,6 +17950,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             last_name: string;
+            /**
+             * @description No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what
+             *     they use today.
+             */
+            not_yet: boolean;
             phone?: string | null;
             preferred_name?: string | null;
             /** @description What this sign-in was given. */
@@ -18955,6 +18993,15 @@ export interface components {
             news: components["schemas"]["CoachNews"][];
             sessions: components["schemas"]["ClassSession"][];
         };
+        MyEntryCode: components["schemas"]["EntryCode"] & {
+            /** @description Everybody whose code this member can show: the member first, then the children. */
+            people: string[];
+            /**
+             * Format: uuid
+             * @description Who it lets in.
+             */
+            person_id: string;
+        };
         MyFreeze: {
             /**
              * Format: date
@@ -19011,6 +19058,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
+             * @description The class or the plan, as the member knows it.
+             * @example Morning Flow
+             */
+            name?: string | null;
+            /**
              * Format: uuid
              * @description Who it is for.
              */
@@ -19020,8 +19072,15 @@ export interface components {
              * @description The booking or the membership it is about. A new booking has this id once it is done.
              */
             result_id: string;
+            /**
+             * Format: date-time
+             * @description When that class starts, and the clock of its club.
+             */
+            starts_at?: string | null;
             /** @description `checking`, then `done` or `refused`. */
             state: string;
+            /** @example America/New_York */
+            time_zone?: string | null;
             /**
              * @description Where to ask for the result.
              * @example /v1/me/requests/0190a000-0000-7000-8000-000000000000
@@ -20871,6 +20930,9 @@ export interface components {
         };
         /** @description A document that still has to be signed. */
         Paper: {
+            /** @description Whether the door stays closed for them until it is signed. */
+            at_door: boolean;
+            before?: components["schemas"]["PaperFor"] | null;
             /** Format: uuid */
             id: string;
             /**
@@ -20913,6 +20975,13 @@ export interface components {
             detail: string;
             /** @description Its place in the list you sent, from 0. */
             row: number;
+        };
+        PaperFor: {
+            /** @example Junior Sailing */
+            name: string;
+            /** Format: date-time */
+            starts_at: string;
+            time_zone: string;
         };
         /** @description Nothing about the person is deleted while it is open. */
         PaperHold: {
@@ -22628,9 +22697,16 @@ export interface components {
             club_id: string;
             /** Format: date */
             date: string;
+            /** Format: date */
+            due_on: string;
             /** Format: uuid */
             id: string;
             number: string;
+            /**
+             * Format: date
+             * @description The day it was paid in full. Null while something is open.
+             */
+            paid_on?: string | null;
             /** @description `paid`, `open`, `refunded` or `part_refunded`. */
             state: string;
             total: components["schemas"]["Money"];
@@ -47104,6 +47180,79 @@ export interface operations {
             };
         };
     };
+    listMyFittingClasses: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The member, or a child they may book for. Leave out for the member. */
+                person_id?: string;
+                /** @description Leave out for today. */
+                from?: string;
+                /** @description At most 13 days later. Leave out for a week. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FittingClasses"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readMyClassCover: {
         parameters: {
             query?: never;
@@ -47490,7 +47639,10 @@ export interface operations {
     };
     readMyEntryCode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description A child under 18 the member may book for. Leave out for the member's own. */
+                person_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -47503,7 +47655,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EntryCode"];
+                    "application/json": components["schemas"]["MyEntryCode"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -47517,6 +47669,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

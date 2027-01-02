@@ -225,6 +225,8 @@ async fn an_answer_that_is_late_is_checked_and_only_its_member_can_read_it(pool:
     let open = p.ada("GET", "/v1/me/requests", None).await;
     assert_eq!((open.status, open.body.as_array().unwrap().len()), (200, 1), "{}", open.text);
     assert_eq!((&open.body[0]["id"], &open.body[0]["class_id"]), (&first.body["id"], &json!(p.class)), "a page that is opened again finds it at the class");
+    assert_eq!((&open.body[0]["name"], &open.body[0]["time_zone"]), (&json!("Row"), &json!("America/New_York")), "{}", open.text);
+    assert!(open.body[0]["starts_at"].is_string(), "{}", open.text);
     let result = open.body[0]["result_id"].clone();
     assert_eq!(p.send(&p.other, "x", "GET", "/v1/me/requests", None).await.body, json!([]), "and nobody else does");
 
@@ -258,6 +260,23 @@ async fn trouble_there_never_signs_a_member_out_and_its_words_stay_with_staff(po
     let closed = p.ada("POST", "/v1/me/bookings", p.ask()).await;
     assert!([202, 503].contains(&closed.status), "Harbor's own key was refused there: {} {}", closed.status, closed.text);
     assert_eq!(p.ada("GET", "/v1/me", None).await.status, 200, "the member is still signed in");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_hears_whether_the_club_has_switched(pool: PgPool) {
+    let p = phone(pool).await;
+    let not_yet = async || p.ada("GET", "/v1/me", None).await.body["not_yet"].clone();
+    assert_eq!(not_yet().await, json!(false), "their classes are passed on already");
+    assert_eq!(p.f.save(1, &[]).await.status, 200);
+    assert_eq!(not_yet().await, json!(true), "Harbor only follows");
+    // One membership at a club that works in Harbor is enough.
+    let run = async |sql: &'static str| sqlx::raw_sql(sql).execute(&p.f.pool).await.unwrap();
+    run("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'memberships'").await;
+    assert_eq!(not_yet().await, json!(false));
+    run("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'there' WHERE area = 'memberships'").await;
+    assert_eq!(not_yet().await, json!(true));
+    run("DELETE FROM platform.connected").await;
+    assert_eq!(not_yet().await, json!(true), "and without a connection");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -319,6 +338,43 @@ async fn the_entry_card_shows_the_code_of_whoever_decides_at_the_door(pool: PgPo
     assert!(harbors(&after).starts_with("HB3"));
     let entry = scan(harbors(&after)).await;
     assert_eq!(entry["entry"]["let_in"], json!(true), "{entry}");
+}
+
+/// A parent shows the code of a child only where the system that decides at the door knows the child.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_code_of_a_child_is_offered_only_where_the_door_knows_the_child(pool: PgPool) {
+    let p = phone(pool).await;
+    assert_eq!(p.f.save(1, &["classes", "access"]).await.status, 200);
+    let of =
+        async |name: &str| sqlx::query_scalar::<_, Uuid>("SELECT id FROM people.person WHERE first_name = $1").bind(name).fetch_one(&p.f.pool).await.unwrap();
+    let (ada, ben) = (of("Ada").await, of("Ben").await);
+    // The other system keeps the people, so a family comes from there, as an import brings it.
+    let mut tx = p.f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE people.person SET home_club_id = $1 WHERE id = $2").bind(p.f.club).bind(ben).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1, $2, 'guardian', '{book_for}')",
+    )
+    .bind(ada)
+    .bind(ben)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let bens = format!("/v1/me/entry-code?person_id={ben}");
+    let own = p.ada("GET", "/v1/me/entry-code", None).await;
+    let listed: Vec<Uuid> = serde_json::from_value(own.body["people"].clone()).unwrap();
+    assert!(listed.len() == 2 && listed.contains(&ada) && listed.contains(&ben), "{}", own.text);
+    let shown = p.ada("GET", &bens, None).await;
+    assert_eq!((shown.status, &shown.body["person_id"]), (200, &json!(ben)), "{}", shown.text);
+
+    // The other system never had him, so its door would take no code for him.
+    let gone = sqlx::query("DELETE FROM platform.import_record WHERE file = 'people' AND target_id = $1").bind(ben).execute(&p.f.pool).await.unwrap();
+    assert_eq!(gone.rows_affected(), 1);
+    let own = p.ada("GET", "/v1/me/entry-code", None).await;
+    assert_eq!((own.status, &own.body["person_id"], &own.body["people"]), (200, &json!(ada), &json!([ada])), "{}", own.text);
+    let (no, none) = (p.ada("GET", &bens, None).await, p.ada("GET", &format!("/v1/me/entry-code?person_id={}", Uuid::now_v7()), None).await);
+    assert_eq!((no.status, &no.body), (404, &none.body), "{}", no.text);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -436,7 +492,7 @@ async fn a_class_there_has_no_cover_and_no_cost_by_harbors_rules(pool: PgPool) {
     let covers = p.ada("GET", &format!("/v1/me/classes/{}/cover", p.class), None).await;
     let ada: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ada'").fetch_one(&p.f.pool).await.unwrap();
     let hers = covers.body.as_array().unwrap().iter().find(|c| c["person_id"] == json!(ada)).cloned();
-    assert_eq!(hers, Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null })), "{}", covers.text);
+    assert_eq!(hers, Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null, "late_cost": null, "missed_cost": null })), "{}", covers.text);
 
     sqlx::query("UPDATE bookings.booking_rule SET late_cancel = 'fee', no_show = 'fee', fee_minor = 1000").execute(&p.f.pool).await.unwrap();
     let (today, last) = (common::day(), common::day() + Days::new(7));

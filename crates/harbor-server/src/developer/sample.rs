@@ -444,7 +444,11 @@ impl Parts for Sample {
     fn papers<'a>(&'a self, _db: &'a mut PgConnection, _signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
         Box::pin(async move {
             let signed = open(&self.signed).clone();
-            Ok(people.iter().filter(|p| !signed.contains(p)).map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p }).collect())
+            Ok(people
+                .iter()
+                .filter(|p| !signed.contains(p))
+                .map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p, at_door: true, before: None })
+                .collect())
         })
     }
 
@@ -479,6 +483,8 @@ impl Parts for Sample {
                     what: format!("{plan}, {}", date.format("%B")),
                     total: Money { amount_minor, currency: currency.clone() },
                     state: "paid".into(),
+                    due_on: date,
+                    paid_on: Some(date),
                 })
                 .collect();
             let skip = after.and_then(|a| all.iter().position(|r| r.id == a)).map_or(0, |p| p + 1);

@@ -817,6 +817,7 @@ pub const ANYONE: &[&str] = &[
     "listMyClubs",
     "listMyMessages",
     "listMySignedDocuments",
+    "listMyFittingClasses",
     "listMyUsualClasses",
     "readMyClassCover",
     "readMyClubToday",
