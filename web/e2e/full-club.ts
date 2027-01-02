@@ -113,7 +113,7 @@ const session = {
   permissions: Object.fromEntries(["people.read", "schedule.read", "schedule.write", "schedule.own", "bookings.write", "memberships.read", "billing.read", "settings.manage", "staff.manage"].map((p) => [p, null])),
 } satisfies S["Session"];
 export const setup: S["ScheduleSetup"] = {
-  activities, groups, spaces, activity_kinds: [{ code: "class", name: "Class", books: "place" }], busiest_club_id: club, entitlements: [], hold_kinds: [{ code: "upkeep", name: "Upkeep" }], levels: [], qualifications: kinds.map(([name], n) => ({ id: uid(12, n), name })), rules: [], season_kinds: [], space_kinds: [{ code: "studio", name: "Studios" }, { code: "pool", name: "Pools" }, { code: "court", name: "Courts" }, { code: "hall", name: "Halls and youth" }, { code: "quiet", name: "Recovery rooms" }],
+  activities, groups, spaces, activity_kinds: [{ code: "class", name: "Class", books: "place" }], busiest_club_id: club, documents: [], entitlements: [], hold_kinds: [{ code: "upkeep", name: "Upkeep" }], levels: [], qualifications: kinds.map(([name], n) => ({ id: uid(12, n), name })), rules: [], season_kinds: [], space_kinds: [{ code: "studio", name: "Studios" }, { code: "pool", name: "Pools" }, { code: "court", name: "Courts" }, { code: "hall", name: "Halls and youth" }, { code: "quiet", name: "Recovery rooms" }],
 };
 
 const local = (s: S["ClassSession"]) => Date.parse(`${s.starts_local}:00Z`) / 60_000;

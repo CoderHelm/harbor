@@ -26,6 +26,7 @@ use crate::keeping::{self, Signer};
 use crate::memberships::{Priced, prices_of};
 use crate::pdf;
 use crate::people;
+use crate::signature_rules;
 use crate::texts::{self, PaperReview};
 use crate::{demo, demo_desk};
 
@@ -360,13 +361,15 @@ pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): P
     let had = read_template(tx, id, true).await?;
     let used: (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM documents.requirement WHERE template_id = $1 AND ended_at IS NULL)
-           OR EXISTS (SELECT 1 FROM documents.letter_rule WHERE template_id = $1 AND ended_at IS NULL)",
+           OR EXISTS (SELECT 1 FROM documents.letter_rule WHERE template_id = $1 AND ended_at IS NULL)
+           OR EXISTS (SELECT 1 FROM bookings.activity WHERE lower(document_needed) = lower($2) AND state = 'offered')",
     )
     .bind(id)
+    .bind(&had.name)
     .fetch_one(&mut **tx)
     .await?;
     if used.0 {
-        return Err(Error::conflict("A signature or a letter still uses it. Stop that first."));
+        return Err(Error::conflict("A signature, a letter or a class still uses it. Stop that first."));
     }
     sqlx::query("UPDATE documents.template SET retired_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let actor = caller.actor();
@@ -393,14 +396,17 @@ pub struct Requirement {
     pub each_version: bool,
     pub stops_entry: bool,
 }
-const REQUIREMENT: &str = "SELECT r.id, r.template_id, t.name AS template, r.club_id, c.name AS club, r.plan_id, pl.name AS plan, r.activity, r.age_from, r.age_to, r.signer, r.renew_months, r.each_version, r.stops_entry
-  FROM documents.requirement r JOIN documents.template t ON t.id = r.template_id LEFT JOIN platform.club c ON c.id = r.club_id LEFT JOIN catalog.plan pl ON pl.id = r.plan_id";
+const REQUIREMENT: &str = "SELECT r.id, r.template_id, t.name AS template, c.id AS club_id, c.name AS club, pl.id AS plan_id, pl.name AS plan, r.activity, r.age_from, r.age_to, r.signer, r.renew_months, r.each_version, r.stops_entry
+  FROM documents.requirement r JOIN documents.template t ON t.id = r.template_id LEFT JOIN platform.club c ON c.id = r.club_ids[1] LEFT JOIN catalog.plan pl ON pl.id = r.plan_ids[1]";
 
-/// What must be signed, and by whom.
+/// What must be signed, and by whom. A rule for several clubs or plans does not fit here and is left out: `/v1/signature-rules/page` has them all.
 #[utoipa::path(get, path = "/v1/document-requirements", operation_id = "listRequirements", tag = "Documents", responses((status = 200, body = Vec<Requirement>)))]
 pub async fn requirements(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Requirement>>> {
     let clubs = caller.clubs("documents.read")?;
-    let sql = format!("{REQUIREMENT} WHERE r.ended_at IS NULL AND ($1::uuid[] IS NULL OR r.club_id IS NULL OR r.club_id = ANY($1)) ORDER BY t.name, r.id");
+    let sql = format!(
+        "{REQUIREMENT} WHERE r.ended_at IS NULL AND cardinality(r.club_ids) < 2 AND cardinality(r.plan_ids) < 2
+           AND ($1::uuid[] IS NULL OR cardinality(r.club_ids) = 0 OR r.club_ids && $1) ORDER BY t.name, r.id"
+    );
     Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(clubs).fetch_all(&app.pool).await?))
 }
 
@@ -426,13 +432,15 @@ fn own() -> String {
     "self".into()
 }
 
-/// Ask for a paper to be signed.
+/// Ask for a paper to be signed, from now on. `/v1/signature-rules` saves a rule first and publishes it later.
 #[utoipa::path(post, path = "/v1/document-requirements", operation_id = "addRequirement", tag = "Documents", request_body = NewRequirement,
     responses((status = 201, body = Requirement), (status = 422, body = Problem)))]
 pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRequirement>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
+    caller.person()?;
     let Json(body) = body?;
     need_for(&caller, "documents.write", body.club_id)?;
+    need_for(&caller, "content.publish", body.club_id)?;
     if !["self", "payer"].contains(&body.signer.as_str()) {
         return Err(Error::invalid("signer", "Use self or payer."));
     }
@@ -448,6 +456,9 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/document-requirements");
     let tx = &mut change.tx;
+    if texts::rule(tx).await?.second_person {
+        return Err(Error::conflict("A second person has to approve this. Save it as a signature rule, and somebody else can publish it."));
+    }
     let template = read_template(tx, body.template_id, true).await?;
     if !matches!(template.kind.as_str(), "waiver" | "contract" | "form") {
         return Err(Error::invalid("template_id", "This is not something people sign."));
@@ -455,10 +466,23 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     if !template.versions.iter().any(Version::counts) {
         return Err(Error::invalid("template_id", "Publish it first."));
     }
+    let (club, plan): (bool, bool) = sqlx::query_as(
+        "SELECT $1 IS NULL OR EXISTS (SELECT 1 FROM platform.club WHERE id = $1), $2 IS NULL OR EXISTS (SELECT 1 FROM catalog.plan WHERE id = $2)",
+    )
+    .bind(body.club_id)
+    .bind(body.plan_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !club {
+        return Err(Error::invalid("club_id", "There is no such club."));
+    }
+    if !plan {
+        return Err(Error::invalid("plan_id", "There is no such plan."));
+    }
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO documents.requirement (id, template_id, club_id, plan_id, activity, age_from, age_to, signer, renew_months, each_version, stops_entry)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        "INSERT INTO documents.requirement (id, template_id, club_ids, plan_ids, activity, age_from, age_to, signer, renew_months, each_version, asked, changed_by)
+         VALUES ($1, $2, array_remove(ARRAY[$3::uuid], NULL), array_remove(ARRAY[$4::uuid], NULL), $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(body.template_id)
@@ -470,10 +494,11 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     .bind(&body.signer)
     .bind(body.renew_months)
     .bind(body.each_version)
-    .bind(body.stops_entry)
+    .bind(if activity.is_some() { "booking" } else if body.stops_entry { "entry" } else { "joining" })
+    .bind(caller.actor())
     .execute(&mut **tx)
-    .await
-    .map_err(refused("requirement_plan_id_fkey", "There is no such plan."))?;
+    .await?;
+    signature_rules::first(tx, id).await?;
     let made: Requirement = sqlx::query_as(crate::db::fixed(format!("{REQUIREMENT} WHERE r.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let actor = caller.actor();
     audit(tx, &actor, "requirement.added", ("requirement", id), None, None, Some(serde_json::to_value(&made)?)).await?;
@@ -481,25 +506,18 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
-/// Stop asking for a paper.
+/// Stop asking for a paper. Changes to the rule that were not published go too, and what was signed stays.
 #[utoipa::path(post, path = "/v1/document-requirements/{id}/end", operation_id = "endRequirement", tag = "Documents", params(("id" = Uuid, Path)),
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_requirement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
+    caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/document-requirements/{id}/end"));
     let tx = &mut change.tx;
-    let had: Option<Requirement> =
-        sqlx::query_as(crate::db::fixed(format!("{REQUIREMENT} WHERE r.id = $1 AND r.ended_at IS NULL"))).bind(id).fetch_optional(&mut **tx).await?;
-    let had = had.ok_or_else(|| Error::not_found("requirement"))?;
-    match had.club_id {
-        Some(club) => caller.need_of("documents.write", club, "requirement")?,
-        // Everybody reads what every club asks for, so this is no secret.
-        None => caller.need("documents.write")?,
-    }
-    sqlx::query("UPDATE documents.requirement SET ended_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
+    let said = signature_rules::end(tx, &caller, id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "requirement.ended", ("requirement", id), None, Some(serde_json::to_value(&had)?), None).await?;
-    event(tx, &actor, "requirement.ended", ("requirement", id), 2, json!({})).await?;
+    audit(tx, &actor, "requirement.ended", ("requirement", id), None, Some(said), None).await?;
+    event(tx, &actor, "requirement.ended", ("requirement", id), 1_000_000, json!({})).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
@@ -515,7 +533,8 @@ pub struct Needed {
     pub signer: String,
     pub renew_months: Option<i32>,
     pub stops_entry: bool,
-    /// `never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now.
+    /// `never`, `ran_out`, `new_text`, `taken_back`, `grown_up` when a guardian signed for somebody who is an adult now, or
+    /// `age_unknown` when it takes a birth date to say whether they have to sign at all. That alone stops nobody.
     pub why: String,
     pub last_signed_on: Option<NaiveDate>,
 }
@@ -523,24 +542,12 @@ pub struct Needed {
 /// What each of these people still has to sign at a club. An activity adds what is asked for it.
 pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activity: Option<&str>, today: NaiveDate) -> Result<HashMap<Uuid, Vec<Needed>>> {
     let rows: Vec<Needed> = sqlx::query_as(
-        "SELECT p.id AS person_id, r.id AS requirement_id, v.id AS template_version_id, v.title, t.kind, r.signer, r.renew_months,
-           r.stops_entry AND NOT EXISTS (SELECT 1 FROM documents.club_rule c WHERE c.club_id = $2 AND c.lets_in_until >= $3) AS stops_entry, coalesce(last.day, lost.day) AS last_signed_on,
-           CASE WHEN last.day IS NULL THEN coalesce(lost.why, 'never') WHEN last.day + make_interval(months => r.renew_months) <= $3 THEN 'ran_out' ELSE 'new_text' END AS why
-         FROM documents.requirement r JOIN documents.template t ON t.id = r.template_id
-         JOIN documents.template_version v ON v.id = documents.live_version(t.id, $3)
-         JOIN people.person p ON p.id = ANY($1) JOIN platform.club z ON z.id = $2
-         LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, d.template_version_id FROM documents.document d
-           WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL AND NOT (d.signed_as = 'guardian' AND coalesce(people.of_age(p.birth_date), false))
-             AND NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) ORDER BY d.created_at DESC LIMIT 1) last ON true
-         LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
-           FROM documents.document d LEFT JOIN documents.withdrawal w ON w.document_id = d.id WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL
-           ORDER BY d.created_at DESC LIMIT 1) lost ON true
-         WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND (r.activity IS NULL OR lower(r.activity) = lower($4))
-           AND (r.age_from IS NULL OR p.birth_date <= $3::date - make_interval(years => r.age_from))
-           AND (r.age_to IS NULL OR p.birth_date > $3::date - make_interval(years => r.age_to + 1))
-           AND (r.plan_id IS NULL OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-             WHERE mp.person_id = p.id AND m.plan_id = r.plan_id AND m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= $3)))
-           AND (last.day IS NULL OR last.day + make_interval(months => r.renew_months) <= $3 OR (r.each_version AND last.template_version_id IS DISTINCT FROM v.id))
+        "SELECT a.person_id, r.id AS requirement_id, v.id AS template_version_id, v.title, t.kind, r.signer, r.renew_months,
+           r.stops_entry AND a.why <> 'age_unknown' AND NOT EXISTS (SELECT 1 FROM documents.club_rule c WHERE c.club_id = $2 AND c.lets_in_until >= $3) AS stops_entry,
+           a.last_day AS last_signed_on, a.why
+         FROM documents.asked_of($1, $3, $2, false) a JOIN documents.requirement r ON r.id = a.rule_id JOIN documents.template_version v ON v.id = a.version_id
+         JOIN documents.template t ON t.id = r.template_id
+         WHERE a.why IS NOT NULL AND (cardinality(r.club_ids) = 0 OR $2 = ANY(r.club_ids)) AND (r.activity IS NULL OR lower(r.activity) = lower($4))
          ORDER BY stops_entry DESC, v.title, r.id",
     )
     .bind(people)
@@ -553,8 +560,11 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
     for row in rows {
         let list = out.entry(row.person_id).or_default();
         // Asked for twice, by plan and by age say, it is still signed once.
-        if !list.iter().any(|n| n.template_version_id == row.template_version_id) {
-            list.push(row);
+        match list.iter_mut().find(|n| n.template_version_id == row.template_version_id) {
+            // One rule that surely asks for it counts more than one where nobody can tell.
+            Some(n) if n.why == "age_unknown" => *n = row,
+            Some(_) => {}
+            None => list.push(row),
         }
     }
     Ok(out)
@@ -562,38 +572,101 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
 
 /// A class somebody has a booking for, that asks for a paper.
 #[derive(Clone, FromRow)]
-pub(crate) struct ForClass {
+pub(crate) struct Booked {
     person_id: Uuid,
-    #[sqlx(rename = "activity")]
-    asks: String,
+    activity_id: Uuid,
+    day: NaiveDate,
     pub name: String,
     pub starts_at: DateTime<Utc>,
     pub time_zone: String,
 }
 
 /// What these people still have to sign for the classes they booked at a club, each with the first class that asks for it.
-pub(crate) async fn needed_for_classes(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate) -> Result<Vec<(Needed, ForClass)>> {
-    let mut classes: Vec<ForClass> = sqlx::query_as(
-        "SELECT DISTINCT ON (b.person_id, lower(a.name)) b.person_id, a.name AS activity, coalesce(s.title, a.name) AS name, s.starts_at, c.time_zone
-         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id
+pub(crate) async fn needed_for_classes(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate) -> Result<Vec<(Uuid, BeforeClass, Booked)>> {
+    let mut classes: Vec<Booked> = sqlx::query_as(
+        "SELECT DISTINCT ON (b.person_id, a.id) b.person_id, a.id AS activity_id, s.on_date AS day, coalesce(s.title, a.name) AS name, s.starts_at, c.time_zone
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
+           JOIN platform.club c ON c.id = s.club_id
          WHERE b.person_id = ANY($1) AND s.club_id = $2 AND b.state IN ('booked', 'waiting') AND s.state = 'published' AND s.starts_at > now()
-           AND EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND lower(r.activity) = lower(a.name))
-         ORDER BY b.person_id, lower(a.name), s.starts_at",
+           AND (a.document_needed IS NOT NULL OR EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND r.asked = 'booking'
+             AND (cardinality(r.club_ids) = 0 OR $2 = ANY(r.club_ids)) AND (r.activity IS NULL OR lower(r.activity) = lower(a.name))))
+         ORDER BY b.person_id, a.id, s.starts_at",
     )
     .bind(people)
     .bind(club.id)
     .fetch_all(&mut *db)
     .await?;
     classes.sort_by_key(|c| c.starts_at);
-    let mut out: Vec<(Needed, ForClass)> = Vec::new();
+    let mut out: Vec<(Uuid, BeforeClass, Booked)> = Vec::new();
     for class in classes {
-        for n in needed(&mut *db, club, &[class.person_id], Some(&class.asks), today).await?.remove(&class.person_id).unwrap_or_default() {
-            if !out.iter().any(|(o, _)| o.person_id == n.person_id && o.template_version_id == n.template_version_id) {
-                out.push((n, class.clone()));
+        let asks = ForClass { activity_id: class.activity_id, day: class.day };
+        for paper in before_class(&mut *db, club.id, class.person_id, asks, today).await?.0 {
+            if !out.iter().any(|(person, p, _)| *person == class.person_id && p.template_version_id == paper.template_version_id) {
+                out.push((class.person_id, paper, class.clone()));
             }
         }
     }
     Ok(out)
+}
+
+/// A class and its day, or a program and its first day.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ForClass {
+    pub activity_id: Uuid,
+    pub day: NaiveDate,
+}
+
+/// A paper to sign before a class is booked.
+#[derive(FromRow)]
+pub(crate) struct BeforeClass {
+    pub template_version_id: Uuid,
+    pub title: String,
+    pub signer: String,
+    pub renew_months: Option<i32>,
+}
+
+/// What somebody has to sign before they book: the paper the class asks for, and what the rules ask for before a booking.
+/// What they signed counts as the rules say, and has to be good on the day of the class too. The second part is a paper
+/// the class asks for that there is no published text of, so that nobody can sign it.
+pub(crate) async fn before_class(
+    db: &mut PgConnection,
+    club: Uuid,
+    person: Uuid,
+    class: ForClass,
+    today: NaiveDate,
+) -> Result<(Vec<BeforeClass>, Option<String>)> {
+    let its: Option<(String, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT a.name, a.document_needed, (SELECT t.id FROM documents.template t WHERE lower(t.name) = lower(a.document_needed) AND t.retired_at IS NULL AND t.kind <> 'letter'
+             AND documents.live_version(t.id, $3) IS NOT NULL ORDER BY t.id LIMIT 1)
+         FROM bookings.activity_at a WHERE a.id = $1 AND a.club_id = $2",
+    )
+    .bind(class.activity_id)
+    .bind(club)
+    .bind(today)
+    .fetch_optional(&mut *db)
+    .await?;
+    let (name, asks, paper) = its.ok_or_else(|| Error::not_found("activity"))?;
+    let unsigned = sqlx::query_as(
+        "WITH missing AS (
+           SELECT rule_id FROM documents.asked_of(ARRAY[$1], $3, $2, false) WHERE why <> 'age_unknown'
+           UNION SELECT rule_id FROM documents.asked_of(ARRAY[$1], $4, $2, false) WHERE why = 'ran_out' AND last_day < $3),
+         papers AS (
+           SELECT r.template_id, r.signer, r.renew_months, 1 AS place FROM missing m JOIN documents.requirement r ON r.id = m.rule_id
+             WHERE (cardinality(r.club_ids) = 0 OR $2 = ANY(r.club_ids)) AND (r.activity IS NULL OR lower(r.activity) = lower($5)) AND (r.asked = 'booking' OR r.template_id = $6)
+           UNION ALL SELECT $6, 'self', NULL, 2 FROM people.person p
+             WHERE p.id = $1 AND $6 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM documents.last_that_counts(p.id, p.birth_date, $6)))
+         SELECT DISTINCT ON (v.title, v.id) v.id AS template_version_id, v.title, p.signer, p.renew_months
+         FROM papers p JOIN documents.template_version v ON v.id = documents.live_version(p.template_id, $3) ORDER BY v.title, v.id, p.place",
+    )
+    .bind(person)
+    .bind(club)
+    .bind(today)
+    .bind(class.day)
+    .bind(name)
+    .bind(paper)
+    .fetch_all(db)
+    .await?;
+    Ok((unsigned, asks.filter(|_| paper.is_none())))
 }
 
 /// What these people have signed and has to be signed again on `day` or before it, and not yet today.
@@ -641,6 +714,10 @@ pub async fn unsigned(State(app): State<App>, caller: Caller, Query(q): Query<At
     .await?;
     let ids: Vec<Uuid> = members.iter().map(|m| m.0).collect();
     let mut needed = needed(&mut db, &club, &ids, None, club.today()).await?;
+    needed.retain(|_, papers| {
+        papers.retain(|p| p.why != "age_unknown");
+        !papers.is_empty()
+    });
     let mut people: Vec<Unsigned> = members
         .into_iter()
         .filter_map(|(person_id, name, birth_date, email)| needed.remove(&person_id).map(|papers| Unsigned { person_id, name, birth_date, email, papers }))

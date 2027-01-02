@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useLocation } from "react-router";
 import { Failure } from "../../api";
 import { useKeptEach } from "../../kept";
 import { Button, Failed } from "../../ui";
@@ -8,6 +9,7 @@ import { BookingSheet, untilThen } from "./booking";
 import { keepDate } from "./calendar";
 import { names } from "./coming";
 import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, local, longDay, minutes, renew, said, shortDay, span, until, useBookings, useCover } from "./data";
+import { SignFirst, ticked } from "./papers";
 import { Drawn, Fact } from "./parts";
 import { type Person, usePeople } from "./who";
 
@@ -16,10 +18,10 @@ type Came = { who: Person; booking?: Booking; why?: string; /** The club was ask
 
 /** A class, and who is going. Only children the member may book for are offered. What it costs and until when it can be given up stands right under the button, and what came of it on the same page. */
 export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name" | "time_zone">; /** Who it was looked for. */ first?: string }) {
-  const client = useQueryClient(), each = useKeptEach(), requests = useRequests().data, people = usePeople("book_for"), zone = club.time_zone;
+  const client = useQueryClient(), at = useLocation(), here = at.pathname + at.search, each = useKeptEach(), requests = useRequests().data, people = usePeople("book_for"), zone = club.time_zone;
   const own = useBookings().data?.bookings.filter((b) => b.class_id === c.id && !b.cancelled_by_club) ?? [];
   const bookable = ["open", "waitlist"].includes(c.state), wait = c.state === "waitlist", cover = useCover(c.id, bookable);
-  const [picked, setPicked] = useState<string[]>(), [change, setChange] = useState<Booking>(), [told, setCame] = useState<Came[]>();
+  const [picked, setPicked] = useState<string[] | undefined>(() => ticked(here)), [change, setChange] = useState<Booking>(), [told, setCame] = useState<Came[]>();
   const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>();
 
   // A place that was given up again on this page is not said to be there any more.
@@ -33,6 +35,8 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
   const free = rows.filter((r) => !r.why), stays = rows.filter((r) => r.has || r.asked), cannot = rows.filter((r) => r.why && !r.has && !r.asked), alone = people.length === 1;
   // Whoever it was looked for, or the member, or the first child who can go. Nobody chosen is a choice as well.
   const going = picked ? free.filter((r) => picked.includes(r.who.id)) : came ? [] : [free.find((r) => r.who.id === first) ?? (stays.length ? undefined : free[0])].filter((r) => r !== undefined);
+  // Whoever is ticked signs first. Of somebody who is not, the line says so and the button stays as it is.
+  const signs = going.find((r) => r.its?.sign_first.length), papers = signs?.its?.sign_first ?? [], known = Boolean(signs) && error instanceof Failure && error.kind === "sign_first";
   const late = Boolean(c.free_until) && Date.parse(c.free_until!) <= Date.now();
 
   // One person after the other, each with a key of their own, so pressing twice books once. Who got in and who did not is kept apart.
@@ -82,13 +86,14 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
         return <li key={r.who.id} className="m-person"><span><b>{r.who.name}</b><small className={line ? "m-amber" : undefined}>{r.asked ? "Checking" : line || "Booked"}</small></span>{r.has && !r.asked && <button type="button" className="m-word" aria-label={`Change the booking of ${r.who.name}`} onClick={() => setChange(r.has)}>Change</button>}</li>;
       })}</ul></>}
       {bookable && !alone && free.length > 0 && <><h2>{stays.length ? "Who else?" : "Who is going?"}</h2><ul>{free.map((r) => (
-        <li key={r.who.id}><label className="m-person"><span><b>{r.who.name}</b><small>{r.not ?? (cover.isPending ? "\u00a0" : r.its?.by)}</small></span><input type="checkbox" checked={going.includes(r)} onChange={(e) => { setError(undefined); setPicked([...going.map((g) => g.who.id).filter((id) => id !== r.who.id), ...(e.target.checked ? [r.who.id] : [])]); }} /><i className="m-box" aria-hidden="true"><Drawn name="tick" size={16} /></i></label></li>
+        <li key={r.who.id}><label className="m-person"><span><b>{r.who.name}</b><small>{r.its?.sign_first.length ? "Needs a signature" : r.not ?? (cover.isPending ? "\u00a0" : r.its?.by)}</small></span><input type="checkbox" checked={going.includes(r)} onChange={(e) => { setError(undefined); setPicked([...going.map((g) => g.who.id).filter((id) => id !== r.who.id), ...(e.target.checked ? [r.who.id] : [])]); }} /><i className="m-box" aria-hidden="true"><Drawn name="tick" size={16} /></i></label></li>
       ))}</ul></>}
       {bookable && !alone && cannot.length > 0 && <><h3>Can’t go</h3><ul className="m-cannot">{cannot.map((r) => <li key={r.who.id}><b>{r.who.name}</b><span>{r.not ?? r.why}</span></li>)}</ul></>}
       {c.description && <p className="m-note">{c.description}</p>}
       <div className="m-foot">
-        {error !== undefined && <Failed error={error} />}
-        {((!came && !stays.length) || going.length > 0) && bookable && free.length > 0 ? (
+        {error !== undefined && !known && <Failed error={error} />}
+        {signs && bookable ? <><SignFirst ask={{ class_id: c.id, person_id: signs.who.id }} back={{ to: here, name: c.name, going: going.map((r) => r.who.id) }}>{papers.length > 1 ? `Sign ${papers.length} papers` : `Sign: ${papers[0]}`}</SignFirst><p>You need to sign {papers.length > 1 ? "these" : "this"}{signs.who.you ? "" : ` for ${signs.who.name}`} before you book.</p></>
+          : ((!came && !stays.length) || going.length > 0) && bookable && free.length > 0 ? (
           <>
             <Button kind="main" busy={busy} disabled={!going.length} onClick={book}>{!going.length ? "Choose who is going" : alone ? text : `${text} for ${names(going.map((g) => g.who.name))}`}</Button>
             {c.state === "open" && going.length > c.places_left && <p className="m-red">Only {c.places_left} {c.places_left === 1 ? "place is" : "places are"} left.</p>}

@@ -397,7 +397,7 @@ async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
            b.bills, b.day AS bill_day, coalesce(b.bills AND b.paused_at IS NOT NULL AND b.paused_why IS NOT NULL, false) AS stopped,
            EXISTS (SELECT 1 FROM access.point WHERE club_id = c.id AND closed_at IS NULL) AS points,
            EXISTS (SELECT 1 FROM desk.club_pay_method WHERE club_id = c.id) AS pay_ways,
-           EXISTS (SELECT 1 FROM documents.requirement WHERE (club_id IS NULL OR club_id = c.id) AND ended_at IS NULL) AS papers,
+           EXISTS (SELECT 1 FROM documents.requirement WHERE (cardinality(club_ids) = 0 OR c.id = ANY(club_ids)) AND ended_at IS NULL) AS papers,
            EXISTS (SELECT 1 FROM messages.club_rule WHERE club_id = c.id AND sends_from IS NOT NULL) AS sends
          FROM platform.club c LEFT JOIN billing.by_itself b ON b.club_id = c.id WHERE c.state <> 'closed' ORDER BY c.name, c.id"
     );

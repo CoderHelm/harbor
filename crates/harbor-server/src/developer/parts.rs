@@ -339,7 +339,7 @@ pub trait Parts: Send + Sync {
         not_ready("documents to sign")
     }
     /// Harbor's own page where the member signs everything that is due.
-    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
+    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Option<Uuid>) -> Later<'a, Page> {
         not_ready("documents to sign")
     }
 

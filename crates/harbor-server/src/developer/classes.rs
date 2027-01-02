@@ -15,9 +15,11 @@ use super::door::Member;
 use super::me::{acts_for, may};
 use super::parts::{Asker, Class, MemberBooking, When};
 use super::public::club_today;
+use crate::access::Club;
 use crate::app::App;
 use crate::content::find::{self, ClubDay};
 use crate::db::{fixed, not_long};
+use crate::documents::{self, ForClass};
 use crate::error::{Error, Problem, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
@@ -319,6 +321,8 @@ pub struct ClassCover {
     late_cost: Option<String>,
     /// The same for not coming, where that is not said with it.
     missed_cost: Option<String>,
+    /// The documents this member has to sign for them before the place can be booked.
+    sign_first: Vec<String>,
 }
 
 /// For the member and each child they may book for: what covers one class, or why it does not. Nobody else is in it.
@@ -331,10 +335,20 @@ pub async fn cover(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> 
     me.site.shows(club)?;
     let s = sessions::one(&mut db, id).await?;
     let class: ClassRow = sqlx::query_as(fixed(class_rows("s.id = $1"))).bind(id).fetch_one(&mut *db).await?;
+    let signs = acts_for(&mut db, &me, "sign_for").await?;
     let mut all = Vec::new();
     for person in acts_for(&mut db, &me, "book_for").await? {
         let (cover, stop) = bookings::standing(&mut db, &s, person).await?;
-        let why = if stop.is_empty() { None } else { Some(refused(&stop, person == me.id).to_string()) };
+        let (mut why, mut sign_first) = (None, Vec::new());
+        if stop.iter().any(|r| r.code != "document") {
+            why = Some(refused(&stop, person == me.id).to_string());
+        } else if !stop.is_empty() && signs.contains(&person) {
+            let asks = ForClass { activity_id: s.activity_id, day: s.on_date };
+            let today = Club::read(&mut db, club).await?.today();
+            sign_first = documents::before_class(&mut db, club, person, asks, today).await?.0.into_iter().map(|p| p.title).collect();
+        } else if !stop.is_empty() {
+            why = Some("Somebody who may sign for them has to sign a paper first.".into());
+        }
         let cover = cover.filter(|_| why.is_none());
         let (late_cost, missed_cost) = cover.as_ref().map(|c| class.costs(Some(matches!(c, Cover::Pack { .. })))).unwrap_or_default();
         let by = cover.map(|c| match c {
@@ -343,7 +357,7 @@ pub async fn cover(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> 
             Cover::Membership(plan) => format!("{plan} membership"),
             Cover::Pack { name, left, .. } => format!("{name}, {left} left"),
         });
-        all.push(ClassCover { person_id: person, covered: why.is_none(), by, why, late_cost, missed_cost });
+        all.push(ClassCover { person_id: person, covered: why.is_none(), by, why, late_cost, missed_cost, sign_first });
     }
     Ok(Json(all))
 }
@@ -509,6 +523,17 @@ pub async fn club_of(db: &mut PgConnection, class: Uuid) -> Result<Option<Uuid>>
     Ok(sqlx::query_scalar(fixed(format!("SELECT s.club_id FROM bookings.session s WHERE s.id = $1 AND {SEEN}"))).bind(class).fetch_optional(db).await?)
 }
 
+/// The club of a class, and what is asked before it is booked.
+pub async fn asks_at(db: &mut PgConnection, class: Uuid) -> Result<(Uuid, ForClass)> {
+    let row: Option<(Uuid, Uuid, NaiveDate)> =
+        sqlx::query_as(fixed(format!("SELECT s.club_id, s.activity_id, s.on_date FROM bookings.session s WHERE s.id = $1 AND {SEEN}")))
+            .bind(class)
+            .fetch_optional(db)
+            .await?;
+    let (club, activity_id, day) = row.ok_or_else(|| Error::not_found("class"))?;
+    Ok((club, ForClass { activity_id, day }))
+}
+
 /// Holds the class. Where else it may be kept is for staff to know.
 async fn hold(tx: &mut PgConnection, by: &By, id: Uuid, otherwise: &str) -> Result<Session> {
     not_long(tx).await?;
@@ -520,6 +545,10 @@ async fn hold(tx: &mut PgConnection, by: &By, id: Uuid, otherwise: &str) -> Resu
 
 /// What stands in the way, for the member to read. Staff read more.
 fn refused(stop: &[Refusal], own: bool) -> Error {
+    // The page offers to sign it, which only helps when nothing else stands in the way.
+    if stop.iter().all(|r| r.code == "document") {
+        return Error::because(409, "sign_first", "There is a paper to sign before this class.");
+    }
     let mut said: Vec<&str> = Vec::new();
     for r in stop {
         let text = match r.code.as_str() {
@@ -532,7 +561,7 @@ fn refused(stop: &[Refusal], own: bool) -> Error {
             "busy" => "They already have a booking at that time.",
             "not_covered" | "members_only" | "plan_closed" if own => "Your membership does not cover this class.",
             "not_covered" | "members_only" | "plan_closed" => "Their membership does not cover this class.",
-            "document" => "There is a paper to sign first. You can find it under Papers.",
+            "document" => "There is a paper to sign first.",
             _ => ASK_THE_CLUB,
         };
         if !said.contains(&text) {

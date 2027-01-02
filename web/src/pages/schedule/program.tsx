@@ -6,6 +6,7 @@ import { useOnly } from "../../club";
 import { age, date, many } from "../../format";
 import { useMay } from "../../session";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
+import { SignBefore } from "../desk/sign-before";
 import { ClassForm } from "./class-form";
 import { ask, longDay, loose, match, useChange, useInstructors, useLists, weekdays, wrong } from "./data";
 import { clockOf, dayOf, sayTime, span } from "./plan";
@@ -86,6 +87,7 @@ function EnrolForm({ o, onClose }: { o: Detail; onClose: () => void }) {
   const choices = [...new Set(o.parts.map((p) => p.choice).filter((c): c is string => Boolean(c)))];
   const full = o.taken >= o.capacity || (save.error instanceof Failure && save.error.status === 409);
   const refused = wrong(save.error, "person_id");
+  const first = o.parts.filter((p) => parts.includes(p.id) && p.starts_on).map((p) => p.starts_on!).sort()[0] ?? o.season.starts_on;
   return (
     <Dialog title={`Enroll in ${o.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
@@ -94,6 +96,7 @@ function EnrolForm({ o, onClose }: { o: Detail; onClose: () => void }) {
         {o.parts.some((p) => !p.choice) && <fieldset className="which"><legend>Which parts</legend>{o.parts.filter((p) => !p.choice).map((p) => <label className="tick" key={p.id}><input type="checkbox" checked={parts.includes(p.id)} onChange={(e) => setParts(e.target.checked ? [...parts, p.id] : parts.filter((x) => x !== p.id))} />{p.name}{p.capacity != null && p.taken >= p.capacity && <span className="problem">Full</span>}</label>)}</fieldset>}
         {choices.map((c) => <Choose key={c} label={c} value={parts.find((x) => o.parts.some((p) => p.id === x && p.choice === c)) ?? ""} onChange={(e) => setParts([...parts.filter((x) => !o.parts.some((p) => p.id === x && p.choice === c)), ...(e.target.value ? [e.target.value] : [])])}><option value="">Choose one</option>{o.parts.filter((p) => p.choice === c).map((p) => <option key={p.id} value={p.id}>{p.name}{p.capacity != null && p.taken >= p.capacity ? ", full" : ""}</option>)}</Choose>)}
         {wrong(save.error, "part_ids") && <p className="wrong">{wrong(save.error, "part_ids")}</p>}
+        {refused && (save.error as Failure).kind === "sign_first" && <SignBefore person={who!.id} club={o.club_id} before={{ activity_id: o.activity_id, day: first }} />}
         {(refused || reason) && <Field label="Let them in anyway because" value={reason} onChange={(e) => setReason(e.target.value)} />}
         {full && o.waitlist_size > 0 && <label className="tick"><input type="checkbox" checked={wait} onChange={(e) => setWait(e.target.checked)} />Add to the waitlist when it is full</label>}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!who}>Enroll</Button></footer>

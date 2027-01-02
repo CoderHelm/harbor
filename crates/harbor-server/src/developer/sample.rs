@@ -452,7 +452,7 @@ impl Parts for Sample {
         })
     }
 
-    fn sign_link<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
+    fn sign_link<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, person: Uuid, _class: Option<Uuid>) -> Later<'a, Page> {
         Box::pin(async move {
             open(&self.signed).push(person);
             Ok(Page { url: "https://harbor.example.com/sign#sample".into() })

@@ -350,7 +350,7 @@ pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared
 /// Book a class, for the member or for a child they may book for.
 #[utoipa::path(post, path = "/v1/me/bookings", operation_id = "bookClass", tag = "Me", request_body = NewBookingAsk,
     responses((status = 201, body = MemberBooking), (status = 202, description = "The club was asked, and its answer is not here yet", body = MyRequest),
-        (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
+        (status = 404, body = Problem), (status = 409, description = "Full, booked already, or `sign_first` when a document has to be signed before", body = Problem), (status = 422, body = Problem)))]
 pub async fn book(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -428,6 +428,8 @@ pub async fn documents(State(app): State<App>, Extension(parts): Extension<Share
 pub struct SignAsk {
     /// Whose documents. Leave out for the member's own.
     pub person_id: Option<Uuid>,
+    /// A class that could not be booked because of `sign_first`. The page then shows what it asks for too.
+    pub class_id: Option<Uuid>,
 }
 
 /// A link to Harbor's own page for signing. It works once and is only for this member.
@@ -438,8 +440,12 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
     let mut tx = app.pool.begin().await?;
     let person = body.person_id.unwrap_or(me.id);
     may(&mut tx, &me, person, "sign_for").await?;
+    if let Some(class) = body.class_id {
+        let club = parts.class_club(&mut tx, class).await?.ok_or_else(|| Error::not_found("class"))?;
+        me.site.shows(club)?;
+    }
     let actor = me.actor();
-    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor }, person).await?;
+    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor }, person, body.class_id).await?;
     tx.commit().await?;
     app.publish().await;
     Ok((StatusCode::CREATED, Json(page)))

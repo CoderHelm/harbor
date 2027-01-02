@@ -7,6 +7,7 @@ import { clockOf, minutesOf } from "../schedule/plan";
 import { CancelBooking } from "../schedule/session";
 import { todayThere, useChange } from "./common";
 import { Reasons } from "./reasons";
+import { SignBefore } from "./sign-before";
 
 type Session = Schemas["ClassSession"];
 type Card = Schemas["DeskCard"];
@@ -70,7 +71,10 @@ export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club
         <Reasons
           title={`Book ${asking.s.name} anyway?`} does="Book anyway" choices={["Agreed with the coach", "Requested by the coach", "Trial class"]} busy={book.busy} error={book.error}
           onClose={() => { setAsking(undefined); book.clear(); }} onDo={(reason) => book.go({ s: asking.s, reason, wait: asking.standing.places_left <= 0 })}
-        >{asking.standing.refusals.map((r) => <p key={r.code}>{inWords(r.text)}</p>)}</Reasons>
+        >
+          {asking.standing.refusals.map((r) => <p key={r.code}>{inWords(r.text)}</p>)}
+          {asking.standing.refusals.some((r) => r.code === "document") && <SignBefore person={card!.person_id} club={club.id} before={{ activity_id: asking.s.activity_id, day: asking.s.on_date }} />}
+        </Reasons>
       ))}
       {cancelling && <CancelBooking p={{ id: cancelling.id, first_name: card!.first_name }} s={cancelling} late={cancelling.state === "booked" && new Date(cancelling.free_until) <= new Date()} onClose={() => { setCancelling(undefined); onFresh(); }} />}
     </section>

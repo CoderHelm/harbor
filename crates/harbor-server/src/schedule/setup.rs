@@ -159,6 +159,8 @@ pub struct ScheduleSetup {
     pub entitlements: Vec<ScheduleKind>,
     pub qualifications: Vec<Qualification>,
     pub levels: Vec<Level>,
+    /// The names of the published documents a class can ask for.
+    pub documents: Vec<String>,
     /// The club with the most classes today. A schedule opens there for someone who has not chosen a club.
     pub busiest_club_id: Option<Uuid>,
 }
@@ -167,6 +169,7 @@ const ACTIVITY: &str = "SELECT id, group_id, kind, club_id, name, description, m
      qualification_id, qualification_level, entitlement, document_needed, picks_spot, state, version,
      coalesce((SELECT jsonb_agg(to_jsonb(c) - 'activity_id' - 'version' - 'updated_at' ORDER BY c.club_id) FROM bookings.activity_club c WHERE c.activity_id = a.id), '[]') AS clubs
    FROM bookings.activity a";
+const SIGNED: &str = "SELECT name FROM documents.template t WHERE retired_at IS NULL AND kind <> 'letter' AND documents.live_version(id, platform.today(NULL)) IS NOT NULL ORDER BY lower(name), id";
 const SPACE: &str = "SELECT id, club_id, kind, name, holds, state, version,
      coalesce((SELECT jsonb_agg(jsonb_build_object('label', label, 'row_no', row_no, 'col_no', col_no, 'open', open) ORDER BY row_no, col_no) FROM bookings.spot WHERE space_id = s.id), '[]') AS spots,
      (SELECT floor_id FROM spaces.part WHERE space_id = s.id) AS floor_id, (SELECT rows::int FROM spaces.floor WHERE space_id = s.id) AS rows,
@@ -204,6 +207,7 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Schedul
         entitlements: sqlx::query_as(kinds("entitlement")).fetch_all(&mut *db).await?,
         qualifications: sqlx::query_as("SELECT id, name FROM bookings.qualification_kind ORDER BY lower(name)").fetch_all(&mut *db).await?,
         levels: sqlx::query_as("SELECT id, group_id, name, rank FROM bookings.level ORDER BY group_id, rank").fetch_all(&mut *db).await?,
+        documents: sqlx::query_scalar(SIGNED).fetch_all(&mut *db).await?,
     }))
 }
 
@@ -301,6 +305,7 @@ pub struct ActivityForm {
     pub qualification_level: Option<i32>,
     /// What a plan or a pack must include. Nothing is needed when it is left out.
     pub entitlement: Option<String>,
+    /// The name of a published document that has to be signed before somebody books.
     pub document_needed: Option<String>,
     /// People choose their seat, bike or mat.
     #[serde(default)]
@@ -392,6 +397,14 @@ async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     if let Some(e) = &entitlement {
         known(tx, "entitlement", "entitlement", "code", e).await?;
     }
+    let document = optional(&body.document_needed);
+    // What was saved before is kept as it is, so that everything else can still be changed.
+    if let Some(d) = &document
+        && before.as_ref().is_none_or(|b| b.document_needed.as_ref() != Some(d))
+        && !sqlx::query_scalar::<_, String>(SIGNED).fetch_all(&mut **tx).await?.iter().any(|n| n.to_lowercase() == d.to_lowercase())
+    {
+        return Err(Error::invalid("document_needed", "Choose a published document."));
+    }
     let id = id.unwrap_or_else(Uuid::now_v7);
     sqlx::query(
         "INSERT INTO bookings.activity (id, group_id, kind, club_id, name, description, min_age, max_age, minutes, capacity, waitlist_size, turnover_minutes, rule_id,
@@ -419,7 +432,7 @@ async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     .bind(body.qualification_id)
     .bind(body.qualification_level.unwrap_or(1))
     .bind(entitlement)
-    .bind(optional(&body.document_needed))
+    .bind(document)
     .bind(body.picks_spot)
     .bind(if body.retired { "retired" } else { "offered" })
     .execute(&mut **tx)

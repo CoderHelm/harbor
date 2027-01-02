@@ -157,8 +157,8 @@ impl Parts for Mine {
     fn papers<'a>(&'a self, db: &'a mut PgConnection, signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
         Box::pin(papers::open(db, signer, people))
     }
-    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
-        Box::pin(papers::link(tx, by, person))
+    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Option<Uuid>) -> Later<'a, Page> {
+        Box::pin(papers::link(tx, by, person, class))
     }
 
     fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {

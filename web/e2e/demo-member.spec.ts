@@ -835,15 +835,11 @@ test("a freeze says what it does before it is saved", async () => {
   await page.keyboard.press("Escape");
 });
 
-test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
-  await go("/my/papers", "Papers");
-  await loaded();
-  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
-  await page.getByRole("button", { name: /^Sign: / }).first().click();
-  await expect(page).toHaveURL("/my/sign");
+/** Signs every paper of the page that is open. */
+async function signsAll(pictures: boolean) {
   const agree = page.getByRole("button", { name: "Agree and continue" });
   await expect(agree.or(page.getByLabel("Your full name"))).toBeVisible();
-  await works("sign");
+  if (pictures) await works("sign");
   if (await agree.isVisible()) await agree.click();
   const done = page.getByRole("heading", { level: 1, name: "Signed. Thank you." }), name = page.getByLabel("Your full name");
   // Which paper it is: its title, whom it is for, and "1 of 2" when there are several.
@@ -851,7 +847,7 @@ test("a paper is signed inside the member's pages, and nothing of its link is le
   for (let n = 0; n < 6; n++) {
     await expect(name.or(done)).toBeVisible();
     if (await done.isVisible()) break;
-    if (n === 0) await works("sign-paper");
+    if (pictures && n === 0) await works("sign-paper");
     const now = await at();
     for (const ways of await page.locator("fieldset.ways").all()) await ways.getByRole("radio").last().check();
     for (const field of await page.locator(".sign form :is(textarea, input:not([type=radio], [type=checkbox], [name=name]))").all()) if (!(await field.inputValue())) await field.fill("None");
@@ -861,10 +857,57 @@ test("a paper is signed inside the member's pages, and nothing of its link is le
     await expect.poll(at).not.toBe(now);
   }
   await expect(done).toBeVisible();
+}
+
+test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
+  await go("/my/papers", "Papers");
+  await loaded();
+  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
+  await page.getByRole("button", { name: /^Sign: / }).first().click();
+  await expect(page).toHaveURL("/my/sign");
+  await signsAll(true);
   await keepsNothing();
   await page.getByRole("link", { name: "Back to papers" }).click();
   await expect(page).toHaveURL("/my/papers");
   await expect.poll(() => signed.count()).toBeGreaterThan(before);
+});
+
+test("a class asks for a paper, and it is booked once that is signed", async () => {
+  const me = await member();
+  // A class the member can book as it is, so that nothing but the paper stands in the way.
+  const its = await free();
+  const { activity_id } = await page.evaluate(async (id) => (await (await fetch(`/v1/schedule/sessions/${id}`, { headers: { "x-harbor-request": "1" } })).json()) as { activity_id: string }, its.id);
+
+  await side("Run the club").click();
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await page.goto(`/schedule-setup?edit=${activity_id}`);
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Document to sign").selectOption("House rules");
+  await works("class-document");
+  await form.getByRole("button", { name: "Save changes" }).click();
+  await expect(form).toHaveCount(0);
+
+  await side("Member").click();
+  await go("/my/classes", "Classes");
+  await page.goto(`/my/classes/${its.id}`);
+  await expect(page.getByRole("heading", { level: 1, name: its.name })).toBeVisible();
+  const signs = page.getByRole("button", { name: "Sign: House rules" }), box = page.getByRole("checkbox", { name: new RegExp(me.first_name) });
+  await expect(page.getByText("You need to sign this before you book.")).toBeVisible();
+  // Nobody ticked, nothing to sign.
+  await box.uncheck();
+  await expect(signs).toHaveCount(0);
+  await expect(page.getByText("Needs a signature").first()).toBeVisible();
+  await box.check();
+  await works("class-sign");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signs.click();
+  await expect(page).toHaveURL("/my/sign");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await signsAll(false);
+  await page.getByRole("link", { name: `Back to ${its.name}` }).click();
+  await expect(page).toHaveURL(`/my/classes/${its.id}`);
+  await page.getByRole("button", { name: `Book for ${me.first_name}`, exact: true }).click();
+  await expect(page.getByText(`Booked for ${me.first_name}.`)).toBeVisible();
 });
 
 test("the bar shows the member's side at once to somebody who never chose it", async () => {

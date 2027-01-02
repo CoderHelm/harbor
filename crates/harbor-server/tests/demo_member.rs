@@ -1034,3 +1034,70 @@ async fn a_parent_books_for_several_one_by_one(pool: PgPool) {
     assert_eq!(places().await, 1);
     end(&main).await;
 }
+
+/// A class asks for a paper. The member reads so, signs it from there and books, for themselves and for a child.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_signs_what_a_class_asks_for_and_books_it(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let me = a.get("").await["id"].clone();
+    let child = a.get("/household").await[0]["id"].clone();
+    let place = a.place(&main).await;
+    let days = a.get(&format!("/classes?club_id={club}")).await;
+    let mut asked = None;
+    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c)) {
+        // One they can have without the paper, so that nothing else stands in the way.
+        let booked = a.mine("POST", "/bookings", json!({ "class_id": c["id"] })).await;
+        if booked.status == 201 {
+            asked = Some((c["id"].clone(), booked.body));
+            break;
+        }
+    }
+    let (class, booked) = asked.expect("the member can book something this week");
+    sqlx::query("UPDATE bookings.activity SET document_needed = 'House rules', min_age = NULL, max_age = NULL WHERE id = (SELECT activity_id FROM bookings.session WHERE id = $1)")
+        .bind(uuid(&class))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    // Asked for after they booked, it waits under their papers, and says which class it is for.
+    let waits = a.get("/documents").await;
+    let paper = waits.as_array().unwrap().iter().find(|p| p["title"] == "House rules" && p["person_id"] == me).unwrap_or_else(|| panic!("{waits:?}"));
+    let mine = a.get("/bookings?limit=100").await;
+    let first = mine["bookings"].as_array().unwrap().iter().find(|b| b["person_id"] == me && b["starts_at"] == paper["before"]["starts_at"]);
+    assert_eq!((first.map(|b| &b["name"]), &paper["at_door"]), (Some(&booked["name"]), &json!(false)), "{paper:?}");
+    assert_eq!(a.mine("DELETE", &format!("/bookings/{}", booked["id"].as_str().unwrap()), Value::Null).await.status, 200);
+    for who in [&me, &child] {
+        let ask = json!({ "class_id": class, "person_id": who });
+        let no = a.mine("POST", "/bookings", ask.clone()).await;
+        assert_eq!(
+            (no.status.as_u16(), &no.body["type"], &no.body["detail"]),
+            (409, &json!("sign_first"), &json!("There is a paper to sign before this class.")),
+            "{:?}",
+            no.body
+        );
+        let cover = a.get(&format!("/classes/{}/cover", class.as_str().unwrap())).await;
+        let theirs = cover.as_array().unwrap().iter().find(|c| c["person_id"] == *who).unwrap();
+        assert_eq!((&theirs["covered"], &theirs["sign_first"]), (&json!(true), &json!(["House rules"])), "{cover:?}");
+        let link = a.mine("POST", "/sign-links", ask.clone()).await;
+        assert_eq!(link.status, 201, "{:?}", link.body);
+        let code = link.body["url"].as_str().unwrap().strip_prefix("/my/sign#").unwrap().to_string();
+        let page = Client::new(&place).with("x-harbor-request", "1").with("x-harbor-link", &code);
+        common::desk::agrees(&page).await;
+        let papers = page.get("/v1/sign").await.body["papers"].as_array().unwrap().clone();
+        let paper = papers.iter().find(|p| p["title"] == "House rules" && p["person_id"] == *who).unwrap_or_else(|| panic!("{papers:?}"));
+        let signs = json!({ "person_id": who, "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "June Harrow", "agreed": true, "may_sign": true });
+        let signed = page.send("POST", "/v1/sign", Some(signs)).await;
+        assert_eq!(signed.status, 200, "{:?}", signed.body);
+        let booked = a.mine("POST", "/bookings", ask).await;
+        assert!(booked.status == 201 || booked.body["type"] != "sign_first", "{:?}", booked.body);
+        if *who == me {
+            assert_eq!(booked.status, 201, "{:?}", booked.body);
+        }
+    }
+    let elsewhere = a.mine("POST", "/sign-links", json!({ "person_id": me, "class_id": Uuid::now_v7() })).await;
+    assert_eq!(elsewhere.status, 404, "{:?}", elsewhere.body);
+    end(&main).await;
+}

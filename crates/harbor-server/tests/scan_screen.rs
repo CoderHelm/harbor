@@ -51,7 +51,7 @@ async fn everybody_who_has_to_see_the_desk_gets_the_same_answer(pool: PgPool) {
     let rule = json!({ "club_id": p.club, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
     let paper = p.template("waiver", "Waiver", "I, {{signer}}, agree for {{full_name}}.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": paper, "stops_entry": true, "age_to": 17 })).await;
+    p.asks_for(json!({ "template_id": paper, "stops_entry": true, "age_to": 17 })).await;
     let [owes, blocked, ended] =
         [person(db, p.club, "Ola", "1990-01-01").await, person(db, p.club, "Bo", "1990-01-01").await, person(db, p.club, "Eli", "1990-01-01").await];
     for (n, who) in [owes, blocked, ended, p.leo].into_iter().enumerate() {
