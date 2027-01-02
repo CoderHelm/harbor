@@ -733,10 +733,11 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let answer = answer(tx, payer.id).await?;
         return change.finish(&app, answer).await;
     }
-    let waits = payments::let_go_unclear(&app, tx, payer.id).await?;
-    payments::past_unread(tx, &caller, payer.person_id, waits, body.despite_unread).await?;
+    let who = payments::Who::Staff { caller: &caller, despite: body.despite_unread };
     let ask =
-        match payments::begin_looked(&app, tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
+        match payments::begin_charge_for(&app, tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }, who)
+            .await?
+        {
             Began::Asked(_, ask) => ask,
             Began::No(why) => return Err(Error::conflict(why)),
         };
