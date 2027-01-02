@@ -348,15 +348,19 @@ async fn the_code_of_a_child_is_offered_only_where_the_door_knows_the_child(pool
     let of =
         async |name: &str| sqlx::query_scalar::<_, Uuid>("SELECT id FROM people.person WHERE first_name = $1").bind(name).fetch_one(&p.f.pool).await.unwrap();
     let (ada, ben) = (of("Ada").await, of("Ben").await);
-    sqlx::query("UPDATE people.person SET home_club_id = $1 WHERE id = $2").bind(p.f.club).bind(ben).execute(&p.f.pool).await.unwrap();
+    // The other system keeps the people, so a family comes from there, as an import brings it.
+    let mut tx = p.f.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE people.person SET home_club_id = $1 WHERE id = $2").bind(p.f.club).bind(ben).execute(&mut *tx).await.unwrap();
     sqlx::query(
         "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1, $2, 'guardian', '{book_for}')",
     )
     .bind(ada)
     .bind(ben)
-    .execute(&p.f.pool)
+    .execute(&mut *tx)
     .await
     .unwrap();
+    tx.commit().await.unwrap();
     let bens = format!("/v1/me/entry-code?person_id={ben}");
     let own = p.ada("GET", "/v1/me/entry-code", None).await;
     let listed: Vec<Uuid> = serde_json::from_value(own.body["people"].clone()).unwrap();
