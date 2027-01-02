@@ -447,6 +447,15 @@ async fn the_front_desk_pays_the_bill_that_staff_name_and_otherwise_the_first(po
         .execute(&c.f.pool)
         .await
         .unwrap();
+    // Cash goes into a drawer that somebody opened.
+    let desk: Uuid = sqlx::query_scalar("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, 'Front desk', 'desk') RETURNING id")
+        .bind(Uuid::now_v7())
+        .bind(c.f.club)
+        .fetch_one(&c.f.pool)
+        .await
+        .unwrap();
+    let drawer = c.person.send("POST", "/v1/desk/drawers", Some(json!({ "point_id": desk, "float_minor": 0 }))).await;
+    assert_eq!(drawer.status, 201, "{}", drawer.body);
     c.owe(12_900, true).await;
     for _ in 0..3 {
         let card = json!({ "account_id": c.account, "amount_minor": 2500, "how": "bill" });
@@ -460,7 +469,7 @@ async fn the_front_desk_pays_the_bill_that_staff_name_and_otherwise_the_first(po
         .unwrap();
     let take = async |amount: i64, bill: Option<Uuid>| {
         let cash = [json!({ "method": "cash", "amount_minor": amount })];
-        let body = json!({ "club_id": c.f.club, "person_id": c.f.ada, "payments": cash, "invoice_id": bill, "again": true });
+        let body = json!({ "club_id": c.f.club, "person_id": c.f.ada, "point_id": desk, "payments": cash, "invoice_id": bill, "again": true });
         c.person.send("POST", "/v1/desk/payments", Some(body)).await
     };
     let open = async || {
@@ -472,13 +481,15 @@ async fn the_front_desk_pays_the_bill_that_staff_name_and_otherwise_the_first(po
     };
     assert_eq!(open().await, [2500, 2500, 2500]);
     let no = take(2501, Some(bills[2])).await;
-    assert_eq!((no.status.is_client_error(), open().await), (true, vec![2500, 2500, 2500]), "more than the bill is not taken: {}", no.body);
+    assert_eq!((no.status.as_u16(), open().await), (422, vec![2500, 2500, 2500]), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("This bill has 25.00 USD open"), "{}", no.body);
     let named = take(2500, Some(bills[2])).await;
     assert_eq!((named.status.as_u16(), open().await), (201, vec![2500, 2500, 0]), "{}", named.body);
     let first = take(2500, None).await;
     assert_eq!((first.status.as_u16(), open().await), (201, vec![0, 2500, 0]), "{}", first.body);
     let paid_again = take(2500, Some(bills[2])).await;
-    assert_eq!((paid_again.status.is_client_error(), open().await), (true, vec![0, 2500, 0]), "{}", paid_again.body);
+    assert_eq!((paid_again.status.as_u16(), open().await), (409, vec![0, 2500, 0]), "{}", paid_again.body);
+    assert!(paid_again.body["detail"].as_str().unwrap().contains("has been paid already"), "{}", paid_again.body);
     let there: i64 =
         sqlx::query_scalar("SELECT amount_minor FROM billing.opening_balance WHERE account_id = $1").bind(c.account).fetch_one(&c.f.pool).await.unwrap();
     assert_eq!(there, 12_900);

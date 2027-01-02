@@ -91095,34 +91095,6 @@
           }
         }
       },
-      "PlaceThere": {
-        "type": "object",
-        "required": [
-          "point_id",
-          "name",
-          "kind"
-        ],
-        "properties": {
-          "id_there": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The id it has in the current system. Null when nobody has given it."
-          },
-          "kind": {
-            "type": "string",
-            "description": "`desk` or `door`."
-          },
-          "name": {
-            "type": "string"
-          },
-          "point_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
       "PlaceQuote": {
         "type": "object",
         "description": "What a place comes to for one person and one payer, before anything is billed.",
@@ -91201,6 +91173,34 @@
               "null"
             ],
             "description": "Why Harbor cannot bill this payer. Empty when it can."
+          }
+        }
+      },
+      "PlaceThere": {
+        "type": "object",
+        "required": [
+          "point_id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id_there": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id it has in the current system. Null when nobody has given it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`desk` or `door`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
