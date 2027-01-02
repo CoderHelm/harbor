@@ -218,7 +218,7 @@ function Address() {
       {a.can && !a.changing && !(asked && !a.problem) && may && <p className="links"><TextButton onClick={() => setAsking(true)}>{a.address ? "Release address" : "Get an address"}</TextButton></p>}
       {asking && (
         <Dialog title={a.address ? "Release the address" : "Get an address"} onClose={() => setAsking(false)}>
-          <p>{a.address ? "Harbor calls from other addresses again. If you want one later, it will not be the same." : "It costs about $37 a month on your AWS bill, from now until it is released. Harbor releases it by itself two weeks after nothing uses it."}</p>
+          <p>{a.address ? "Harbor calls from other addresses again. If you want one later, it will not be the same." : <>AWS charges for it by the hour for as long as you have it. Harbor releases it by itself two weeks after nothing uses it. <a className="link" href="https://harborforclubs.com/docs/costs/#only-while-you-read-another-system" target="_blank" rel="noreferrer">What AWS charges for</a></>}</p>
           {fix.error !== null && <Failed error={fix.error} />}
           <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={fix.isPending} onClick={() => fix.mutate(!a.address)}>{a.address ? "Release address" : "Get address"}</Button></div>
         </Dialog>

@@ -1,4 +1,4 @@
-/* The guided install. The questions on the left, what they come to beside them. */
+/* The guided install. The questions on the left, what was chosen beside them. */
 .install-page .wrap { max-width: 1408px; }
 .install-page .intro { padding-block: 72px 56px; }
 .install-page h1 { font-size: clamp(34px, 3.4vw, 52px); line-height: 1.08; letter-spacing: -.03em; }
@@ -27,8 +27,7 @@
 
 .install-page aside { position: sticky; top: calc(var(--head) + 24px); padding: 28px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
 .install-page aside h2 { font-size: 18px; line-height: 28px; letter-spacing: -.01em; }
-.install-page aside dl { margin-top: 12px; } .install-page aside dl > div, .install-page .total { display: flex; justify-content: space-between; gap: 16px; padding-block: 6px; } .install-page aside dd, .install-page .total { color: var(--ink); font-variant-numeric: tabular-nums; }
-.install-page .total { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--edge); font-weight: 600; }
+.install-page aside dl { margin-top: 12px; } .install-page aside dl > div { display: flex; justify-content: space-between; gap: 24px; padding-block: 6px; } .install-page aside dt { flex: none; } .install-page aside dd { min-width: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .install-page .small { margin-top: 12px; font-size: 14px; line-height: 21px; color: var(--quiet); }
 .install-page .launch { margin-top: 24px; } .install-page .launch .button { width: 100%; }
 .install-page #launch-off { background: var(--page); border-color: var(--edge); color: var(--quiet); }
@@ -38,6 +37,8 @@
 .install-page .next li { counter-increment: step; } .install-page .next h3 { font-size: 17px; line-height: 26px; } .install-page .next h3::before { content: counter(step) ". "; } .install-page .next li p { margin-top: 6px; }
 .install-page .before ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 56px; margin-top: 24px; padding: 0; list-style: none; }
 .install-page .stops { margin-top: 36px; }
+.install-page .made > p { max-width: 42em; margin-top: 12px; }
+.install-page .whole { white-space: nowrap; }
 .install-page .made dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 56px; margin-top: 28px; } .install-page .made dt { font-weight: 600; color: var(--ink); } .install-page .made dd { margin-top: 4px; }
 .install-page .other { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px 56px; } .install-page .other p { margin-block: 12px 20px; } .install-page .other .code + p { margin: 16px 0 0; }
 .install-page .other .code:has(> .copy) pre { padding: 46px 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
