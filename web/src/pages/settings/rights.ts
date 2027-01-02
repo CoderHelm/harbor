@@ -23,6 +23,25 @@ const forKeys: Record<string, string> = {
   "access.manage": "See doors and entry rules",
   "settings.manage": "See API keys and sign-in",
 };
+/** What a key with a right cannot see of what it changes. Some need no more, such as a form that only adds people. */
+const unseen: Record<string, string> = {
+  "people.write": "This key can add people but not see them.",
+  "billing.write": "This key can record payments but not see what a member owes.",
+  "schedule.write": "This key can change the schedule but not see it.",
+  "bookings.write": "This key can book for members but not see the schedule.",
+  "content.write": "This key can write drafts but not see them.",
+  "content.publish": "This key can publish drafts but not see them.",
+  "access.manage": "This key can add a door but not see the desks or what they sell.",
+  "documents.write": "This key can collect signatures but not see signed documents.",
+};
+export const unseenBy = (permission: string) => unseen[permission] ?? "This key can change this but not see it.";
+
+export type SeenWith = { permission: string; reads: string[] };
+/** What has to be seen with a right. */
+export const readsOf = (permission: string, seen: SeenWith[]) => seen.find((s) => s.permission === permission)?.reads ?? [];
+/** The same rights with everything that has to be seen with them, as the server saves a role. */
+export const withReads = (permissions: string[], seen: SeenWith[]) => [...new Set([...permissions, ...permissions.flatMap((p) => readsOf(p, seen))])];
+
 /** What a new key starts with: the least there is. Whoever makes it adds what the program needs. */
 export const toStart = ["schedule.read"];
 /** The same in a word or two, for a table where the area stands at the left. */

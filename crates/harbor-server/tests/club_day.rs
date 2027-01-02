@@ -550,6 +550,8 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/billing/provider/demo.rs", &[]),
     ("src/billing/provider/stripe.rs", &["DateTime::from_timestamp("]),
     ("src/demo_large.sql", &[]),
+    // AWS begins to count the emails of an account again at 09:00 UTC.
+    ("src/directory.rs", &["chrono::TimeDelta::hours(9)"]),
     ("src/hosted/keeper.rs", &[]),
     ("src/main.rs", &["demo::tidewater(", "moving::example(", "chrono::Local::now()"]),
     ("src/people.rs", &["Duration::hours(14)"]),
