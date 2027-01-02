@@ -23,14 +23,17 @@ struct Row {
     total_minor: i64,
     currency: String,
     state: String,
+    due_on: NaiveDate,
+    paid_on: Option<NaiveDate>,
 }
 
 pub async fn receipts(db: &mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Result<Vec<Receipt>> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT i.id, i.prefix || lpad(i.number::text, 5, '0') AS number, i.issued_on, i.club_id, i.total_minor, i.currency::text AS currency,
            (SELECT string_agg(l.description, ', ' ORDER BY l.position) FROM billing.invoice_line l WHERE l.invoice_id = i.id) AS what,
-           CASE WHEN i.credited_minor >= i.total_minor THEN 'refunded' WHEN i.open_minor > 0 THEN 'open' WHEN i.credited_minor > 0 THEN 'part_refunded' ELSE 'paid' END AS state
-         FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id
+           CASE WHEN i.credited_minor >= i.total_minor THEN 'refunded' WHEN i.open_minor > 0 THEN 'open' WHEN i.credited_minor > 0 THEN 'part_refunded' ELSE 'paid' END AS state, i.due_on,
+           CASE WHEN i.open_minor <= 0 THEN (SELECT max(platform.local(s.created_at, c.zone_moments, c.zone_offsets))::date FROM billing.settlement s WHERE s.invoice_id = i.id AND s.amount_minor > 0) END AS paid_on
+         FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = i.club_id
          WHERE a.person_id = $1 AND ($2::uuid IS NULL OR i.id < $2) ORDER BY i.id DESC LIMIT $3",
     )
     .bind(payer)
@@ -48,6 +51,8 @@ pub async fn receipts(db: &mut PgConnection, payer: Uuid, after: Option<Uuid>, l
             club_id: r.club_id,
             total: Money { amount_minor: r.total_minor, currency: r.currency },
             state: r.state,
+            due_on: r.due_on,
+            paid_on: r.paid_on,
         })
         .collect())
 }

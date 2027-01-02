@@ -44,7 +44,7 @@ function useBoth() {
     const later = { member: new Set<number>(), staff: new Set<number>() };
     const read = { member: () => renew(client), staff: () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "my" }) };
     const tell = (address: string) => {
-      const { pathname } = new URL(address, location.origin), side = pathname.startsWith("/v1/demo/me/") ? "staff" : "member";
+      const { pathname } = new URL(address, location.origin), side = /^\/v1\/demo\/me(\/|$)/.test(pathname) ? "staff" : "member";
       if (pathname === "/v1/demo/member" || pathname.endsWith("/preview")) return;
       for (const t of later[side]) clearTimeout(t);
       later[side] = new Set((/pay|charge/.test(pathname) ? PAID : AFTER).map((wait) => window.setTimeout(() => void read[side](), wait)));
