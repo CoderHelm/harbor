@@ -556,6 +556,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "rollSeason",
             "addSpace",
             "changeSpace",
+            "divideSpace",
         ],
     ),
     // A coach says when they are away themselves, and may ask others to take their own classes.
@@ -818,6 +819,7 @@ pub const ANYONE: &[&str] = &[
     "listMyClubs",
     "listMyMessages",
     "listMySignedDocuments",
+    "listMyFittingClasses",
     "listMyUsualClasses",
     "readMyClassCover",
     "readMyClubToday",

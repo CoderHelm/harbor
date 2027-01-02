@@ -85,6 +85,27 @@ async fn several_are_checked_in_at_once_and_one_who_cannot_holds_up_nobody(pool:
     assert_eq!(visits(&p).await, 2);
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_desks_that_press_for_one_family_make_one_visit_each(pool: PgPool) {
+    let (p, _) = at_home(pool).await;
+    let both = json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "people": [{ "person_id": p.ada }, { "person_id": p.leo }] });
+    let visits_of = |r: &Value| r.as_array().unwrap().iter().map(|a| a["entry"]["id"].clone()).collect::<Vec<_>>();
+    // Each press has a key of its own.
+    let (one, two) = tokio::join!(p.post("/v1/desk/entries/family", both.clone()), p.post("/v1/desk/entries/family", both.clone()));
+    assert_eq!((one.status.as_u16(), two.status.as_u16()), (200, 200), "{} {}", one.body, two.body);
+    assert_eq!(visits_of(&one.body), visits_of(&two.body));
+    assert!(two.body.as_array().unwrap().iter().all(|a| a["decision"]["allowed"] == json!(true)), "{}", two.body);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry").await, 2);
+
+    // Whoever scanned their own card at the gate a moment ago keeps that visit.
+    let earlier = "ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '5 minutes'; ALTER TABLE access.entry ENABLE TRIGGER USER";
+    sqlx::raw_sql(earlier).execute(&p.app.pool).await.unwrap();
+    let card = p.post("/v1/desk/scan", json!({ "club_id": p.club, "text": "TW0001" })).await.body;
+    let after = p.post("/v1/desk/entries/family", both).await.body;
+    assert_eq!(after[0]["entry"]["id"], card["entry"]["id"], "{after}");
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry").await, 4);
+}
+
 /// A club that only reminds of photos checks in a family without them, as it does one person.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_family_goes_by_what_the_club_says_about_photos(pool: PgPool) {

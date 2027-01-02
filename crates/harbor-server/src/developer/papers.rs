@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::door::Member;
 use super::me::acts_for;
-use super::parts::{Asker, Page, Paper};
+use super::parts::{Asker, Page, Paper, PaperFor};
 use crate::access::Club;
 use crate::app::App;
 use crate::change::{audit, event};
@@ -61,7 +61,13 @@ pub async fn open(db: &mut PgConnection, signer: Uuid, people: &[Uuid]) -> Resul
             at.insert(club.id, papers);
         }
         let theirs = at[&club].iter().filter(|p| p.person == person);
-        out.extend(theirs.map(|p| Paper { id: p.version, title: p.title.clone(), person_id: person }));
+        out.extend(theirs.map(|p| Paper {
+            id: p.version,
+            title: p.title.clone(),
+            person_id: person,
+            at_door: p.at_door,
+            before: p.before.as_ref().map(|c| PaperFor { name: c.name.clone(), starts_at: c.starts_at, time_zone: c.time_zone.clone() }),
+        }));
     }
     Ok(out)
 }

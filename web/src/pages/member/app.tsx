@@ -1,47 +1,54 @@
-import { type ReactNode, useEffect, useRef } from "react";
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { Link, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { Failure } from "../../api";
-import { Failed, LinkButton, Offline, Toasts } from "../../ui";
+import { Failed, LinkButton, Offline } from "../../ui";
+import { Toasts } from "../../ui/toast";
+import { Answers } from "./asked";
 import { Bill } from "./bill";
 import { Bills } from "./bills";
+import { Bookings } from "./bookings";
 import { Classes } from "./classes";
 import { Code } from "./code";
-import { useVisit } from "./data";
-import { Account, Family } from "./family";
-import { Bookings, Home } from "./home";
+import { useMe, useVisit } from "./data";
+import { Family } from "./family";
+import { Home } from "./home";
 import { Membership } from "./membership";
 import { Messages } from "./messages";
+import { NotYet } from "./not-yet";
 import { Papers, Signing } from "./papers";
-import { Nothing, Waits } from "./parts";
+import { type Drawing, Drawn, Nothing, Small, useBeside, useWide, Waits } from "./parts";
+import { Details } from "./details";
+import { You } from "./you";
+import "../../fonts/instrument-sans.css";
 import "./member.css";
 
-const drawn = {
-  home: "M3.500 10.500 12 4l8.500 6.500V20h-6v-6h-5v6h-6z",
-  classes: "M4 5.500h16v15H4zM4 10h16M8.500 3v4M15.500 3v4",
-  code: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h2v2H9zM13.500 9H15v1.500M9 13.500V15h1.500M13 13h2v2h-2z",
-  account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20c.8-3.600 3.700-5.500 7.500-5.500s6.700 1.900 7.500 5.500",
-  bills: "M6 3.500h12v17l-3-2-3 2-3-2-3 2zM9 8.500h6M9 12.500h6",
-  messages: "M4 6.500h16v11H4zM4 7l8 6 8-6",
-};
-const Drawn = ({ name }: { name: keyof typeof drawn }) => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={drawn[name]} /></svg>;
-
-type Tab = [to: string, name: string, icon: keyof typeof drawn];
-const tabs: Tab[] = [["/my", "Home", "home"], ["/my/classes", "Classes", "classes"], ["/my/code", "Door code", "code"], ["/my/bills", "Bills", "bills"], ["/my/account", "Account", "account"]];
-/** A screen with room names them all in its bar, and a phone keeps the rest under Account. */
-const rest = [["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/papers", "Papers"]] as const;
-const below = ["/my/account", "/my/bookings", "/my/sign", "/my/messages", ...rest.map((r) => r[0] as string)];
-const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ...rest, ["/my/bookings", "Bookings"], ["/my/messages", "Messages"], ["/my/sign", "Sign"]]);
+const tabs: [to: string, name: string, icon: Drawing][] = [["/my", "Home", "home"], ["/my/classes", "Classes", "classes"], ["/my/code", "Door code", "code"], ["/my/account", "You", "you"]];
+/** Everything else is found under You. */
+const under = ["/my/membership", "/my/family", "/my/bills", "/my/papers", "/my/sign", "/my/messages", "/my/details"];
+/** How far down each page was read, by its place in the history. */
+const seen = new Map<string, number>();
+const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/bookings", "Bookings"], ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/sign", "Sign"], ["/my/details", "Your details"]]);
 
 /** What a member of the club sees. The club's name and color lead, and Harbor's own stay out of it. */
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
   // Beside the staff's page the main part is theirs. A page has one.
   const Main = phone ? "div" : "main";
-  const visit = useVisit(), { pathname } = useLocation(), main = useRef<HTMLDivElement>(null), first = useRef(true);
+  const visit = useVisit(), me = useMe(), soon = Boolean(me.data?.not_yet), { pathname } = useLocation(), page = useRef<HTMLDivElement>(null), was = useRef(pathname);
+  const { key } = useLocation(), how = useNavigationType(), wide = useWide(), beside = useBeside();
+  useLayoutEffect(() => {
+    const box = phone ? page.current! : window, at = () => (phone ? page.current!.scrollTop : window.scrollY);
+    // The way back leads to where somebody was in the list. Beside the week a class opens without moving it.
+    const stays = beside && [was.current, pathname].every((p) => p.startsWith("/my/classes"));
+    if (was.current !== pathname && !stays) box.scrollTo(0, how === "POP" ? (seen.get(key) ?? 0) : 0);
+    // Only once somebody has gone to another page.
+    if (was.current !== pathname) (page.current?.querySelector<HTMLElement>(".m-panel h1") ?? page.current?.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true });
+    was.current = pathname;
+    const keep = () => { seen.set(key, at()); };
+    box.addEventListener("scroll", keep, { passive: true });
+    return () => box.removeEventListener("scroll", keep);
+  }, [pathname, key, how, beside, phone]);
   useEffect(() => {
-    if (phone) main.current?.scrollTo(0, 0); else window.scrollTo(0, 0);
-    if (first.current) first.current = false;
-    else main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
-    if (visit.data && !phone) document.title = [titles.get(pathname) ?? (pathname.startsWith("/my/bills/") && "Bill"), visit.data.club.name].filter(Boolean).join(" · ");
+    if (visit.data && !phone) document.title = [titles.get(pathname) ?? (pathname.startsWith("/my/bills/") ? "Bill" : pathname.startsWith("/my/classes/") ? "Class" : undefined), visit.data.club.name].filter(Boolean).join(", ");
   }, [pathname, visit.data, phone]);
   // The copy is gone or was never made. The door of the demo says so, and leads back here.
   if (visit.error instanceof Failure && visit.error.status === 401) {
@@ -50,36 +57,44 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
     sessionStorage.setItem("harbor-after", pathname);
     return <Navigate to="/sign-in" replace />;
   }
+  const here = (to: string) => (pathname === to || (to === "/my/classes" && pathname.startsWith(`${to}/`)) || (to === "/my" && pathname === "/my/bookings") || (to === "/my/account" && under.some((u) => pathname === u || pathname.startsWith(`${u}/`))) ? "page" : undefined);
   return (
-    <div className="my">
-      {above}
-      <header className="m-bar">
-        <Link to="/my" className="m-club"><span className="m-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M3 10c2.500-3 4.500-3 6.500 0s4 3 6 0 3.500-3 5.500-1M3 16c2.500-3 4.500-3 6.500 0s4 3 6 0 3.500-3 5.500-1" /></svg></span>{visit.data?.club.name}</Link>
-        <nav aria-label="Pages">{[...tabs.slice(0, 4), ...rest].map(([to, name]) => <NavLink key={to} to={to} end={to === "/my"}>{name}</NavLink>)}</nav>
-        <NavLink to="/my/messages" className="m-mail" aria-label="Messages"><Drawn name="messages" /></NavLink>
-      </header>
-      <Main ref={main} className="m-main" id={phone ? "member" : "main"} tabIndex={-1}>
-        {!phone && <Offline />}
-        {visit.error ? <Failed error={visit.error} again={() => visit.refetch()} /> : !visit.data ? <Waits rows={4} tall /> : (
-          <Routes>
-            <Route path="/my" element={<Home />} />
-            <Route path="/my/classes" element={<Classes />} />
-            <Route path="/my/bookings" element={<Bookings />} />
-            <Route path="/my/code" element={<Code />} />
-            <Route path="/my/membership" element={<Membership />} />
-            <Route path="/my/bills" element={<Bills />} />
-            <Route path="/my/bills/:id" element={<Bill />} />
-            <Route path="/my/family" element={<Family />} />
-            <Route path="/my/account" element={<Account />} />
-            <Route path="/my/papers" element={<Papers />} />
-            <Route path="/my/sign" element={<Signing />} />
-            <Route path="/my/messages" element={<Messages />} />
-            <Route path="*" element={<><h1 tabIndex={-1}>Page not found</h1><Nothing>There is nothing at this address.</Nothing><LinkButton to="/my">Go to the first page</LinkButton></>} />
-          </Routes>
-        )}
-      </Main>
-      <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={pathname === to || (to === "/my/bills" && pathname.startsWith("/my/bills/")) || (to === "/my/account" && below.includes(pathname)) ? "page" : undefined}><Drawn name={icon} /><span>{name}</span></Link>)}</nav>
-      <Toasts by="member" />
-    </div>
+    <Small value={Boolean(phone)}>
+      <div className="my">
+        {above}
+        <div className="m-page" ref={page}>
+          <header className="m-bar">
+            <Link to="/my" className="m-club"><b>{visit.data?.club.name}</b></Link>
+            {!soon && <><nav aria-label="Pages">{tabs.map(([to, name]) => <Link key={to} to={to} aria-current={here(to)}>{name}</Link>)}</nav>
+            {me.data && <Link to="/my/account" className="m-me" aria-label={`You, ${me.data.preferred_name || me.data.first_name} ${me.data.last_name}`}>{me.data.preferred_name || me.data.first_name} {me.data.last_name}</Link>}</>}
+          </header>
+          <Main className="m-main" id={phone ? "member" : "main"} tabIndex={-1}>
+            {!phone && <Offline />}
+            {visit.error ? <Failed error={visit.error} again={() => visit.refetch()} /> : !visit.data || me.isPending ? <Waits rows={4} /> : soon ? <NotYet /> : (
+              <Routes>
+                <Route path="/my" element={<Home />} />
+                <Route path="/my/classes/:id?" element={<Classes />} />
+                <Route path="/my/bookings" element={<Bookings />} />
+                <Route path="/my/code" element={<Code />} />
+                <Route path="/my/membership" element={<Membership />} />
+                <Route path="/my/bills" element={<Bills />} />
+                <Route path="/my/bills/:id" element={<Bill />} />
+                <Route path="/my/family" element={<Family />} />
+                <Route path="/my/account" element={<You />} />
+                <Route path="/my/papers" element={<Papers />} />
+                <Route path="/my/sign" element={<Signing />} />
+                <Route path="/my/messages" element={<Messages />} />
+                <Route path="/my/details" element={<Details />} />
+                <Route path="*" element={<><h1 tabIndex={-1}>Page not found</h1><Nothing>There is nothing at this address.</Nothing><LinkButton to="/my">Go to the first page</LinkButton></>} />
+              </Routes>
+            )}
+          </Main>
+        </div>
+        {/* A class has its own button at the foot of the page */}
+        {!soon && (wide || !pathname.startsWith("/my/classes/")) && <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={here(to)}><Drawn name={icon} size={22} /><span>{name}</span></Link>)}</nav>}
+        {visit.data && !soon && <Answers />}
+        <Toasts by="member" />
+      </div>
+    </Small>
   );
 }

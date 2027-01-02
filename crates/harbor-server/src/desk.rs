@@ -1,6 +1,6 @@
 //! The front desk: a scan or a search, the person at once, and who came in.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::body::Bytes;
@@ -1330,7 +1330,7 @@ pub struct NewFamilyEntries {
 pub struct FamilyEntry {
     pub person_id: Uuid,
     pub decision: EntryDecision,
-    /// The visit. Empty when they were not checked in, and then nothing is written down.
+    /// The visit, or the one of a moment ago when they came in already. Empty when they were not checked in, and then nothing is written down.
     pub entry: Option<EntryRow>,
 }
 
@@ -1359,15 +1359,19 @@ async fn of_one_home(db: &mut PgConnection, caller: &Caller, person: Uuid, peopl
     Ok(first)
 }
 
+fn changed_meanwhile() -> Error {
+    Error::conflict("This was changed at the same time. Scan the card again.")
+}
+
 /// So many are asked about at the same time. After a few silences the other system is left alone for a while, so the waits never
 /// add up for a large family.
 const ASKED_AT_ONCE: usize = 6;
 
-/// What the system that decides here says about each of them, in their order.
-async fn ask_about_all(app: &App, club: &Club, place: &str, people: &[Uuid]) -> Result<Vec<Asked>> {
-    let mut all = Vec::with_capacity(people.len());
+/// What the system that decides here says about each of them.
+async fn ask_about_all(app: &App, club: &Club, place: &str, people: &[Uuid]) -> Result<HashMap<Uuid, Asked>> {
+    let mut all = HashMap::with_capacity(people.len());
     for some in people.chunks(ASKED_AT_ONCE) {
-        all.extend(try_join_all(some.iter().map(|person| door::person(app, club, place, *person))).await?);
+        all.extend(some.iter().copied().zip(try_join_all(some.iter().map(|person| door::person(app, club, place, *person))).await?));
     }
     Ok(all)
 }
@@ -1391,15 +1395,30 @@ pub async fn check_in_family(State(app): State<App>, caller: Caller, headers: He
     let club = Club::read(&mut db, body.club_id).await?;
     let place = point_at(&mut db, body.point_id, club.id).await?.unwrap_or_default();
     of_one_home(&mut db, &caller, body.person_id, &ids).await?;
+    // Asking can count as a visit there, and whoever came in already needs none.
+    let mut others = Vec::with_capacity(ids.len());
+    for person in &ids {
+        if visit_just_now(&mut db, *person, club.id, Utc::now()).await?.is_none() {
+            others.push(*person);
+        }
+    }
     drop(db);
-    let asked = ask_about_all(&app, &club, &place, &ids).await?;
+    let asked = ask_about_all(&app, &club, &place, &others).await?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/entries/family");
     let tx = &mut change.tx;
     let first = of_one_home(tx, &caller, body.person_id, &ids).await?;
     hold_all(tx, &ids).await?;
     let actor = caller.actor();
     let (mut answers, mut visits) = (Vec::with_capacity(ids.len()), Vec::new());
-    for (one, asked) in body.people.iter().zip(&asked) {
+    for one in &body.people {
+        // Another desk, or their own card at a door, can have been first.
+        if let Some(visit) = visit_just_now(tx, one.person_id, club.id, Utc::now()).await? {
+            let entry = entry(tx, visit).await?;
+            let decision = EntryDecision { allowed: true, reason: entry.reason.clone(), words: entry.words.clone(), plan: None, until: None };
+            answers.push(FamilyEntry { person_id: one.person_id, decision, entry: Some(entry) });
+            continue;
+        }
+        let asked = asked.get(&one.person_id).ok_or_else(changed_meanwhile)?;
         let decision = by_hand(tx, &caller, &club, one.person_id, true, one.photo, asked).await?;
         let entry = if decision.allowed {
             let new = NewEntry {
@@ -1484,7 +1503,7 @@ pub async fn check_in_instead(State(app): State<App>, caller: Caller, Path(id): 
     let mut visit = None;
     let made = match visit_just_now(tx, person, club.id, Utc::now()).await? {
         Some(visit) => entry(tx, visit).await?,
-        None if came => return Err(Error::conflict("This was changed at the same time. Scan the card again.")),
+        None if came => return Err(changed_meanwhile()),
         None => {
             let decision = by_hand(tx, &caller, &club, person, true, None, &asked).await?;
             let new = NewEntry {

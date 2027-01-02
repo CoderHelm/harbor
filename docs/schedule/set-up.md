@@ -14,6 +14,20 @@ Do this once before you plan the first week. It is all under **Settings**, **Sch
 
 Add the rooms, courts and pools with how many people fit. For a room with bikes or mats that people choose, give the rows and how many are in each. Nothing can then be planned twice in one place.
 
+### Divide a room into parts
+
+Do this for a field, a rink or a hall that is sometimes used in halves or quarters. When the whole is in use, none of its parts can be booked. When a part is in use, the whole and every part that overlaps it cannot be booked. Parts that do not overlap can be used at the same time.
+
+1. Open **Rooms**, choose the room and press **Divide it into parts**.
+2. Press **Add parts** and choose halves, thirds or quarters. You can add more than one of them, such as halves and thirds of the same field.
+3. Give each part the name your staff use. To change where a part lies, choose it and tick its squares in the picture.
+4. If you already have a room for a part, choose it under **Add a room you have**. It keeps its bookings.
+5. Press **Save parts**.
+
+If two bookings would be in each other's way, Harbor lists them. Move or cancel one of the two, and then save.
+
+A class on the whole counts for the whole in the reports, and not again for each part.
+
 ## Booking rules
 
 A rule says when people can book and what it costs to change one's mind. Several classes can use the same rule.

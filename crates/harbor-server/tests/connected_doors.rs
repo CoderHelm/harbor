@@ -371,10 +371,7 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
     }
     sqlx::query("UPDATE platform.import_batch SET finished_at = now()").execute(&f.pool).await.unwrap();
     // Longer ago, or a scan now would be the same visit.
-    sqlx::raw_sql("ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '1 day'; ALTER TABLE access.entry ENABLE TRIGGER USER")
-        .execute(&f.pool)
-        .await
-        .unwrap();
+    common::past_the_rules(&f.pool, "UPDATE access.entry SET happened_at = happened_at - interval '1 day'").await;
     for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
         sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
         f.next(&[fault; 6]).await;
@@ -853,6 +850,13 @@ async fn the_other_system_answers_for_each_of_a_family(pool: PgPool) {
     // It has a membership for Ada only. Her visit is written there too, and what Harbor has about Ben lets nobody in.
     assert_eq!(together(&f, &[f.ada, ben]).await, said(("ok", true), ("refused_there", false)));
     assert_eq!((visits(&f, 1).await, came_in(&f).await), (1, 1));
+    // Another desk presses as well. She has her visit, so nobody is asked and nothing is told a second time.
+    let asked = "SELECT max(asked_at) FROM access.asked WHERE person_id = $1";
+    let before: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(asked).bind(f.ada).fetch_one(&f.pool).await.unwrap();
+    assert_eq!(together(&f, &[f.ada, ben]).await, said(("ok", true), ("refused_there", false)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!((visits(&f, 1).await, came_in(&f).await), (1, 1));
+    assert_eq!(sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(asked).bind(f.ada).fetch_one(&f.pool).await.unwrap(), before);
 
     // A photo is asked for after its yes, and never after its no.
     sqlx::raw_sql("INSERT INTO access.entry_undone (entry_id, actor) SELECT id, '{}' FROM access.entry").execute(&f.pool).await.unwrap();

@@ -20,7 +20,7 @@ pub struct Front {
 }
 
 pub fn choice(areas: &[&str]) -> Value {
-    json!({ "areas": areas, "doors": { "door_ms": 1200, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "desk" } })
+    json!({ "areas": areas, "doors": { "door_ms": 3000, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "desk" } })
 }
 
 /// The club chose to let people in by the data in Harbor while the other system does not answer.
@@ -110,22 +110,19 @@ impl Front {
     }
     /// Makes everything that waits for a time happen now, as if this many seconds had passed.
     pub async fn pass(&self, seconds: i32) {
-        sqlx::query("UPDATE platform.connected SET holding_until = holding_until - make_interval(secs => $1)")
-            .bind(f64::from(seconds))
-            .execute(&self.pool)
-            .await
-            .unwrap();
-        // The times of a command do not change, so the test goes around the rule.
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "ALTER TABLE platform.command DISABLE TRIGGER command_goes_forward;
+        // Harbor goes on working meanwhile, so this holds rows only, and never a table.
+        let sql = format!(
+            "SELECT 1 FROM platform.connected ORDER BY club_id FOR UPDATE;
+             UPDATE platform.connected SET holding_until = holding_until - interval '{seconds} seconds';
+             SET LOCAL session_replication_role = replica;
              UPDATE platform.command SET asked_at = asked_at - interval '{seconds} seconds', sent_at = sent_at - interval '{seconds} seconds', look_at = look_at - interval '{seconds} seconds';
-             ALTER TABLE platform.command ENABLE TRIGGER command_goes_forward;
+             SET LOCAL session_replication_role = origin;
              UPDATE platform.connected SET pretend = jsonb_set(pretend, '{{waiting}}', (SELECT coalesce(jsonb_agg(jsonb_build_array(to_jsonb((w ->> 0)::timestamptz - interval '{seconds} seconds'), w -> 1)), '[]')
                FROM jsonb_array_elements(pretend -> 'waiting') w)) WHERE pretend IS NOT NULL;"
-        )))
-        .execute(&self.pool)
-        .await
-        .unwrap();
+        );
+        let mut tx = self.pool.begin().await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
     }
 }
 

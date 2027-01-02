@@ -459,6 +459,9 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
     if !command.is_open() || (matches!(end, End::NeverSent(..)) && command.sent_at.is_some()) {
         return Ok(());
     }
+    if command.act.kind() == Kind::CancelMembership {
+        ends::hold(&mut *tx, &command).await?;
+    }
     let (state, made, reason, words, copy_problem) = match end {
         End::Done(made) => {
             // It is done there, whatever becomes of the copy. The next update brings what could not be written now.

@@ -5,7 +5,7 @@ import { useKept } from "../../kept";
 import { useClub, useOnly } from "../../club";
 import { local } from "../../format";
 import { toast } from "../../ui";
-import { sayTime, type Session, type Timetable } from "./plan";
+import { RoomNames, sayTime, type Session, type Timetable } from "./plan";
 
 /** What the server says about a day and a time, written the way this device writes them. */
 export const inWords = (text: string) => local(text).replace(/\b([01]\d|2[0-3]):[0-5]\d\b/g, sayTime);
@@ -59,7 +59,7 @@ export function useLists(club: string) {
       ready: Boolean(setup.data && all.data), error: setup.error ?? all.error, setup: setup.data,
       again: () => { void setup.refetch(); void all.refetch(); },
       spaces: spaces.filter((s) => s.state === "open"),
-      rooms: new Map(spaces.map((s) => [s.id, s.name])),
+      rooms: new RoomNames(spaces),
       groups: new Map((setup.data?.groups ?? []).map((g) => [g.id, g.name])),
       coaches: (all.data ?? []).filter((i) => i.state === "active" && i.club_ids.includes(club)),
       activities: (setup.data?.activities ?? []).filter((a) => a.state === "offered" && (!a.club_id || a.club_id === club) && !a.clubs.some((c) => c.club_id === club && !c.offered)),
