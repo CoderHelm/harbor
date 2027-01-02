@@ -361,24 +361,26 @@ async fn bookings(tx: &mut PgConnection, one: &One, actor: &Value, kept: &[Uuid]
     .bind(kept)
     .fetch_all(&mut *tx)
     .await?;
-    let (mut booked, mut waits): (Vec<(Uuid, NaiveDate)>, bool) = (Vec::new(), false);
+    // Each on a day of its own, the one they wait for as well, so nobody is at two places at once.
+    let (mut taken, mut booked, mut waits): (Vec<(Uuid, NaiveDate)>, usize, bool) = (Vec::new(), 0, false);
     for (class, activity, day, full) in near {
-        if booked.iter().any(|b| b.0 == activity || b.1 == day) || if full { waits } else { booked.len() >= 2 } {
+        if taken.iter().any(|b| b.0 == activity || b.1 == day) || if full { waits } else { booked >= 2 } {
             continue;
         }
         let mut this = tx.begin().await?;
         match classes::book(&mut this, Asker { person: one.id, actor }, one.id, class, full).await {
             Ok(_) => {
                 this.commit().await?;
-                if full { waits = true } else { booked.push((activity, day)) }
+                taken.push((activity, day));
+                if full { waits = true } else { booked += 1 }
             }
             // Another plan, another age, another time. The next one may do.
             Err(Error::Told(_)) => this.rollback().await?,
             Err(e) => return Err(e),
         }
-        if waits && booked.len() >= 2 {
+        if waits && booked >= 2 {
             break;
         }
     }
-    if booked.is_empty() { Err(Error::conflict("No class of the next days can be booked for them.")) } else { Ok(()) }
+    if booked == 0 { Err(Error::conflict("No class of the next days can be booked for them.")) } else { Ok(()) }
 }

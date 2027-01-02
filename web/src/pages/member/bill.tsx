@@ -1,16 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import { Failure } from "../../api";
 import { money } from "../../format";
 import { Failed } from "../../ui";
-import { call, date, dayAt, said } from "./data";
-import { Back, Fact, Nothing, Part, Row, Waits } from "./parts";
+import { call, date, dayAt, said, save } from "./data";
+import { Back, Fact, Goes, Nothing, Part, Row, Waits } from "./parts";
 import { PayButton } from "./pay";
 import { Due } from "./receipts";
 
 type Its = {
   id: string; number: string; date: string; due_on: string; club_id: string; club: string; time_zone: string; currency: string; total_minor: number; tax_minor: number; open_minor: number;
-  taxes: { name: string; rate_ppm: number; tax_minor: number }[];
+  taxes: { name: string; rate_ppm: number; base_minor: number; tax_minor: number }[];
   lines: { what: string; detail: string | null; person: string | null; amount_minor: number }[];
   put: { kind: string; how: string | null; label: string | null; at: string; amount_minor: number }[];
 };
@@ -21,11 +21,22 @@ const kinds: Record<string, string> = {
 const pays = ["payment", "credit", "balance", "gift_card"];
 const hows: Record<string, string> = { cash: "Cash", check: "Check", wire: "Bank transfer" };
 
-/** What became of a bill that has nothing open. */
+/** What was paid on it and what the club took off. */
+function became(b: Its) {
+  const of = (which: (p: Its["put"][number]) => boolean) => { const all = b.put.filter(which), last = all.at(-1); return last && { sum: all.reduce((s, p) => s + p.amount_minor, 0), on: date(dayAt(last.at, b.time_zone)) }; };
+  return { paid: of((p) => pays.includes(p.kind) && p.amount_minor > 0), off: of((p) => ["write_off", "taken_off"].includes(p.kind)) };
+}
+
+/** What became of a bill that has nothing open. Where a part was taken off, it never says that all of it was paid. */
 function closed(b: Its) {
-  const last = (which: (p: Its["put"][number]) => boolean) => { const p = b.put.findLast(which); return p && date(dayAt(p.at, b.time_zone)); };
-  const paid = last((p) => pays.includes(p.kind) && p.amount_minor > 0), off = last((p) => ["write_off", "taken_off"].includes(p.kind));
-  return paid ? `Paid on ${paid}` : b.total_minor > 0 && off ? `Taken off by the club on ${off}` : "Nothing to pay";
+  const { paid, off } = became(b);
+  return paid && off ? `${money(paid.sum, b.currency)} paid, ${money(off.sum, b.currency)} taken off` : paid ? `Paid on ${paid.on}` : b.total_minor > 0 && off ? `Taken off by the club on ${off.on}` : "Nothing to pay";
+}
+
+/** The server names the file by what the bill is now. */
+function SaveButton({ b }: { b: Its }) {
+  const go = useMutation({ mutationFn: () => save(`/receipts/${b.id}/file`) });
+  return <Goes busy={go.isPending} error={go.error} go={() => go.mutate()}>Save as PDF</Goes>;
 }
 
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
@@ -44,7 +55,7 @@ export function Bill() {
 }
 
 function One({ b }: { b: Its }) {
-  const sum = (minor: number) => money(minor, b.currency);
+  const sum = (minor: number) => money(minor, b.currency), { paid, off } = became(b);
   return (
     <>
       <p className="m-note">{date(b.date)}, {b.club}</p>
@@ -61,9 +72,10 @@ function One({ b }: { b: Its }) {
           </Part>
         </div>
         <aside>
-          <Part title="Paid">
+          <Part title={paid && off ? "Paid and taken off" : off ? "Taken off" : "Paid"}>
             {b.put.length ? <ul>{b.put.map((p, n) => <Row key={n} title={(p.kind === "payment" && (p.label ?? hows[p.how ?? ""])) || kinds[p.kind] || "Payment"} text={date(dayAt(p.at, b.time_zone))} end={<b>{sum(p.amount_minor)}</b>} />)}</ul> : <Nothing>Nothing yet.</Nothing>}
           </Part>
+          <SaveButton b={b} />
         </aside>
       </div>
     </>

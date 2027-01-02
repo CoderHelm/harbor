@@ -6,6 +6,7 @@ pub mod far;
 pub mod front;
 pub mod members;
 pub mod payer;
+pub mod pdf;
 pub mod phone;
 pub mod provider;
 #[cfg(feature = "aws")]

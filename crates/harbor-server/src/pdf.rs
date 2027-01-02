@@ -47,6 +47,11 @@ impl Letters<'_> {
     fn load(bytes: &'static [u8]) -> anyhow::Result<Self> {
         Ok(Self { font: Font::new(bytes.into(), 0).context("a font cannot be read")?, face: FontRef::new(bytes).map_err(|e| anyhow::anyhow!("{e}"))? })
     }
+    /// The letters this font does not have.
+    fn lacks(&self, text: &str) -> Vec<char> {
+        let map = self.face.charmap();
+        text.chars().filter(|c| map.map(*c).is_none()).collect()
+    }
     fn width(&self, text: &str, size: f32) -> f32 {
         let (map, sizes) = (self.face.charmap(), self.face.glyph_metrics(Size::new(size), LocationRef::default()));
         text.chars().map(|c| map.map(c).and_then(|g| sizes.advance_width(g)).unwrap_or(size)).sum()
@@ -88,6 +93,47 @@ struct Sheet<'a> {
 }
 
 impl Sheet<'_> {
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self { regular: Letters::load(REGULAR)?, bold: Letters::load(BOLD)?, pages: vec![Vec::new()], y: TOP - 16.0 })
+    }
+    /// How many letters would be drawn as an empty box.
+    fn lacking(&self, foot: &str) -> usize {
+        let marks = self.pages.iter().flatten().filter_map(|m| match m {
+            Mark::Text { bold, text, .. } => Some(if *bold { self.bold.lacks(text) } else { self.regular.lacks(text) }),
+            _ => None,
+        });
+        marks.map(|l| l.len()).sum::<usize>() + self.regular.lacks(foot).len()
+    }
+    fn rule(&mut self) {
+        self.room(30.0);
+        self.y += 5.0;
+        self.put(Mark::Rule { y: self.y });
+        self.y += 2.0;
+    }
+    /// What it is at the left, and its sum at the right of the first line.
+    fn sums(&mut self, all: &[Sum]) {
+        for s in all {
+            let size = 10.5;
+            let wide = self.width(&[(s.strong, s.sum.clone())], size);
+            let most = PAGE.0 - 2.0 * SIDE - wide - 24.0;
+            let what = self.wrap(&[(s.strong, &s.what)], size, most).into_iter().map(|l| (l, size, false));
+            let small = self.wrap(&[(false, &s.small)], 9.0, most).into_iter().filter(|l| !l.is_empty()).map(|l| (l, 9.0, true));
+            let lines: Vec<(Pieces, f32, bool)> = what.chain(small).collect();
+            // Two lines at least stay together, so no sum stands alone at the end of a page.
+            self.room(lines.iter().take(2).map(|l| l.1 * 1.5).sum::<f32>() + 4.0);
+            for (n, (line, size, quiet)) in lines.into_iter().enumerate() {
+                self.room(size * 1.5);
+                self.y += size * 1.5;
+                let y = self.y;
+                let text: String = line.into_iter().map(|p| p.1).collect();
+                self.put(Mark::Text { bold: s.strong && !quiet, size, x: SIDE, y, text, quiet });
+                if n == 0 {
+                    self.put(Mark::Text { bold: s.strong, size, x: PAGE.0 - SIDE - wide, y, text: s.sum.clone(), quiet: false });
+                }
+            }
+            self.y += 5.0;
+        }
+    }
     fn width(&self, line: &[(bool, String)], size: f32) -> f32 {
         line.iter().map(|(bold, text)| if *bold { self.bold.width(text, size) } else { self.regular.width(text, size) }).sum()
     }
@@ -207,7 +253,7 @@ fn ink(quiet: bool) -> Fill {
 }
 
 pub fn write(paper: &Paper) -> anyhow::Result<Vec<u8>> {
-    let mut sheet = Sheet { regular: Letters::load(REGULAR)?, bold: Letters::load(BOLD)?, pages: vec![Vec::new()], y: TOP - 16.0 };
+    let mut sheet = Sheet::new()?;
     sheet.text(paper.club, 9.5, false, true, 0.0);
     sheet.y += 4.0;
     sheet.text(paper.title, 19.0, true, false, 0.0);
@@ -233,12 +279,80 @@ pub fn write(paper: &Paper) -> anyhow::Result<Vec<u8>> {
         sheet.y += 6.0;
     }
     sheet.pairs(&paper.signing);
+    finish(&sheet, paper.title, paper.foot, paper.made_at)
+}
 
+/// One line of a bill with its sum at the right.
+pub struct Sum {
+    pub what: String,
+    /// What is said small below it. Empty for nothing.
+    pub small: String,
+    pub sum: String,
+    pub strong: bool,
+}
+
+/// A bill, or what was paid on it.
+pub struct BillPaper<'a> {
+    pub title: &'a str,
+    pub number: &'a str,
+    /// The name first, then its address and numbers.
+    pub from: Vec<String>,
+    pub to: Vec<String>,
+    pub facts: Vec<(String, String)>,
+    pub lines: Vec<Sum>,
+    pub sums: Vec<Sum>,
+    /// What was paid and taken off, under a heading that says which.
+    pub put: (&'a str, Vec<Sum>),
+    /// What stands after everything.
+    pub stands: Vec<Sum>,
+    pub note: &'a str,
+    pub made_at: DateTime<Utc>,
+    pub foot: &'a str,
+}
+
+pub fn write_bill(bill: &BillPaper) -> anyhow::Result<Vec<u8>> {
+    let mut sheet = Sheet::new()?;
+    sheet.text(bill.title, 19.0, true, false, 0.0);
+    sheet.text(bill.number, 10.5, false, true, 0.0);
+    sheet.y += 10.0;
+    for (name, lines) in [("From", &bill.from), ("To", &bill.to)] {
+        sheet.text(name, 9.5, false, true, 0.0);
+        for (n, line) in lines.iter().flat_map(|l| l.lines()).map(str::trim).filter(|l| !l.is_empty()).enumerate() {
+            sheet.text(line, 10.5, n == 0, false, 0.0);
+        }
+        sheet.y += 8.0;
+    }
+    sheet.pairs(&bill.facts);
+    sheet.heading("What it is for");
+    sheet.sums(&bill.lines);
+    sheet.rule();
+    sheet.sums(&bill.sums);
+    if !bill.put.1.is_empty() {
+        sheet.heading(bill.put.0);
+        sheet.sums(&bill.put.1);
+    }
+    if !bill.stands.is_empty() {
+        sheet.rule();
+        sheet.sums(&bill.stands);
+    }
+    if !bill.note.trim().is_empty() {
+        sheet.y += 14.0;
+        for line in bill.note.lines() {
+            sheet.text(line.trim(), 9.5, false, true, 0.0);
+        }
+    }
+    finish(&sheet, &format!("{} {}", bill.title, bill.number), bill.foot, bill.made_at)
+}
+
+fn finish(sheet: &Sheet, title: &str, foot: &str, at: DateTime<Utc>) -> anyhow::Result<Vec<u8>> {
+    let lacking = sheet.lacking(foot);
+    if lacking > 0 {
+        tracing::warn!(letters = lacking, "a paper has letters that its font does not have");
+    }
     let mut document = Document::new();
-    let at = paper.made_at;
     let time =
         PdfTime::new(at.year() as u16).month(at.month() as u8).day(at.day() as u8).hour(at.hour() as u8).minute(at.minute() as u8).second(at.second() as u8);
-    document.set_metadata(Metadata::new().title(paper.title.into()).creator("Harbor".into()).creation_date(time));
+    document.set_metadata(Metadata::new().title(title.into()).creator("Harbor".into()).creation_date(time));
     let count = sheet.pages.len();
     for (n, marks) in sheet.pages.iter().enumerate() {
         let mut page = document.start_page_with(PageSettings::from_wh(PAGE.0, PAGE.1).context("a page size")?);
@@ -255,7 +369,7 @@ pub fn write(paper: &Paper) -> anyhow::Result<Vec<u8>> {
                 say(text, *x, *y, *size, *bold, *quiet, false);
             }
         }
-        say(paper.foot, SIDE, PAGE.1 - 36.0, 7.5, false, true, false);
+        say(foot, SIDE, PAGE.1 - 36.0, 7.5, false, true, false);
         say(&format!("Page {} of {count}", n + 1), PAGE.0 - SIDE, PAGE.1 - 36.0, 7.5, false, true, true);
         for mark in marks {
             let (y, lines, thick) = match mark {
@@ -310,6 +424,60 @@ mod tests {
         assert!(["Ł", "ş", "Γ", "И"].iter().all(|c| l.face.charmap().map(c.chars().next().unwrap()).is_some()));
     }
 
+    /// Every alphabet that is written with these letters, in both weights, and the sign of every currency.
+    /// A name in any other one is drawn as boxes, so an alphabet that is added to the font goes from the second list to the first.
+    #[test]
+    fn the_font_has_the_letters_of_the_names_it_is_given() {
+        let has = [
+            "Zoë Müller-Lüdenscheidt, François Nuñez, Søren Ångström, Þóra Æsisdóttir",
+            "Łukasz Żółć, Świętosława Gąsienica, Jiří Dvořák, Ľubomír Ďurica, Ágnes Hőgyész, Đorđe Šćepanović",
+            "Şahin Çağrı İpek Iğdır, Ģirts Ķēniņš, Jūratė Žąsytė, Ștefan Țîrlea",
+            "Nguyễn Thị Hằng, Đặng Ơn Ước",
+            "Γιώργος Παπαδόπουλος, Άννα Ξένου, Ευτυχία Ϊσαάκ",
+            "Иван Щёголев, Олексій Ґалаґан Їжак Єва, Љубица Њежић Ђурђевић, Ўладзімір",
+            "$€£¥₹₺₽₴₩₪₫₱₦₡ zł Kč kr",
+            "“quoted”, it’s 5 – 6 — 7 … 8\u{a0}000\u{202f}1 −2 № 3",
+        ];
+        for bytes in [REGULAR, BOLD] {
+            let l = Letters::load(bytes).unwrap();
+            for text in has {
+                assert_eq!(l.lacks(text), Vec::<char>::new(), "{text}");
+            }
+            for text in ["אברהם", "محمد", "王小明", "さくら", "김민준", "สมชาย", "आरव", "Արամ", "გიორგი"] {
+                assert_eq!(l.lacks(text).len(), text.chars().count(), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bill_of_many_lines_keeps_each_sum_with_what_it_is_for() {
+        let sum = |n: usize| Sum {
+            what: format!("Swim lesson {n} {}", "in the large pool ".repeat(n % 9)),
+            small: "For Kai".into(),
+            sum: format!("${n}.00"),
+            strong: false,
+        };
+        let mut sheet = Sheet::new().unwrap();
+        sheet.sums(&(0..120).map(sum).collect::<Vec<_>>());
+        assert!(sheet.pages.len() > 2);
+        let marks: Vec<(usize, f32, &str)> = sheet
+            .pages
+            .iter()
+            .enumerate()
+            .flat_map(|(p, m)| m.iter().map(move |m| (p, m)))
+            .filter_map(|(p, m)| match m {
+                Mark::Text { y, text, .. } => Some((p, *y, text.as_str())),
+                _ => None,
+            })
+            .collect();
+        for n in 0..120 {
+            let (what, sum) = (format!("Swim lesson {n} "), format!("${n}.00"));
+            let at = |is: &dyn Fn(&str) -> bool| marks.iter().find(|m| is(m.2)).map(|m| (m.0, m.1)).unwrap();
+            assert_eq!(at(&|t| format!("{t} ").starts_with(&what)), at(&|t| t == sum), "{n}");
+        }
+        assert!(marks.iter().all(|m| m.1 <= PAGE.1 - BOTTOM));
+    }
+
     #[test]
     fn words_between_two_stars_are_bold_and_nothing_else_is_lost() {
         assert_eq!(parts("I know **the risk** of it"), [(false, "I know "), (true, "the risk"), (false, " of it")]);
@@ -317,7 +485,7 @@ mod tests {
         assert_eq!(parts("**All of it**"), [(true, "All of it")]);
         assert_eq!(parts("5 * 3"), [(false, "5 * 3")]);
 
-        let sheet = Sheet { regular: Letters::load(REGULAR).unwrap(), bold: Letters::load(BOLD).unwrap(), pages: vec![Vec::new()], y: TOP };
+        let sheet = Sheet::new().unwrap();
         let text = "Nobody dives **at the shallow end** or runs**.** ".repeat(20);
         let lines = sheet.wrap(&parts(&text), 10.0, 200.0);
         assert!(lines.len() > 5 && lines.iter().all(|l| sheet.width(l, 10.0) <= 200.0));

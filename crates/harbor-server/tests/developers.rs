@@ -1640,6 +1640,7 @@ async fn a_member_reads_their_own_things(pool: PgPool) {
     assert_eq!(w.me(&ada, "GET", "/v1/me/clubs", None).await.body[0]["id"], json!(w.club));
     for path in [
         format!("/receipts/{}", Uuid::now_v7()),
+        format!("/receipts/{}/file", Uuid::now_v7()),
         format!("/documents/{}/file", Uuid::now_v7()),
         format!("/classes?club_id={}", Uuid::now_v7()),
         format!("/clubs/{}/today", Uuid::now_v7()),

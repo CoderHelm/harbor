@@ -65,13 +65,14 @@ const ME = "/v1/demo/me";
 const as = (v: Visit) => ({ "x-harbor-request": "1", authorization: `Bearer ${v.access_token}` });
 
 /** A file of the member. The browser cannot send the token with a link or a picture, so it is fetched here. */
-async function file(path: string) {
+async function answer(path: string) {
   const get = async (v: Visit) => fetch(ME + path, { headers: as(v) });
-  let answer = await get(await enter());
-  if (answer.status === 401) answer = await get(await enter(true));
-  if (!answer.ok) throw new Failure((await answer.json().catch(() => undefined))?.detail ?? "The file could not be read. Try again.", answer.status);
-  return answer.blob();
+  let all = await get(await enter());
+  if (all.status === 401) all = await get(await enter(true));
+  if (!all.ok) throw new Failure((await all.json().catch(() => undefined))?.detail ?? "The file could not be read. Try again.", all.status);
+  return all;
 }
+const file = async (path: string) => (await answer(path)).blob();
 
 /** A picture the club shows, as an address that an image can have. It never changes under its id, so it is asked for once. */
 const shown = (path: string, id?: string | null) => ({
@@ -85,10 +86,10 @@ export const usePicture = (id: string | null | undefined, wide: number) => useQu
 /** The photo of a coach who agreed that members see it. */
 export const useCoachPhoto = (id?: string | null) => useQuery(shown(`/coach-photos/${id}`, id));
 
-/** Saves a file of the member. */
-export async function save(path: string, name: string) {
-  const url = URL.createObjectURL(await file(path));
-  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+/** Saves a file of the member, by the name the server gives it where none is said. */
+export async function save(path: string, name?: string) {
+  const all = await answer(path), url = URL.createObjectURL(await all.blob());
+  Object.assign(document.createElement("a"), { href: url, download: name ?? all.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "file" }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -155,6 +156,17 @@ export function useFamily() {
   const me = useMe().data, children = useChildren().data;
   const all = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name, you: true }] : []), ...(children ?? []).map((c) => ({ id: c.id, name: c.first_name, you: false }))];
   return { ready: Boolean(me && children), people: all };
+}
+/** Who else is on a membership the member pays for: another adult, or a child they are not linked to. Only the name is known. */
+export function useAlsoCovered() {
+  const me = useMe().data, children = useChildren().data, plans = useMemberships().data;
+  if (!me || !children || !plans) return undefined;
+  const found = new Set<string>();
+  for (const m of plans.filter((m) => m.pays && m.state !== "ended")) {
+    const names = [me.first_name, ...children.map((c) => c.first_name)];
+    for (const name of m.covers) { const at = names.indexOf(name); if (at < 0) found.add(name); else names.splice(at, 1); }
+  }
+  return [...found];
 }
 export type Relative = ReturnType<typeof useFamily>["people"][number];
 
