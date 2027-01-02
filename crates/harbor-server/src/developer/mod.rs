@@ -31,6 +31,7 @@ pub mod sample;
 pub mod settings;
 pub mod shelf;
 pub mod signed_in;
+pub mod spaces;
 
 use axum::extract::DefaultBodyLimit;
 use sqlx::PgPool;
@@ -87,6 +88,9 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(requests::one))
         .routes(routes!(entry::cards))
         .routes(routes!(me::visits))
+        .routes(routes!(spaces::free))
+        .routes(routes!(spaces::list, spaces::book))
+        .routes(routes!(spaces::cancel))
         .routes(routes!(me::documents))
         .routes(routes!(papers::signed))
         .routes(routes!(papers::file))

@@ -6098,6 +6098,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/space-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Spaces booked by the member and by the children they may see. The nearest 100. */
+        get: operations["listMySpaceBookings"];
+        put?: never;
+        /** Book a space, for the member or for a child they may book for. */
+        post: operations["bookSpace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/space-bookings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel a booked space. The booking says until when that can be done. */
+        delete: operations["cancelMySpaceBooking"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The spaces members can book at a club, and what is free on one day. */
+        get: operations["listFreeSpaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/usual-classes": {
         parameters: {
             query?: never;
@@ -10567,6 +10619,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/space-bookings/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a member's booking of a space. They are told, with the reason. */
+        post: operations["cancelSpaceBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/spaces": {
         parameters: {
             query?: never;
@@ -10611,6 +10680,24 @@ export interface paths {
         /** See what other minutes around each use of a space would mean for what is booked there. Nothing is changed. */
         get: operations["readSpaceAhead"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/spaces/{id}/online": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How members may book a space. */
+        get: operations["readSpaceOnline"];
+        /** Say whether and how members may book a space. What is booked already stays as it is. */
+        put: operations["changeSpaceOnline"];
         post?: never;
         delete?: never;
         options?: never;
@@ -12701,6 +12788,10 @@ export interface components {
         CallOffPaper: {
             /** Format: int32 */
             number: number;
+        };
+        CallingOff: {
+            /** @description Told to the member. */
+            reason: string;
         };
         /** @description Somebody who came in today, once however often they came. */
         CameIn: {
@@ -16253,6 +16344,50 @@ export interface components {
             /** @description How they know. */
             reason: string;
         };
+        /** @description The spaces members can book, with what is free on one day. */
+        FreeDay: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            day: string;
+            /**
+             * Format: date
+             * @description The last day that can be booked now in any of them.
+             */
+            last_day?: string | null;
+            /** @description What keeps this person from booking on this day, in words. */
+            note?: string | null;
+            spaces: components["schemas"]["FreeSpace"][];
+            time_zone: string;
+        };
+        FreeSpace: {
+            /** Format: uuid */
+            id: string;
+            /** @example Field */
+            kind: string;
+            /** @example Half field A */
+            name: string;
+            /**
+             * Format: date
+             * @description The first day on which this day can be booked. Null when it can be already.
+             */
+            opens_on?: string | null;
+            times: components["schemas"]["FreeTime"][];
+        };
+        /** @description A time somebody can begin at, and how long they can stay. */
+        FreeTime: {
+            /**
+             * Format: date-time
+             * @description Until when the member can cancel it. Null when that is over already.
+             */
+            cancel_until?: string | null;
+            /** @description In minutes. Only what fits before the next booking. */
+            lengths: number[];
+            /** Format: date-time */
+            starts_at: string;
+            /** @example 2030-01-31T18:00 */
+            starts_local: string;
+        };
         Freeze: {
             /** Format: date */
             ends_on?: string | null;
@@ -16757,6 +16892,11 @@ export interface components {
             to?: string | null;
         };
         Hold: {
+            /**
+             * Format: uuid
+             * @description The booking, when a member booked it.
+             */
+            booking_id?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
@@ -16764,6 +16904,12 @@ export interface components {
             kind_name: string;
             /** Format: int32 */
             minutes: number;
+            person?: string | null;
+            /**
+             * Format: uuid
+             * @description Who it is for. Only for those who may read people at this club.
+             */
+            person_id?: string | null;
             /**
              * Format: int32
              * @description Minutes the room is kept free before it, and after it.
@@ -18565,6 +18711,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Whether members can book a court, a lane or a field there. */
+            spaces: boolean;
             time_zone: string;
         };
         MemberEntryCode: {
@@ -20659,6 +20807,19 @@ export interface components {
              */
             signer_person_id?: string | null;
         };
+        NewSpaceBooking: {
+            /** Format: int32 */
+            minutes: number;
+            /**
+             * Format: uuid
+             * @description Who it is for. Leave out for the member. Otherwise a child they may book for.
+             */
+            person_id?: string | null;
+            /** Format: uuid */
+            space_id: string;
+            /** @example 2030-01-31T18:00 */
+            starts_local: string;
+        };
         NewSplit: {
             /** Format: int64 */
             amount_minor?: number | null;
@@ -21147,6 +21308,45 @@ export interface components {
             payments: components["schemas"]["OldPayment"][];
             /** Format: int64 */
             refunded_minor: number;
+        };
+        /** @description How members may book one space. */
+        Online: {
+            /**
+             * Format: int32
+             * @description Until how many minutes before the start a member can cancel.
+             */
+            cancel_minutes: number;
+            /**
+             * Format: int32
+             * @description How many days ahead it can be booked.
+             */
+            days_ahead: number;
+            /**
+             * Format: int32
+             * @description A booking can begin every so many minutes: 5, 10, 15, 20, 30 or 60.
+             */
+            every_minutes: number;
+            /**
+             * Format: int32
+             * @description From and until what time of day, in minutes of the club's clock. 480 is 08:00.
+             */
+            from_minute: number;
+            /** @description How long a booking can be, in minutes. */
+            lengths: number[];
+            /** @description Whether members may book it at all. */
+            members: boolean;
+            /**
+             * Format: int32
+             * @description How many bookings one person can have on one day at this club.
+             */
+            most_a_day: number;
+            /**
+             * Format: int32
+             * @description How many bookings one person can have ahead of them at this club.
+             */
+            most_ahead: number;
+            /** Format: int32 */
+            until_minute: number;
         };
         Open: {
             /** @description Who took it on. */
@@ -22271,6 +22471,8 @@ export interface components {
             packs: components["schemas"]["PackLeft"][];
             /** @description The last twenty, newest first. */
             past: components["schemas"]["PersonBooking"][];
+            /** @description Courts and fields they have booked by themselves and that are ahead. */
+            spaces: components["schemas"]["SpaceBooking"][];
             upcoming: components["schemas"]["PersonBooking"][];
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
@@ -26208,6 +26410,39 @@ export interface components {
              */
             weekly: number;
         };
+        /** @description A space somebody booked for a time. */
+        SpaceBooking: {
+            can_cancel: boolean;
+            /** Format: date-time */
+            cancel_until: string;
+            cancel_until_local: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            minutes: number;
+            /**
+             * Format: uuid
+             * @description Who it is for.
+             */
+            person_id: string;
+            /** @description Why the club cancelled it, when it said so. */
+            reason?: string | null;
+            /** @example Half field A */
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** @example 2030-01-31T18:00 */
+            starts_local: string;
+            /** @description `booked`, `past`, `cancelled` by the member or `cancelled_by_club`. */
+            state: string;
+            time_zone: string;
+        };
         SpaceDivision: {
             /** Format: int32 */
             across: number;
@@ -26246,6 +26481,17 @@ export interface components {
             setup_minutes?: number | null;
             /** @description Every seat, bike or mat. Left as they are when this is left out. */
             spots?: components["schemas"]["SpotPlace"][] | null;
+        };
+        /** @description How members may book a space, and how many bookings of theirs are ahead. */
+        SpaceOnline: {
+            /**
+             * Format: int64
+             * @description Bookings by members that have not begun. They stay as they are when this is changed or switched off.
+             */
+            ahead: number;
+            online?: components["schemas"]["Online"] | null;
+            /** Format: uuid */
+            space_id: string;
         };
         SpacePart: {
             /** @description The squares it covers, counted from 1, row by row. */
@@ -49919,6 +50165,274 @@ export interface operations {
             };
         };
     };
+    listMySpaceBookings: {
+        parameters: {
+            query?: {
+                /** @description One child, or the member. Leave out for everybody the member may see. */
+                person_id?: string;
+                /** @description `upcoming` or `past`. Leave out for `upcoming`. */
+                when?: "upcoming" | "past";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceBooking"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    bookSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSpaceBooking"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceBooking"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Taken, or more than somebody can have */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelMySpaceBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceBooking"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listFreeSpaces: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The day, on the club's calendar. Leave out for the spaces alone, without their times. */
+                day?: string;
+                /** @description Who it is for. Leave out for the member. */
+                person_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreeDay"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listMyUsualClasses: {
         parameters: {
             query?: never;
@@ -65887,6 +66401,77 @@ export interface operations {
             };
         };
     };
+    cancelSpaceBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallingOff"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceBooking"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addSpace: {
         parameters: {
             query?: never;
@@ -66025,6 +66610,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceAhead"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSpaceOnline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceOnline"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSpaceOnline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Online"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceOnline"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */

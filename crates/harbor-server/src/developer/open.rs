@@ -14,6 +14,9 @@ use crate::app::App;
 const CLOSED: &[&str] =
     &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/v1/member-sign-in", "/v1/email-changes", "/elements", "/.well-known/oauth-authorization-server"];
 
+/// What staff set up for members. It is told, shown and answered only where members can come in.
+const WITH_MEMBERS: &[&str] = &["/v1/space-bookings", "/v1/spaces/{id}/online"];
+
 pub fn is_closed(path: &str) -> bool {
     CLOSED.iter().any(|area| path.strip_prefix(area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
@@ -36,7 +39,8 @@ pub async fn stand(mut request: Request, next: Next) -> Response {
 /// The description a server gives out names only what it answers: no heading, no way to sign in and no kind of record that
 /// only the closed routes have.
 pub fn shown(mut spec: OpenApi) -> serde_json::Result<OpenApi> {
-    spec.paths.paths.retain(|path, _| !is_closed(path));
+    let early = is_closed("/v1/me");
+    spec.paths.paths.retain(|path, _| !is_closed(path) && !(early && WITH_MEMBERS.iter().any(|area| path.starts_with(area))));
     // Only what is closed has words of its own there.
     spec.tags = None;
     let Some(all) = spec.components.as_mut() else { return Ok(spec) };

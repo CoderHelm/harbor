@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { openClub, setup, timetable } from "../full-club";
 import { world } from "./open";
-import { answer, staff } from "./world";
+import { answer, person, staff } from "./world";
 
 /** During an update a new page can still meet the server of before, which leaves out what is new. */
 const before = async (page: Page, path: string, json: (address: string) => unknown) => page.route(path, (route) => route.fulfill({ json: json(route.request().url()) }));
@@ -120,5 +120,18 @@ test("the calendar and the rooms open while the server does not say how rooms ar
     await expect(page.getByText("This page could not be shown"), path).toHaveCount(0);
     await expect(page.locator(".loading"), path).toHaveCount(0);
   }
+  expect(errors).toEqual([]);
+});
+
+test("the bookings of a member open while the server says nothing about courts and fields", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await world(page, { role: "administrator" });
+  await before(page, "**/v1/people/*/bookings", (address) => { const { spaces: _, ...said } = answer("GET", address, null, "administrator").body as Record<string, unknown>; return said; });
+  const somebody = Array.from({ length: 200 }, (_, n) => person(n + 100)).find((p) => p.age > 30 && p.status === "active")!;
+  await page.goto(`/members/${somebody.id}`);
+  await expect(page.locator(".section", { has: page.getByRole("heading", { name: "Next bookings" }) }).locator("tbody tr")).toHaveCount(3);
+  await page.getByRole("link", { name: "All bookings" }).click();
+  await expect(page.getByRole("table", { name: "Coming up" }).locator("tbody tr")).toHaveCount(4);
   expect(errors).toEqual([]);
 });

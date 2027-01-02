@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::auth;
 use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
-use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
+use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts, spaces};
 use crate::error::{Error, Result};
 use crate::members_look::{self, MyLook};
 use crate::schedule::coach_card;
@@ -46,6 +46,9 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/bookings/{id}", delete(me::cancel_booking))
         .route("/v1/demo/me/requests", get(requests::all))
         .route("/v1/demo/me/requests/{id}", get(requests::one))
+        .route("/v1/demo/me/spaces", get(spaces::free))
+        .route("/v1/demo/me/space-bookings", get(spaces::list).post(spaces::book))
+        .route("/v1/demo/me/space-bookings/{id}", delete(spaces::cancel))
         .route("/v1/demo/me/entry-code", get(mine::entry_code))
         .route("/v1/demo/me/messages", get(mine::messages))
         .route("/v1/demo/me/documents", get(me::documents))

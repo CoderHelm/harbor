@@ -24,6 +24,8 @@ use crate::connected::door;
 use crate::error::{Error, Problem, Result};
 use crate::memberships::changes::{self, Alone, NewChange, Wanted};
 use crate::memberships::freezing::{BY_THEMSELVES, FreezeWay};
+use crate::schedule::By;
+use crate::schedule::online::{self, FreeDay, NewSpaceBooking, SpaceBooking};
 
 pub struct Mine;
 
@@ -142,6 +144,25 @@ impl Parts for Mine {
     }
     fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, MemberBooking> {
         Box::pin(classes::cancel(tx, by, booking))
+    }
+
+    fn free_spaces<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, day: Option<NaiveDate>, person: Uuid) -> Later<'a, FreeDay> {
+        Box::pin(online::free_day(db, club, day, person))
+    }
+    fn space_club<'a>(&'a self, db: &'a mut PgConnection, space: Uuid) -> Later<'a, Uuid> {
+        Box::pin(online::club_of(db, space))
+    }
+    fn space_bookings<'a>(&'a self, db: &'a mut PgConnection, people: &'a [Uuid], when: When) -> Later<'a, Vec<SpaceBooking>> {
+        Box::pin(online::of(db, people, matches!(when, When::Past), 100))
+    }
+    fn space_booking<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, SpaceBooking> {
+        Box::pin(online::one(db, booking))
+    }
+    fn book_space<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, ask: &'a NewSpaceBooking) -> Later<'a, SpaceBooking> {
+        Box::pin(async move { online::book(tx, &By::from(by.actor.clone()), by.person, person, ask).await })
+    }
+    fn cancel_space<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, SpaceBooking> {
+        Box::pin(async move { online::cancel(tx, &By::from(by.actor.clone()), booking).await })
     }
 
     fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, ChangeOptions> {

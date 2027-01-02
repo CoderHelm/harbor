@@ -94,6 +94,15 @@ test("the next three bookings lead to all of them", async ({ page }) => {
   await expect(next.locator("tbody tr")).toHaveCount(3);
   await next.getByRole("link", { name: "All bookings" }).click();
   await expect(page).toHaveURL(/\/bookings$/);
+  // A court stands in the same list as the classes.
+  const all = page.getByRole("table", { name: "Coming up" }).locator("tbody tr");
+  await expect(all).toHaveCount(5);
+  await expect(all.filter({ hasText: "Court or field" })).toContainText("Court 1");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways at ${width}`).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `shots/big-member-bookings-${width}.png` });
+  }
 });
 
 test("the household opens from the overview", async ({ page }) => {

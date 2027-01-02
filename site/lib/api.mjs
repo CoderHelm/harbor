@@ -15,7 +15,8 @@ import { samples } from "./samples.mjs";
 const ROOT = join(import.meta.dirname, "../..");
 const spec = JSON.parse(readFileSync(join(ROOT, "web/openapi.json"), "utf8"));
 /** What no server of Harbor answers is not told either. */
-const CLOSED = [...readFileSync(join(ROOT, "crates/harbor-server/src/developer/open.rs"), "utf8").match(/CLOSED: &\[&str\] =([^;]*);/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+const OPEN = readFileSync(join(ROOT, "crates/harbor-server/src/developer/open.rs"), "utf8"), listed = (name) => [...OPEN.match(new RegExp(`${name}: &\\[&str\\] =([^;]*);`))[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+const AWAY = listed("CLOSED"), CLOSED = AWAY.includes("/v1/me") ? [...AWAY, ...listed("WITH_MEMBERS")] : AWAY;
 for (const path of Object.keys(spec.paths)) if (CLOSED.some((area) => path === area || path.startsWith(`${area}/`))) delete spec.paths[path];
 export const SPEC_TEXT = JSON.stringify(spec, null, 2);
 const SHAPES = spec.components.schemas;

@@ -131,6 +131,7 @@ pub const OPEN: &[&str] = &[
     "setup",
     "sign",
     "sign-in",
+    "space-bookings",
     "spaces",
     "staff",
     "staff-passkeys",
