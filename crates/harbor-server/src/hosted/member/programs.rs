@@ -79,6 +79,15 @@ impl From<&Meets> for Met {
     }
 }
 
+/// A program in the list.
+#[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    program: Program,
+    /// Somebody of the family who has no place in it and waits for none could still join. Empty where none of them has or waits for one.
+    more: Option<bool>,
+}
+
 /// A program with whom it could be for.
 #[derive(Serialize)]
 pub struct Whole {
@@ -144,39 +153,64 @@ pub struct Find {
 }
 
 /// The programs of a club that can be bought.
-pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> Result<Json<Vec<Program>>> {
+pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> Result<Json<Vec<Listed>>> {
     me.asks("bookings")?;
     let mut db = app.pool.acquire().await?;
     let (_, today) = club_today(&mut db, &me.site, q.club_id).await?;
     let mut all = Vec::new();
     for o in programs::for_sale(&mut db, q.club_id, today).await? {
-        all.push(seen(&mut db, &o).await?);
+        let program = seen(&mut db, &o).await?;
+        let more = if family_in(&mut db, &me, o.id).await? {
+            let people = whom(&mut db, &me, &o).await?;
+            Some(program.state != "full" && people.iter().any(|p| p.place.is_none() && p.why.is_none()))
+        } else {
+            None
+        };
+        all.push(Listed { program, more });
     }
     Ok(Json(all))
 }
 
-pub async fn read(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Json<Whole>> {
-    me.asks("bookings")?;
-    let mut db = app.pool.acquire().await?;
-    let o = one(&mut db, &me, id).await?;
-    let season = programs::season(&mut db, o.season_id).await?;
-    let pays = acts_for(&mut db, &me, "pay_for").await?;
+/// Whether the member or a child they may book for has a place in it or waits for one.
+async fn family_in(db: &mut PgConnection, me: &Member, program: Uuid) -> Result<bool> {
+    let people = acts_for(db, me, "book_for").await?;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bookings.enrolment WHERE offering_id = $1 AND person_id = ANY($2) AND state IN ('enrolled', 'waiting'))",
+    )
+    .bind(program)
+    .bind(people)
+    .fetch_one(db)
+    .await?)
+}
+
+/// The member and the children they may book for, each with the place they have or why they can't get one.
+async fn whom(db: &mut PgConnection, me: &Member, o: &Offering) -> Result<Vec<For>> {
+    let season = programs::season(db, o.season_id).await?;
+    let pays = acts_for(db, me, "pay_for").await?;
     let mut people = Vec::new();
-    for person_id in acts_for(&mut db, &me, "book_for").await? {
+    for person_id in acts_for(db, me, "book_for").await? {
         let has: Option<(Uuid, String)> =
             sqlx::query_as("SELECT id, state FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state IN ('enrolled', 'waiting')")
-                .bind(id)
+                .bind(o.id)
                 .bind(person_id)
                 .fetch_optional(&mut *db)
                 .await?;
         let why = match &has {
             Some(_) => None,
             None if !pays.contains(&person_id) => Some("Someone else pays for them. Please see the front desk.".into()),
-            None => programs::why_not(&mut db, &o, &season, person_id).await?,
+            None => programs::why_not(db, o, &season, person_id).await?,
         };
         let (place_id, place) = has.unzip();
         people.push(For { person_id, why, place_id, place });
     }
+    Ok(people)
+}
+
+pub async fn read(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Json<Whole>> {
+    me.asks("bookings")?;
+    let mut db = app.pool.acquire().await?;
+    let o = one(&mut db, &me, id).await?;
+    let people = whom(&mut db, &me, &o).await?;
     Ok(Json(Whole { program: seen(&mut db, &o).await?, people }))
 }
 

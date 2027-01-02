@@ -16,11 +16,12 @@ type Part = { id: string; name: string; /** Parts with the same one are one ques
 export type Program = {
   id: string; club_id: string; name: string; activity: string; about: string | null; starts_on: string; ends_on: string; min_age: number | null; max_age: number | null;
   state: "open" | "waitlist" | "full"; places_left: number; can_wait: boolean; price_minor: number; currency: string; tax_included: boolean; /** Tax comes on top of the price. */ tax_added: boolean;
+  /** In the list, where one of the family has a place or waits: whether another one could still join. */ more?: boolean | null;
   parts: Part[]; meets: { weekdays: number[]; at_time: string; minutes: number; part_id: string | null }[];
 };
 type Whole = Program & { people: { person_id: string; /** Why they can't get a place now. */ why: string | null; place: "enrolled" | "waiting" | null }[] };
 type Quote = {
-  tax_minor: number; tax_included: boolean; total_minor: number; /** Pays the bill at once, as far as it goes. */ credit_minor: number; left_minor: number; currency: string;
+  amount_minor: number; tax_minor: number; tax_included: boolean; total_minor: number; /** Pays the bill at once, as far as it goes. */ credit_minor: number; left_minor: number; currency: string;
   /** What happens to the money when the place is given up. */ given_up: string; /** What the member agrees to. The same words are kept with their yes. Null when nothing is to pay. */ agreement: string | null; /** Why it can't be paid here. */ why_not: string | null; /** Sent back with the yes, so nobody takes a place at another price. */ seen: string;
 };
 /** A place that was bought, or one that somebody waits for. The bill is only there for whoever pays it. */
@@ -53,6 +54,8 @@ export const usual = (p: Program) => { const all = [...new Set(p.meets.map(meets
 
 /** A free place, and until when it is kept. */
 export const kept = (p: Place, a = "A") => `${a} place is free${p.kept_until ? `, kept until ${until(p.kept_until, p.time_zone)}` : ""}`;
+/** Kai, Lena and Quinn. */
+const everyone = (names: string[]) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 /** One sentence stands beside a name as a few words do, without its full stop. */
 const short = (why?: string) => why?.replace(/^([^.]+)\.$/, "$1");
 
@@ -115,10 +118,13 @@ export function ProgramPage({ id, zone, all }: { id: string; zone: string; /** T
   if (!p && !own.length) return asked.error instanceof Failure && asked.error.status === 404 ? <><h1 tabIndex={-1}>Program</h1><Nothing>This program is no longer listed. <Link className="link" to={all}>See all programs</Link></Nothing></> : <Failed error={asked.error} again={() => asked.refetch()} />;
   const name = p?.name ?? own[0]!.name, when = p && usual(p), sum = q && money(q.left_minor, q.currency), for_ = who && !alone ? ` for ${who.name}` : "";
   const state = done && own.find((x) => x.id === done.place.id) ? done : undefined, whose = state && people.find((x) => x.id === state.place.person_id), held = stays.some((r) => r.place?.state === "held");
+  /** One reason for all of them is said once. */
+  const same = new Set(cannot.map((r) => r.why)).size === 1 ? cannot[0]!.why : undefined;
   const pays = Boolean(q && !q.why_not && q.total_minor > 0);
   return (
     <div className="m-class">
-      <h1 ref={top} tabIndex={-1}>{name}</h1>
+      {/* What is paid for stays in sight */}
+      <h1 ref={top} className="m-stays" tabIndex={-1}>{name}</h1>
       <p className="m-lead">{p ? days(p.starts_on, p.ends_on, zone) : days(own[0]!.first_on, own[0]!.last_on, zone)}{when && <><br />{when}</>}</p>
       <div role="status">{state && whose && <p className="m-came"><Drawn name="tick" size={18} /><span>{came(state, alone ? "You have" : `${whose.name} has`, alone ? "You are" : `${whose.name} is`)}</span></p>}</div>
       {p && <dl className="m-dl">
@@ -130,16 +136,17 @@ export function ProgramPage({ id, zone, all }: { id: string; zone: string; /** T
       {p?.about && <p className="m-note">{p.about}</p>}
       {stays.length > 0 && <><h2>{!held && stays.every((r) => r.place) ? "Waiting" : alone ? "Your place" : "Going"}</h2><ul>{stays.map((r) => <Has key={r.who.id} who={r.who} place={r.place} parts={p?.parts ?? []} now={state?.place.id === r.place?.id ? state?.money : undefined} onPay={setPaying} onLeave={setLeaving} />)}</ul>{held && <p className="m-note">To give up a place, please see the front desk.</p>}</>}
       {!alone && free.length > 0 && <><h2>{stays.length ? "Who else?" : "Who is it for?"}</h2><ul>{free.map((r) => <li key={r.who.id}><Pick name="who" on={r === going} onPick={() => choose(r.who.id)} title={r.who.name} text={r.place && kept(r.place)} /></li>)}</ul></>}
-      {!alone && cannot.length > 0 && <><h3>Can’t join</h3><ul className="m-cannot">{cannot.map((r) => <li key={r.who.id}><b>{r.who.name}</b><span>{short(r.why)}</span></li>)}</ul></>}
+      {!alone && cannot.length > 0 && (same ? <p className="m-note">{everyone(cannot.map((r) => r.who.name))} can’t join. {same.replace(/^For /, "It is for ")}</p> : <><h3>Can’t join</h3><ul className="m-cannot">{cannot.map((r) => <li key={r.who.id}><b>{r.who.name}</b><span>{short(r.why)}</span></li>)}</ul></>)}
       {who && !waited && plain.length > 0 && <><h2>Which parts?</h2><ul>{plain.map((x) => shut(x) ? <Shut key={x.id} title={x.name} text={about(x, zone)} /> : <li key={x.id}><Pick many name={x.id} on={parts.includes(x.id)} onPick={() => pick(parts.includes(x.id) ? parts.filter((y) => y !== x.id) : [...parts, x.id])} title={x.name} text={said(about(x, zone), x.full && "Full") || undefined} /></li>)}</ul></>}
       {who && !waited && choices.map((c) => { const of = p!.parts.filter((x) => x.choice === c); return <div key={c} role="group" aria-label={c}><h3>{c}</h3><ul>{of.map((x) => shut(x) ? <Shut key={x.id} title={x.name} text={about(x, zone)} /> : <li key={x.id}><Pick name={c} on={parts.includes(x.id)} onPick={() => pick([...parts.filter((y) => !of.some((o) => o.id === y)), x.id])} title={x.name} text={said(about(x, zone), x.full && "Full") || undefined} /></li>)}</ul></div>; })}
       {who && ready && !wait && (quote.error ? <Failed error={quote.error} again={() => quote.refetch()} /> : !q ? <Waits rows={2} /> : pays && <>
         <h2>Before you pay</h2>
-        {(q.tax_minor > 0 || q.credit_minor > 0) && <dl className="m-dl">
+        <dl className="m-dl">
+          <Fact name={name}>{money(q.amount_minor, q.currency)}</Fact>
           {q.tax_minor > 0 && <Fact name={q.tax_included ? "Includes tax" : "Tax"}>{money(q.tax_minor, q.currency)}</Fact>}
           {q.credit_minor > 0 && <Fact name="Your credit">{money(-q.credit_minor, q.currency)}</Fact>}
           <Fact name="To pay">{sum}</Fact>
-        </dl>}
+        </dl>
         <p className="m-note">{q.given_up}</p>
         <Pick many name="agree" on={agreed === q.seen} onPick={() => { setAgreed(agreed === q.seen ? undefined : q.seen); setError(undefined); }} text={q.agreement} />
       </>)}
