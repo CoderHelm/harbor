@@ -2943,8 +2943,10 @@ async fn notices_that_name_no_payment_hold_only_the_first_press(pool: PgPool) {
     asks(&b.w.ask("POST", &link, json!({ "kind": "card" })).await);
     asks(&b.charged_again().await);
     let key = common::with_key(&b.w.app, EVERYTHING).await;
-    let by_key = billing_help::send(&key, "POST", &link, json!({ "kind": "card", "despite_unread": true }), None).await;
-    assert_eq!(by_key.status, StatusCode::FORBIDDEN, "{}", by_key.body);
+    for despite in [false, true] {
+        let by_key = billing_help::send(&key, "POST", &link, json!({ "kind": "card", "despite_unread": despite }), None).await;
+        assert_eq!(by_key.status, StatusCode::FORBIDDEN, "{}", by_key.body);
+    }
     // Harbor by itself waits.
     let mut tx = b.w.pool.begin().await.unwrap();
     let payer = harbor::billing::invoices::hold(&mut tx, b.w.accounts[0]).await.unwrap();
@@ -2962,6 +2964,214 @@ async fn notices_that_name_no_payment_hold_only_the_first_press(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(passed, vec![(payment, 2, Some("staff".into())); 2]);
+}
+
+impl Bucket {
+    /// A payment that the provider took, that nobody heard of, and that somebody let go of.
+    async fn gone(&self) -> Uuid {
+        let (payment, key) = self.charge().await;
+        self.stops_before_it_says(&key).await;
+        self.after(21).await;
+        self.no_question_waits().await;
+        let gone = self.let_go(payment).await;
+        assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+        payment
+    }
+
+    async fn account(&self) -> Uuid {
+        sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE state = 'on'").fetch_one(&self.w.pool).await.unwrap()
+    }
+
+    /// A notice that nobody can read, with what its name says, as it came so long ago. Gives back its file.
+    async fn unread(&self, between: &str, reference: &str, ago: TimeDelta) -> String {
+        use base64::Engine;
+        let id = Uuid::new_v7(uuid::Timestamp::from_unix(uuid::NoContext, (Utc::now() - ago).timestamp().unsigned_abs(), 0));
+        let account = self.account().await;
+        let body = json!({ "notificationItems": [{ "NotificationRequestItem": item("AUTHORISATION", "UNREAD", "", reference, OWED, true, json!({})) }] });
+        let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(body.to_string()) };
+        let ask = Ask { id, provider_account: account, provider: "adyen".into(), key_name: "tidewater".into(), settings: Value::Null, what };
+        let file = format!("notices/unread/{account}/tidewater/0123456789abcdef-{between}{id}.json");
+        self.files().put(&file, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        file
+    }
+}
+
+/// Every way to ask for money, while a notice waits that names the payment somebody let go of.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_way_to_ask_for_money_goes_past_a_payment_that_may_have_been_taken(pool: PgPool) {
+    use common::Client;
+    let b = bucket(pool).await;
+    let make = format!("/v1/billing/accounts/{}/pay-link", b.w.accounts[0]);
+    let secret = async || {
+        let made = b.w.done("POST", &make, json!({ "kind": "card" })).await;
+        json!({ "secret": made["url"].as_str().unwrap().split_once('#').unwrap().1 })
+    };
+    let open = async |secret: &Value| Client::new(&b.w.app).send("POST", "/v1/method-links/open", Some(secret.clone())).await;
+    let old_link = secret().await;
+    let reader = json!({ "provider_account_id": b.account().await, "device": "V400m-324688179", "name": "Front desk" });
+    let reader = b.w.done("POST", &format!("/v1/clubs/{}/terminals", b.w.club), reader).await;
+    let at_reader = format!("/v1/terminals/{}/payments", reader["id"].as_str().unwrap());
+    let pay = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "again": true });
+    let payment = b.gone().await;
+    let asked = async |who: payments::Who<'_>| {
+        let mut tx = b.w.pool.begin().await.unwrap();
+        let payer = harbor::billing::invoices::hold(&mut tx, b.w.accounts[0]).await.unwrap();
+        let actor = common::actor();
+        let want = payments::Want { amount: OWED, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
+        payments::begin_charge_for(&b.w.app, &mut tx, &payer, want, who).await
+    };
+    let checks = "The club is checking an earlier payment. Please see the front desk before you pay again.";
+
+    let file = b.unread(&format!("{payment}-"), &payment.to_string(), TimeDelta::minutes(1)).await;
+    for (way, no) in [
+        ("staff", b.charged_again().await),
+        ("a link", b.w.ask("POST", &make, json!({ "kind": "card" })).await),
+        ("a card reader", b.w.ask("POST", &at_reader, pay.clone()).await),
+    ] {
+        assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("notices_wait")), "{way}: {}", no.body);
+    }
+    let no = open(&old_link).await;
+    assert_eq!((no.status, no.body["detail"].as_str()), (StatusCode::CONFLICT, Some(checks)), "a link from before");
+    let Ok(payments::Began::No(why)) = asked(payments::Who::Harbor).await else { panic!("Harbor waits") };
+    assert!(why.contains("can't read some notices"), "{why}");
+    let Err(no) = asked(payments::Who::Payer { since: None }).await else { panic!("the member waits") };
+    assert_eq!(no.to_string(), checks);
+    let Err(no) = asked(payments::Who::Desk).await else { panic!("the front desk waits") };
+    assert!(!no.to_string().contains("notice"), "{no}");
+    assert_eq!(b.w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await, 1);
+
+    // One that names no payment asks whoever can look. Whoever made a link has looked, and the payer goes on with it.
+    b.files().remove(&file).await.unwrap();
+    b.unread("open-", "", TimeDelta::minutes(5)).await;
+    let no = b.w.ask("POST", &at_reader, pay).await;
+    assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("despite_unread")), "{}", no.body);
+    let made = b.w.done("POST", &make, json!({ "kind": "card", "despite_unread": true })).await;
+    let new_link = json!({ "secret": made["url"].as_str().unwrap().split_once('#').unwrap().1 });
+    let later = b.unread("open-", "", TimeDelta::seconds(-5)).await;
+    assert_eq!(open(&new_link).await.body["detail"], checks, "that one came after the link was made");
+    b.files().remove(&later).await.unwrap();
+    let page = open(&new_link).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+}
+
+/// A new way to ask for money comes onto this list, and into the test above.
+#[test]
+fn every_way_to_ask_for_money_goes_through_one_place() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut folders, mut saves, mut ways) = (vec![src.clone()], Vec::new(), Vec::new());
+    while let Some(folder) = folders.pop() {
+        for file in std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+            if file.is_dir() {
+                folders.push(file);
+                continue;
+            }
+            if file.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let (text, name) = (std::fs::read_to_string(&file).unwrap(), file.strip_prefix(&src).unwrap().to_str().unwrap().replace('\\', "/"));
+            for insert in text.split("INSERT INTO billing.payment (").skip(1) {
+                if insert.split(".bind(").next().unwrap().contains("'sent'") {
+                    saves.push(name.clone());
+                }
+            }
+            for way in ["save_new_payment(", "begin_charge_for(", "begin_charge("] {
+                if text.contains(way) {
+                    ways.push(format!("{name} {way}"));
+                }
+            }
+        }
+    }
+    ways.sort();
+    assert_eq!(saves, ["billing/payments.rs"], "a payment that a provider is asked for is saved by save_new_payment only");
+    let known = [
+        "billing/debts.rs begin_charge(",
+        "billing/debts.rs begin_charge_for(",
+        "billing/demo/story.rs begin_charge(",
+        "billing/failures.rs begin_charge_for(",
+        "billing/pay_links.rs save_new_payment(",
+        "billing/payments.rs begin_charge_for(",
+        "billing/payments.rs save_new_payment(",
+        "billing/runs.rs begin_charge(",
+        "billing/terminals.rs save_new_payment(",
+        "hosted/member/bills.rs begin_charge_for(",
+    ];
+    assert_eq!(ways, known);
+}
+
+/// Somebody let go of two, and the older one may be the one that was paid.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_payment_it_could_be_is_shown_with_its_amount(pool: PgPool) {
+    let b = bucket(pool).await;
+    let both = [b.gone().await, b.gone().await];
+    b.unread("open-", "", TimeDelta::minutes(1)).await;
+    let no = b.charged_again().await;
+    let said = no.body["detail"].as_str().unwrap();
+    assert!(said.contains("one of these 2 payments") && both.iter().all(|p| said.contains(&format!("$50.00 at Adyen, {p}"))), "{said}");
+    let again = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored", "despite_unread": true });
+    assert_eq!(b.w.ask("POST", "/v1/payments", again).await.status, StatusCode::CREATED);
+    let mut passed: Vec<Uuid> =
+        sqlx::query_scalar("SELECT subject_id FROM platform.audit_log WHERE action = 'payment.unread_passed'").fetch_all(&b.w.pool).await.unwrap();
+    passed.sort();
+    assert_eq!(passed, both);
+}
+
+/// Nobody can name a payment before there is one, so a clock that is wrong hides nothing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_that_names_the_payment_counts_whatever_the_clock_says(pool: PgPool) {
+    let b = bucket(pool).await;
+    let payment = b.gone().await;
+    for between in [format!("{payment}-"), "open-".into()] {
+        let file = b.unread(&between, &payment.to_string(), TimeDelta::hours(40)).await;
+        assert_eq!(b.charged_again().await.status, StatusCode::CONFLICT, "{between}");
+        b.files().remove(&file).await.unwrap();
+    }
+}
+
+/// When a notice came is told by the clock of the database, like when a payment was saved.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn when_a_notice_came_is_told_by_the_database(pool: PgPool) {
+    let b = bucket(pool).await;
+    sqlx::raw_sql("CREATE SCHEMA ahead; CREATE FUNCTION ahead.clock_timestamp() RETURNS timestamptz LANGUAGE sql AS 'SELECT pg_catalog.clock_timestamp() + make_interval(hours => 3)'")
+        .execute(&b.w.pool)
+        .await
+        .unwrap();
+    let ahead = sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|c, _| Box::pin(async move { sqlx::query("SET search_path = ahead, public, pg_catalog").execute(c).await.map(|_| ()) }))
+        .connect_with((*b.w.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let app = App { pool: ahead, ..b.w.app.clone() };
+    let b = Bucket { w: World { app, ..b.w }, fake: b.fake };
+    // Straight to the router, since the usual way opens connections of its own.
+    use tower::ServiceExt;
+    let forged = item("AUTHORISATION", "P1", "", "", OWED, true, json!({ "additionalData": { "hmacSignature": "AAAA" } }));
+    let body = json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": forged }] }).to_string();
+    let r = axum::http::Request::post(format!("/v1/payments/notices/{}", b.account().await)).body(axum::body::Body::from(body)).unwrap();
+    assert!(harbor::app::router(b.w.app.clone()).oneshot(r).await.unwrap().status().is_success());
+    for key in b.files().list("payments/asks").await.unwrap() {
+        b.tell(&key).await;
+    }
+    let kept = b.files().list("notices/unread").await.unwrap().remove(0);
+    let id: Uuid = kept[kept.len() - 41..kept.len() - 5].parse().unwrap();
+    let came = i64::try_from(id.get_timestamp().unwrap().to_unix().0).unwrap();
+    assert!(came > (Utc::now() + TimeDelta::hours(2)).timestamp(), "{came}");
+}
+
+/// Reading takes too long, and what was read by then names the payment.
+#[cfg(unix)]
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_that_was_read_in_time_counts_when_the_others_take_too_long(pool: PgPool) {
+    let b = bucket(pool).await;
+    let payment = b.gone().await;
+    b.unread("open-", &payment.to_string(), TimeDelta::minutes(1)).await;
+    // A pipe that nobody writes to is read for ever.
+    let Files::Folder(root) = b.files() else { unreachable!() };
+    let slow = root.join(b.unread("open-", "", TimeDelta::minutes(2)).await);
+    std::fs::remove_file(&slow).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
+    let no = b.charged_again().await;
+    std::fs::File::options().write(true).read(true).open(&slow).unwrap();
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("notices_wait")), "{}", no.body);
 }
 
 /// With no more room Harbor keeps no other notice, so made up ones about other things could hide a real one.
