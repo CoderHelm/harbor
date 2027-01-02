@@ -669,7 +669,7 @@ test.describe("while another system has not answered", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/my");
   });
-  test.afterAll(async () => { await page.close(); page = shared; });
+  test.afterAll(async () => { await page.unrouteAll({ behavior: "ignoreErrors" }); await page.close(); page = shared; });
 
   type Request = { id: string; what: string; state: string; class_id: string; name: string; asked_at: string; detail: string } & Record<string, unknown>;
   /** What the club has not answered, and how it answers in the end. */
