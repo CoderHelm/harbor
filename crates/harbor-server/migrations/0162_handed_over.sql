@@ -5,6 +5,9 @@ CREATE TABLE platform.hand_over (
   -- where the members' own app asks there. A member's sign-in is shown to this address and to no other
   address        text NOT NULL CHECK (address ~ '^https://[a-z0-9-]+(\.[a-z0-9-]+)+$' AND length(address) <= 260),
   on_since       timestamptz,
+  -- how many sign-ins in a row that system did not know, and until when nobody comes over after too many
+  refused        int NOT NULL DEFAULT 0,
+  paused_until   timestamptz,
   version        int NOT NULL DEFAULT 1,
   updated_at     timestamptz NOT NULL DEFAULT now()
 );
@@ -31,6 +34,10 @@ ALTER TABLE members.session DROP CONSTRAINT session_ended_why_check, ADD CONSTRA
 -- Another system said who this is, and Harbor never asked the member. So it is for coming in and for bookings, and tied to a key.
 ALTER TABLE members.session ADD CONSTRAINT session_handed_over
   CHECK (NOT ('handed_over' = ANY (ways)) OR (ways = ARRAY['handed_over'] AND scopes <@ ARRAY['entry', 'bookings'] AND key_print IS NOT NULL));
+
+-- Its tokens are of their own kinds. A release that does not know how little they are good for finds no token in them.
+ALTER TABLE members.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check
+  CHECK (kind IN ('access', 'refresh', 'over_access', 'over_refresh'));
 
 -- The latest such a sign-in can last: a week while the other system decides, and 30 days from the switch.
 CREATE FUNCTION members.handed_over_until(session uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
@@ -80,3 +87,19 @@ END $$;
 CREATE TRIGGER hand_over_off BEFORE UPDATE OF on_since ON platform.hand_over
   FOR EACH ROW WHEN (OLD.on_since IS NOT NULL AND NEW.on_since IS NULL) EXECUTE FUNCTION members.hand_over_off();
 CREATE TRIGGER hand_over_gone BEFORE DELETE ON platform.hand_over FOR EACH ROW EXECUTE FUNCTION members.hand_over_off();
+
+-- What the switch ended opens again with it. What a person ended does not, also when that was while it was off.
+CREATE OR REPLACE FUNCTION members.end_sessions(who uuid, why text) RETURNS bigint LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+  n bigint;
+BEGIN
+  UPDATE members.session SET ended_at = now(), ended_why = why WHERE person_id = who AND ended_at IS NULL;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  UPDATE members.session SET ended_why = why WHERE person_id = who AND ended_why = 'hand_over_off';
+  DELETE FROM members.visit WHERE person_id = who;
+  -- What was set up by whoever should not have been in goes too.
+  IF why IN ('email_objected', 'person_closed', 'person_merged', 'not_adult') THEN
+    PERFORM members.forget_ways(who, NULL);
+  END IF;
+  RETURN n;
+END $$;

@@ -57,7 +57,7 @@ pub enum What {
 pub struct MemberSignIn {
     /// Where that app asks. It was sealed for this address, so it cannot be opened for another.
     pub address: String,
-    pub name: String,
+    /// The name and the sign-in, for the function that asks and for nobody else.
     pub sealed: String,
 }
 
@@ -294,20 +294,26 @@ impl Outside {
             What::Ask(ask) => Brought::Ask(line.talk(None, of, |place, heard| it.ask(place, ask, heard)).await),
             What::SignIn(theirs) => {
                 let place = Place { settings: &errand.settings, mark: of.0, time_zone: of.1 };
-                let member = |call| self.as_the_member(errand, &about, theirs, call);
-                Brought::SignIn(whose_sign_in(&*it, place, &theirs.name, member, |call| line.call(None, call)).await)
+                // Asked of the connector here as well, whatever was written down before.
+                let Some(at) = member_host(&theirs.address).filter(|h| it.members_hosts(&errand.settings).contains(h)) else {
+                    return what.not_reached("That is not an address of this system.");
+                };
+                let (name, token) = match self.member_sign_in(errand.connection, &theirs.address, &theirs.sealed).await {
+                    Ok(opened) => opened,
+                    Err(trouble) => return what.not_reached(&trouble.text),
+                };
+                let member = |call| self.as_the_member(errand, &about, at, (&name, &token), call);
+                Brought::SignIn(whose_sign_in(&*it, place, &name, member, |call| line.call(None, call)).await)
             }
         }
     }
 
     /// Asks the members' address one thing as the member. Harbor's key never goes there, and the sign-in of a member goes
     /// nowhere else.
-    async fn as_the_member(&self, errand: &Errand, about: &About, theirs: &MemberSignIn, call: Call) -> Result<Reply, Lost> {
-        let token = self.member_sign_in(errand.connection, &theirs.address, &theirs.sealed).await.map_err(|t| not_sent(&t.text))?;
-        let host = member_host(&theirs.address).ok_or_else(|| not_sent("That is not the address of a system."))?;
+    async fn as_the_member(&self, errand: &Errand, about: &About, host: String, (name, token): (&str, &Secret), call: Call) -> Result<Reply, Lost> {
         let about = About { key: KeyIn::Basic { user: "name" }, calls: about.members, ..about.clone() };
-        let settings = Settings::from([("name".to_string(), theirs.name.clone())]);
-        self.line(&about, &settings, host, &token, errand.until).await?.call(None, call).await
+        let settings = Settings::from([("name".to_string(), name.to_string())]);
+        self.line(&about, &settings, host, token, errand.until).await?.call(None, call).await
     }
 
     /// Which rights the key does not have, where the system can say it.

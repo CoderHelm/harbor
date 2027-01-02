@@ -770,6 +770,26 @@ impl Own {
     }
 }
 
+/// Ada's phone is signed in by what the system before said.
+async fn handed_over(w: &World, before_her_email: bool) {
+    let mut tx = w.app.pool.begin().await.unwrap();
+    for sql in [
+        "INSERT INTO platform.feed (id, source) VALUES (gen_random_uuid(), 'before') ON CONFLICT DO NOTHING",
+        "INSERT INTO platform.app_connection (id, feed_id, connector) SELECT gen_random_uuid(), id, 'harbour-cloud' FROM platform.feed ON CONFLICT DO NOTHING",
+        "INSERT INTO platform.hand_over (connection_id, address, on_since) SELECT id, 'https://members.example.com', now() FROM platform.app_connection",
+        "INSERT INTO members.handed_over (person_id, connection_id, club_id, session_id, key_print)
+         SELECT p.id, h.connection_id, (SELECT id FROM platform.club LIMIT 1), gen_random_uuid(), 'x' FROM people.person p, platform.hand_over h WHERE p.first_name = 'Ada'",
+        "INSERT INTO members.session (id, app_id, person_id, email, scopes, code_hash, code_expires_at, code_used_at, redirect, challenge, key_print, key_point, ways, expires_at, idle_until)
+         SELECT session_id, (SELECT id FROM members.app LIMIT 1), person_id, '', '{entry}', session_id::text, now(), now(), '', '', 'x', 'x', '{handed_over}', 'infinity', now() + interval '1 day' FROM members.handed_over",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    if before_her_email {
+        sqlx::query("UPDATE members.handed_over SET made_at = now() - interval '1 day'").execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_brings_its_own_sign_in(pool: PgPool) {
     let w = World::new(pool).await;
@@ -815,6 +835,14 @@ async fn a_club_brings_its_own_sign_in(pool: PgPool) {
     assert_eq!(w.me("Bearer", &made.body, None).await.body["first_name"], "Ada");
     assert!(!stopped(&money(&w, &made.body).await));
     assert_eq!(swap(&token).await.error(), "invalid_grant", "once");
+    // A phone that came over from the system before goes out, as with an email. A newer email is for the desk.
+    for newer in [false, true] {
+        handed_over(&w, newer).await;
+        let r = swap(&good()).await;
+        let stands = w.count("SELECT count(*) FROM members.session WHERE 'handed_over' = ANY (ways) AND ended_at IS NULL").await;
+        assert_eq!((r.status, stands), if newer { (400, 1) } else { (200, 0) }, "{}", r.text);
+        set(&w, "DELETE FROM platform.hand_over").await;
+    }
     let at_once = good();
     let all = futures_util::future::join_all((0..6).map(|_| swap(&at_once))).await;
     assert_eq!(all.iter().filter(|r| r.status == 200).count(), 1);

@@ -333,9 +333,12 @@ impl Outside {
         key.map(Secret::new).ok_or_else(|| Trouble { text: "Harbor does not have the key for this app. Type it again.".into(), pause: true })
     }
 
-    /// A member's sign-in in the other system, for this address alone. It is opened for one question and never kept.
-    pub(super) async fn member_sign_in(&self, connection: Uuid, address: &str, sealed: &str) -> Told<Secret> {
-        self.open(&sign_in_of(self.team, connection, address), sealed).await.map(Secret::new)
+    /// The name and the sign-in of a member in the other system, for this address alone. They are opened for one question and
+    /// never kept.
+    pub(super) async fn member_sign_in(&self, connection: Uuid, address: &str, sealed: &str) -> Told<(String, Secret)> {
+        let both = self.open(&sign_in_of(self.team, connection, address), sealed).await?;
+        let (name, token) = serde_json::from_str(&both).map_err(|_| trouble("The sign-in of a member cannot be read."))?;
+        Ok((name, Secret::new(token)))
     }
 
     fn folder(&self, connection: Uuid) -> anyhow::Result<Work> {
@@ -491,10 +494,10 @@ pub async fn seal_key(files: &Files, team: Option<Uuid>, connection: Uuid, key: 
     sealed::seal(&serde_json::from_slice::<String>(&public)?, &key_of(team, connection), key.as_bytes()).map(Some)
 }
 
-/// Seals the sign-in of a member in the same way, for the one address it is shown to.
-pub async fn seal_sign_in(files: &Files, team: Option<Uuid>, connection: Uuid, address: &str, token: &str) -> anyhow::Result<Option<String>> {
+/// Seals the name and the sign-in of a member in the same way, for the one address they are shown to.
+pub async fn seal_sign_in(files: &Files, team: Option<Uuid>, connection: Uuid, address: &str, (name, token): (&str, &str)) -> anyhow::Result<Option<String>> {
     let Some(public) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
-    sealed::seal(&serde_json::from_slice::<String>(&public)?, &sign_in_of(team, connection, address), token.as_bytes()).map(Some)
+    sealed::seal(&serde_json::from_slice::<String>(&public)?, &sign_in_of(team, connection, address), &serde_json::to_vec(&(name, token))?).map(Some)
 }
 
 #[cfg(test)]

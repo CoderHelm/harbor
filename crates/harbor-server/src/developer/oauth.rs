@@ -1319,6 +1319,11 @@ async fn with_own(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
         tx.commit().await?;
         return Ok(None);
     }
+    if !handed_over::settle(&mut tx, person, &email, &actor).await? {
+        refused(&mut tx, &actor, id, person, Some(site), "a phone is signed in as them, and this email is newer").await?;
+        tx.commit().await?;
+        return Err(refuse(400, "ask_at_the_desk", "The club has to check the email of this member first. Send them to the front desk."));
+    }
     sqlx::query(
         "INSERT INTO members.session (id, app_id, person_id, email, scopes, device, code_hash, code_expires_at, code_used_at, redirect, challenge, key_print, key_point, ways, proved_at, last_used_at, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now(), '', '', $8, $9, '{own}', $10, now(), now() + interval '90 days')",
@@ -1366,7 +1371,7 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
     let row: Option<Refreshing> = sqlx::query_as(
         "SELECT s.id AS session, s.scopes, s.key_print, t.used_at IS NOT NULL AS used, coalesce(t.used_at > now() - interval '1 minute', false) AS just_now, t.replaced_by
          FROM members.token t JOIN members.session s ON s.id = t.session_id JOIN people.person p ON p.id = s.person_id
-         WHERE t.hash = $1 AND t.kind = 'refresh' AND t.expires_at > now() AND s.app_id = $2 AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",
+         WHERE t.hash = $1 AND t.kind = CASE WHEN 'handed_over' = ANY (s.ways) THEN 'over_refresh' ELSE 'refresh' END AND t.expires_at > now() AND s.app_id = $2 AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",
     )
     .bind(&token)
     .bind(site.id)
@@ -1398,7 +1403,7 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
         }
     }
     // The access token before this one stops too, so there is only ever one.
-    sqlx::query("DELETE FROM members.token WHERE session_id = $1 AND kind = 'access'").bind(it.session).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM members.token WHERE session_id = $1 AND kind IN ('access', 'over_access')").bind(it.session).execute(&mut *tx).await?;
     let (made, next) = issue(&mut tx, it.session, &it.scopes, it.key_print.is_some()).await?;
     sqlx::query("UPDATE members.token SET used_at = coalesce(used_at, now()), replaced_by = $2 WHERE hash = $1")
         .bind(&token)
@@ -1409,14 +1414,15 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<
     Ok(Some(made))
 }
 
-/// New tokens, and the hash of the refresh token.
+/// New tokens, and the hash of the refresh token. Those of a sign-in that came over are of kinds of their own, which a release
+/// that does not know how little it is good for takes for nothing.
 pub(super) async fn issue(tx: &mut PgConnection, session: Uuid, scopes: &[String], tied: bool) -> Result<(Tokens, String)> {
     let (access, refresh) = (format!("hbm_a_{}", secret()), format!("hbm_r_{}", secret()));
     let next = hash(&refresh);
     sqlx::query(
-        "WITH s AS (UPDATE members.session SET idle_until = least(expires_at, now() + interval '30 days') WHERE id = $1 RETURNING id, expires_at, idle_until)
-         INSERT INTO members.token (hash, session_id, kind, expires_at) SELECT $2, id, 'access', least(expires_at, now() + make_interval(secs => $4)) FROM s
-         UNION ALL SELECT $3, id, 'refresh', idle_until FROM s",
+        "WITH s AS (UPDATE members.session SET idle_until = least(expires_at, now() + interval '30 days') WHERE id = $1 RETURNING id, expires_at, idle_until, 'handed_over' = ANY (ways) AS over)
+         INSERT INTO members.token (hash, session_id, kind, expires_at) SELECT $2, id, CASE WHEN over THEN 'over_access' ELSE 'access' END, least(expires_at, now() + make_interval(secs => $4)) FROM s
+         UNION ALL SELECT $3, id, CASE WHEN over THEN 'over_refresh' ELSE 'refresh' END, idle_until FROM s",
     )
     .bind(session)
     .bind(hash(&access))
@@ -1455,6 +1461,8 @@ struct Ended {
 
 /// Ends a sign-in. Every token of it stops at once.
 async fn end(tx: &mut PgConnection, session: Uuid, why: &str) -> Result<Option<Ended>> {
+    // Ended by the switch already. Now somebody ended it, so switching on again does not open it.
+    sqlx::query("UPDATE members.session SET ended_why = $2 WHERE id = $1 AND ended_why = 'hand_over_off'").bind(session).bind(why).execute(&mut *tx).await?;
     Ok(sqlx::query_as(
         "UPDATE members.session s SET ended_at = now(), ended_why = $2 FROM members.app a WHERE s.id = $1 AND a.id = s.app_id AND s.ended_at IS NULL
          RETURNING s.person_id, s.app_id, a.name AS app, s.device",

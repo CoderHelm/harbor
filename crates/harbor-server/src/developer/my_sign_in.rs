@@ -283,6 +283,11 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("UPDATE members.session SET ended_why = 'by_member' WHERE person_id = $1 AND app_id = $2 AND ended_why = 'hand_over_off'")
+                .bind(v.person_id)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             Some(("That app can no longer see anything.", Some(("member.app_ended", Some(json!({ "app": app, "with_id": id })))), None))
         }
         _ => None,

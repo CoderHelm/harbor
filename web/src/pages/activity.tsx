@@ -28,6 +28,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "member.hand_over_refused": return `Did not sign in a phone from the current system, because ${after.reason}`;
     case "hand_over.switched_on": return `Let members of ${after.system} sign in with its app at ${after.address}`;
     case "hand_over.switched_off": return `Stopped members of ${after.system} from signing in with its app. Signed out: ${count(Number((e.before as Record<string, unknown> | null)?.signed_in ?? 0))}`;
+    case "hand_over.paused": return `Members of ${after.system} sign in by email for ${after.minutes} minutes, because it did not know ${after.refused} sign-ins in a row`;
     case "hand_over.changed": return `Changed where the members' app of ${after.system} is asked to ${after.address}`;
     case "member.signed_out": return own ? "Signed out" : "Member sign-out:";
     case "member.sign_in_refused": return own ? `Refused a sign-in as them, because ${after.reason}` : `Refused a sign-in, because ${after.reason}:`;

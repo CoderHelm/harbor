@@ -655,3 +655,31 @@ async fn whoever_goes_away_leaves_no_place_taken(pool: PgPool) {
     let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE until > now()").fetch_one(&c.f.pool).await.unwrap();
     assert_eq!(taken, 0);
 }
+
+/// Made up names that the system is slow to answer for.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_who_come_over_never_take_the_place_of_a_door(pool: PgPool) {
+    let c = at_the_door(pool, far::CODE).await;
+    let (_, door) = gate(&c, "Front", None).await;
+    c.f.app.read(Uuid::now_v7(), harbor::reader::outside::Question::Ready).await.unwrap();
+    let (link, address) = (c.f.link().await, format!("https://{}", far::members_host(far::CODE)));
+    c.far.next.lock().unwrap().extend([Trouble::Silent; 14]);
+    let mut coming = tokio::task::JoinSet::new();
+    for n in 0..14 {
+        let (app, link, address) = (c.f.app.clone(), link.clone(), address.clone());
+        coming.spawn(async move { wire::whose(&app, &link, &address, &format!("X{n}"), "made-up", Duration::from_secs(3)).await });
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    c.far.next.lock().unwrap().clear();
+    let places: Vec<i32> =
+        sqlx::query_scalar("SELECT place FROM platform.connected_call WHERE until > now() ORDER BY place").fetch_all(&c.f.pool).await.unwrap();
+    let began = Instant::now();
+    assert_eq!(at_gate(&door).await.0, json!(true));
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+    let missed: i32 = sqlx::query_scalar("SELECT missed FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!((missed, c.far.calls("/entry")), (0, 1), "the door had its answer from the other system, with {places:?} taken");
+    assert_eq!(places, [13, 14, 15]);
+    while let Some(ended) = coming.join_next().await {
+        assert!(matches!(ended.unwrap(), Ended::NotReached(_)));
+    }
+}

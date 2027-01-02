@@ -127,7 +127,7 @@ pub async fn tidy(pool: &PgPool) -> Result<()> {
         "DELETE FROM members.proof_used WHERE expires_at < now()",
         "DELETE FROM members.rate WHERE starts_at < now() - interval '1 day'",
         "DELETE FROM members.token t USING members.session s WHERE s.id = t.session_id
-           AND ((t.kind = 'access' AND t.expires_at < now()) OR s.expires_at < now() OR s.ended_at < now() - interval '7 days')",
+           AND ((t.kind IN ('access', 'over_access') AND t.expires_at < now()) OR s.expires_at < now() OR s.ended_at < now() - interval '7 days')",
         // A code nobody came to collect.
         "DELETE FROM members.session WHERE code_used_at IS NULL AND code_expires_at < now() - interval '1 day'",
     ] {

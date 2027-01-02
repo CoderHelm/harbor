@@ -2,6 +2,7 @@
 //! `reader::carry`, in this program or in a function of its own.
 
 use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use super::Link;
 use crate::app::App;
 use crate::error::Result;
-use crate::reader::carry::{self, Brought, Errand, MemberSignIn, WHOLE, What};
+use crate::reader::carry::{self, Brought, Errand, MemberSignIn, WHOLE, What, member_host};
 use crate::reader::outside::seal_sign_in;
 
 /// The invented system with everything that is on its way to it.
@@ -28,6 +29,11 @@ const NO_WAY: &str = "The demo calls no other system.";
 const AT_ONCE: i32 = 12;
 /// How many of them can be changes. The others are for doors.
 const CHANGES_AT_ONCE: i32 = 8;
+/// The places of members who come over with their sign-in. They are beside the others, so that whoever sends made up names
+/// takes none from a door.
+const COMING_OVER: RangeInclusive<i32> = 13..=15;
+/// What is said of a request that found no place.
+pub const BUSY: &str = "Too many requests were waiting for this system.";
 /// How long a change waits for its turn before it ends as not done.
 const TURN: Duration = Duration::from_secs(4);
 /// The same for a question. A crowd at the doors gets its turn in this time, and with a slow system nobody stands waiting.
@@ -65,23 +71,24 @@ struct Turn {
 
 impl Turn {
     /// A free place, or nothing when none becomes free in time. A question leaves the places of changes for last.
-    async fn wait(app: &App, connection: Uuid, (places, length): (i32, Duration), within: Duration) -> Result<Option<Self>> {
+    async fn wait(app: &App, connection: Uuid, (places, length): (RangeInclusive<i32>, Duration), within: Duration) -> Result<Option<Self>> {
         let (call, end) = (Uuid::now_v7(), Instant::now() + within);
         // Soon at first, since of many who come at once only one gets the place that all of them saw free.
         let mut wait = Duration::from_millis(5);
         loop {
             let mine: Option<i32> = sqlx::query_scalar(
                 "INSERT INTO platform.connected_call (connection_id, place, call_id, until)
-                 SELECT $1, n, $2, now() + make_interval(secs => $4) FROM generate_series(1, $3) n
+                 SELECT $1, n, $2, now() + make_interval(secs => $4) FROM generate_series($6, $3) n
                  WHERE NOT EXISTS (SELECT 1 FROM platform.connected_call c WHERE c.connection_id = $1 AND c.place = n AND c.until > now()) ORDER BY n <= $5, random() LIMIT 1
                  ON CONFLICT (connection_id, place) DO UPDATE SET call_id = excluded.call_id, until = excluded.until WHERE connected_call.until <= now()
                  RETURNING place",
             )
             .bind(connection)
             .bind(call)
-            .bind(places)
+            .bind(places.end())
             .bind((within + length + Duration::from_secs(2)).as_secs_f64())
             .bind(CHANGES_AT_ONCE)
+            .bind(places.start())
             .fetch_optional(&app.pool)
             .await?;
             if mine.is_some() {
@@ -137,9 +144,10 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
     }
     let changes = matches!(what, What::Act(_));
     let (places, patience) = match what {
-        What::Act(_) => ((CHANGES_AT_ONCE, WHOLE), TURN),
-        What::Find(..) => ((AT_ONCE, within), TURN),
-        What::Ask(_) | What::SignIn(_) => ((AT_ONCE, within), TURN_TO_ASK.min(within)),
+        What::Act(_) => ((1..=CHANGES_AT_ONCE, WHOLE), TURN),
+        What::Find(..) => ((1..=AT_ONCE, within), TURN),
+        What::Ask(_) => ((1..=AT_ONCE, within), TURN_TO_ASK.min(within)),
+        What::SignIn(_) => ((COMING_OVER, within), TURN.min(within)),
     };
     let began = Instant::now();
     let (its, connection) = (app.clone(), link.connection);
@@ -147,7 +155,7 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
     let waited = tokio::spawn(async move { Turn::wait(&its, connection, places, patience).await }).await;
     let turn = match waited.unwrap_or_else(|e| Err(anyhow::Error::from(e).into())) {
         Ok(Some(turn)) => turn,
-        Ok(None) => return Err(Silence::NotSent("Too many requests were waiting for this system.")),
+        Ok(None) => return Err(Silence::NotSent(BUSY)),
         Err(e) => {
             tracing::error!(error = %e, "a request to another system found no place");
             return Err(Silence::NotSent("Harbor could not send it."));
@@ -296,6 +304,9 @@ pub async fn ask(app: &App, link: &Link, ask: &Ask, within: Duration) -> Ended<W
 pub async fn whose(app: &App, link: &Link, address: &str, name: &str, token: &str, within: Duration) -> Ended<SignedIn> {
     let asked = async {
         if is_invented(link) {
+            if !member_host(address).is_some_and(|host| link.connector.members_hosts(&link.settings).contains(&host)) {
+                return Ended::NotReached("That is not an address of this system.".into());
+            }
             let place = Place { settings: &link.settings, mark: "", time_zone: &link.time_zone };
             let member = |mut call: Call| {
                 call.headers.push(("authorization".into(), pretend::basic(name, token)));
@@ -303,7 +314,7 @@ pub async fn whose(app: &App, link: &Link, address: &str, name: &str, token: &st
             };
             return whose_sign_in(&*link.connector, place, name, member, |call| invented_answer(app, link, call)).await;
         }
-        let sealed = match seal_sign_in(&app.files, app.team_id(), link.connection, address, token).await {
+        let sealed = match seal_sign_in(&app.files, app.team_id(), link.connection, address, (name, token)).await {
             Ok(Some(sealed)) => sealed,
             Ok(None) => return Ended::NotReached("Harbor has no key to seal a sign-in with yet.".into()),
             Err(e) => {
@@ -311,7 +322,7 @@ pub async fn whose(app: &App, link: &Link, address: &str, name: &str, token: &st
                 return Ended::NotReached("Harbor could not send it.".into());
             }
         };
-        let theirs = MemberSignIn { address: address.into(), name: name.into(), sealed };
+        let theirs = MemberSignIn { address: address.into(), sealed };
         match away(app, link, Uuid::now_v7(), What::SignIn(theirs), within).await {
             Ok(Brought::SignIn(said)) => said,
             Err(Silence::NotSent(why)) => Ended::NotReached(why.into()),

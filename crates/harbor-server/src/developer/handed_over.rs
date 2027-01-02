@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
-use harbor_core::acting::{Ended, SignedIn, find};
+use harbor_core::acting::{Ended, Settings, SignedIn, find};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -37,6 +37,11 @@ const WITHIN: Duration = Duration::from_secs(10);
 const AGAIN_AFTER: TimeDelta = TimeDelta::days(1);
 /// The same phone may ask at once again when the answer was lost.
 const LOST_WITHIN: TimeDelta = TimeDelta::minutes(1);
+/// After so many that the other system did not know, one after the other, nobody comes over for a while.
+const REFUSED_IN_A_ROW: i32 = 30;
+const PAUSE_MINUTES: i32 = 15;
+/// Why a sign-in ended that no person ended.
+const SWITCHED_OFF: &str = "hand_over_off";
 
 /// The routes such a sign-in is good for. Every other one refuses it, also one that is added later.
 pub fn may_call(method: &Method, route: &str) -> bool {
@@ -92,7 +97,9 @@ struct Before {
     app_id: Uuid,
     key_print: String,
     renewed_at: DateTime<Utc>,
-    ended: bool,
+    ended_why: Option<String>,
+    /// Ended, or its time is over.
+    over: bool,
 }
 
 /// Turns the sign-in of a member in the other system into one here.
@@ -118,12 +125,12 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     }
     count(&app.pool, None, &limits::HAND_OVER_HERE, from).await?;
     let it = Asked { app, site, proof, scopes, device: oauth::device(headers) };
-    let on: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT connection_id, address FROM platform.hand_over WHERE on_since IS NOT NULL AND ($1::uuid IS NULL OR connection_id = $1)")
+    let on: Vec<(Uuid, String, bool)> =
+        sqlx::query_as("SELECT connection_id, address, coalesce(paused_until > now(), false) FROM platform.hand_over WHERE on_since IS NOT NULL AND ($1::uuid IS NULL OR connection_id = $1)")
             .bind(ask.audience.as_deref().and_then(|a| a.parse::<Uuid>().ok()))
             .fetch_all(&app.pool)
             .await?;
-    let [(connection, address)] = on.as_slice() else {
+    let [(connection, address, paused)] = on.as_slice() else {
         return Err(refuse(400, "invalid_target", "This is not switched on. Where it is on for several systems, name the connection in audience."));
     };
     count(&app.pool, None, &limits::HAND_OVER_NAME, &format!("{connection} {name}")).await?;
@@ -131,7 +138,15 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     let Some(asks) = a_link(app, *connection).await? else {
         return Err(it.refused(None, "no club uses the other system for entry any more").await?);
     };
-    let key = match wire::whose(app, &asks, address, name, token, WITHIN).await {
+    if *paused {
+        return Err(by_email());
+    }
+    let said = wire::whose(app, &asks, address, name, token, WITHIN).await;
+    // Nobody was asked when there was no place, so that says nothing about the sign-ins.
+    if !matches!(&said, Ended::NotReached(why) if why == wire::BUSY) {
+        heard(app, &asks, matches!(said, Ended::Said(SignedIn::As(_)))).await?;
+    }
+    let key = match said {
         Ended::Said(SignedIn::As(key)) => key,
         Ended::Said(SignedIn::Nobody) => return Err(it.refused(None, "the other system does not know this sign-in").await?),
         Ended::Said(SignedIn::Unclear) => return Err(it.refused(None, "the other system did not answer clearly").await?),
@@ -152,6 +167,32 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
         return Err(it.refused(None, "the import has nobody for this sign-in, or more than one").await?);
     };
     it.sign_in(*connection, *person).await.map(Some)
+}
+
+/// Counts refusals in a row. Many of them stop this way of signing in for a while, and nothing else: doors have a count of
+/// their own. An administrator sees it in the activity and beside the switch.
+async fn heard(app: &App, asks: &Link, good: bool) -> Result<()> {
+    if good {
+        sqlx::query("UPDATE platform.hand_over SET refused = 0 WHERE connection_id = $1 AND refused > 0").bind(asks.connection).execute(&app.pool).await?;
+        return Ok(());
+    }
+    let mut tx = app.pool.begin().await?;
+    let stopped: Option<bool> = sqlx::query_scalar(
+        "UPDATE platform.hand_over SET refused = CASE WHEN refused + 1 >= $2 THEN 0 ELSE refused + 1 END,
+           paused_until = CASE WHEN refused + 1 >= $2 THEN now() + make_interval(mins => $3) END
+         WHERE connection_id = $1 AND on_since IS NOT NULL AND coalesce(paused_until <= now(), true) RETURNING paused_until IS NOT NULL",
+    )
+    .bind(asks.connection)
+    .bind(REFUSED_IN_A_ROW)
+    .bind(PAUSE_MINUTES)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if stopped == Some(true) {
+        let after = json!({ "system": asks.connector.about().name, "refused": REFUSED_IN_A_ROW, "minutes": PAUSE_MINUTES });
+        audit(&mut tx, &json!({ "kind": "harbor", "name": "Harbor" }), "hand_over.paused", ("connection", asks.connection), None, None, Some(after)).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// A club that asks the other system at its doors. Any of them will do, since they share the connection.
@@ -212,7 +253,8 @@ impl Asked<'_> {
             return no("they are signed in on another phone").await;
         }
         let before: Option<Before> = sqlx::query_as(
-            "SELECT h.session_id, s.app_id, h.key_print, h.renewed_at, s.ended_at IS NOT NULL AS ended
+            "SELECT h.session_id, s.app_id, h.key_print, h.renewed_at, s.ended_why,
+               s.ended_at IS NOT NULL OR least(s.expires_at, s.idle_until) <= now() AS over
              FROM members.handed_over h JOIN members.session s ON s.id = h.session_id WHERE h.person_id = $1 FOR UPDATE",
         )
         .bind(person)
@@ -220,13 +262,21 @@ impl Asked<'_> {
         .await?;
         let session = match before {
             None => self.first(&mut tx, connection, person, club).await?,
-            Some(b) if b.ended => {
+            // Nobody ended it but the switch. Both answers were given anew, so this is a new one.
+            Some(b) if b.ended_why.as_deref() == Some(SWITCHED_OFF) => self.first(&mut tx, connection, person, club).await?,
+            Some(b) if b.ended_why.is_some() => {
                 drop(tx);
                 return no("the sign-in that came over was ended").await;
             }
             Some(b) if b.key_print != self.proof.print || b.app_id != self.site.id => {
-                drop(tx);
-                return no("they are signed in on another phone").await;
+                // A phone whose time is over is not signed in any more, so this one takes its place.
+                if b.over {
+                    oauth::end_by(&mut tx, b.session_id, "by_member", &self.actor()).await?;
+                    self.first(&mut tx, connection, person, club).await?
+                } else {
+                    drop(tx);
+                    return no("they are signed in on another phone").await;
+                }
             }
             Some(b) => {
                 let age = Utc::now() - b.renewed_at;
@@ -243,16 +293,21 @@ impl Asked<'_> {
         Ok(made)
     }
 
+    /// A new sign-in. The day they first came over stays, since an email that is newer than it has to be checked.
     async fn first(&self, tx: &mut PgConnection, connection: Uuid, person: Uuid, club: Uuid) -> Result<Uuid> {
         let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO members.handed_over (person_id, connection_id, club_id, session_id, key_print) VALUES ($1, $2, $3, $4, $5)")
-            .bind(person)
-            .bind(connection)
-            .bind(club)
-            .bind(id)
-            .bind(&self.proof.print)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO members.handed_over (person_id, connection_id, club_id, session_id, key_print) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (person_id) DO UPDATE SET connection_id = excluded.connection_id, club_id = excluded.club_id, session_id = excluded.session_id,
+               key_print = excluded.key_print, renewed_at = now()",
+        )
+        .bind(person)
+        .bind(connection)
+        .bind(club)
+        .bind(id)
+        .bind(&self.proof.print)
+        .execute(&mut *tx)
+        .await?;
         // They proved nothing to Harbor, so whatever asks for that asks them again. The database knows when it ends.
         sqlx::query(
             "INSERT INTO members.session (id, app_id, person_id, email, scopes, device, code_hash, code_expires_at, code_used_at, redirect, challenge, key_print, key_point, ways, proved_at, last_used_at, expires_at)
@@ -298,8 +353,8 @@ impl Asked<'_> {
 /// Since which day a phone that came over is signed in for one of these people, for the email with the code.
 pub async fn since(db: &mut PgConnection, people: &[Uuid]) -> Result<Option<NaiveDate>> {
     Ok(sqlx::query_scalar(
-        "SELECT min((h.made_at AT TIME ZONE k.time_zone)::date) FROM members.handed_over h JOIN members.session s ON s.id = h.session_id JOIN platform.club k ON k.id = h.club_id
-         WHERE h.person_id = ANY ($1) AND s.ended_at IS NULL AND s.expires_at > now()",
+        "SELECT min((s.created_at AT TIME ZONE k.time_zone)::date) FROM members.handed_over h JOIN members.session s ON s.id = h.session_id JOIN platform.club k ON k.id = h.club_id
+         WHERE h.person_id = ANY ($1) AND s.ended_at IS NULL AND least(s.expires_at, s.idle_until) > now()",
     )
     .bind(people)
     .fetch_one(db)
@@ -307,20 +362,22 @@ pub async fn since(db: &mut PgConnection, people: &[Uuid]) -> Result<Option<Naiv
 }
 
 /// Somebody signs in by themselves while a phone that came over is signed in as them. That phone goes out. False when the
-/// email is newer than that phone, or changed a short time ago: then the desk has to look who it is.
+/// email is newer than that phone, or changed a short time ago: then the desk has to look who it is. A phone whose time is over
+/// stands in nobody's way.
 pub async fn settle(tx: &mut PgConnection, person: Uuid, email: &str, actor: &Value) -> Result<bool> {
-    let row: Option<(Uuid, bool)> = sqlx::query_as(
-        "SELECT h.session_id,
+    let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
+        "SELECT h.session_id, s.ended_at IS NOT NULL OR least(s.expires_at, s.idle_until) <= now(),
            EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = h.person_id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = $2 AND c.created_at < h.made_at)
            AND NOT EXISTS (SELECT 1 FROM members.email_change e WHERE e.person_id = h.person_id AND (e.made_at > now() - interval '30 days' OR (e.email = $2 AND e.made_at > h.made_at)))
-         FROM members.handed_over h JOIN members.session s ON s.id = h.session_id WHERE h.person_id = $1 AND s.ended_at IS NULL FOR UPDATE OF h",
+         FROM members.handed_over h JOIN members.session s ON s.id = h.session_id WHERE h.person_id = $1 AND (s.ended_at IS NULL OR s.ended_why = $3) FOR UPDATE OF h",
     )
     .bind(person)
     .bind(email)
+    .bind(SWITCHED_OFF)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((session, known)) = row else { return Ok(true) };
-    if !known {
+    let Some((session, over, known)) = row else { return Ok(true) };
+    if !known && !over {
         return Ok(false);
     }
     oauth::end_by(tx, session, "by_member", actor).await?;
@@ -338,11 +395,19 @@ pub struct HandOver {
     pub system: String,
     #[serde(skip)]
     connector: String,
+    #[serde(skip)]
+    settings: sqlx::types::Json<Settings>,
+    /// The hosts where that system can be asked as a member. No other is taken.
+    #[sqlx(skip)]
+    #[schema(example = json!(["members.example.com"]))]
+    pub hosts: Vec<String>,
     /// Where the members' app asks that system.
     #[schema(example = "https://members.example.com")]
     pub address: Option<String>,
     /// Since when it is on. Empty while it is off.
     pub on_since: Option<DateTime<Utc>>,
+    /// Until when nobody comes over, because that system did not know many sign-ins in a row. Members sign in by email then.
+    pub paused_until: Option<DateTime<Utc>>,
     /// Phones that are signed in by it now.
     pub signed_in: i64,
     /// Send it in `If-Match` to change this. 0 before the first time.
@@ -358,14 +423,16 @@ pub struct HandOverFields {
     pub on: bool,
 }
 
-const ROWS: &str = "SELECT a.id AS connection_id, a.connector, h.address, h.on_since, coalesce(h.version, 0) AS version,
+const ROWS: &str = "SELECT a.id AS connection_id, a.connector, a.settings, h.address, h.on_since, CASE WHEN h.on_since IS NOT NULL AND h.paused_until > now() THEN h.paused_until END AS paused_until, coalesce(h.version, 0) AS version,
     (SELECT count(*) FROM members.handed_over o JOIN members.session s ON s.id = o.session_id WHERE o.connection_id = a.id AND s.ended_at IS NULL AND s.expires_at > now()) AS signed_in
   FROM platform.app_connection a LEFT JOIN platform.hand_over h ON h.connection_id = a.id";
 
 /// Only systems whose members' app Harbor knows how to ask.
 fn named(mut row: HandOver) -> Option<HandOver> {
-    let about = find(&row.connector)?.about();
+    let it = find(&row.connector)?;
+    let about = it.about();
     row.system = about.name.into();
+    row.hosts = it.members_hosts(&row.settings);
     (!about.members.is_empty() && about.codes_begin.is_some()).then_some(row)
 }
 
@@ -395,15 +462,25 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(connection): Path
     let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let address = body.address.trim().trim_end_matches('/').to_ascii_lowercase();
-    if address.len() > 260 || member_host(&address).is_none() {
+    let Some(host) = member_host(&address).filter(|_| address.len() <= 260) else {
         return Err(Error::invalid("address", "Write it like https://members.example.com, with nothing after the host."));
-    }
+    };
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/member-sign-in/hand-over/{connection}"));
     let tx = &mut change.tx;
     sqlx::query("SELECT 1 FROM platform.app_connection WHERE id = $1 FOR UPDATE").bind(connection).execute(&mut **tx).await?;
     let before = one(tx, connection).await?;
     if before.version != expected {
         return Err(Error::stale());
+    }
+    // It can always be switched off, also when the system has moved.
+    if !before.hosts.contains(&host) && (body.on || before.address.as_ref() != Some(&address)) {
+        let own: Vec<String> = before.hosts.iter().map(|h| format!("https://{h}")).collect();
+        let text = if own.is_empty() {
+            format!("Save the settings of the connection to {} first.", before.system)
+        } else {
+            format!("Members of {} sign in at {}. Harbor shows their sign-in to no other address.", before.system, own.join(" or "))
+        };
+        return Err(Error::invalid("address", &text));
     }
     if body.on && before.on_since.is_none() {
         let asked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.connected WHERE connection_id = $1 AND 'access' = ANY (areas))")
@@ -416,7 +493,9 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(connection): Path
     }
     sqlx::query(
         "INSERT INTO platform.hand_over AS h (connection_id, address, on_since) VALUES ($1, $2, CASE WHEN $3 THEN now() END)
-         ON CONFLICT (connection_id) DO UPDATE SET address = excluded.address, on_since = CASE WHEN $3 THEN coalesce(h.on_since, now()) END, version = h.version + 1, updated_at = now()",
+         ON CONFLICT (connection_id) DO UPDATE SET address = excluded.address, on_since = CASE WHEN $3 THEN coalesce(h.on_since, now()) END,
+           refused = CASE WHEN h.on_since IS NULL THEN 0 ELSE h.refused END, paused_until = CASE WHEN h.on_since IS NOT NULL THEN h.paused_until END,
+           version = h.version + 1, updated_at = now()",
     )
     .bind(connection)
     .bind(&address)

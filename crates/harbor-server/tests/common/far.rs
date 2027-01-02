@@ -60,6 +60,9 @@ impl Connector for Far {
     fn members_code(&self, reply: &Reply) -> Option<String> {
         Pretend.members_code(reply)
     }
+    fn members_hosts(&self, _: &Settings) -> Vec<String> {
+        vec![members_host(self.0)]
+    }
     fn is_called(&self, person: &str, name: &str) -> bool {
         Pretend.is_called(person, name)
     }

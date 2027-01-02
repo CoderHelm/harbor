@@ -745,6 +745,10 @@ impl Connector for Pretend {
         read(reply)?.ok()?["text"].as_str().map(Into::into)
     }
 
+    fn members_hosts(&self, _: &Settings) -> Vec<String> {
+        vec!["members.example.com".into()]
+    }
+
     fn is_called(&self, person: &str, name: &str) -> bool {
         person == name
     }

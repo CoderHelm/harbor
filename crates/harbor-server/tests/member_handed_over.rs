@@ -399,6 +399,136 @@ async fn a_new_email_does_not_take_the_place_of_a_phone(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_sign_in_that_ran_out_stands_in_nobodys_way(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let first = c.ada().await;
+    let tries = async |email: &str| {
+        let page = c.w.open(&[]).await;
+        let said = page.by_code(email).await;
+        if said.text.contains("data-passkey=\"new\"") { page.post("/v1/oauth/go-on", &[]).await } else { said }
+    };
+    follows(&c.f, "INSERT INTO people.person_contact (id, person_id, kind, value) VALUES (gen_random_uuid(), '{ada}', 'email', 'new@example.com')").await;
+    assert_eq!(tries("new@example.com").await.status, 403);
+    // Whatever turns somebody away is seen at the desk, and can be ended there.
+    let at_desk = format!("/v1/people/{}/sign-ins", c.f.ada);
+    assert_eq!(c.staff.get(&at_desk).await.body.as_array().unwrap().len(), 1);
+
+    // Another phone after the first one ran out is the one phone of the member.
+    c.w.run("UPDATE members.session SET expires_at = now() - interval '1 minute' WHERE 'handed_over' = ANY (ways)").await;
+    let (old, new) = (&c.phone, Device::new());
+    assert_eq!(c.come(&new, "P1", ADAS).await.status, 200);
+    assert_eq!((c.come(old, "P1", ADAS).await.error(), c.cards(&first).await.status), ("sign_in_needed", 401));
+    assert_eq!(tries("new@example.com").await.status, 403, "the newer email does not become older by that");
+
+    for over in ["expires_at", "idle_until"] {
+        sqlx::query("UPDATE members.session SET ended_at = NULL, ended_why = NULL, expires_at = now() + interval '1 day', idle_until = now() + interval '1 day' WHERE id = (SELECT session_id FROM members.handed_over)").execute(&c.f.pool).await.unwrap();
+        c.w.run("UPDATE members.session SET ended_at = now(), ended_why = 'signed_out' WHERE ways <> '{handed_over}' AND ended_at IS NULL").await;
+        assert_eq!(tries("new@example.com").await.status, 403);
+        let sql = format!("UPDATE members.session SET {over} = now() - interval '1 minute' WHERE 'handed_over' = ANY (ways)");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&c.f.pool).await.unwrap();
+        let said = tries("new@example.com").await;
+        assert_eq!(said.status, 303, "{over}: {}", said.text);
+        assert_eq!(c.w.count("SELECT count(*) FROM members.session WHERE 'handed_over' = ANY (ways) AND ended_at IS NULL").await, 0, "{over}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn switched_on_again_they_come_over_anew_and_whoever_was_signed_out_does_not(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let mut version = 1;
+    let mut switch = async |on: bool| {
+        let done = c.switch(version, ADDRESS, on).await;
+        assert_eq!(done.status, 200, "{}", done.body);
+        version += 1;
+    };
+    let first = c.ada().await;
+    switch(false).await;
+    assert_eq!(c.cards(&first).await.status, 401);
+    switch(true).await;
+    assert_eq!(c.cards(&first).await.status, 401, "nothing from before is good again");
+    assert_eq!(c.come(&c.phone, "P1", CLEOS).await.error(), "sign_in_needed", "the other system is asked again");
+    c.f.next(&[Fault::Down]).await;
+    assert_eq!(c.come(&c.phone, "P1", ADAS).await.error(), "sign_in_needed");
+    let second = c.ada().await;
+    assert_eq!(c.cards(&second).await.status, 200);
+    assert!(about(c.ends_in().await, 7));
+
+    // The desk signs her out everywhere, and the switch does not bring her back.
+    let out = async || {
+        let out = c.staff.send("DELETE", &format!("/v1/people/{}/sign-ins", c.f.ada), None, None).await;
+        assert_eq!(out.status, 204, "{}", out.body);
+    };
+    out().await;
+    switch(false).await;
+    switch(true).await;
+    assert_eq!((c.come(&c.phone, "P1", ADAS).await.error(), c.why().await.as_str()), ("sign_in_needed", "the sign-in that came over was ended"));
+
+    // The same when it was the desk, or she herself, while it was off.
+    let cleos = Device::new();
+    for herself in [false, true] {
+        c.w.run("DELETE FROM members.handed_over").await;
+        let came = c.come(&cleos, "P3", CLEOS).await;
+        assert_eq!(came.status, 200, "{}", came.text);
+        switch(false).await;
+        if herself {
+            let gone = c.w.call("POST", "/v1/oauth/revoke", &[], Some(&[("client_id", &c.w.key), ("token", text(&came.body, "refresh_token"))])).await;
+            assert_eq!(gone.status, 200, "{}", gone.text);
+        } else {
+            let cleo: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Cleo'").fetch_one(&c.f.pool).await.unwrap();
+            assert_eq!(c.staff.send("DELETE", &format!("/v1/people/{cleo}/sign-ins"), None, None).await.status, 204);
+        }
+        switch(true).await;
+        assert_eq!(c.come(&cleos, "P3", CLEOS).await.error(), "sign_in_needed", "herself: {herself}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn many_refusals_in_a_row_stop_it_for_a_while_and_no_door(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let made_up = async |from: i32, to: i32| {
+        for n in from..to {
+            assert_eq!(c.come(&c.phone, &format!("X{n}"), "made-up").await.error(), "sign_in_needed");
+        }
+    };
+    let state = || async { c.staff.get("/v1/member-sign-in/hand-over").await.body[0]["paused_until"].clone() };
+    made_up(0, 29).await;
+    c.ada().await;
+    made_up(29, 58).await;
+    assert_eq!(state().await, Value::Null, "somebody came over in between");
+    made_up(58, 59).await;
+    assert!(state().await.is_string(), "an administrator sees until when");
+    c.later(2).await;
+    assert_eq!(c.come(&c.phone, "P1", ADAS).await.error(), "sign_in_needed", "nobody is asked about now");
+    let quiet: (i32, bool) = sqlx::query_as("SELECT missed, quiet_until IS NULL FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(quiet, (0, true), "the doors go on asking");
+    let lines = c.w.count("SELECT count(*) FROM platform.audit_log WHERE action = 'hand_over.paused' AND actor ->> 'kind' = 'harbor'").await;
+    assert_eq!(lines, 1);
+    c.w.run("UPDATE platform.hand_over SET paused_until = now()").await;
+    assert_eq!((c.come(&c.phone, "P1", ADAS).await.status, state().await), (200, Value::Null));
+}
+
+/// The release before this one asks for these kinds, and would give a sign-in of its own everything the app may do.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn its_tokens_are_of_a_kind_that_no_older_release_takes(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let came = c.come(&c.phone, "P1", ADAS).await;
+    let old = async || c.w.count("SELECT count(*) FROM members.token WHERE kind IN ('access', 'refresh')").await;
+    assert_eq!((old().await, c.w.count("SELECT count(*) FROM members.token").await), (0, 2));
+    assert_eq!(c.cards(text(&came.body, "access_token")).await.status, 200);
+    let proof = c.w.fresh(&c.phone).await;
+    let next = c.w.refresh(&[("dpop", &proof)], &came.body).await;
+    assert_eq!((next.status, old().await), (200, 0), "{}", next.text);
+    assert_eq!(c.cards(text(&came.body, "access_token")).await.status, 401, "only ever one");
+    assert_eq!(c.cards(text(&next.body, "access_token")).await.status, 200);
+    // Nor is one of them good as the other.
+    assert_eq!(c.cards(text(&next.body, "refresh_token")).await.status, 401);
+    for kind in ["access", "refresh"] {
+        sqlx::query("UPDATE members.token SET kind = $1 WHERE used_at IS NULL").bind(kind).execute(&c.f.pool).await.unwrap();
+        assert_eq!(c.cards(text(&next.body, "access_token")).await.status, 401, "{kind}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_database_holds_the_end(pool: PgPool) {
     let c = switched_on(pool).await;
     c.ada().await;
@@ -456,6 +586,11 @@ async fn an_administrator_switches_it_on_and_off(pool: PgPool) {
     ] {
         assert_eq!(c.switch(0, bad, true).await.status, 422, "{bad}");
     }
+    // A real name all the same, and not one where this system asks its members.
+    for other in ["https://members.example.org", "https://members.example.com.example.net", "https://example.com"] {
+        let no = c.switch(0, other, true).await;
+        assert!(no.status == 422 && no.body["detail"].as_str().unwrap().contains(ADDRESS), "{other}: {} {}", no.status, no.body);
+    }
     let manager = Browser::staff(&c.f.app, "max@example.com", &[("Club manager", None)]).await;
     let path = format!("/v1/member-sign-in/hand-over/{}", c.connection);
     let body = || Some(json!({ "address": ADDRESS, "on": true }));
@@ -510,6 +645,14 @@ async fn over_a_real_line_it_is_shown_to_one_address_only(pool: PgPool) {
     assert!(members.iter().all(|t| t.starts_with("GET /my/code ") && t.contains("authorization: Basic ") && !t.contains(KEY)), "{members:?}");
     assert!(harbors.iter().all(|t| t.contains(KEY) && !t.contains("Basic ") && !t.contains(ADAS)));
 
+    // Whatever stands in the database, a sign-in goes to an address of this system.
+    c.later(2).await;
+    let elsewhere = format!("https://{}", far::members_host(far::NAMED));
+    sqlx::query("UPDATE platform.hand_over SET address = $1").bind(&elsewhere).execute(&c.f.pool).await.unwrap();
+    assert_eq!(c.come(&c.phone, "P1", ADAS).await.error(), "sign_in_needed");
+    assert_eq!(far.heard().len(), heard.len());
+    sqlx::query("UPDATE platform.hand_over SET address = $1").bind(&address).execute(&c.f.pool).await.unwrap();
+
     // Where another function calls out, what waits for it is sealed, and for this address alone.
     c.f.app.reader = None;
     c.w.app = c.f.app.clone();
@@ -522,7 +665,7 @@ async fn over_a_real_line_it_is_shown_to_one_address_only(pool: PgPool) {
             let Some(key) = waiting else { continue };
             let file = files.get(&key).await.unwrap().unwrap();
             let said = String::from_utf8(file.clone()).unwrap();
-            assert!(said.contains("sign_in") && !said.contains(ADAS), "{said}");
+            assert!(said.contains("sign_in") && !said.contains(ADAS) && !said.contains("P1"), "{said}");
             let mut moved: carry::Errand = serde_json::from_slice(&file).unwrap();
             let What::SignIn(it) = &mut moved.what else { unreachable!() };
             it.address = format!("https://{}", far::members_host(far::NAMED));

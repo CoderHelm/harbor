@@ -293,7 +293,7 @@ impl FromRequestParts<App> for Member {
         let row: Option<Holder> = sqlx::query_as(
             "SELECT p.id, p.first_name || ' ' || p.last_name, s.id, s.scopes, s.app_id, s.proved_at, s.key_print, 'handed_over' = ANY (s.ways)
              FROM members.token t JOIN members.session s ON s.id = t.session_id JOIN people.person p ON p.id = s.person_id
-             WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",
+             WHERE t.hash = $1 AND t.kind = CASE WHEN 'handed_over' = ANY (s.ways) THEN 'over_access' ELSE 'access' END AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",
         )
         .bind(auth::hash(token))
         .fetch_optional(&app.pool)

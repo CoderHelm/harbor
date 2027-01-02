@@ -76,16 +76,30 @@ When a family shares one address, the page asks which adult it is, after the cod
 While a club is [connected](13-connected.md) to its current system, members who are signed in there in the club's own app can come over without typing anything. An administrator switches it on for one connection. It is off at first.
 
 1. Each time the app is opened, it sends the name and the token of that sign-in to `/v1/oauth/token`, with a proof of the phone's key. The client does this with `signIn.comeOver`.
-2. Harbor shows them once to the members' address of that system, which an administrator entered, and gets the entry code of whoever is signed in there.
+2. Harbor shows them once to the members' address of that system and gets the entry code of whoever is signed in there. An administrator enters that address, and Harbor takes only a host that belongs to the connected system.
 3. Harbor asks the same system over the club's own connection whose code that is.
 4. Both answers, the name and one imported record have to agree. Then the phone is signed in to Harbor.
 
-- The token is never stored or logged, and it is sent to no other address. The entry code is not kept, shown or used at a door.
+- The token is never stored or logged, and it is sent to no other address. Where another function calls out, the name and the token wait for it sealed. The entry code is not kept, shown or used at a door.
 - **It is good for entry and the member's own bookings.** Every other route answers `sign_in_needed`, also for a child of the member. Signing in with a code by email opens the rest.
 - **It lasts 7 days,** and the app gets another 7 by showing the token again, a day later at the earliest. From the switch it lasts 30 days, and then the member signs in by email.
-- **One phone for each member.** A second phone goes by email. That email says since when another phone has been signed in, and using the code signs that one out. An email that is newer than the phone's sign-in, or that changed in the last 30 days, does not count. The front desk checks it first.
+- **One phone for each member.** While it is signed in, a second phone goes by email. That email says since when another phone has been signed in, and using the code signs that one out. An email that is newer than the phone's sign-in, or that changed in the last 30 days, does not count. The front desk checks it first. It sees the phone on the member's page and can sign it out. A sign-in that ran out stands in nobody's way.
 - **Nobody is found by email here.** A child, somebody who is blocked, a closed record, no imported record or several, two answers that differ, and an answer that is late or unclear: each gets the same `sign_in_needed`, and staff read the reason in the activity.
-- Switching it off signs out every phone that came over.
+- **Doors come first.** Coming over has three places of its own among the calls to that system, and takes none from a door. After 30 sign-ins in a row that the system did not know, nobody comes over for 15 minutes, and members sign in by email. An administrator sees it in the activity and in `paused_until`.
+- Switching it off signs out every phone that came over. When it is switched on again, members come over anew, and the system is asked both questions again. Whoever was signed out by themselves or by the front desk signs in by email.
+
+Several members can share one phone, so the app tells Harbor about a change of its own user:
+
+```ts
+// Each time the app is opened, and after somebody signs in to it.
+const theirs = { name, token };
+if (!(await harbor.signIn.comeOver(theirs))) await harbor.signIn.start({ theirs });
+
+// When the app's own user signs out.
+await harbor.signIn.signOut();
+```
+
+`comeOver` with another name than before signs out whoever was signed in, and only then asks. When Harbor refuses the new one, nobody is signed in. Give `start` the same `theirs`, so that the client knows a member who signed in by email again. It keeps a hash of the name and the connection, and not the name. After `signOut` that member signs in by email the next time.
 
 ### Who is an adult
 

@@ -308,7 +308,7 @@ pub struct About {
     pub needs_door: bool,
     /// It can say which code somebody shows.
     pub gives_codes: bool,
-    /// The one call of the members' own app that gives the code of whoever is signed in there. It goes to another address,
+    /// The one call of the members' own app that gives the code of whoever is signed in there. It goes to one of [`Connector::members_hosts`],
     /// with the name and the sign-in of that member as `Authorization: Basic`. Empty when there is no such call.
     pub members: &'static [May],
     /// It can say whether what somebody was charged has ended.
@@ -560,7 +560,12 @@ pub trait Connector: Send + Sync {
     fn members_code(&self, _: &Reply) -> Option<String> {
         None
     }
-    /// Whether somebody who signs in there under this name is this person.
+    /// Every host where the members' own app asks this club's system. A member's sign-in is shown to no other.
+    fn members_hosts(&self, _: &Settings) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether somebody who signs in there under this name is this person. It compares the one id of that person there, and
+    /// never an email or anything else that two people can share.
     fn is_called(&self, _person: &str, _name: &str) -> bool {
         false
     }
