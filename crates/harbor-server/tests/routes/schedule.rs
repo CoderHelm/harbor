@@ -108,6 +108,7 @@ pub fn routes() -> Vec<Route> {
         ("addSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
         ("changeSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
         // It needs schedule.read as well, because the answer names what is booked.
+        ("readSpaceAhead", May("schedule.read", Its), query("setup_minutes=5&clearing_minutes=5")),
         ("divideSpace", May("schedule.write", Its), json!({ "rows": 1, "across": 2, "parts": [] })),
         ("answerTeamInvite", May("bookings.write", Its), json!({ "state": "x" })),
         ("inviteToTeam", May("bookings.write", Its), json!({ "person_id": NOBODY })),
