@@ -4904,6 +4904,11 @@ pub async fn tell_until(
 ) -> anyhow::Result<()> {
     // No file means it was answered already.
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
+    if key.starts_with(provider::KEYS) {
+        let provider::ComparesKeys { look } = serde_json::from_slice(&bytes)?;
+        put_back(files, keys, &look, until).await?;
+        return files.remove(key).await;
+    }
     let mut ask: Ask = serde_json::from_slice(&bytes)?;
     let (begun, ended) = (format!("payments/begun/{}", ask.id), format!("payments/begun/{}.end", ask.id));
     let first = !ask.what.moves_money() || files.put_new(&begun, Vec::new()).await?;
@@ -4942,13 +4947,24 @@ pub async fn tell_until(
     gate.waits(&heard.ask.what, &heard.said, answer).await?;
     files.remove(key).await?;
     // The question is over, and nothing about the notices of others changes that.
-    let soon = (tokio::time::Instant::now() + provider::LOOKS_FOR).min(until - Duration::from_secs(5));
-    match tokio::time::timeout_at(soon, provider::read_again(files, keys, &heard.ask)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::error!(error = %e, "notices from before the keys changed could not be put back yet"),
-        Err(_) => tracing::warn!("time ran out before all notices from before the keys changed were put back"),
+    if let Err(e) = put_back(files, keys, &heard.ask, until).await {
+        tracing::error!(error = %e, "notices from before the keys changed could not be put back yet");
     }
     Ok(())
+}
+
+/// Puts back what was refused with other keys, for a while. What is left then has its turn with the next question or look.
+async fn put_back(
+    files: &crate::files::Files,
+    keys: &std::collections::HashMap<String, provider::Keys>,
+    ask: &Ask,
+    until: tokio::time::Instant,
+) -> anyhow::Result<()> {
+    let soon = (tokio::time::Instant::now() + provider::LOOKS_FOR).min(until - Duration::from_secs(5));
+    tokio::time::timeout_at(soon, provider::read_again(files, keys, ask)).await.unwrap_or_else(|_| {
+        tracing::warn!("time ran out before all notices from before the keys changed were put back");
+        Ok(())
+    })
 }
 
 /// The same for one that a queue announced, which can be days after it was made.
@@ -4958,6 +4974,9 @@ pub async fn tell_announced(
     key: &str,
     until: tokio::time::Instant,
 ) -> anyhow::Result<()> {
+    if key.starts_with(provider::KEYS) {
+        return tell_until(files, keys, key, until).await;
+    }
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
     let ask: Ask = serde_json::from_slice(&bytes)?;
     // The release before gave a notice a name that does not say whose it is. Under its own it is announced anew.

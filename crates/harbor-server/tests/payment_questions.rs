@@ -19,7 +19,7 @@ use chrono::{TimeDelta, Utc};
 #[cfg(feature = "aws")]
 use common::s3;
 use common::{app, with_person};
-use harbor::app::{App, Work};
+use harbor::app::{App, Job, Work};
 use harbor::asking::Asking;
 use harbor::billing::matching;
 use harbor::billing::payments::{self, Heard, heard, heard_file, tell};
@@ -3113,6 +3113,84 @@ async fn every_payment_it_could_be_is_shown_with_its_amount(pool: PgPool) {
         sqlx::query_scalar("SELECT subject_id FROM platform.audit_log WHERE action = 'payment.unread_passed'").fetch_all(&b.w.pool).await.unwrap();
     passed.sort();
     assert_eq!(passed, both);
+}
+
+impl Bucket {
+    /// The notice about a payment that somebody let go of, which came while the key for notices was wrong, more than an hour ago.
+    async fn came_with_the_wrong_key(&self, payment: Uuid) {
+        let wrong = HashMap::from([("pretend".into(), Keys { api_key: "test-key".into(), notice_secret: "0".repeat(64), ..Keys::default() })]);
+        tell(self.files(), &wrong, &self.came(payment).await).await.unwrap();
+        self.no_question_waits().await;
+        self.record().await;
+        assert_eq!(self.files().list("notices/unread").await.unwrap().len(), 1);
+        let Files::Folder(root) = self.files() else { unreachable!() };
+        let looked = std::fs::File::options().write(true).open(root.join(format!("notices/keys/{}", self.account().await))).unwrap();
+        looked.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3_600)).unwrap();
+    }
+
+    /// Adyen says that it was paid. Gives back the file that waits for the function.
+    async fn came(&self, payment: Uuid) -> String {
+        use tower::ServiceExt;
+        let psp = self.fake.books.lock().unwrap().taken[0].psp.clone();
+        let item = item("AUTHORISATION", &psp, "", &payment.to_string(), OWED, true, json!({}));
+        let body = json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": item }] }).to_string();
+        let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.account().await)).body(axum::body::Body::from(body)).unwrap();
+        assert!(harbor::app::router(common::program(&self.w.app).await).oneshot(r).await.unwrap().status().is_success());
+        self.files().list("payments/asks").await.unwrap().into_iter().find(|k| k.contains("/notice-")).unwrap()
+    }
+
+    async fn a_round_goes_by(&self) {
+        common::program(&self.w.app).await.run(Job::Follow, None).await.unwrap();
+    }
+
+    async fn paid_once(&self, payment: Uuid) {
+        assert_eq!(self.state(payment).await, "paid");
+        assert!(self.files().list("notices/unread").await.unwrap().is_empty());
+        assert_eq!(self.w.number("SELECT sum(taken_minor)::bigint FROM billing.payment WHERE club_id = $1").await, OWED);
+        assert_eq!(self.w.owes(0).await, 0);
+        self.w.sound().await;
+        // The next bill can be charged, and nobody has to see the front desk.
+        self.w.done("POST", "/v1/invoices", json!({ "account_id": self.w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": OWED }] })).await;
+        let pay = json!({ "account_id": self.w.accounts[0], "amount_minor": OWED, "how": "stored", "again": true });
+        let next = self.w.ask("POST", "/v1/payments", pay).await;
+        assert_eq!(next.status, StatusCode::CREATED, "{}", next.body);
+    }
+}
+
+/// Somebody enters the right key on a quiet day. Nobody else pays and no other notice comes.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_right_key_alone_is_enough_to_read_what_waits(pool: PgPool) {
+    let b = bucket(pool).await;
+    let payment = b.gone().await;
+    b.came_with_the_wrong_key(payment).await;
+    assert_eq!(b.charged_again().await.status, StatusCode::CONFLICT);
+    b.a_round_goes_by().await;
+    // The function reads what there is, and what goes back because of it.
+    for _ in 0..2 {
+        for key in b.files().list("payments/asks").await.unwrap() {
+            b.tell(&key).await;
+        }
+    }
+    b.record().await;
+    b.paid_once(payment).await;
+}
+
+/// The provider sends it once more in the moment in which the regular work has it read again.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_that_is_read_twice_at_once_is_booked_once(pool: PgPool) {
+    let b = bucket(pool).await;
+    let payment = b.gone().await;
+    b.came_with_the_wrong_key(payment).await;
+    b.came(payment).await;
+    b.a_round_goes_by().await;
+    for _ in 0..3 {
+        // The bucket can announce each of them twice as well.
+        let all = b.files().list("payments/asks").await.unwrap();
+        futures_util::future::join_all(all.iter().chain(&all).map(|key| b.tell(key))).await;
+    }
+    assert!(b.files().list("payments/answers").await.unwrap().len() > 1, "both were read");
+    tokio::join!(b.record(), b.record());
+    b.paid_once(payment).await;
 }
 
 /// Nobody can name a payment before there is one, so a clock that is wrong hides nothing.

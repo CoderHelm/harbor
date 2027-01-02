@@ -824,6 +824,92 @@ async fn each_key_for_notices_is_judged_by_its_own_news(pool: PgPool) {
     assert_eq!(w.app.files.list("notices/unread").await.unwrap().len(), 1);
 }
 
+/// The worker does not know the keys, so it has the function compare them. That costs one small file an hour for an account with
+/// notices that wait, and none of them is read again while the key is the same.
+#[sqlx::test]
+async fn the_regular_work_has_the_keys_compared_and_reads_nothing_twice(pool: PgPool) {
+    use base64::Engine;
+    let w = queued(pool).await;
+    let fake = Fake::start().await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off', provider = 'adyen', key_name = 'pretend'").execute(&w.pool).await.unwrap();
+    let off: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account").fetch_one(&w.pool).await.unwrap();
+    let on = fake.switch_on(&w.pool, w.club, ACCOUNT, &["card"]).await;
+    sqlx::query("UPDATE billing.provider_notice SET received_at = now() - interval '1 day'").execute(&w.pool).await.unwrap();
+    let files = &w.app.files;
+    let settings = json!({ "merchant_account": ACCOUNT, "environment": "test" });
+    let wrong = HashMap::from([("pretend".to_owned(), Keys { api_key: "k".into(), notice_secret: "0".repeat(64), ..Keys::default() })]);
+    let tell = async |key: &str| tell_announced(files, &wrong, key, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
+    let asked = async || files.list("payments/asks").await.unwrap();
+    let look = async || w.app.run(Job::Follow, None).await.unwrap();
+    look().await;
+    assert!(asked().await.is_empty(), "nothing waits");
+
+    for account in [off, on] {
+        let plain = json!({ "notificationItems": [{ "NotificationRequestItem": item("AUTHORISATION", "P1", "", "", 100, true, json!({})) }] });
+        let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(plain.to_string()) };
+        let ask = Ask {
+            id: id(TimeDelta::hours(2)),
+            provider_account: account,
+            provider: "adyen".into(),
+            key_name: "pretend".into(),
+            settings: settings.clone(),
+            what,
+        };
+        let key = format!("payments/asks/notice-{account}-{}.json", ask.id);
+        files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        tell(&key).await;
+    }
+    let kept = files.list("notices/unread").await.unwrap();
+    assert_eq!(kept.len(), 2);
+    look().await;
+    assert!(asked().await.is_empty(), "they were tried a moment ago");
+    let an_hour_later = |of: &[Uuid]| {
+        for key in kept.iter().cloned().chain(of.iter().map(|a| format!("notices/keys/{a}"))) {
+            stored(files, &key, TimeDelta::hours(1));
+        }
+    };
+    an_hour_later(&[off, on]);
+    look().await;
+    let mut both = [off, on].map(|a| format!("payments/asks/keys-{a}.json"));
+    both.sort();
+    assert_eq!(asked().await, both);
+    for key in &both {
+        tell(key).await;
+    }
+    assert!(asked().await.is_empty());
+    assert_eq!(files.list("notices/unread").await.unwrap(), kept);
+    for key in &kept {
+        assert!(!announced(files, key).await, "the key is the same, so it was not read again");
+    }
+    look().await;
+    assert!(asked().await.is_empty(), "once an hour is enough");
+
+    // The same for one whose signature is right and whose details nobody could get.
+    for key in &kept {
+        files.remove(key).await.unwrap();
+    }
+    let real = question(&w, a_notice(), TimeDelta::hours(3), TimeDelta::minutes(1)).await;
+    stored(files, &format!("notices/keys/{on}"), TimeDelta::hours(1));
+    look().await;
+    let key = format!("payments/asks/keys-{on}.json");
+    assert!(asked().await.contains(&key));
+    tell(&key).await;
+    look().await;
+    assert_eq!(asked().await, std::slice::from_ref(&real), "once an hour is enough here too");
+    files.remove(&real).await.unwrap();
+    for key in &kept {
+        files.put(key, b"{}".to_vec()).await.unwrap();
+    }
+
+    // One that cannot be asked about does not stop the other one, and the page says what waits.
+    an_hour_later(&[off, on]);
+    let (first, second) = (off.min(on), off.max(on));
+    files.put(&format!("payments/asks/keys-{first}.json/x"), Vec::new()).await.unwrap();
+    look().await;
+    assert!(files.get(&format!("payments/asks/keys-{second}.json")).await.unwrap().is_some());
+    assert_eq!(lines(&w).await.len(), 2);
+}
+
 #[sqlx::test]
 async fn a_late_notice_never_takes_a_card_back_to_an_older_expiry_date(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;

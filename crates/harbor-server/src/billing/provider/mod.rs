@@ -920,6 +920,17 @@ pub(super) fn file_of(ask: &Ask) -> String {
 }
 
 pub(super) const NOTICE: &str = "payments/asks/notice-";
+/// Asks the function that knows the keys whether an account has others by now. It has one name for each account, so they never pile up.
+pub(super) const KEYS: &str = "payments/asks/keys-";
+/// Where it is written down which keys were tried last, and by when it was stored, when that was.
+pub(super) const TRIED: &str = "notices/keys/";
+
+/// What such a file holds. No question has this shape, so nobody takes it for one.
+#[derive(Serialize, Deserialize)]
+pub(super) struct ComparesKeys {
+    pub look: Ask,
+}
+
 /// The job for an answer, by whose it is.
 pub(super) const HEARD: &str = "jobs/heard-";
 
@@ -1311,7 +1322,7 @@ pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask
 
 /// Where it is written with which keys the notices of an account were last looked for.
 fn seen_by(ask: &Ask) -> String {
-    format!("notices/keys/{}", ask.provider_account)
+    format!("{TRIED}{}", ask.provider_account)
 }
 
 fn names_of(keys: &HashMap<String, Keys>, ask: &Ask) -> String {
@@ -1352,7 +1363,8 @@ pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask:
         }
     }
     // Several can be stored at the same moment, so there may be a few more than are kept.
-    let unread = files.list_up_to(&format!("{UNREAD}/{}", ask.provider_account), 2 * KEEPS).await?;
+    let mut unread = files.list_up_to(&format!("{UNREAD}/{}", ask.provider_account), 2 * KEEPS).await?;
+    unread.sort_by_key(|file| super::waiting_work::made(file));
     if unread.is_empty() && !changed {
         return Ok(());
     }

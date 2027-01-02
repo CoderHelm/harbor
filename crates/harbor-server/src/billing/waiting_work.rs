@@ -4,7 +4,7 @@
 //! Harbor stores it once more, which announces it anew: soon at first and every six hours after a day. Questions about
 //! money are left out. The regular work asks a new one about every payment without an answer, by its own rules.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -32,6 +32,8 @@ const PRESS_LASTS: TimeDelta = TimeDelta::minutes(30);
 /// How long one round stores files again, and how many at once. Billing runs wait for the same regular work.
 const AT_MOST: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 16;
+/// How long ago the keys of an account were compared before it is done again. The regular work comes every five minutes.
+const COMPARED: TimeDelta = TimeDelta::minutes(50);
 
 /// When a file is stored again that was made then and stored last then.
 fn next(made: DateTime<Utc>, stored: DateTime<Utc>, first: TimeDelta) -> DateTime<Utc> {
@@ -204,6 +206,8 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
             unread.entry(account).or_default().push((made, token));
         }
     }
+    // What this could not do is said at the end.
+    let asked = compare_keys(app, unread.keys().copied().chain(all.iter().filter(|p| p.cause == "unread").map(|p| p.account)).collect(), until).await;
     let mut tx = app.pool.begin().await?;
     let accounts: HashMap<Uuid, Option<DateTime<Utc>>> = sqlx::query_as::<_, (Uuid, Option<DateTime<Utc>>)>(
         "SELECT p.id, (SELECT max(n.received_at) FROM billing.provider_notice n WHERE n.provider_account_id = p.id AND NOT n.found AND NOT (p.provider = 'adyen' AND n.kind LIKE '%.%')) FROM billing.provider_account p",
@@ -234,7 +238,7 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
     }
     let was: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.waiting_work)").fetch_one(&mut *tx).await?;
     if lines.is_empty() && !was {
-        return Ok(());
+        return asked;
     }
     sqlx::query("LOCK TABLE billing.waiting_work IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM billing.waiting_work").execute(&mut *tx).await?;
@@ -249,6 +253,47 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
             .await?;
     }
     tx.commit().await?;
+    asked
+}
+
+/// Has the function that knows the keys look whether somebody entered others since these accounts got notices that wait. It puts
+/// them back then. Otherwise nothing but a payment or another notice would do that, and a club can have a quiet day.
+async fn compare_keys(app: &App, waits: BTreeSet<Uuid>, until: Instant) -> Result<()> {
+    if waits.is_empty() {
+        return Ok(());
+    }
+    let before = Utc::now() - COMPARED;
+    let compared: HashMap<String, DateTime<Utc>> = app.files.list_with_times(provider::TRIED.trim_end_matches('/')).await?.into_iter().collect();
+    let mut due: Vec<(Option<DateTime<Utc>>, Uuid)> = waits
+        .into_iter()
+        .map(|id| (compared.get(&format!("{}{id}", provider::TRIED)).copied(), id))
+        .filter(|(at, _)| at.is_none_or(|at| at < before))
+        .collect();
+    // The one that waited longest comes first, so that each has its turn when time runs out.
+    due.sort();
+    let ids: Vec<Uuid> = due.into_iter().map(|d| d.1).collect();
+    let accounts: Vec<(Uuid, String, String, sqlx::types::Json<serde_json::Value>)> = sqlx::query_as(
+        "SELECT id, provider, key_name, settings FROM billing.provider_account WHERE id = ANY($1) AND provider <> $2 ORDER BY array_position($1, id)",
+    )
+    .bind(&ids)
+    .bind(provider::PRETEND)
+    .fetch_all(&app.pool)
+    .await?;
+    let failed = futures_util::stream::iter(accounts)
+        .take_while(|_| std::future::ready(Instant::now() < until))
+        .map(|(id, provider, key_name, settings)| async move {
+            let what = provider::What::Notice { headers: HashMap::new(), body: String::new() };
+            let look = Ask { id: Uuid::now_v7(), provider_account: id, provider, key_name, settings: settings.0, what };
+            let stored = async { app.files.put(&format!("{}{id}.json", provider::KEYS), serde_json::to_vec(&provider::ComparesKeys { look })?).await };
+            stored.await.inspect_err(|e: &anyhow::Error| tracing::error!(account = %id, error = %e, "nobody can look whether its keys changed")).is_err()
+        })
+        .buffer_unordered(AT_ONCE)
+        .filter(|failed| std::future::ready(*failed))
+        .count()
+        .await;
+    if failed > 0 {
+        return Err(anyhow::anyhow!("for {failed} accounts nobody could look whether their keys changed").into());
+    }
     Ok(())
 }
 
