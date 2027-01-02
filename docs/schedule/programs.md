@@ -33,7 +33,9 @@ Harbor asks for the price after you add a program. To change it later, open the 
 
 A new price is for people who enroll from then on. Bills that were made already do not change.
 
-To enroll one person who paid somewhere else, tick **Paid outside Harbor** and write down how. This needs a role that can bill members.
+To enroll one person who paid somewhere else, tick **Paid outside Harbor** and write down how it is paid. This needs a role that can bill members. The ages, the levels and the waitlist still count.
+
+If a rule is against it, Harbor says which one. To let the person in all the same, write the reason under **Let them in anyway because**. Harbor keeps the reason and how it is paid apart.
 
 ## End an enrollment
 

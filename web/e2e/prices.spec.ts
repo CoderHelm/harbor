@@ -218,3 +218,55 @@ test("a full week has a waitlist of its own, and the price form shows what is so
   await expect(page.getByRole("heading", { name: "1 waiting" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "1 of 10 enrolled" })).toBeVisible();
 });
+
+test("how it is paid outside Harbor and why somebody is let in are two things", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const club = (await get<Row[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
+  await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
+  const mark = Date.now().toString(36), cash = `In cash ${mark}`, asked = `Asked in person ${mark}`;
+  const season = await send<Row>(page, "/v1/seasons", { club_id: club, kind: "term", name: `Spring ${mark}`, starts_on: day(7), ends_on: day(70), state: "published" });
+  const all = (await get<{ activities: (Row & { state: string; club_id: string | null })[] }>(page, "/v1/schedule/setup")).activities;
+  const activity = all.find((a) => a.state === "offered" && (!a.club_id || a.club_id === club))!.id;
+  // Everybody is too young for it.
+  const program = await send<Row & { version: number }>(page, "/v1/programs", { season_id: season.id, activity_id: activity, name: `Masters Sailing ${mark}`, capacity: 5, min_age: 110, state: "published" });
+  const priced = await page.request.put(`/v1/programs/${program.id}/price`, { headers: { "X-Harbor-Request": "1", "Idempotency-Key": crypto.randomUUID(), "If-Match": `"${program.version}"` }, data: { money: "here", amount_minor: 25_000 } });
+  expect(priced.status()).toBe(200);
+  let person: Person | undefined;
+  for (const p of (await get<{ people: Person[] }>(page, "/v1/people?limit=50")).people) {
+    if (!(await get<{ birth_date: string | null }>(page, `/v1/people/${p.id}`)).birth_date) continue;
+    const answer = await page.request.get(`/v1/programs/${program.id}/quote?person_id=${p.id}`);
+    if (answer.ok() && !((await answer.json()) as Quote).why_not) { person = p; break; }
+  }
+  expect(person, "somebody of the sample data with a birth date").toBeTruthy();
+
+  await page.goto(`/programs/${program.id}`);
+  await choose(page, person!);
+  const outside = dialog(page).getByRole("checkbox", { name: "Paid outside Harbor" }), how = dialog(page).getByLabel("How it is paid"), why = dialog(page).getByLabel("Let them in anyway because"), enroll = dialog(page).getByRole("button", { name: "Enroll", exact: true });
+  await outside.check();
+  await expect(why).toHaveCount(0);
+  await expect(enroll).toBeDisabled();
+  await how.fill(cash);
+  await enroll.click();
+  // The rule is said, with the tick on as well, and the payment note stays what it is.
+  await expect(dialog(page).getByText(/outside the ages/)).toBeVisible();
+  await expect(why).toHaveValue("");
+  await expect(how).toHaveValue(cash);
+  await why.fill(asked);
+  await look(page, "let-in");
+  await outside.uncheck();
+  await expect(how).toHaveCount(0);
+  await expect(why).toHaveValue(asked);
+  await outside.check();
+  await expect(how).toHaveValue(cash);
+  await expect(why).toHaveValue(asked);
+  await enroll.click();
+  await expect(dialog(page)).toHaveCount(0);
+  const row = page.getByRole("row").filter({ hasText: `${person!.first_name} ${person!.last_name}` }).first();
+  await expect(row.getByRole("rowheader")).toContainText(`let in: ${asked}`);
+  await expect(row.getByRole("cell").filter({ hasText: "Paid outside Harbor" }).first()).toContainText(cash);
+  await look(page, "let-in-program");
+  await page.goto("/activity");
+  await expect(page.getByText(`Let in: ${asked}`)).toBeVisible();
+  await expect(page.getByText(`How it is paid: ${cash}`)).toBeVisible();
+  await look(page, "let-in-activity");
+});

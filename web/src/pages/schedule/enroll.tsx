@@ -42,7 +42,7 @@ export function PriceForm({ o, added, onClose }: { o: Offering; /** It was added
 export function Bill({ place }: { place?: Sold | null }): ReactNode {
   if (!place) return <span className="quiet">No bill</span>;
   if (place.how === "free") return <span className="quiet">Free</span>;
-  if (!place.invoice_id) return <span className="quiet">Paid outside Harbor</span>;
+  if (!place.invoice_id) return <><span className="quiet">Paid outside Harbor</span>{place.paid_how && <small>{place.paid_how}</small>}</>;
   return <><Link className="link" to={`/invoices/${place.invoice_id}`}>{money(place.total_minor, place.currency)}</Link><small>{place.open_minor <= 0 ? "Paid" : <Problem>{place.open_minor < place.total_minor ? `${money(place.open_minor, place.currency)} not paid` : "Not paid"}</Problem>}</small></>;
 }
 
@@ -75,6 +75,7 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
   const [who, setWho] = useState<Someone | null>(waiting ? { id: waiting.person_id, name: `${waiting.first_name} ${waiting.last_name}` } : null);
   const [parts, setParts] = useState<string[]>(waiting?.part_ids ?? []);
   const [reason, setReason] = useState("");
+  const [how, setHow] = useState("");
   const [wait, setWait] = useState(false);
   const pick = (ids: string[]) => { setParts(ids); save.reset(); };
   const [payer, setPayer] = useState<string>();
@@ -100,14 +101,14 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
   const refused = wrong(save.error, "person_id"), sells = priced && !(full && wait);
   // What the payer agreed to is these words. Other words, such as a new amount, have to be agreed to again.
   const agrees = !q?.agreement || agreed === q.agreement;
-  const ready = Boolean(who) && (!sells || (outside ? reason.trim() !== "" : Boolean(q) && !quote.isFetching && !q?.why_not && agrees));
-  const send = (pays: boolean) => { if (!save.isPending && ready) save.mutate({ pays, body: { person_id: who!.id, part_ids: parts, or_wait: full && wait, reason: reason || null, ...(sells && (outside ? { outside } : { payer_id: q!.payer_id, seen: q!.seen, agreed: agrees })) } }); };
+  const ready = Boolean(who) && (!sells || (outside ? how.trim() !== "" : Boolean(q) && !quote.isFetching && !q?.why_not && agrees));
+  const send = (pays: boolean) => { if (!save.isPending && ready) save.mutate({ pays, body: { person_id: who!.id, part_ids: parts, or_wait: full && wait, reason: reason || null, ...(sells && (outside ? { outside, paid_how: how } : { payer_id: q!.payer_id, seen: q!.seen, agreed: agrees })) } }); };
   const owes = sells && !outside && (q?.left_minor ?? 0) > 0, takes = owes && (can("billing.write") || can("desk.use"));
   return (
     <Dialog title={`Enroll in ${o.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!owes) send(false); }} noValidate>
-        {loose(save.error, "person_id", "part_ids", "reason", "agreed") && <Failed error={save.error} again={changed ? () => { save.reset(); void quote.refetch(); } : undefined} />}
-        {waiting ? <p><strong>{who!.name}</strong> is on the waitlist.</p> : <PersonField label="Person" value={who} error={refused} onChange={(p) => { setWho(p); setPayer(undefined); setAgreed(undefined); save.reset(); }} />}
+        {loose(save.error, "person_id", "part_ids", "reason", "paid_how", "agreed") && <Failed error={save.error} again={changed ? () => { save.reset(); void quote.refetch(); } : undefined} />}
+        {waiting ? <p><strong>{who!.name}</strong> is on the waitlist.</p> : <PersonField label="Person" value={who} error={refused} onChange={(p) => { setWho(p); setPayer(undefined); setAgreed(undefined); setReason(""); setHow(""); save.reset(); }} />}
         {waiting && refused && <Problem>{refused}</Problem>}
         {o.parts.some((p) => !p.choice) && <fieldset className="which"><legend>Which parts</legend>{o.parts.filter((p) => !p.choice).map((p) => <label className="tick" key={p.id}><input type="checkbox" checked={parts.includes(p.id)} onChange={(e) => pick(e.target.checked ? [...parts, p.id] : parts.filter((x) => x !== p.id))} />{p.name}{p.capacity != null && p.taken >= p.capacity && <span className="problem">Full</span>}</label>)}</fieldset>}
         {choices.map((c) => <Choose key={c} label={c} value={parts.find((x) => o.parts.some((p) => p.id === x && p.choice === c)) ?? ""} onChange={(e) => pick([...parts.filter((x) => !o.parts.some((p) => p.id === x && p.choice === c)), ...(e.target.value ? [e.target.value] : [])])}><option value="">Choose one</option>{o.parts.filter((p) => p.choice === c).map((p) => <option key={p.id} value={p.id}>{p.name}{p.capacity != null && p.taken >= p.capacity ? ", full" : ""}</option>)}</Choose>)}
@@ -117,9 +118,10 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
             {!outside && (quote.error ? <Failed error={quote.error} again={() => quote.refetch()} /> : !q ? <Loading rows={3} /> : <Price q={q} payer={payer} onPayer={(id) => { setPayer(id); setAgreed(undefined); }} />)}
             {!outside && q?.agreement && !q.why_not && <><Tick label={q.agreement} checked={agrees} onChange={(e) => setAgreed(e.target.checked ? q.agreement! : undefined)} />{wrong(save.error, "agreed") && <p className="wrong">{wrong(save.error, "agreed")}</p>}</>}
             {can("billing.write") && <Tick label="Paid outside Harbor" checked={outside} onChange={(e) => { setOutside(e.target.checked); save.reset(); }} />}
+            {outside && <Field label="How it is paid" value={how} error={wrong(save.error, "paid_how")} onChange={(e) => setHow(e.target.value)} />}
           </>
         )}
-        {(refused || reason || (sells && outside)) && <Field label={sells && outside ? "How it is paid" : "Let them in anyway because"} value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />}
+        {(refused || reason) && <Field label="Let them in anyway because" value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />}
         {full && o.waitlist_size > 0 && !waiting && <Tick label="Add to the waitlist when it is full" checked={wait} onChange={(e) => setWait(e.target.checked)} />}
         <footer>
           <Button onClick={onClose}>Cancel</Button>
