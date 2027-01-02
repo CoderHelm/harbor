@@ -371,9 +371,10 @@ async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool)
 
     kept.lock().unwrap().conflict = false;
     tell(&files, &HashMap::new(), &key).await.unwrap();
+    // After the first answer it is written down with which keys it was looked for notices that wait, so that not every question looks.
     assert_eq!(
         (b.fake.taken().len(), names()),
-        (1, ["jobs", "payments/answers", &format!("payments/asking/{payment}"), "payments/begun"].map(String::from).to_vec())
+        (1, ["jobs", "notices/keys", "payments/answers", &format!("payments/asking/{payment}"), "payments/begun"].map(String::from).to_vec())
     );
 
     // Announced once more, the mark is there, and Adyen is only asked what became of it.
