@@ -337,7 +337,7 @@ async fn a_no_that_staff_wrote_down_and_the_yes_after_it_both_stay(pool: PgPool)
     // Who did what, newest first, as staff read it.
     let log = a.staff("GET", &format!("/v1/audit-log?person_id={id}"), Value::Null).await.body;
     let both: Vec<&Value> = log["entries"].as_array().unwrap().iter().filter(|e| e["subject_type"] == "consent").collect();
-    assert_eq!(both.len(), 2, "{log}");
+    assert_eq!(both.len(), 2, "the no and the yes are both kept");
     let member = format!("{} {}", me["first_name"].as_str().unwrap(), me["last_name"].as_str().unwrap());
     for (entry, action, kind, name) in [(both[0], "consent.given", "member", member.as_str()), (both[1], "consent.refused", "staff", "Grace Lin")] {
         assert_eq!((&entry["action"], &entry["actor"]["kind"], &entry["actor"]["name"]), (&json!(action), &json!(kind), &json!(name)));
