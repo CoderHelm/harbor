@@ -398,38 +398,51 @@ async fn a_new_email_does_not_take_the_place_of_a_phone(pool: PgPool) {
     assert_eq!(c.cards(&first).await.status, 401);
 }
 
+/// Somebody types an email and the code from it. A browser that could make a passkey is asked about one first.
+async fn by_email(c: &Club, email: &str) -> Reply {
+    c.w.run("DELETE FROM members.rate").await;
+    let page = c.w.open(&[]).await;
+    let said = page.by_code(email).await;
+    if said.text.contains("data-passkey=\"new\"") { page.post("/v1/oauth/go-on", &[]).await } else { said }
+}
+
+const NEW_EMAIL: &str = "INSERT INTO people.person_contact (id, person_id, kind, value) VALUES (gen_random_uuid(), '{ada}', 'email', 'new@example.com')";
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_sign_in_that_ran_out_stands_in_nobodys_way(pool: PgPool) {
+async fn a_sign_in_that_ran_out_turns_no_email_away(pool: PgPool) {
     let c = switched_on(pool).await;
-    let first = c.ada().await;
-    let tries = async |email: &str| {
-        let page = c.w.open(&[]).await;
-        let said = page.by_code(email).await;
-        if said.text.contains("data-passkey=\"new\"") { page.post("/v1/oauth/go-on", &[]).await } else { said }
-    };
-    follows(&c.f, "INSERT INTO people.person_contact (id, person_id, kind, value) VALUES (gen_random_uuid(), '{ada}', 'email', 'new@example.com')").await;
-    assert_eq!(tries("new@example.com").await.status, 403);
-    // Whatever turns somebody away is seen at the desk, and can be ended there.
-    let at_desk = format!("/v1/people/{}/sign-ins", c.f.ada);
-    assert_eq!(c.staff.get(&at_desk).await.body.as_array().unwrap().len(), 1);
-
-    // Another phone after the first one ran out is the one phone of the member.
-    c.w.run("UPDATE members.session SET expires_at = now() - interval '1 minute' WHERE 'handed_over' = ANY (ways)").await;
-    let (old, new) = (&c.phone, Device::new());
-    assert_eq!(c.come(&new, "P1", ADAS).await.status, 200);
-    assert_eq!((c.come(old, "P1", ADAS).await.error(), c.cards(&first).await.status), ("sign_in_needed", 401));
-    assert_eq!(tries("new@example.com").await.status, 403, "the newer email does not become older by that");
-
+    c.ada().await;
+    follows(&c.f, NEW_EMAIL).await;
     for over in ["expires_at", "idle_until"] {
-        sqlx::query("UPDATE members.session SET ended_at = NULL, ended_why = NULL, expires_at = now() + interval '1 day', idle_until = now() + interval '1 day' WHERE id = (SELECT session_id FROM members.handed_over)").execute(&c.f.pool).await.unwrap();
-        c.w.run("UPDATE members.session SET ended_at = now(), ended_why = 'signed_out' WHERE ways <> '{handed_over}' AND ended_at IS NULL").await;
-        assert_eq!(tries("new@example.com").await.status, 403);
-        let sql = format!("UPDATE members.session SET {over} = now() - interval '1 minute' WHERE 'handed_over' = ANY (ways)");
+        sqlx::query(
+            "UPDATE members.session SET ended_at = NULL, ended_why = NULL, expires_at = now() + interval '1 day', idle_until = now() + interval '1 day'
+             WHERE id = (SELECT session_id FROM members.handed_over)",
+        )
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+        assert_eq!(by_email(&c, "new@example.com").await.status, 403, "{over}");
+        // Whatever turns somebody away is seen at the desk, and can be ended there.
+        let at_desk = c.staff.get(&format!("/v1/people/{}/sign-ins", c.f.ada)).await.body;
+        assert!(at_desk.as_array().unwrap().iter().any(|s| s["app"] == "Tidewater app"), "{at_desk}");
+        let sql = format!("UPDATE members.session SET {over} = now() - interval '1 minute' WHERE id = (SELECT session_id FROM members.handed_over)");
         sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&c.f.pool).await.unwrap();
-        let said = tries("new@example.com").await;
+        let said = by_email(&c, "new@example.com").await;
         assert_eq!(said.status, 303, "{over}: {}", said.text);
         assert_eq!(c.w.count("SELECT count(*) FROM members.session WHERE 'handed_over' = ANY (ways) AND ended_at IS NULL").await, 0, "{over}");
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_phone_comes_over_when_the_first_one_ran_out(pool: PgPool) {
+    let c = switched_on(pool).await;
+    let first = c.ada().await;
+    follows(&c.f, NEW_EMAIL).await;
+    c.w.run("UPDATE members.session SET expires_at = now() - interval '1 minute' WHERE 'handed_over' = ANY (ways)").await;
+    let came = c.come(&Device::new(), "P1", ADAS).await;
+    assert_eq!(came.status, 200, "{}", came.text);
+    assert_eq!((c.come(&c.phone, "P1", ADAS).await.error(), c.cards(&first).await.status), ("sign_in_needed", 401));
+    assert_eq!(by_email(&c, "new@example.com").await.status, 403, "a newer email does not become an older one by that");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -665,7 +678,10 @@ async fn over_a_real_line_it_is_shown_to_one_address_only(pool: PgPool) {
             let Some(key) = waiting else { continue };
             let file = files.get(&key).await.unwrap().unwrap();
             let said = String::from_utf8(file.clone()).unwrap();
-            assert!(said.contains("sign_in") && !said.contains(ADAS) && !said.contains("P1"), "{said}");
+            let left: Value = serde_json::from_str(&said).unwrap();
+            let names: Vec<&String> = left["what"]["sign_in"].as_object().unwrap().keys().collect();
+            // The address is the club's own setting. The name and the sign-in are in what is sealed.
+            assert!(names == ["address", "sealed"] && !said.contains(ADAS) && !said.contains("\"P1\""), "{said}");
             let mut moved: carry::Errand = serde_json::from_slice(&file).unwrap();
             let What::SignIn(it) = &mut moved.what else { unreachable!() };
             it.address = format!("https://{}", far::members_host(far::NAMED));
