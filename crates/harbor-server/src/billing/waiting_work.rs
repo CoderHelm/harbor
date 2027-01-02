@@ -196,10 +196,13 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
     }
     // `notices/unread/<account>/<name of the keys>/<file>`
     let kept = app.files.list_up_to(provider::UNREAD, 10 * provider::KEEPS).await?;
-    let mut unread: BTreeMap<Uuid, Vec<(DateTime<Utc>, bool)>> = BTreeMap::new();
-    for (account, made, token) in kept.iter().filter_map(|key| Some((key.rsplit('/').nth(2)?.parse().ok()?, made(key)?, key.contains(provider::BY_TOKEN_KEY))))
-    {
-        unread.entry(account).or_default().push((made, token));
+    let mut unread: BTreeMap<Uuid, Vec<(DateTime<Utc>, Option<&str>)>> = BTreeMap::new();
+    for key in &kept {
+        let token =
+            [(provider::BY_TOKEN_KEY, "token_signature"), (provider::NO_TOKEN_KEY, "token_key")].into_iter().find(|(part, _)| key.contains(part)).map(|t| t.1);
+        if let (Some(Ok(account)), Some(made)) = (key.rsplit('/').nth(2).map(str::parse), made(key)) {
+            unread.entry(account).or_default().push((made, token));
+        }
     }
     let mut tx = app.pool.begin().await?;
     let accounts: HashMap<Uuid, Option<DateTime<Utc>>> = sqlx::query_as::<_, (Uuid, Option<DateTime<Utc>>)>(
@@ -213,7 +216,7 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
         let Some(last) = accounts.get(account) else { continue };
         let full = all.len() >= provider::KEEPS;
         // Those about stored cards have a key of their own, and only their own news says whether it fits.
-        let last_token: Option<DateTime<Utc>> = if all.iter().any(|(_, token)| *token) {
+        let last_token: Option<DateTime<Utc>> = if all.iter().any(|(_, token)| token.is_some()) {
             sqlx::query_scalar("SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = $1 AND NOT found AND kind LIKE '%.%'")
                 .bind(account)
                 .fetch_one(&mut *tx)
@@ -223,7 +226,7 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
         };
         // Anyone can send a fake notice. Only when none fits any more is it likely to be the key.
         for (made, token) in all {
-            let (last, cause) = if *token { (&last_token, "token_signature") } else { (last, "signature") };
+            let (last, cause) = token.map_or((last, "signature"), |cause| (&last_token, cause));
             if full || last.is_none_or(|last| *made > last) {
                 add(*account, if full { "full" } else { cause }, *made, None);
             }
@@ -274,7 +277,7 @@ pub(crate) async fn try_now(app: &App, club: Uuid, pressed: DateTime<Utc>, deadl
 #[derive(Clone, Serialize, ToSchema)]
 pub struct WaitingWork {
     pub provider_account_id: Uuid,
-    /// `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `full`: too many do not match it, and no more are kept.
+    /// `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `token_key`: there are such notices, and no key for them is entered. `full`: too many do not match it, and no more are kept.
     /// `unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers.
     pub cause: String,
     pub text: String,
@@ -306,6 +309,9 @@ fn text(cause: &str, provider: &str, used: bool) -> String {
         ),
         "token_signature" => format!(
             "Some notices from {name} about stored cards don't match the key for them, which is another one than the key for payment notices. Check the key for stored cards. If it's right, someone else sent these and you can ignore them."
+        ),
+        "token_key" => format!(
+            "{name} sends notices about stored cards, which are signed with a key of their own, and Harbor doesn't have that key. Copy it from the webhook for stored cards at {name} and enter it as token_secret beside the other keys. Harbor then reads these notices. If you have no such webhook, someone else sent these and you can ignore them."
         ),
         "full" => format!(
             "Too many notices for {name} don't match the key for notices, and Harbor has stopped keeping new ones. Check the key. If the key is right, the notices are fake and you can ignore them."

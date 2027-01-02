@@ -286,6 +286,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "listPaymentFailures",
             "listReturnRates",
             "listUnplacedNotices",
+            "decideOnNotice",
             "decideOnFailure",
             "listNobodyCharges",
             "listOpenParts",

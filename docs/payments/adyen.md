@@ -88,7 +88,7 @@ A notice Harbor does not know is kept. It is listed under **Billing**, **Unpaid*
 | **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
 | **No notice at all** | When nothing arrives for three days after Harbor took a payment, the settings page says so and the alarm for billing work goes off. A bank debit that Adyen has not decided about yet has 14 days, because Adyen may only know after days what became of it. Look in Adyen whether the webhook is on and answers |
 | **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
-| **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
+| **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. When a notice names another address, Harbor doesn't load the report and lists it under **Billing**. Correct the account and choose **Read it again**, or close it with a reason. Each batch is one payout |
 
 The function that talks to Adyen can call Adyen's and other payment providers' addresses, and refuses every other. It cannot reach the database.
 
