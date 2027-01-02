@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import api, { type Schemas } from "../../../api";
+import type { Schemas } from "../../../api";
 import { count, many } from "../../../format";
 import { Bone, Button } from "../../../ui";
-import { ask, spanKey } from "../data";
+import { askSpan, spanKey } from "../data";
 import { hourOf, minutesOf } from "../plan";
 import { inSight } from "./layout";
 import { withClosed } from "./plans";
@@ -34,7 +34,7 @@ const OneClub = memo(function OneClub({ c, n, day, v, onClub }: { c: Club; n: nu
   // A fast hand passes many clubs, and those are not asked for.
   const [rests, setRests] = useState(false);
   useEffect(() => { const t = setTimeout(() => setRests(true), 120); return () => clearTimeout(t); }, []);
-  const q = useQuery({ queryKey: spanKey(c.id, day, day), enabled: rests, staleTime: 30_000, queryFn: () => ask(api.GET("/v1/schedule", { params: { query: { club_id: c.id, from: day, to: day } } })) });
+  const q = useQuery({ queryKey: spanKey(c.id, day, day), enabled: rests, staleTime: 30_000, queryFn: () => askSpan(c.id, day, day) });
   const its = useMemo(() => {
     if (!q.data) return undefined;
     // Here the words that are typed look for a club.

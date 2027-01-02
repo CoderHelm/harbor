@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { across } from "./across";
-import { openClub, setup, timetable } from "./full-club";
+import { openClub, setup as known, timetable } from "./full-club";
 
 /** The calendar at its full size, against an invented club: no server answers here. */
 type Sent = { method: string; path: string; body: Record<string, unknown> }[];
@@ -44,8 +44,8 @@ test("no class is missing from a day by room, in divided rooms, in none and in o
   await openClub(page);
   const day = "2027-01-12", its = timetable(day, day), named = (s: { space?: string | null }, name: string) => s.space === name;
   const loose = its.sessions.filter((s) => named(s, "Court 1"))[0]!, lost = its.sessions.filter((s) => named(s, "Court 2"))[0]!, hall = ["Gymnastics Hall", "Field House North", "Field House South"];
-  const north = setup.spaces.find((s) => s.name === hall[1])!.id, south = setup.spaces.find((s) => s.name === hall[2])!.id, whole = setup.spaces.find((s) => s.name === hall[0])!.id;
-  await page.route("**/v1/schedule/setup*", (route) => route.fulfill({ json: { ...setup, spaces: setup.spaces.map((s) => (s.id === whole ? { ...s, rows: 1, across: 2, touches: [north, south] } : s.id === north || s.id === south ? { ...s, floor_id: whole, cells: [s.id === north ? 1 : 2], touches: [whole] } : s)) } }));
+  const north = known.spaces.find((s) => s.name === hall[1])!.id, south = known.spaces.find((s) => s.name === hall[2])!.id, whole = known.spaces.find((s) => s.name === hall[0])!.id;
+  await page.route("**/v1/schedule/setup*", (route) => route.fulfill({ json: { ...known, spaces: known.spaces.map((s) => (s.id === whole ? { ...s, rows: 1, across: 2, touches: [north, south] } : s.id === north || s.id === south ? { ...s, floor_id: whole, cells: [s.id === north ? 1 : 2], touches: [whole] } : s)) } }));
   await page.route((url) => url.pathname === "/v1/schedule", (route) => route.fulfill({ json: { ...its, sessions: its.sessions.map((s) => (s.id === loose.id ? { ...s, space_id: null, space: null } : s.id === lost.id ? { ...s, space_id: "00000000-0000-4000-8000-00000000dead", space: "Old Gym" } : s)) } }));
   await page.goto(`/schedule?view=day&by=room&day=${day}`);
   await expect(page.locator(".cal-column [data-id]").first()).toBeVisible();
@@ -146,7 +146,7 @@ test("a new class is drawn where it is to be", async ({ page }) => {
   await expect(page.locator(".cal-ghost")).toContainText("3:00 PM to 4:00 PM, Ride Studio 1");
   await page.mouse.up();
   await expect(page.getByRole("dialog")).toContainText("Add a class");
-  await expect(page.getByRole("dialog").getByLabel(/^Minutes|^Length/)).toHaveValue("60");
+  await expect(page.getByRole("dialog").getByLabel("Minutes", { exact: true })).toHaveValue("60");
 });
 
 test("many classes move together, and the ones that cannot say why", async ({ page }) => {
@@ -285,7 +285,7 @@ test("whoever teaches a class hears of its new time or room, wherever it is chan
   await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   await expect(tick).toHaveCount(0);
-  await page.getByRole("dialog").getByLabel("Minutes").fill("20");
+  await page.getByRole("dialog").getByLabel("Minutes", { exact: true }).fill("20");
   await expect(tick).toBeChecked();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect.poll(() => sent.map((x) => x.body.tell_coaches)).toEqual([true, true, false, true]);
@@ -930,4 +930,48 @@ test("Enter right after the last letter takes what was typed, not what stood the
   answer();
   await expect(coach).toHaveText("Theo Marsh");
   await expect(list).toBeHidden();
+});
+
+test("forty floors in six parts each are drawn within 300 milliseconds", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await openClub(page);
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, days = ["11", "12", "13", "14", "15", "16", "17"];
+  let made = 0;
+  await page.route("**/v1/schedule/setup", async (route) => {
+    const floors = Array.from({ length: 40 }, (_, f) => Array.from({ length: 7 }, (_, p) => ({
+      ...known.spaces[0]!, id: id(900_000 + f * 10 + p), name: p ? `Field ${f + 1}, sixth ${p}` : `Field ${f + 1}`, kind: "hall", setup_minutes: 10, clearing_minutes: 15, cells: p ? [p] : [1, 2, 3, 4, 5, 6],
+      rows: 2, across: 3, part_of: p ? id(900_000 + f * 10) : null, touches: p ? [id(900_000 + f * 10)] : Array.from({ length: 6 }, (_, k) => id(900_001 + f * 10 + k)),
+    }))).flat();
+    await route.fulfill({ json: { ...known, spaces: floors } });
+  });
+  await page.route((url) => url.pathname === "/v1/schedule", async (route) => {
+    const q = new URL(route.request().url()).searchParams, t = timetable(q.get("from")!, q.get("to")!), one = t.sessions[0] ?? timetable("2027-01-12", "2027-01-12").sessions[0]!;
+    const sessions = days.map((d) => `2027-01-${d}`).filter((d) => d >= q.get("from")! && d <= q.get("to")!).flatMap((day) => Array.from({ length: 40 }, (_, f) => [0, 1, 2, 3].map((p) => {
+      const clock = ["09:00", "11:00", "11:00", "13:00"][p]!, space = p ? p * 2 - 1 : 0;
+      return { ...one, id: id(800_000 + Number(day.slice(-2)) * 1000 + f * 4 + p), on_date: day, space_id: id(900_000 + f * 10 + space), space: "", starts_local: `${day}T${clock}`, starts_at: `${day}T${clock}:00-05:00`, minutes: 60, setup_minutes: 10, turnover_minutes: 15, staff: [], needs_coach: false, uncovered: false, state: "published" as const };
+    })).flat());
+    made = Math.max(made, sessions.length);
+    await route.fulfill({ json: { ...t, sessions, holds: [], busy: [] } });
+  });
+  await page.goto("/schedule?by=room&day=2027-01-12");
+  await expect(page.locator("[data-id]").first()).toBeVisible();
+  expect(made).toBe(1120);
+  await page.getByRole("radio", { name: "Day" }).click();
+  await expect(page.locator(".cal-block").first()).toBeVisible();
+  await page.screenshot({ path: "shots/forty-floors-day.png" });
+  // Both are known by now, so this is what the page itself takes, until the picture stands.
+  const takes = (to: "Day" | "Week") => page.evaluate((name) => new Promise<number>((done) => {
+    const from = performance.now(), there = name === "Day" ? ".cal-block[data-id]" : ".cal-entry[data-id]";
+    [...document.querySelectorAll<HTMLElement>(".segments label")].find((e) => e.textContent?.trim() === name)!.click();
+    const look = () => (document.querySelector(there) ? requestAnimationFrame(() => done(performance.now() - from)) : requestAnimationFrame(look));
+    requestAnimationFrame(look);
+  }), to);
+  const week: number[] = [], day: number[] = [];
+  for (let n = 0; n < 5; n++) { week.push(await takes("Week")); day.push(await takes("Day")); }
+  await takes("Week");
+  await page.screenshot({ path: "shots/forty-floors-week.png" });
+  const middleOf = (all: number[]) => Math.round(all.toSorted((a, b) => a - b)[2]!);
+  console.log(`forty floors in six parts: week ${middleOf(week)} ms, day ${middleOf(day)} ms, each of ${week.map(Math.round)} and ${day.map(Math.round)}`);
+  expect.soft(middleOf(week), "the week").toBeLessThan(300);
+  expect.soft(middleOf(day), "the day").toBeLessThan(300);
 });
