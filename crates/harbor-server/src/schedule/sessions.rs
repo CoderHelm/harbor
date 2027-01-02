@@ -181,11 +181,16 @@ pub struct Fills {
 }
 
 impl Fills {
-    /// The refusal. Whoever may not read the schedule of the club hears only that the space is not free.
     pub fn refusal(self, by: &By, site: &Site) -> Error {
+        let (why, it) = self.words(by, site);
+        taken(why, it)
+    }
+
+    /// What is in the way. Whoever may not read the schedule of the club hears only that the space is not free.
+    pub fn words(self, by: &By, site: &Site) -> (String, Option<BlockedBy>) {
         let Self { asked, wants, it, stay } = self;
         if !by.reads(site.id) {
-            return Error::conflict(format!("{asked} is not free then. Choose another time or room."));
+            return (format!("{asked} is not free then. Choose another time or room."), None);
         }
         let when = time::say(site.zone, stay.starts, stay.ends);
         let after = match (stay.setup, stay.turnover) {
@@ -194,28 +199,36 @@ impl Fills {
             (before, 0) => format!(", and is kept free for {before} minutes before"),
             (before, after) => format!(", and is kept free for {before} minutes before and {after} after"),
         };
-        let mut detail = if it.space == asked {
+        let mut why = if it.space == asked {
             format!("{asked} is taken by {}, {when}{after}.", it.name)
         } else {
-            format!("{asked} is not free. {} is on {}, {when}{after}.", it.name, it.space)
+            // A rental has a number for its name, and here that begins a sentence.
+            let name = it.name.strip_prefix("rental ").map_or_else(|| it.name.clone(), |n| format!("Rental {n}"));
+            format!("{asked} is not free. {name} is on {}, {when}{after}.", it.space)
         };
         // Said only when it would fit without them. Nobody could see what is wrong otherwise.
         if wants.ends <= stay.from() || wants.starts >= stay.to() {
-            detail += &format!(" With the minutes around it, this needs {asked} from {}.", time::say(site.zone, wants.from(), wants.to()));
+            why += &format!(" With the minutes around it, this needs {asked} from {}.", time::say(site.zone, wants.from(), wants.to()));
         }
-        Error::Told(Box::new(Problem { kind: "conflict".into(), status: StatusCode::CONFLICT.as_u16(), detail, field: None, blocked_by: Some(it) }))
+        (why, Some(it))
     }
+}
+
+/// Refuses a time that is not free, with the way to what fills it.
+pub fn taken(why: String, blocked_by: Option<BlockedBy>) -> Error {
+    Error::Told(Box::new(Problem { kind: "conflict".into(), status: StatusCode::CONFLICT.as_u16(), detail: why, field: None, blocked_by }))
 }
 
 /// What already fills a space then: something in it, in the whole it is part of, or in a part that overlaps it.
 pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, wants: Stay, except: Uuid) -> Result<Option<Fills>> {
     type Taken = (String, Uuid, String, Option<String>, bool, Uuid, DateTime<Utc>, DateTime<Utc>, i32, i32);
     let row: Option<Taken> = sqlx::query_as(
-        "SELECT (SELECT name FROM bookings.space WHERE id = $1), sp.id, sp.name, coalesce(s.title, o.name, a.name, h.title), s.id IS NOT NULL, u.source_id, coalesce(s.starts_at, h.starts_at),
+        "SELECT (SELECT name FROM bookings.space WHERE id = $1), sp.id, sp.name, coalesce(s.title, o.name, a.name,
+             CASE WHEN r.id IS NOT NULL THEN 'rental ' || r.number WHEN h.kind = 'rental' THEN 'a rental' ELSE h.title END), s.id IS NOT NULL, u.source_id, coalesce(s.starts_at, h.starts_at),
            coalesce(s.ends_at, h.ends_at), coalesce(s.setup_minutes, h.setup_minutes), coalesce(s.turnover_minutes, h.turnover_minutes)
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id
          LEFT JOIN bookings.session s ON s.id = u.source_id LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
-         LEFT JOIN bookings.space_hold h ON h.id = u.source_id
+         LEFT JOIN bookings.space_hold h ON h.id = u.source_id LEFT JOIN rentals.date d ON d.hold_id = h.id LEFT JOIN rentals.agreement r ON r.id = d.agreement_id
          WHERE u.live AND u.space_id = ANY (ARRAY(SELECT spaces.touching($1))) AND u.during && tstzrange($2, $3) AND u.source_id <> $4
          ORDER BY u.space_id <> $1, lower(u.during), u.source_id LIMIT 1",
     )
@@ -946,12 +959,17 @@ pub struct Hold {
     /// `upkeep`, `rental`, `own_use`, or a kind the club added.
     pub kind: String,
     pub kind_name: String,
+    /// `Reserved` where it is kept for a rental, unless a person who signed in asks.
     pub title: String,
     pub starts_local: String,
     pub minutes: i32,
     /// Minutes the room is kept free before it, and after it.
     pub setup_minutes: i32,
     pub turnover_minutes: i32,
+    /// The rental it is kept for, who rents, and until when it is held if nobody confirmed it yet. Only for a person who signed in.
+    pub rental_id: Option<Uuid>,
+    pub renter: Option<String>,
+    pub held_until_local: Option<String>,
 }
 
 /// Time an instructor cannot be given: away, or teaching at another club.
@@ -1001,14 +1019,21 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         .fetch_all(&mut *db)
         .await?;
     let holds = sqlx::query_as(
-        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(platform.local(h.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, CASE WHEN h.kind = 'rental' AND NOT $4 THEN $5 ELSE coalesce(a.title, h.title) END AS title,
+           a.id AS rental_id, coalesce(co.name, p.first_name || ' ' || p.last_name) AS renter,
+           to_char(platform.local(a.held_until, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS held_until_local,
+           to_char(platform.local(h.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes, h.setup_minutes, h.turnover_minutes
          FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind JOIN platform.club c ON c.id = sp.club_id
+         LEFT JOIN rentals.date d ON d.hold_id = h.id AND $4 LEFT JOIN rentals.agreement a ON a.id = d.agreement_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          WHERE sp.club_id = $1 AND h.removed_at IS NULL AND h.starts_at < $3 AND h.ends_at > $2 ORDER BY h.starts_at, h.id",
     )
     .bind(q.club_id)
     .bind(from)
     .bind(to)
+    .bind(caller.person().is_ok())
+    .bind(super::rentals::RESERVED)
     .fetch_all(&mut *db)
     .await?;
     let busy = sqlx::query_as(
