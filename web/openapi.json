@@ -33325,6 +33325,176 @@
         ]
       }
     },
+    "/v1/member-sign-in/hand-over": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The systems whose members can come over, and whether that is on.",
+        "operationId": "listHandOvers",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HandOver"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/hand-over/{connection}": {
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let members of the current system come over to Harbor by themselves, or stop it. It works while that system decides who comes in.",
+        "operationId": "saveHandOver",
+        "parameters": [
+          {
+            "name": "connection",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandOverFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandOver"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/member-sign-in/providers": {
       "get": {
         "tags": [
@@ -75681,6 +75851,89 @@
           }
         }
       },
+      "HandOver": {
+        "type": "object",
+        "description": "Whether members who are signed in to the club's app with the current system can come over to Harbor by themselves.",
+        "required": [
+          "connection_id",
+          "system",
+          "hosts",
+          "signed_in",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the members' app asks that system.",
+            "example": "https://members.example.com"
+          },
+          "connection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hosts where that system can be asked as a member. No other is taken.",
+            "example": [
+              "members.example.com"
+            ]
+          },
+          "on_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it is on. Empty while it is off."
+          },
+          "paused_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when nobody comes over, because that system did not know many sign-ins in a row. Members sign in by email then."
+          },
+          "signed_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Phones that are signed in by it now."
+          },
+          "system": {
+            "type": "string",
+            "description": "The plain name of the current system."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it in `If-Match` to change this. 0 before the first time."
+          }
+        }
+      },
+      "HandOverFields": {
+        "type": "object",
+        "required": [
+          "address",
+          "on"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Scheme and host, with nothing after them. A member's sign-in is shown to this address and to no other.",
+            "example": "https://members.example.com"
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Switching it off signs out every phone that came over."
+          }
+        }
+      },
       "HarborIsRight": {
         "type": "object",
         "required": [
@@ -104532,6 +104785,13 @@
         "type": "object",
         "description": "Sent as `application/x-www-form-urlencoded`, as OAuth says.",
         "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `urn:harbor:token-type:current-system`: the id of the connection, where it is on for several."
+          },
           "client_id": {
             "type": [
               "string",
@@ -104589,19 +104849,26 @@
             ],
             "description": "For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for."
           },
+          "subject_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `urn:harbor:token-type:current-system`: the name that came with that token."
+          },
           "subject_token": {
             "type": [
               "string",
               "null"
             ],
-            "description": "For token exchange: the token your own sign-in signed."
+            "description": "For token exchange: the token your own sign-in signed, or what the system the club still uses gave the app."
           },
           "subject_token_type": {
             "type": [
               "string",
               "null"
             ],
-            "description": "For token exchange: always `urn:ietf:params:oauth:token-type:jwt`."
+            "description": "For token exchange: `urn:ietf:params:oauth:token-type:jwt` for your own sign-in, or `urn:harbor:token-type:current-system`."
           }
         }
       },
