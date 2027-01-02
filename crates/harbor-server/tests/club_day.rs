@@ -565,6 +565,9 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("web/src/pages/schedule/calendar/work.tsx", &["localOf("]),
     ("web/src/pages/schedule/plan.ts", &["local.slice(0, 10)"]),
     ("web/src/pages/schedule/programs.tsx", &["at?.slice(0, 10)"]),
+    // The server wrote it by the clock of the club.
+    ("web/src/pages/updates.tsx", &["const at = (local: string)"]),
+    ("migrations/0096_clocks_put_right.sql", &["s.on_date >= current_date - 2"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),
     ("migrations/0028_one_home.sql", &["current_date) FROM platform.club c"]),
 ];
