@@ -40,9 +40,10 @@ export type Clash = { with: string | null; says: string; next: string };
 /** The names of the rooms of a club, and for each the others that cannot be used while it is: the whole it is part of, its parts, and parts that overlap it. */
 export class RoomNames extends Map<string, string> {
   readonly touches: Map<string, string[]>;
-  constructor(spaces: Pick<Schemas["Space"], "id" | "name" | "touches">[]) {
+  /** During an update the server of before does not say what touches what. */
+  constructor(spaces: (Pick<Schemas["Space"], "id" | "name"> & Partial<Pick<Schemas["Space"], "touches">>)[]) {
     super(spaces.map((s) => [s.id, s.name]));
-    this.touches = new Map(spaces.filter((s) => s.touches.length > 0).map((s) => [s.id, s.touches]));
+    this.touches = new Map(spaces.flatMap((s) => (s.touches?.length ? [[s.id, s.touches]] : [])));
   }
 }
 
