@@ -17,13 +17,14 @@ const CLOSED: &[&str] =
 /// What staff set up for members. It is told, shown and answered only where members can come in.
 const WITH_MEMBERS: &[&str] = &["/v1/space-bookings", "/v1/spaces/{id}/online"];
 
-/// Whether members can come in: in every copy of the demo, and elsewhere once `/v1/me` is no longer closed.
-pub fn members(app: &App) -> bool {
-    app.place.is_some() || !is_closed("/v1/me")
-}
-
 pub fn is_closed(path: &str) -> bool {
     CLOSED.iter().any(|area| path.strip_prefix(area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
+/// Whether the pages of members can be opened here: on the day their routes are, and until then in a copy of the demo only.
+/// Staff are shown what changes those pages only where this is so.
+pub fn to_members(app: &App) -> bool {
+    app.place.is_some() || !is_closed("/v1/me")
 }
 
 /// Stands before everything else, so that nothing about another website, a token or a method tells that there is more.

@@ -111,7 +111,7 @@ async fn all(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<Mess
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<MessageKind>>> {
     let clubs = caller.clubs("messages.send")?;
     let mut kinds = all(&mut *app.pool.acquire().await?, clubs).await?;
-    if !open::members(&app) {
+    if !open::to_members(&app) {
         kinds.retain(|k| k.kind != "space_cancelled");
     }
     Ok(Json(kinds))

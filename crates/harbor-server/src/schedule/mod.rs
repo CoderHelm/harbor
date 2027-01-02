@@ -5,6 +5,7 @@
 
 pub mod bookings;
 pub mod closures;
+pub mod coach_card;
 pub mod cover;
 pub mod demo;
 pub mod floors;

@@ -32,6 +32,10 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "addClub",
             "readClub",
             "changeClub",
+            "readMembersLook",
+            "tryMembersColor",
+            "saveMembersLook",
+            "followMembersLook",
             "addRegion",
             "lookAtRegionChange",
             "changeRegion",
@@ -488,7 +492,6 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "findCoaches",
             "listInstructorExceptions",
             "readInstructor",
-            "readInstructorPhoto",
             "listPersonBookings",
             "readProgram",
             "listRentals",
@@ -532,7 +535,6 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "addInstructor",
             "changeInstructor",
             "setInstructorHours",
-            "setInstructorPhoto",
             "addInstructorQualification",
             "addPayRate",
             "addLevel",
@@ -564,12 +566,18 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         ],
     ),
     // A coach says when they are away themselves, and may ask others to take their own classes.
-    (&["Club manager", "Schedule manager", "Coach"], &["previewInstructorAway", "addInstructorAway", "endInstructorAway", "settleUncovered"]),
+    (
+        &["Club manager", "Schedule manager", "Coach"],
+        &["saveCoachCard", "setInstructorPhoto", "previewInstructorAway", "addInstructorAway", "endInstructorAway", "settleUncovered"],
+    ),
     // A report counts whole clubs. Whoever plans the classes sees who came to them, and nothing of memberships.
     (&["Club manager", "Finance", "Schedule manager"], &["listReportNumbers", "readReportOverview", "listReportUnusual", "readReportCoaches"]),
     (&["Club manager", "Finance"], &["readReportMembers", "readReportStaying", "listReportRows"]),
     (&["Club manager", "Schedule manager"], &["readReportAttendance"]),
-    (&["Club manager", "Front desk", "Member services", "Schedule manager", "Coach", "Read only"], &["takeCover", "readMyDay", "readScheduledSession"]),
+    (
+        &["Club manager", "Front desk", "Member services", "Schedule manager", "Coach", "Read only"],
+        &["readCoachCard", "readInstructorPhoto", "takeCover", "readMyDay", "readScheduledSession"],
+    ),
     (&["Club manager", "Front desk", "Member services", "Schedule manager", "Coach"], &["markAttendance"]),
     (
         &["Club manager", "Finance", "Content editor", "Content approver", "Read only"],
@@ -830,5 +838,8 @@ pub const ANYONE: &[&str] = &[
     "readMyClassCover",
     "readMyClubToday",
     "readMyEntryCode",
+    "readMyCoachPhoto",
+    "readMyImage",
+    "readMyLook",
     "readMyReceipt",
 ];

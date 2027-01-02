@@ -439,7 +439,7 @@ async fn settings(db: &mut PgConnection, space: Uuid) -> Result<SpaceOnline> {
 
 /// Where members cannot come in, nobody can say how they book.
 fn offered(app: &App) -> Result<()> {
-    if open::members(app) { Ok(()) } else { Err(Error::not_found("page")) }
+    if open::to_members(app) { Ok(()) } else { Err(Error::not_found("page")) }
 }
 
 /// How members may book a space.

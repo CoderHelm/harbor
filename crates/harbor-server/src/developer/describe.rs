@@ -141,7 +141,7 @@ fn own_way(o: &Operation) -> Option<&'static str> {
 fn scope(path: &str) -> Vec<&'static str> {
     match path.trim_start_matches("/v1/me").split('/').nth(1).unwrap_or_default() {
         "" | "household" | "messages" => vec!["profile"],
-        "bookings" | "classes" | "clubs" | "spaces" | "space-bookings" | "usual-classes" => vec!["bookings"],
+        "bookings" | "classes" | "clubs" | "spaces" | "space-bookings" | "usual-classes" | "coach-photos" | "images" | "look" => vec!["bookings"],
         "entry-code" | "entry-cards" | "visits" => vec!["entry"],
         "memberships" => vec!["membership"],
         "documents" | "sign-links" => vec!["documents"],

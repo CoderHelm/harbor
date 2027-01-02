@@ -75,6 +75,9 @@ pub fn routes() -> Vec<Route> {
         ("readMyClassCover", ItsOwnKey, none()),
         ("readMyClubToday", ItsOwnKey, none()),
         ("readMyEntryCode", ItsOwnKey, none()),
+        ("readMyCoachPhoto", ItsOwnKey, none()),
+        ("readMyImage", ItsOwnKey, none()),
+        ("readMyLook", ItsOwnKey, none()),
         ("readMyReceipt", ItsOwnKey, none()),
     ]
 }

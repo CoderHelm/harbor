@@ -4,7 +4,7 @@ import { useParams, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, length, many } from "../../format";
-import { useHas } from "../../session";
+import { useToMembers } from "../../session";
 import { Area, Button, Choose, type Col, Dialog, Effect, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, dayName, loose, match, type Setup as Lists, shortDay, useChange, useOneClub, useSetup, wrong } from "./data";
 import { OnlineForm, OnlineLine } from "./online";
@@ -193,7 +193,7 @@ function SpaceForm({ s, r, club, onParts, onOnline, onClose }: { s: Lists; r?: S
   const [name, setName] = useState(r?.name ?? "");
   const [kind, setKind] = useState(r?.kind ?? s.space_kinds[0]?.code ?? "");
   const [holds, setHolds] = useState(String(r?.holds ?? ""));
-  const [closed, setClosed] = useState(r?.state === "closed"), online = useHas("members");
+  const [closed, setClosed] = useState(r?.state === "closed"), online = useToMembers();
   const [rows, setRows] = useState(String(Math.max(0, ...(r?.spots ?? []).map((x) => x.row_no)) || ""));
   const [across, setAcross] = useState(String(Math.max(0, ...(r?.spots ?? []).map((x) => x.col_no)) || ""));
   const [touched, setTouched] = useState(false);
