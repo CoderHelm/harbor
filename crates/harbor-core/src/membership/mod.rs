@@ -193,12 +193,12 @@ pub struct Life {
     pub free: Vec<Free>,
 }
 
-/// Whether a day falls in a range that may have no end.
 /// How many months a freeze lasts, with a begun one in full. Without a last day it counts as a year.
 pub fn months_frozen(from: Day, to: Option<Day>) -> i64 {
     to.map_or(12, |to| ((to - from).num_days() + 30) / 30).max(1)
 }
 
+/// Whether a day falls in a range that may have no end.
 pub fn within(from: Day, to: Option<Day>, day: Day) -> bool {
     from <= day && to.is_none_or(|t| day <= t)
 }

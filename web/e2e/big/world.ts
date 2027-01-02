@@ -453,7 +453,7 @@ function family(i: number) {
 type Found = { id: string; name: string; number?: string | null; detail?: string | null };
 function found(what: string, q: URLSearchParams, seen: typeof clubs, may: Set<string> | null): Said {
   const ids = q.get("ids")?.split(","), text = q.get("search") ?? "", words = text.toLowerCase().split(/\s+/).filter(Boolean), limit = Number(q.get("limit") ?? 20);
-  if (what === "people") return ok({ rows: Array.from(ids ? ids.map((i) => Number(i.slice(1))) : fits("people", new URLSearchParams({ search: text }), may).slice(0, limit), (i) => { const p = person(i); return { id: p.id, name: p.name, number: p.number, detail: `${p.club}, ${p.plan}` }; }), more: true });
+  if (what === "people") return ok({ rows: Array.from(ids ? ids.filter((i) => /^p\d+$/.test(i)).map((i) => Number(i.slice(1))) : fits("people", new URLSearchParams({ search: text }), may).slice(0, limit), (i) => { const p = person(i); return { id: p.id, name: p.name, number: p.number, detail: `${p.club}, ${p.plan}` }; }), more: true });
   const all: Found[] = what === "coaches" ? coaches
     : what === "clubs" ? seen.map((c) => ({ id: c.id, name: c.name, detail: regions[c.region]![0] }))
     : what === "regions" ? regionRows.map(({ id, name }) => ({ id, name }))
