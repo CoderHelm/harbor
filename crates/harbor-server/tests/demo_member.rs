@@ -80,7 +80,7 @@ impl Visitor {
     }
     async fn get(&mut self, path: &str) -> Value {
         let reply = self.mine("GET", path, Value::Null).await;
-        assert_eq!(reply.status, 200, "{path}: {:?}", reply.body);
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
         reply.body
     }
     async fn mine(&mut self, method: &str, path: &str, body: Value) -> Reply {
