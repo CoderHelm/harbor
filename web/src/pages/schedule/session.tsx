@@ -7,7 +7,7 @@ import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useInstructors, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, kept, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
 import { dayOf, edges, span } from "./plan";
 import { heardOf, TellCoaches } from "./tell";
@@ -18,7 +18,7 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 
 /** One class beside the timetable: who teaches it, who comes, and everything that can be done with it. */
 export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The class is looked for to book this person. */ guest?: Pick<Guest, "id" | "person" | "done">; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
-  const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
+  const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: async () => kept(await ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } }))) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover" | "book">();
   const who = guest?.person, writes = useMay("schedule.write") && !guest?.id, looks = useMay("schedule.read");
   const s = q.data, zone = useZone(s?.club_id);

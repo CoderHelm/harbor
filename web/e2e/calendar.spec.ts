@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { across } from "./across";
 import { openClub, setup as known, timetable } from "./full-club";
 
 /** The calendar at its full size, against an invented club: no server answers here. */
@@ -36,6 +37,21 @@ test("a week of nine hundred classes has only what is on the screen in the page"
   await expect(page.getByText("Ride Studio 1", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("button", { name: /^Studios/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("no class is missing from a day by room, in divided rooms, in none and in one nobody knows", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await openClub(page);
+  const day = "2027-01-12", its = timetable(day, day), named = (s: { space?: string | null }, name: string) => s.space === name;
+  const loose = its.sessions.filter((s) => named(s, "Court 1"))[0]!, lost = its.sessions.filter((s) => named(s, "Court 2"))[0]!, hall = ["Gymnastics Hall", "Field House North", "Field House South"];
+  const north = known.spaces.find((s) => s.name === hall[1])!.id, south = known.spaces.find((s) => s.name === hall[2])!.id, whole = known.spaces.find((s) => s.name === hall[0])!.id;
+  await page.route("**/v1/schedule/setup*", (route) => route.fulfill({ json: { ...known, spaces: known.spaces.map((s) => (s.id === whole ? { ...s, rows: 1, across: 2, touches: [north, south] } : s.id === north || s.id === south ? { ...s, floor_id: whole, cells: [s.id === north ? 1 : 2], touches: [whole] } : s)) } }));
+  await page.route((url) => url.pathname === "/v1/schedule", (route) => route.fulfill({ json: { ...its, sessions: its.sessions.map((s) => (s.id === loose.id ? { ...s, space_id: null, space: null } : s.id === lost.id ? { ...s, space_id: "00000000-0000-4000-8000-00000000dead", space: "Old Gym" } : s)) } }));
+  await page.goto(`/schedule?view=day&by=room&day=${day}`);
+  await expect(page.locator(".cal-column [data-id]").first()).toBeVisible();
+  // What is not in the page at first is further to the right.
+  expect(await page.locator(".cal-column").count()).toBeLessThan(40);
+  expect([...(await across(page))].toSorted()).toEqual(its.sessions.map((s) => s.id).toSorted());
 });
 
 test("a class opened from a link is in sight, however late in the day it is", async ({ page }) => {

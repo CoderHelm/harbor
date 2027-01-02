@@ -116,6 +116,8 @@ export function Blocker({ error }: { error: unknown }) {
 
 /** In the form of a room: which parts it has, or what it is part of. */
 export function PartsLine({ r, spaces, onOpen }: { r: Space; spaces: Space[]; onOpen: (id: string) => void }) {
+  // The server of before, which answers during an update, divides nothing.
+  if (!(r as Partial<Space>).touches) return null;
   const floor = spaces.find((s) => s.id === r.floor_id), parts = spaces.filter((s) => s.floor_id === r.id);
   if (floor) return <p>Part of {floor.name}. <button type="button" className="link" onClick={() => onOpen(floor.id)}>Change the parts of {floor.name}</button></p>;
   return <p>{parts.length ? <>{many(parts.length, "part")}: {parts.map((s) => s.name).join(", ")}. </> : null}<button type="button" className="link" onClick={() => onOpen(r.id)}>{parts.length ? "Change the parts" : "Divide it into parts"}</button></p>;

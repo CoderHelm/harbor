@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openClub, setup, timetable } from "../full-club";
 import { world } from "./open";
-import { answer, staff } from "./world";
+import { answer, person, staff } from "./world";
 
 /** During an update a new page can still meet the server of before, which leaves out what is new. */
 const before = async (page: Page, path: string, json: (address: string) => unknown) => page.route(path, (route) => route.fulfill({ json: json(route.request().url()) }));
@@ -74,4 +75,63 @@ test("the sign in page opens while the server is still the one of before", async
   await before(page, "**/v1/session/options", () => options);
   await page.goto("/sign-in");
   await expect(page.getByRole("button", { name: "Continue with Microsoft" })).toBeVisible();
+});
+
+test("the calendar and the rooms open while the server does not say how rooms are divided", async ({ page }) => {
+  const errors: string[] = [], old = <T extends object>(spaces: T[]) => spaces.map((s) => Object.fromEntries(Object.entries(s).filter(([name]) => !["cells", "touches", "floor_id", "rows", "across", "setup_minutes", "clearing_minutes"].includes(name))));
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openClub(page);
+  await before(page, "**/v1/schedule/setup*", () => ({ ...setup, spaces: old(setup.spaces) }));
+  await page.route((url) => url.pathname === "/v1/schedule", (route) => {
+    const q = new URL(route.request().url()).searchParams, said = timetable(q.get("from")!, q.get("to")!);
+    return route.fulfill({ json: { ...said, sessions: said.sessions.map(({ setup_minutes: _, ...s }) => s), holds: said.holds.map(({ setup_minutes: _, turnover_minutes: _t, ...h }) => h) } });
+  });
+  for (const query of ["view=day&by=room", "view=day&by=time&q=Ride", "view=day&by=coach", "view=week&by=room", "view=week&by=time&q=Ride", "view=list"]) {
+    await page.goto(`/schedule?${query}`);
+    await expect(page.locator("[data-id], [data-row]").first(), query).toBeVisible();
+  }
+  await page.goto("/schedule?view=month");
+  await expect(page.getByRole("heading", { level: 1, name: "January 2027" })).toBeVisible();
+  // A room that is taken still says so.
+  await page.setViewportSize({ width: 1728, height: 1050 });
+  await page.goto("/schedule?view=day");
+  const one = page.locator(".cal-block").and(page.getByRole("button", { description: /^Ride 45, 5:00/ }));
+  await one.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  const at = (await one.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 132, at.y + 12, { steps: 4 });
+  await page.mouse.move(at.x + at.width / 2 + 264, at.y + 12, { steps: 4 });
+  await expect(page.locator(".cal-ghost.wrong")).toContainText("Ride Studio 3 is taken by Endurance Ride");
+  await page.mouse.up();
+  // A room says nothing about parts.
+  await page.goto("/schedule-setup/rooms");
+  await page.getByRole("link", { name: setup.spaces[0]!.name, exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Divide it into parts" })).toHaveCount(0);
+
+  await page.unrouteAll();
+  await world(page);
+  await before(page, "**/v1/schedule/setup*", (address) => { const said = answer("GET", address, null, "regional-manager").body as typeof setup; return { ...said, spaces: old(said.spaces) }; });
+  for (const path of ["/schedule", "/weekly", "/rooms"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 }).first(), path).toBeVisible();
+    await expect(page.getByText("This page could not be shown"), path).toHaveCount(0);
+    await expect(page.locator(".loading"), path).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("the bookings of a member open while the server says nothing about courts and fields", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await world(page, { role: "administrator" });
+  await before(page, "**/v1/people/*/bookings", (address) => { const { spaces: _, ...said } = answer("GET", address, null, "administrator").body as Record<string, unknown>; return said; });
+  const somebody = Array.from({ length: 200 }, (_, n) => person(n + 100)).find((p) => p.age > 30 && p.status === "active")!;
+  await page.goto(`/members/${somebody.id}`);
+  await expect(page.locator(".section", { has: page.getByRole("heading", { name: "Next bookings" }) }).locator("tbody tr")).toHaveCount(3);
+  await page.getByRole("link", { name: "All bookings" }).click();
+  await expect(page.getByRole("table", { name: "Coming up" }).locator("tbody tr")).toHaveCount(4);
+  expect(errors).toEqual([]);
 });

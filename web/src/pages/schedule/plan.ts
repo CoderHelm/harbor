@@ -46,11 +46,12 @@ export class RoomNames extends Map<string, string> {
   readonly touches: Map<string, string[]>;
   readonly needs: Map<string, Around>;
   readonly clears: Map<string, number>;
-  constructor(spaces: Pick<Schemas["Space"], "id" | "name" | "touches" | "setup_minutes" | "clearing_minutes">[], /** The minutes each activity needs to be cleared. */ clears = new Map<string, number>()) {
+  /** During an update the server of before does not say what touches what. */
+  constructor(spaces: (Pick<Schemas["Space"], "id" | "name" | "setup_minutes" | "clearing_minutes"> & Partial<Pick<Schemas["Space"], "touches">>)[], /** The minutes each activity needs to be cleared. */ clears = new Map<string, number>()) {
     super(spaces.map((s) => [s.id, s.name]));
     this.clears = clears;
     this.needs = new Map(spaces.map((s) => [s.id, { setup_minutes: s.setup_minutes, turnover_minutes: s.clearing_minutes }]));
-    this.touches = new Map(spaces.filter((s) => s.touches.length > 0).map((s) => [s.id, s.touches]));
+    this.touches = new Map(spaces.flatMap((s) => (s.touches?.length ? [[s.id, s.touches]] : [])));
   }
   /** What a class gets in a room when nobody says otherwise. Of the times after it, the room's and its own, the longer one counts. */
   usual(activity: string, space: string | null | undefined): Around {
