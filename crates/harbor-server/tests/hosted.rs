@@ -362,6 +362,39 @@ async fn the_check_in_screens_can_be_tried_in_a_copy(pool: PgPool) {
     end(&main).await;
 }
 
+/// Whoever checks in at the scan screen of a copy is seen there with the drawn face that the desk shows, and only in that copy.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_scan_screen_of_a_copy_shows_the_drawn_photos(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club ORDER BY name LIMIT 1").fetch_one(&a.place(&main).await.pool).await.unwrap();
+    let people = a.get(&format!("/v1/people?club_id={club}&standing=active&limit=50")).await.body;
+    let mut shown = None;
+    for person in people["people"].as_array().unwrap() {
+        let id = person["id"].as_str().unwrap();
+        let code = a.get(&format!("/v1/people/{id}/entry-code")).await.body["code"].clone();
+        a.extra = vec![("idempotency-key".to_string(), Uuid::now_v7().to_string())];
+        let said = a.send("POST", "/v1/desk/screen/scan", json!({ "club_id": club, "text": code })).await;
+        a.extra.clear();
+        assert_eq!(said.status, 200, "{}", said.body);
+        if let Some(entry) = said.body["photo"].as_str() {
+            shown = Some((id.to_string(), entry.to_string()));
+            break;
+        }
+    }
+    let (person, entry) = shown.expect("a grown up with a photo checks in");
+    let path = format!("/v1/desk/screen/photos/{entry}");
+    let (screen, desk) = (a.get(&path).await, a.get(&format!("/v1/people/{person}/photo")).await);
+    assert_eq!((screen.status.as_u16(), desk.status.as_u16()), (200, 200), "{}", screen.body);
+    assert!(screen.bytes.starts_with(b"<svg") && screen.bytes == desk.bytes);
+    assert_eq!(b.get(&path).await.status, 404);
+    end(&main).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     let main = app(pool);
