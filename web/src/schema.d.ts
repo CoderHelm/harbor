@@ -947,10 +947,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Notices from a provider that fit no payment and no payer here. The latest 500. */
+        /** Notices from a provider that fit no payment and no payer here. The latest 500, and before them every report that was not read yet. */
         get: operations["listUnplacedNotices"];
         put?: never;
-        post?: never;
+        /** Decide about a report that Harbor did not load, because it is not at the provider's own address. It stays listed until it was read or somebody closes it. */
+        post: operations["decideOnNotice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13390,6 +13391,15 @@ export interface components {
              */
             limit_percent?: number | null;
         };
+        DecideNotice: {
+            /** @description For a report that is not at the provider's own address: `read_again` once the account is corrected in Billing setup, or `close` when it is settled in another way. */
+            action: string;
+            notice_id: string;
+            /** Format: uuid */
+            provider_account_id: string;
+            /** @description For `close`: how it was settled. */
+            reason?: string | null;
+        };
         /** @description What the files do not say. */
         Defaults: {
             /** @default null */
@@ -13550,6 +13560,8 @@ export interface components {
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
+            /** @description Charge them although notices came in that Harbor can't read, and one could be about a payment that somebody let go of. Look it up at the provider first. Only for a person who has just signed in. */
+            despite_unread?: boolean;
             /**
              * Format: uuid
              * @description The bill it is for. The oldest ones when left out.
@@ -18519,6 +18531,10 @@ export interface components {
             visible_to: string;
             /** Format: date-time */
             written_at: string;
+        };
+        NoticeDecided: {
+            /** @description `reading` or `closed`. */
+            state: string;
         };
         /** @description A payer to take out of the billing of the previous system. */
         OffPayer: {
@@ -24583,7 +24599,7 @@ export interface components {
         /** @description Payment work that is waiting, in one line for each reason. */
         WaitingWork: {
             /**
-             * @description `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `full`: too many do not match it, and no more are kept.
+             * @description `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `token_key`: there are such notices, and no key for them is entered. `full`: too many do not match it, and no more are kept.
              *     `unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers.
              */
             cause: string;
@@ -28094,6 +28110,75 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decideOnNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideNotice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeDecided"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
