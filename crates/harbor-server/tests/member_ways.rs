@@ -11,6 +11,7 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD as B64;
+use common::limits::carry;
 use common::members::{BACK, Device, HOME, Page, Reply, World, text};
 use common::provider::{CLIENT, Provider, SECRET};
 use harbor::developer::parts::Later;
@@ -437,6 +438,7 @@ async fn a_password_works_only_where_the_club_wants_it(pool: PgPool) {
         page.post("/v1/oauth/email", &[("email", email)]).await;
         let mut last = String::new();
         for _ in 0..tries {
+            carry(&w.app.pool, "passwords-here", 900).await;
             last = page.post("/v1/oauth/password", &[("password", "not the password at all")]).await.text;
         }
         (last.replace(email, "E").replace(&page.attempt, "A"), page)
@@ -446,6 +448,7 @@ async fn a_password_works_only_where_the_club_wants_it(pool: PgPool) {
     assert_eq!(known, unknown);
     let (many, page) = said(ADA, 6).await;
     assert!(many.contains("Too many tries"));
+    carry(&w.app.pool, "passwords-here", 900).await;
     assert!(page.post("/v1/oauth/password", &[("password", GOOD)]).await.text.contains("Too many tries"));
     assert_eq!(page.by_code(ADA).await.status, 303);
     // It goes with the email.

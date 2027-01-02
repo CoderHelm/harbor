@@ -1030,11 +1030,11 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
+        // What a club decides about its billing, its move and its look asks for the same, and can be tried in a copy. So can a
         // new club, a set of clubs, card readers and the test of a connection. Websites are closed on every server. The address
         // databases are read from is refused in words of its own, which `a_copy_connects_to_no_database_and_calls_no_address` looks at.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || ["/v1/clubs/", "/v1/club-sets", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps", "/v1/connections/"]
+            || ["/v1/clubs/", "/v1/club-sets", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps", "/v1/connections/", "/v1/members/"]
                 .iter()
                 .any(|of| path.starts_with(of))
             || *name == "addClub"

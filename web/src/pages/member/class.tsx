@@ -6,6 +6,7 @@ import { Button, Failed } from "../../ui";
 import { isAsked, useRequests } from "./asked";
 import { BookingSheet, untilThen } from "./booking";
 import { keepDate } from "./calendar";
+import { CoachOf } from "./coach";
 import { names } from "./coming";
 import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, local, longDay, minutes, renew, said, shortDay, span, until, useBookings, useCover } from "./data";
 import { Drawn, Fact } from "./parts";
@@ -86,6 +87,7 @@ export function ClassPage({ c, club, first }: { c: Class; club: Pick<Club, "name
       ))}</ul></>}
       {bookable && !alone && cannot.length > 0 && <><h3>Can’t go</h3><ul className="m-cannot">{cannot.map((r) => <li key={r.who.id}><b>{r.who.name}</b><span>{r.not ?? r.why}</span></li>)}</ul></>}
       {c.description && <p className="m-note">{c.description}</p>}
+      <CoachOf of={c} />
       <div className="m-foot">
         {error !== undefined && <Failed error={error} />}
         {((!came && !stays.length) || going.length > 0) && bookable && free.length > 0 ? (

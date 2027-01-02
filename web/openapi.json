@@ -27520,6 +27520,174 @@
         ]
       }
     },
+    "/v1/instructors/{id}/members": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "What members see of a coach.",
+        "operationId": "readCoachCard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachCard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Change what members see of a coach. The words can be changed by the coach or by somebody who looks after the schedule. Only the coach can agree that members see them, and only with a sign-in of their own.",
+        "operationId": "saveCoachCard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCoachCard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachCard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/instructors/{id}/photo": {
       "get": {
         "tags": [
@@ -27598,7 +27766,7 @@
         "tags": [
           "Instructors"
         ],
-        "summary": "Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps\nonly what it shows, not where or when it was taken.",
+        "summary": "Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps\nonly what it shows, not where or when it was taken. Instructors can set their own. Members don't see it until the instructor agrees to it.",
         "operationId": "setInstructorPhoto",
         "parameters": [
           {
@@ -30862,6 +31030,90 @@
         ]
       }
     },
+    "/v1/me/coach-photos/{id}": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The photo of a coach who agreed that members see it, at a club that shows it. The id is the one a class names, and another photo has another one.",
+        "operationId": "readMyCoachPhoto",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/documents": {
       "get": {
         "tags": [
@@ -31373,6 +31625,170 @@
         "security": [
           {
             "member": []
+          }
+        ]
+      }
+    },
+    "/v1/me/images/{id}/{width}": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "An image that the look of a club shows. Every other image of the library is not there.",
+        "operationId": "readMyImage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "width",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/look": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "How a club looks to its members.",
+        "operationId": "readMyLook",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyLook"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
           }
         ]
       }
@@ -33242,6 +33658,293 @@
           },
           "404": {
             "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/members/look": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "How a club looks to its members, or how all of them do.",
+        "operationId": "readMembersLook",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Left out for the look of all clubs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersLookOf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Change how a club looks to its members. Send the version you read. Only a person can do this.",
+        "operationId": "saveMembersLook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveMembersLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersLookOf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/members/look/follow": {
+      "post": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Remove the look a club has of its own, so that it follows that of all clubs again. Only a person can do this.",
+        "operationId": "followMembersLook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowMembersLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersLookOf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/members/look/shades": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "What Harbor would make of a color, before it is saved.",
+        "operationId": "tryMembersColor",
+        "parameters": [
+          {
+            "name": "color",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "#0b57a4"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersShades"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -56491,6 +57194,106 @@
         ]
       }
     },
+    "/v1/spaces/{id}/ahead": {
+      "get": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "See what other minutes around each use of a space would mean for what is booked there. Nothing is changed.",
+        "operationId": "readSpaceAhead",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "setup_minutes",
+            "in": "query",
+            "description": "Minutes to set it up before each use, 240 at most.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "clearing_minutes",
+            "in": "query",
+            "description": "Minutes to clear it after each use, 240 at most.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceAhead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/spaces/{id}/parts": {
       "put": {
         "tags": [
@@ -65338,6 +66141,38 @@
         },
         "additionalProperties": false
       },
+      "ChosenLook": {
+        "type": "object",
+        "description": "What a club chooses. The shades are never sent, because Harbor works them out.",
+        "properties": {
+          "coaches": {
+            "type": "boolean",
+            "description": "Members see the photo and the words of each coach who agreed."
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Left out for Harbor's own.",
+            "example": "#0b57a4"
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "ChosenPlace": {
         "type": "object",
         "required": [
@@ -65592,6 +66427,7 @@
           "starts_local",
           "on_date",
           "minutes",
+          "setup_minutes",
           "turnover_minutes",
           "capacity",
           "waitlist_size",
@@ -65707,6 +66543,11 @@
             ],
             "format": "uuid"
           },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes the room is kept free before it, to set it up."
+          },
           "space": {
             "type": [
               "string",
@@ -65750,7 +66591,8 @@
           },
           "turnover_minutes": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Minutes the room is kept free after it."
           },
           "uncovered": {
             "type": "boolean",
@@ -67030,6 +67872,77 @@
             "type": "integer",
             "format": "int64",
             "description": "Payout lines and deposits that do not match, and payments that no payout has named in time."
+          }
+        }
+      },
+      "CoachCard": {
+        "type": "object",
+        "description": "What members may see of a coach, and who said so.",
+        "required": [
+          "instructor_id",
+          "name",
+          "has_photo",
+          "with_photo",
+          "signs_in",
+          "yours",
+          "club_shows",
+          "version"
+        ],
+        "properties": {
+          "adult": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether somebody on the staff said that they are 18 or older. Empty while nobody did, and then members see the name only."
+          },
+          "agreed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the coach agreed to what stands here now. Empty without a yes, and as soon as somebody changes the photo or the words."
+          },
+          "club_shows": {
+            "type": "boolean",
+            "description": "At least one of their clubs shows its members who the coach is."
+          },
+          "has_photo": {
+            "type": "boolean"
+          },
+          "instructor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name as members read it.",
+            "example": "Ana B."
+          },
+          "signs_in": {
+            "type": "boolean",
+            "description": "The coach has a sign-in, without which nobody can agree."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the coach says about themself to members, at most 240 letters.",
+            "example": "I teach swimming, from the first strokes to the open water."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "with_photo": {
+            "type": "boolean",
+            "description": "The yes covers the photo."
+          },
+          "yours": {
+            "type": "boolean",
+            "description": "This is the one who signed in."
           }
         }
       },
@@ -68603,7 +69516,8 @@
           "sizes",
           "created_at",
           "version",
-          "used"
+          "used",
+          "shown_by"
         ],
         "properties": {
           "added_by": {
@@ -68633,6 +69547,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "shown_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The pages of the settings that show it as well."
           },
           "sizes": {
             "type": "array",
@@ -73840,6 +74761,24 @@
           }
         }
       },
+      "FollowMembersLook": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you read."
+          }
+        }
+      },
       "ForgetRequest": {
         "type": "object",
         "description": "Somebody asked for their papers to be deleted.",
@@ -75352,7 +76291,9 @@
           "kind_name",
           "title",
           "starts_local",
-          "minutes"
+          "minutes",
+          "setup_minutes",
+          "turnover_minutes"
         ],
         "properties": {
           "id": {
@@ -75370,6 +76311,11 @@
             "type": "integer",
             "format": "int32"
           },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes the room is kept free before it, and after it."
+          },
           "space": {
             "type": "string"
           },
@@ -75382,6 +76328,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "turnover_minutes": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -80314,6 +81264,21 @@
               "null"
             ]
           },
+          "coach_photo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The same for the photo, for `/v1/me/coach-photos/{id}`."
+          },
+          "coach_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A few words of the coach, when the coach agreed and the club shows them."
+          },
           "ends_at": {
             "type": "string",
             "format": "date-time"
@@ -80398,6 +81363,21 @@
           {
             "type": "object",
             "properties": {
+              "coach_photo": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The same for the photo, for `/v1/me/coach-photos/{id}`."
+              },
+              "coach_text": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A few words of the coach, when the coach agreed and the club shows them."
+              },
               "free_until": {
                 "type": [
                   "string",
@@ -80890,6 +81870,127 @@
           "to": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "MembersLook": {
+        "type": "object",
+        "description": "What members see. Everything that is empty is Harbor's own.",
+        "properties": {
+          "coaches": {
+            "type": "boolean",
+            "description": "Members see the photo and the words of each coach who agreed. Otherwise they see the name only.",
+            "default": false
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one color the club chose.",
+            "default": null,
+            "example": "#0b57a4"
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An image of the library, small beside the name of the club.",
+            "default": null
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An image of the library, on top of the first page. Without one that page begins with the name of the club.",
+            "default": null
+          },
+          "shades": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MembersShades",
+                "description": "What Harbor made of it when it was saved. An update never changes them."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        }
+      },
+      "MembersLookOf": {
+        "type": "object",
+        "required": [
+          "own",
+          "look",
+          "version"
+        ],
+        "properties": {
+          "look": {
+            "$ref": "#/components/schemas/MembersLook"
+          },
+          "own": {
+            "type": "boolean",
+            "description": "This club has a look of its own."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "MembersShade": {
+        "type": "object",
+        "description": "The color in light or in dark.",
+        "required": [
+          "button",
+          "on_button",
+          "over",
+          "edge",
+          "link"
+        ],
+        "properties": {
+          "button": {
+            "type": "string",
+            "description": "A button, and a class that is booked. In light it is the color as the club chose it.",
+            "example": "#0b57a4"
+          },
+          "edge": {
+            "type": "string",
+            "description": "The line around a button, which is darker where the button alone would not stand out from the page."
+          },
+          "link": {
+            "type": "string",
+            "description": "What can be pressed without being a button, and the chosen tab."
+          },
+          "on_button": {
+            "type": "string",
+            "description": "The words on it: white where they can be read, and dark otherwise."
+          },
+          "over": {
+            "type": "string",
+            "description": "A button under the pointer."
+          }
+        }
+      },
+      "MembersShades": {
+        "type": "object",
+        "description": "What Harbor made of one color. It is kept with the color, and is never worked out again.",
+        "required": [
+          "light",
+          "dark"
+        ],
+        "properties": {
+          "dark": {
+            "$ref": "#/components/schemas/MembersShade"
+          },
+          "light": {
+            "$ref": "#/components/schemas/MembersShade"
           }
         }
       },
@@ -82991,6 +84092,38 @@
           }
         }
       },
+      "MyLook": {
+        "type": "object",
+        "description": "How the pages of a member look. Everything that is empty is for the page to fill in.",
+        "properties": {
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An image for `/v1/me/images/{id}/{width}`."
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The same, for the first page."
+          },
+          "shades": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MembersShades"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "MyMembership": {
         "type": "object",
         "description": "A membership the member pays for, or that covers them or a child of theirs.",
@@ -84314,6 +85447,14 @@
             "type": "integer",
             "format": "int32"
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep it free before and after. What the space asks for when these are left out, and none for `upkeep`."
+          },
           "space_id": {
             "type": "string",
             "format": "uuid"
@@ -84323,6 +85464,13 @@
           },
           "title": {
             "type": "string"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -85252,6 +86400,14 @@
           "publishes": {
             "type": "boolean"
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before each of them. What the room asks for when it is left out."
+          },
           "space_id": {
             "type": [
               "string",
@@ -85268,6 +86424,14 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free after each of them. When it is left out, what the room or the activity asks for, whichever is longer."
           },
           "weekdays": {
             "type": "array",
@@ -85907,7 +87071,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "The activity's own length, places and turnover when these are left out."
+            "description": "The activity's own length and places when these are left out."
           },
           "note": {
             "type": [
@@ -85932,6 +87096,14 @@
           "publish": {
             "type": "boolean",
             "description": "Let people see it at once. Planned when it is left out."
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before it. What the room asks for when it is left out."
           },
           "space_id": {
             "type": [
@@ -85961,7 +87133,8 @@
               "integer",
               "null"
             ],
-            "format": "int32"
+            "format": "int32",
+            "description": "Minutes to keep the room free after it. When it is left out, what the room or the activity asks for, whichever is longer."
           },
           "waitlist_size": {
             "type": [
@@ -88987,6 +90160,14 @@
             "type": "boolean",
             "description": "Its sessions are seen at once, without a review."
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes the room is kept free before and after each of them, when they were chosen for this pattern. Empty when it takes what the room and the activity ask for."
+          },
           "space": {
             "type": [
               "string",
@@ -89009,6 +90190,13 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "version": {
             "type": "integer",
@@ -89069,6 +90257,14 @@
               "null"
             ]
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before each of them. In another room they take what that room asks for when this is left out."
+          },
           "space_id": {
             "type": [
               "string",
@@ -89090,6 +90286,14 @@
               "null"
             ],
             "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
+          },
+          "turnover_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The same after each of them."
           },
           "weekdays": {
             "type": [
@@ -97002,6 +98206,14 @@
             "format": "int64",
             "description": "What is billed, with tax."
           },
+          "tries_again_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor tries it again after something went wrong. `resume` tries it at once."
+          },
           "version": {
             "type": "integer",
             "format": "int32"
@@ -97379,6 +98591,70 @@
           },
           "settings": {
             "$ref": "#/components/schemas/CheckInScreens"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you read."
+          }
+        }
+      },
+      "SaveCoachCard": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "adult": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only for somebody else on the staff: whether the coach is 18 or older."
+          },
+          "agrees": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether members may see this. Only the coach can say yes, with a sign-in of their own. Whoever may change the words can also say no."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 240 letters. Empty for none. Another text ends the yes of the coach, unless it comes with a new one.",
+            "example": "I teach swimming, from the first strokes to the open water."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you read, so that nobody agrees to a photo or to words they have not seen."
+          },
+          "with_photo": {
+            "type": "boolean",
+            "description": "The yes covers the photo as well."
+          }
+        }
+      },
+      "SaveMembersLook": {
+        "type": "object",
+        "required": [
+          "look",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Left out for the look of all clubs. A club that gets a look of its own no longer follows it, in nothing."
+          },
+          "look": {
+            "$ref": "#/components/schemas/ChosenLook"
           },
           "version": {
             "type": "integer",
@@ -98422,7 +99698,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views."
+            "description": "What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views. `members` where members have pages."
           },
           "id": {
             "type": "string",
@@ -98582,6 +99858,14 @@
               }
             ]
           },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep the room free before it. In another room it takes what that room asks for when this is left out, unless it had minutes of its own."
+          },
           "space_id": {
             "type": [
               "string",
@@ -98629,7 +99913,8 @@
               "integer",
               "null"
             ],
-            "format": "int32"
+            "format": "int32",
+            "description": "The same after it."
           },
           "waitlist_size": {
             "type": [
@@ -101109,6 +102394,8 @@
           "name",
           "state",
           "spots",
+          "setup_minutes",
+          "clearing_minutes",
           "cells",
           "touches",
           "version"
@@ -101128,6 +102415,10 @@
               "format": "int32"
             },
             "description": "Only for a part: the squares it covers, counted from 1, row by row."
+          },
+          "clearing_minutes": {
+            "type": "integer",
+            "format": "int32"
           },
           "club_id": {
             "type": "string",
@@ -101167,6 +102458,11 @@
             "format": "int32",
             "description": "Only for a space that has parts: how many squares its picture has from top to bottom, and across."
           },
+          "setup_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes it is kept free before each use, to set it up, and after each use, to clear it."
+          },
           "spots": {
             "type": "array",
             "items": {
@@ -101188,6 +102484,40 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SpaceAhead": {
+        "type": "object",
+        "description": "What other minutes around each use of a space would mean for what is booked there already.",
+        "required": [
+          "keep",
+          "too_close",
+          "pairs",
+          "weekly"
+        ],
+        "properties": {
+          "keep": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many bookings from now on were made with other minutes than these. They keep their own."
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Meeting"
+            },
+            "description": "The first 20 pairs of them, in the order of time."
+          },
+          "too_close": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many bookings from now on stand closer to the next one than these minutes allow. They stay where they are."
+          },
+          "weekly": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many weekly classes stand that close every week. They go on as they are, in the weeks still to come as well."
           }
         }
       },
@@ -101245,6 +102575,14 @@
           "name"
         ],
         "properties": {
+          "clearing_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The same after each use, to clear it. When an activity asks for longer, that counts."
+          },
           "closed": {
             "type": "boolean"
           },
@@ -101264,6 +102602,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "setup_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes to keep it free before each use, to set it up, 240 at most. Left as they are when this is left out.\nWhat is booked already keeps its own. `GET /v1/spaces/{id}/ahead` tells what that is."
           },
           "spots": {
             "type": [
@@ -101312,7 +102658,7 @@
               "string",
               "null"
             ],
-            "description": "The name of a new part."
+            "description": "The name of a new part. It is set up and cleared in the same minutes as the whole, until you change that."
           }
         }
       },

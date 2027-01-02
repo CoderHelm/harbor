@@ -30,8 +30,8 @@ use crate::reader::outside::{self, Outside};
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    access, check_in_screens, connected, connectors, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, scan_screen,
-    seal, signing, stock, stock_find, texts, webhooks,
+    access, check_in_screens, connected, connectors, desk, documents, entry_find, floor, keeping, machines, members_look, messages, routing, sale_find, sales,
+    scan_screen, seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
@@ -142,6 +142,13 @@ pub enum Job {
     Prove(Uuid),
     /// Something somebody asked for on a page and waits for.
     Long(Uuid),
+}
+
+/// A job that waits for its time.
+#[derive(Serialize, Deserialize)]
+pub struct Later {
+    pub at: DateTime<Utc>,
+    pub job: Job,
 }
 
 type Step<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
@@ -290,6 +297,20 @@ impl App {
         Ok(())
     }
 
+    /// Goes on with a run at a time. A program that runs by itself looks for such runs every minute anyway.
+    /// Asked for more than once in a minute it happens once. A long wait goes in steps, because a file that rests in the queue
+    /// for half an hour looks like a message that nobody sends.
+    async fn bill_later(&self, run: Uuid, at: DateTime<Utc>) -> Result<()> {
+        if self.work == Work::Queue {
+            let at = at.min(Utc::now() + Duration::from_secs(600));
+            let key = format!("outgoing/later-{run}-{}.json", at.format("%Y%m%d%H%M"));
+            if self.files.get(&key).await?.is_none() {
+                self.files.put(&key, serde_json::to_vec(&Later { at, job: Job::Bill(run) })?).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Does a job. When time runs short, what is left is queued as a new one.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         self.work_on(job, time.map(|t| Instant::now() + t)).await?;
@@ -352,11 +373,14 @@ impl App {
                 billing::by_itself::worked_out(self, id).await
             }),
             Job::Bill(id) => Box::pin(async move {
-                let through = billing::runs::bill(self, id, deadline).await?;
-                if through {
-                    billing::missed::look_after(self, id).await;
+                match billing::runs::next_try(self, id, deadline).await {
+                    billing::runs::Pass::Through => {
+                        billing::missed::look_after(self, id).await;
+                        Ok(())
+                    }
+                    billing::runs::Pass::Late => self.queue(job).await,
+                    billing::runs::Pass::Again(at) => self.bill_later(id, at).await,
                 }
-                self.or_later(job, through).await
             }),
             Job::Heard(id) => Box::pin(async move { self.or_later(job, billing::payments::heard_file(self, id, deadline).await?).await }),
             Job::Carried(id) => Box::pin(connected::command::answered(self, id)),
@@ -401,8 +425,9 @@ impl App {
             Box::pin(connected::command::due(self)),
             Box::pin(developer::tidy(&self.pool)),
             Box::pin(async {
+                let seen = billing::runs::see_still(self).await;
                 watch::look(self).await;
-                Ok(())
+                seen
             }),
             Box::pin(setup::keep(self)),
         ];
@@ -955,6 +980,10 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(desk::scan))
         .routes(routes!(check_in_screens::read, check_in_screens::save))
         .routes(routes!(check_in_screens::follow))
+        .routes(routes!(members_look::read, members_look::save))
+        .routes(routes!(members_look::try_color))
+        .routes(routes!(members_look::follow))
+        .routes(routes!(schedule::coach_card::read, schedule::coach_card::save))
         .routes(routes!(scan_screen::setup))
         .routes(routes!(scan_screen::logo))
         .routes(routes!(scan_screen::scan))

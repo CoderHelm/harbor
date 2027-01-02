@@ -40,6 +40,8 @@ use utoipa_axum::routes;
 use crate::app::App;
 use crate::connected::{entry, mine as requests};
 use crate::error::Result;
+use crate::members_look;
+use crate::schedule::coach_card;
 
 /// The documented routes.
 pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
@@ -72,6 +74,9 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::end_session))
         .routes(routes!(classes::clubs))
         .routes(routes!(classes::club_day))
+        .routes(routes!(members_look::mine))
+        .routes(routes!(members_look::picture))
+        .routes(routes!(coach_card::photo))
         .routes(routes!(classes::list))
         .routes(routes!(classes::cover))
         .routes(routes!(classes::fits))
