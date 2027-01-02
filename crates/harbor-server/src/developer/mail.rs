@@ -1,6 +1,7 @@
 //! The one message member sign-in sends. Sending email is not part of Harbor yet, so on a
 //! developer's machine it is a file and on AWS it is refused.
 
+use chrono::NaiveDate;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -17,6 +18,8 @@ pub struct Code {
     pub person: Option<Uuid>,
     pub app: String,
     pub code: String,
+    /// Since when a phone is signed in that showed only its sign-in of the system before.
+    pub other_phone: Option<NaiveDate>,
 }
 
 impl Code {
@@ -24,8 +27,14 @@ impl Code {
         format!("{} {} is your sign-in code", &self.code[..4], &self.code[4..])
     }
     pub fn text(&self) -> String {
+        let other = self.other_phone.map_or_else(String::new, |since| {
+            format!(
+                "A phone has been signed in to the club's app for you since {}. When you use this code, that phone is signed out.\n\n",
+                since.format("%B %-d, %Y")
+            )
+        });
         format!(
-            "Your code for {} is {} {}.\n\nIt works for 10 minutes. Nobody from the club will ever ask you for it.\nIf you didn't ask for it, you don't need to do anything.\n",
+            "Your code for {} is {} {}.\n\n{other}It works for 10 minutes. Nobody from the club will ever ask you for it.\nIf you didn't ask for it, you don't need to do anything.\n",
             self.app,
             &self.code[..4],
             &self.code[4..]

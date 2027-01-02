@@ -44,7 +44,7 @@ impl Case {
 }
 
 /// Nothing here waits for anything, so one look is enough.
-fn at_once<T>(future: impl Future<Output = T>) -> T {
+pub(super) fn at_once<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => value,
         Poll::Pending => unreachable!("a pretend call does not wait"),
