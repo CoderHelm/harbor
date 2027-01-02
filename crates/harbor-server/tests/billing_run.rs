@@ -157,7 +157,41 @@ async fn many_workers_on_one_run_charge_nobody_twice(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["good"; 20]).await;
     let run = w.started().await;
-    w.four_at_a_run(run).await;
+    let _ = w.four_at_a_run(run).await;
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
+    w.sound().await;
+    assert_eq!(w.provider_took().await, PRICE * 20);
+    assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await, 20);
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 20);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn slow_old_many_workers_on_one_run_charge_nobody_twice(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good"; 20]).await;
+    let run = w.started().await;
+    w.slow_bills("0.5").await;
+    let done = w.four_at_a_run(run).await;
+    assert!(done.contains(&false), "it was not slow enough to show anything: {done:?}");
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
+    w.sound().await;
+    assert_eq!(w.provider_took().await, PRICE * 20);
+    assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await, 20);
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 20);
+    eprintln!("THE SUMS ARE RIGHT");
+    for went in done {
+        assert!(went, "the old assertion");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn slow_new_many_workers_on_one_run_charge_nobody_twice(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good"; 20]).await;
+    let run = w.started().await;
+    w.slow_bills("0.5").await;
+    let done = w.four_at_a_run(run).await;
+    assert!(done.contains(&false), "it was not slow enough to show anything: {done:?}");
     payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     w.sound().await;
     assert_eq!(w.provider_took().await, PRICE * 20);

@@ -204,7 +204,43 @@ async fn workers_at_once_make_a_correction_once(pool: PgPool) {
     let app = app(pool);
     let (w, owed) = changed(app.clone(), "a").await;
     let run = w.started().await;
-    w.four_at_a_run(run).await;
+    let _ = w.four_at_a_run(run).await;
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
+    w.sound().await;
+    assert_eq!(corrections(&w).await.len(), 4);
+    for (account, owed) in owed.iter().enumerate() {
+        assert_eq!(paid_for(&w, account).await, *owed);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn slow_old_workers_at_once_make_a_correction_once(pool: PgPool) {
+    let app = app(pool);
+    let (w, owed) = changed(app.clone(), "a").await;
+    let run = w.started().await;
+    w.slow_bills("3").await;
+    let done = w.four_at_a_run(run).await;
+    assert!(done.contains(&false), "it was not slow enough to show anything: {done:?}");
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
+    w.sound().await;
+    assert_eq!(corrections(&w).await.len(), 4);
+    for (account, owed) in owed.iter().enumerate() {
+        assert_eq!(paid_for(&w, account).await, *owed);
+    }
+    eprintln!("THE SUMS ARE RIGHT");
+    for went in done {
+        assert!(went, "the old assertion");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn slow_new_workers_at_once_make_a_correction_once(pool: PgPool) {
+    let app = app(pool);
+    let (w, owed) = changed(app.clone(), "a").await;
+    let run = w.started().await;
+    w.slow_bills("3").await;
+    let done = w.four_at_a_run(run).await;
+    assert!(done.contains(&false), "it was not slow enough to show anything: {done:?}");
     payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     w.sound().await;
     assert_eq!(corrections(&w).await.len(), 4);

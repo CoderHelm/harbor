@@ -258,7 +258,7 @@ impl World {
 
     /// Four workers go at one run at the same time. Only one at a time is at it. Whoever waits for that one for longer than a few
     /// seconds gives up, and says false while somebody is left to bill, so on a slow machine only one of them has to come to the end.
-    pub async fn four_at_a_run(&self, run: Uuid) {
+    pub async fn four_at_a_run(&self, run: Uuid) -> Vec<bool> {
         let workers: Vec<_> = (0..4)
             .map(|_| {
                 let app = self.app.clone();
@@ -273,6 +273,17 @@ impl World {
         // To say false because something went wrong is another thing, and the run says so.
         let failure = self.text("SELECT failure FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
         assert!(failure.is_empty(), "{failure:?}: {done:?}");
+        eprintln!("FOUR ANSWERS {done:?}");
+        done
+    }
+
+    /// Every bill that is written takes this long, so whoever is at the run holds it for longer than the others wait.
+    pub async fn slow_bills(&self, seconds: &str) {
+        let sql = format!(
+            "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep({seconds}); RETURN NEW; END $$;
+          CREATE TRIGGER slow BEFORE INSERT ON billing.invoice FOR EACH ROW EXECUTE FUNCTION public.slow()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&self.pool).await.unwrap();
     }
 
     /// Works this month out.
