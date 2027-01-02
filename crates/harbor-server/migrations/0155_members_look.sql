@@ -19,3 +19,6 @@ ALTER TABLE bookings.instructor
   ADD COLUMN agreed_photo_key text,
   ADD COLUMN agreed_text text,
   ADD CONSTRAINT instructor_agreed CHECK (members_agreed_at IS NOT NULL OR (agreed_photo_key IS NULL AND agreed_text IS NULL));
+
+-- Measured at once. Until then the database would guess what is in it.
+ANALYZE bookings.instructor (adult);
