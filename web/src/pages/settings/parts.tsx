@@ -18,7 +18,7 @@ const someone = (id: string) => ask(api.GET("/v1/staff/{id}", { params: { path: 
   if (who) return who;
   throw e;
 });
-export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], queryFn: () => someone(id), enabled: id !== "", refetchOnMount: "always" });
+export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], queryFn: () => someone(id), enabled: id !== "", refetchOnMount: "always", refetchInterval: (q) => (q.state.data?.invitation?.state === "sending" ? 2000 : false) });
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => ask(api.GET("/v1/roles")), refetchOnMount: "always" });
 /** What a key can be given, and which of it is sensitive. */
 export const useKeyRights = () => useQuery({ queryKey: ["keys", "permissions"], queryFn: () => ask(api.GET("/v1/keys/permissions")), staleTime: 300_000 });
