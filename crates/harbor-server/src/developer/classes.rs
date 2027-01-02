@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::door::Member;
-use super::me::acts_for;
+use super::me::{acts_for, may};
 use super::parts::{Asker, Class, MemberBooking, When};
 use super::public::club_today;
 use crate::app::App;
@@ -21,7 +21,7 @@ use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
-use crate::schedule::rules::{self, Cover, Terms};
+use crate::schedule::rules::{self, Asks, Cover, Holds, Terms};
 use crate::schedule::sessions::{self, Session};
 
 const ASK_THE_CLUB: &str = "This can't be booked online. Please see the front desk.";
@@ -333,6 +333,74 @@ pub async fn cover(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> 
         all.push(ClassCover { person_id: person, covered: why.is_none(), by, why });
     }
     Ok(Json(all))
+}
+
+/// How many days one question about what fits may be for.
+const FITS_DAYS: i64 = 14;
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FitsFind {
+    club_id: Uuid,
+    /// The member, or a child they may book for. Leave out for the member.
+    person_id: Option<Uuid>,
+    /// Leave out for today.
+    from: Option<NaiveDate>,
+    /// At most 13 days later. Leave out for a week.
+    to: Option<NaiveDate>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FittingClasses {
+    class_ids: Vec<Uuid>,
+}
+
+#[derive(FromRow)]
+struct Wants {
+    id: Uuid,
+    on_date: NaiveDate,
+    starts_at: DateTime<Utc>,
+    min_age: Option<i32>,
+    max_age: Option<i32>,
+    entitlement: Option<String>,
+    who: String,
+    /// Another system decides, and says no itself when it comes to it.
+    there: bool,
+}
+
+/// The classes of some days that are for one person: of their age, and covered by what they have. A class that is full, or cannot be
+/// booked yet, is among them.
+#[utoipa::path(get, path = "/v1/me/classes/fits", operation_id = "listMyFittingClasses", tag = "Me", params(FitsFind),
+    responses((status = 200, body = FittingClasses), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn fits(State(app): State<App>, me: Member, Query(q): Query<FitsFind>) -> Result<Json<FittingClasses>> {
+    me.asks("bookings")?;
+    let mut db = app.pool.acquire().await?;
+    let (_, today) = club_today(&mut db, &me.site, q.club_id).await?;
+    let from = q.from.unwrap_or(today);
+    let to = q.to.unwrap_or(from + Days::new(6));
+    if to < from || (to - from).num_days() >= FITS_DAYS {
+        return Err(Error::invalid("to", format!("Choose a last day within {} days of the first.", FITS_DAYS - 1)));
+    }
+    let person = q.person_id.unwrap_or(me.id);
+    may(&mut db, &me, person, "book_for").await?;
+    let (name, born): (String, Option<NaiveDate>) =
+        sqlx::query_as("SELECT first_name, birth_date FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
+    let holds = Holds::read(&mut db, person, q.club_id).await?;
+    let rows: Vec<Wants> = sqlx::query_as(fixed(format!(
+        "SELECT s.id, s.on_date, s.starts_at, t.min_age, t.max_age, t.entitlement, r.who,
+           (EXISTS (SELECT 1 FROM platform.connected k WHERE k.club_id = s.club_id AND 'classes' = ANY(k.areas)) AND platform.runner(s.club_id, 'classes', NULL, s.activity_id) = 'there') IS TRUE AS there
+         FROM {FROM} WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND {SEEN} ORDER BY s.starts_at, s.id"
+    )))
+    .bind(q.club_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *db)
+    .await?;
+    let for_them = |c: &Wants| {
+        let asks = Asks { who: &c.who, entitlement: c.entitlement.as_deref(), on: c.on_date, starts_at: c.starts_at };
+        c.there || (c.who != "staff" && rules::other_ages(c.min_age, c.max_age, born, c.on_date, &name).is_none() && holds.cover(&asks, &name).1.is_none())
+    };
+    Ok(Json(FittingClasses { class_ids: rows.iter().filter(|c| for_them(c)).map(|c| c.id).collect() }))
 }
 
 /// A class the member came to again and again, and the next one of it they have not booked.

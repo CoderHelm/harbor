@@ -71,6 +71,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(classes::club_day))
         .routes(routes!(classes::list))
         .routes(routes!(classes::cover))
+        .routes(routes!(classes::fits))
         .routes(routes!(classes::usual))
         .routes(routes!(me::bookings, me::book))
         .routes(routes!(me::cancel_booking))

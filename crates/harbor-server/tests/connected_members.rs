@@ -225,6 +225,8 @@ async fn an_answer_that_is_late_is_checked_and_only_its_member_can_read_it(pool:
     let open = p.ada("GET", "/v1/me/requests", None).await;
     assert_eq!((open.status, open.body.as_array().unwrap().len()), (200, 1), "{}", open.text);
     assert_eq!((&open.body[0]["id"], &open.body[0]["class_id"]), (&first.body["id"], &json!(p.class)), "a page that is opened again finds it at the class");
+    assert_eq!((&open.body[0]["name"], &open.body[0]["time_zone"]), (&json!("Row"), &json!("America/New_York")), "{}", open.text);
+    assert!(open.body[0]["starts_at"].is_string(), "{}", open.text);
     let result = open.body[0]["result_id"].clone();
     assert_eq!(p.send(&p.other, "x", "GET", "/v1/me/requests", None).await.body, json!([]), "and nobody else does");
 
@@ -258,6 +260,23 @@ async fn trouble_there_never_signs_a_member_out_and_its_words_stay_with_staff(po
     let closed = p.ada("POST", "/v1/me/bookings", p.ask()).await;
     assert!([202, 503].contains(&closed.status), "Harbor's own key was refused there: {} {}", closed.status, closed.text);
     assert_eq!(p.ada("GET", "/v1/me", None).await.status, 200, "the member is still signed in");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_hears_whether_the_club_has_switched(pool: PgPool) {
+    let p = phone(pool).await;
+    let not_yet = async || p.ada("GET", "/v1/me", None).await.body["not_yet"].clone();
+    assert_eq!(not_yet().await, json!(false), "their classes are passed on already");
+    assert_eq!(p.f.save(1, &[]).await.status, 200);
+    assert_eq!(not_yet().await, json!(true), "Harbor only follows");
+    // One membership at a club that works in Harbor is enough.
+    let run = async |sql: &'static str| sqlx::raw_sql(sql).execute(&p.f.pool).await.unwrap();
+    run("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'memberships'").await;
+    assert_eq!(not_yet().await, json!(false));
+    run("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'there' WHERE area = 'memberships'").await;
+    assert_eq!(not_yet().await, json!(true));
+    run("DELETE FROM platform.connected").await;
+    assert_eq!(not_yet().await, json!(true), "and without a connection");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
