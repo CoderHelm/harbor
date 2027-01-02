@@ -231,13 +231,13 @@ impl Teams {
         if auth::first_administrator(&mut own, owner).await? {
             if team.sign_in.password.is_some() {
                 let asked = Uuid::now_v7();
-                sqlx::query("UPDATE platform.staff_user SET invited_to = $2, asked = $3 WHERE id = $1")
+                sqlx::query("UPDATE platform.staff_user SET invited_to = $2, asked = $3, invitation_asked = $3 WHERE id = $1")
                     .bind(owner)
                     .bind(PASSWORD)
                     .bind(asked)
                     .execute(&mut *own)
                     .await?;
-                // Asked before it is saved. Asked twice it finds the account it made.
+                // Asked before it is saved. Asked twice it finds the account it made, and sends no second email.
                 app.ask(asked, Question::Account { act: Act::Invite, username: row.owner_email.clone(), name: row.owner_name.clone() }).await?;
             }
             let actor = json!({ "kind": "harbor", "name": "Harbor" });
