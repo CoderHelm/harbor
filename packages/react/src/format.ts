@@ -9,10 +9,17 @@ function format(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateT
   return f;
 }
 
+/** What the club's clock shows, as Harbor says it. A Harbor from before it did leaves that to the zones of the browser. */
+const there = (at: string, zone: string, local?: string | null): [Date, string] => (local ? [new Date(`${local}:00Z`), "UTC"] : [new Date(at), zone]);
+
 /** Writes days, times and money the way the member's language does. */
 export function writer(locale: string, hour12?: boolean) {
   // A day has no zone. Reading and writing it in UTC keeps it the same day everywhere.
   const day = (date: string, options: Intl.DateTimeFormatOptions) => format(locale, { ...options, timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+  const moment = (options: Intl.DateTimeFormatOptions) => (at: string, zone: string, local?: string | null) => {
+    const [shown, timeZone] = there(at, zone, local);
+    return format(locale, { ...options, timeZone }).format(shown);
+  };
   return {
     weekday: (date: string) => day(date, { weekday: "long" }),
     weekdayShort: (date: string) => day(date, { weekday: "short" }),
@@ -21,9 +28,9 @@ export function writer(locale: string, hour12?: boolean) {
     longDay: (date: string) => day(date, { weekday: "long", month: "long", day: "numeric" }),
     day: (date: string) => day(date, { month: "short", day: "numeric", year: "numeric" }),
     month: (date: string) => day(date, { month: "2-digit", year: "2-digit" }),
-    time: (at: string, zone: string) => format(locale, { hour: "2-digit", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
-    dayAndTime: (at: string, zone: string) => format(locale, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
-    shortDay: (at: string, zone: string) => format(locale, { month: "short", day: "numeric", timeZone: zone }).format(new Date(at)),
+    time: moment({ hour: "2-digit", minute: "2-digit", hour12 }),
+    dayAndTime: moment({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12 }),
+    shortDay: moment({ month: "short", day: "numeric" }),
     list: (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names),
     money: ({ amount_minor, currency }: Schemas["Money"]) => {
       const f = new Intl.NumberFormat(locale, { style: "currency", currency });

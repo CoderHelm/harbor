@@ -22,6 +22,7 @@ use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
 use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
+use crate::plans::{ClubClock, clocks_of};
 
 /// What a member may do here. Joining a plan is not among it.
 const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membership", "entry"];
@@ -66,6 +67,8 @@ pub struct Visit {
     /// Good for this copy and as long as it is there. The page keeps it in memory only.
     access_token: String,
     club: ItsClub,
+    /// The clocks of the clubs, which the page goes by.
+    clocks: Vec<ClubClock>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -89,7 +92,7 @@ pub async fn enter(app: &App, secret: &str) -> Result<Visit> {
     .bind(id)
     .fetch_one(&app.pool)
     .await?;
-    Ok(Visit { access_token: token(secret), club })
+    Ok(Visit { access_token: token(secret), club, clocks: clocks_of(&app.pool, None).await? })
 }
 
 /// The member of this copy, when the request brings its token as well as its cookie.

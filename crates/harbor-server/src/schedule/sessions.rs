@@ -25,6 +25,7 @@ use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::error::{BlockedBy, Error, Problem, Result, Sent};
 use crate::moves::owner;
+use crate::zones;
 
 /// Someone who teaches a session.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq)]
@@ -88,7 +89,7 @@ pub struct Session {
 }
 
 pub const SESSION: &str = "SELECT s.id, s.activity_id, a.group_id, a.kind, coalesce(s.title, o.name, a.name) AS name, s.club_id, s.space_id, sp.name AS space, s.pattern_id,
-     s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
+     s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
      (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.setup_minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
      s.cancel_reason, s.note, s.home_team_id, s.away_team_id, s.home_score, s.away_score, s.version,
      s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
@@ -699,7 +700,9 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     if new_room {
         bookings::reseat(tx, id).await?;
     }
-    if starts != before.starts_at {
+    // Where another system says when a class is, it also says so again after the rules of a time zone changed. Its hour is the same.
+    let same_hour = moved && !by_hand && zones::only_the_clock(tx, id, before.starts_at, starts).await? && minutes == before.minutes;
+    if starts != before.starts_at && !same_hour {
         bookings::moved(tx, id, before.starts_at, starts).await?;
     }
     let after = one(tx, id).await?;
@@ -976,6 +979,9 @@ pub struct Timetable {
     pub planned: i64,
     pub open_covers: i64,
     pub open_rentals: i64,
+    /// Classes in this span that show another hour than they were planned for, because the rules of the time zone changed.
+    /// Harbor is moving them back to it.
+    pub clocks_waiting: i64,
 }
 
 /// A club's timetable for a span of days, 45 at most.
@@ -995,21 +1001,20 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         .fetch_all(&mut *db)
         .await?;
     let holds = sqlx::query_as(
-        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(h.starts_at AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(platform.local(h.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes, h.setup_minutes, h.turnover_minutes
-         FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind
+         FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind JOIN platform.club c ON c.id = sp.club_id
          WHERE sp.club_id = $1 AND h.removed_at IS NULL AND h.starts_at < $3 AND h.ends_at > $2 ORDER BY h.starts_at, h.id",
     )
     .bind(q.club_id)
     .bind(from)
     .bind(to)
-    .bind(site.zone.name())
     .fetch_all(&mut *db)
     .await?;
     let busy = sqlx::query_as(
-        "SELECT u.instructor_id, to_char(lower(u.during) AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT u.instructor_id, to_char(platform.local(lower(u.during), here.zone_moments, here.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            (extract(epoch FROM upper(u.during) - lower(u.during)) / 60)::int AS minutes, c.name AS club
-         FROM bookings.instructor_use u LEFT JOIN bookings.session_staff st ON st.id = u.source_id LEFT JOIN bookings.session s ON s.id = st.session_id
+         FROM bookings.instructor_use u JOIN platform.club here ON here.id = $1 LEFT JOIN bookings.session_staff st ON st.id = u.source_id LEFT JOIN bookings.session s ON s.id = st.session_id
          LEFT JOIN platform.club c ON c.id = s.club_id
          WHERE u.live AND u.during && tstzrange($2, $3) AND s.club_id IS DISTINCT FROM $1
            AND EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = u.instructor_id AND club_id = $1 AND live) ORDER BY lower(u.during)",
@@ -1017,7 +1022,6 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
     .bind(q.club_id)
     .bind(from)
     .bind(to)
-    .bind(site.zone.name())
     .fetch_all(&mut *db)
     .await?;
     let (planned, open_covers, open_rentals) = sqlx::query_as(
@@ -1026,6 +1030,14 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
            (SELECT count(*) FROM bookings.rental_request r JOIN bookings.space sp ON sp.id = r.space_id WHERE sp.club_id = $1 AND r.state = 'asked')",
     )
     .bind(q.club_id)
+    .fetch_one(&mut *db)
+    .await?;
+    let clocks_waiting = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.clock_mended WHERE club_id = $1 AND state = 'due' AND kind = 'session' AND NOT copied AND was_at >= $2 AND was_at < $3",
+    )
+    .bind(q.club_id)
+    .bind(from)
+    .bind(to)
     .fetch_one(&mut *db)
     .await?;
     let now = Utc::now();
@@ -1040,6 +1052,7 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         uncovered,
         planned,
         open_covers,
+        clocks_waiting,
         open_rentals,
     }))
 }

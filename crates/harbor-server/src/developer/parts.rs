@@ -67,6 +67,9 @@ pub struct Class {
     pub date: NaiveDate,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
+    /// Date and time as the clock at the club shows it. Show this one: a browser's own time zones may be out of date.
+    #[schema(example = "2030-01-07T06:00")]
+    pub starts_local: String,
     /// The coach's name as the club shows it.
     #[schema(example = "Ana B.")]
     pub coach: Option<String>,
@@ -79,6 +82,8 @@ pub struct Class {
     pub state: String,
     /// When booking opens, while it is `not_yet`.
     pub opens_at: Option<DateTime<Utc>>,
+    /// The same on the clock at the club.
+    pub opens_local: Option<String>,
 }
 
 /// One person's place in a class.
@@ -93,6 +98,9 @@ pub struct MemberBooking {
     pub time_zone: String,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
+    /// Date and time as the clock at the club shows it. Show this one: a browser's own time zones may be out of date.
+    #[schema(example = "2030-01-07T06:00")]
+    pub starts_local: String,
     pub coach: Option<String>,
     pub room: Option<String>,
     /// `booked`, `waiting`, `attended`, `missed` or `cancelled`.
@@ -102,6 +110,8 @@ pub struct MemberBooking {
     pub in_line: Option<i32>,
     /// When another system said that place. Null when Harbor keeps the line.
     pub in_line_at: Option<DateTime<Utc>>,
+    /// The same on the clock at the club.
+    pub in_line_at_local: Option<String>,
     /// Until when it can be cancelled at no cost.
     pub free_until: Option<DateTime<Utc>>,
     /// What cancelling after that costs, in words. Null when it costs nothing.

@@ -1,0 +1,600 @@
+# What Harbor went by before it had zones.txt, from June 2026 to 2030. Classes saved then are put right with it. It never changes.
+# Written as zones.txt is. `A = B` had the same clock in these years. The data is by IANA and in the public domain.
+release 2025b
+Africa/Abidjan +0
+Africa/Accra = Africa/Abidjan
+Africa/Addis_Ababa +3
+Africa/Algiers +1
+Africa/Asmara = Africa/Addis_Ababa
+Africa/Asmera = Africa/Addis_Ababa
+Africa/Bamako = Africa/Abidjan
+Africa/Bangui = Africa/Algiers
+Africa/Banjul = Africa/Abidjan
+Africa/Bissau = Africa/Abidjan
+Africa/Blantyre +2
+Africa/Brazzaville = Africa/Algiers
+Africa/Bujumbura = Africa/Blantyre
+Africa/Cairo +3 2026-10-29T21:00 +2 2027-04-29T22:00 +3 2027-10-28T21:00 +2 2028-04-27T22:00 +3 2028-10-26T21:00 +2 2029-04-26T22:00 +3 2029-10-25T21:00 +2 2030-04-25T22:00 +3 2030-10-31T21:00 +2
+Africa/Casablanca +1 2027-02-07T02:00 +0 2027-03-14T02:00 +1 2028-01-23T02:00 +0 2028-03-05T02:00 +1 2029-01-14T02:00 +0 2029-02-18T02:00 +1 2029-12-30T02:00 +0 2030-02-10T02:00 +1 2030-12-22T02:00 +0
+Africa/Ceuta +2 2026-10-25T01:00 +1 2027-03-28T01:00 +2 2027-10-31T01:00 +1 2028-03-26T01:00 +2 2028-10-29T01:00 +1 2029-03-25T01:00 +2 2029-10-28T01:00 +1 2030-03-31T01:00 +2 2030-10-27T01:00 +1
+Africa/Conakry = Africa/Abidjan
+Africa/Dakar = Africa/Abidjan
+Africa/Dar_es_Salaam = Africa/Addis_Ababa
+Africa/Djibouti = Africa/Addis_Ababa
+Africa/Douala = Africa/Algiers
+Africa/El_Aaiun = Africa/Casablanca
+Africa/Freetown = Africa/Abidjan
+Africa/Gaborone = Africa/Blantyre
+Africa/Harare = Africa/Blantyre
+Africa/Johannesburg = Africa/Blantyre
+Africa/Juba = Africa/Blantyre
+Africa/Kampala = Africa/Addis_Ababa
+Africa/Khartoum = Africa/Blantyre
+Africa/Kigali = Africa/Blantyre
+Africa/Kinshasa = Africa/Algiers
+Africa/Lagos = Africa/Algiers
+Africa/Libreville = Africa/Algiers
+Africa/Lome = Africa/Abidjan
+Africa/Luanda = Africa/Algiers
+Africa/Lubumbashi = Africa/Blantyre
+Africa/Lusaka = Africa/Blantyre
+Africa/Malabo = Africa/Algiers
+Africa/Maputo = Africa/Blantyre
+Africa/Maseru = Africa/Blantyre
+Africa/Mbabane = Africa/Blantyre
+Africa/Mogadishu = Africa/Addis_Ababa
+Africa/Monrovia = Africa/Abidjan
+Africa/Nairobi = Africa/Addis_Ababa
+Africa/Ndjamena = Africa/Algiers
+Africa/Niamey = Africa/Algiers
+Africa/Nouakchott = Africa/Abidjan
+Africa/Ouagadougou = Africa/Abidjan
+Africa/Porto-Novo = Africa/Algiers
+Africa/Sao_Tome = Africa/Abidjan
+Africa/Timbuktu = Africa/Abidjan
+Africa/Tripoli = Africa/Blantyre
+Africa/Tunis = Africa/Algiers
+Africa/Windhoek = Africa/Blantyre
+America/Adak -9 2026-11-01T11:00 -10 2027-03-14T12:00 -9 2027-11-07T11:00 -10 2028-03-12T12:00 -9 2028-11-05T11:00 -10 2029-03-11T12:00 -9 2029-11-04T11:00 -10 2030-03-10T12:00 -9 2030-11-03T11:00 -10
+America/Anchorage -8 2026-11-01T10:00 -9 2027-03-14T11:00 -8 2027-11-07T10:00 -9 2028-03-12T11:00 -8 2028-11-05T10:00 -9 2029-03-11T11:00 -8 2029-11-04T10:00 -9 2030-03-10T11:00 -8 2030-11-03T10:00 -9
+America/Anguilla -4
+America/Antigua = America/Anguilla
+America/Araguaina -3
+America/Argentina/Buenos_Aires = America/Araguaina
+America/Argentina/Catamarca = America/Araguaina
+America/Argentina/ComodRivadavia = America/Araguaina
+America/Argentina/Cordoba = America/Araguaina
+America/Argentina/Jujuy = America/Araguaina
+America/Argentina/La_Rioja = America/Araguaina
+America/Argentina/Mendoza = America/Araguaina
+America/Argentina/Rio_Gallegos = America/Araguaina
+America/Argentina/Salta = America/Araguaina
+America/Argentina/San_Juan = America/Araguaina
+America/Argentina/San_Luis = America/Araguaina
+America/Argentina/Tucuman = America/Araguaina
+America/Argentina/Ushuaia = America/Araguaina
+America/Aruba = America/Anguilla
+America/Asuncion = America/Araguaina
+America/Atikokan -5
+America/Atka = America/Adak
+America/Bahia = America/Araguaina
+America/Bahia_Banderas -6
+America/Barbados = America/Anguilla
+America/Belem = America/Araguaina
+America/Belize = America/Bahia_Banderas
+America/Blanc-Sablon = America/Anguilla
+America/Boa_Vista = America/Anguilla
+America/Bogota = America/Atikokan
+America/Boise -6 2026-11-01T08:00 -7 2027-03-14T09:00 -6 2027-11-07T08:00 -7 2028-03-12T09:00 -6 2028-11-05T08:00 -7 2029-03-11T09:00 -6 2029-11-04T08:00 -7 2030-03-10T09:00 -6 2030-11-03T08:00 -7
+America/Buenos_Aires = America/Araguaina
+America/Cambridge_Bay = America/Boise
+America/Campo_Grande = America/Anguilla
+America/Cancun = America/Atikokan
+America/Caracas = America/Anguilla
+America/Catamarca = America/Araguaina
+America/Cayenne = America/Araguaina
+America/Cayman = America/Atikokan
+America/Chicago -5 2026-11-01T07:00 -6 2027-03-14T08:00 -5 2027-11-07T07:00 -6 2028-03-12T08:00 -5 2028-11-05T07:00 -6 2029-03-11T08:00 -5 2029-11-04T07:00 -6 2030-03-10T08:00 -5 2030-11-03T07:00 -6
+America/Chihuahua = America/Bahia_Banderas
+America/Ciudad_Juarez = America/Boise
+America/Coral_Harbour = America/Atikokan
+America/Cordoba = America/Araguaina
+America/Costa_Rica = America/Bahia_Banderas
+America/Coyhaique = America/Araguaina
+America/Creston -7
+America/Cuiaba = America/Anguilla
+America/Curacao = America/Anguilla
+America/Danmarkshavn = Africa/Abidjan
+America/Dawson = America/Creston
+America/Dawson_Creek = America/Creston
+America/Denver = America/Boise
+America/Detroit -4 2026-11-01T06:00 -5 2027-03-14T07:00 -4 2027-11-07T06:00 -5 2028-03-12T07:00 -4 2028-11-05T06:00 -5 2029-03-11T07:00 -4 2029-11-04T06:00 -5 2030-03-10T07:00 -4 2030-11-03T06:00 -5
+America/Dominica = America/Anguilla
+America/Edmonton = America/Boise
+America/Eirunepe = America/Atikokan
+America/El_Salvador = America/Bahia_Banderas
+America/Ensenada -7 2026-11-01T09:00 -8 2027-03-14T10:00 -7 2027-11-07T09:00 -8 2028-03-12T10:00 -7 2028-11-05T09:00 -8 2029-03-11T10:00 -7 2029-11-04T09:00 -8 2030-03-10T10:00 -7 2030-11-03T09:00 -8
+America/Fort_Nelson = America/Creston
+America/Fort_Wayne = America/Detroit
+America/Fortaleza = America/Araguaina
+America/Glace_Bay -3 2026-11-01T05:00 -4 2027-03-14T06:00 -3 2027-11-07T05:00 -4 2028-03-12T06:00 -3 2028-11-05T05:00 -4 2029-03-11T06:00 -3 2029-11-04T05:00 -4 2030-03-10T06:00 -3 2030-11-03T05:00 -4
+America/Godthab -1 2026-10-25T01:00 -2 2027-03-28T01:00 -1 2027-10-31T01:00 -2 2028-03-26T01:00 -1 2028-10-29T01:00 -2 2029-03-25T01:00 -1 2029-10-28T01:00 -2 2030-03-31T01:00 -1 2030-10-27T01:00 -2
+America/Goose_Bay = America/Glace_Bay
+America/Grand_Turk = America/Detroit
+America/Grenada = America/Anguilla
+America/Guadeloupe = America/Anguilla
+America/Guatemala = America/Bahia_Banderas
+America/Guayaquil = America/Atikokan
+America/Guyana = America/Anguilla
+America/Halifax = America/Glace_Bay
+America/Havana -4 2026-11-01T05:00 -5 2027-03-14T05:00 -4 2027-11-07T05:00 -5 2028-03-12T05:00 -4 2028-11-05T05:00 -5 2029-03-11T05:00 -4 2029-11-04T05:00 -5 2030-03-10T05:00 -4 2030-11-03T05:00 -5
+America/Hermosillo = America/Creston
+America/Indiana/Indianapolis = America/Detroit
+America/Indiana/Knox = America/Chicago
+America/Indiana/Marengo = America/Detroit
+America/Indiana/Petersburg = America/Detroit
+America/Indiana/Tell_City = America/Chicago
+America/Indiana/Vevay = America/Detroit
+America/Indiana/Vincennes = America/Detroit
+America/Indiana/Winamac = America/Detroit
+America/Indianapolis = America/Detroit
+America/Inuvik = America/Boise
+America/Iqaluit = America/Detroit
+America/Jamaica = America/Atikokan
+America/Jujuy = America/Araguaina
+America/Juneau = America/Anchorage
+America/Kentucky/Louisville = America/Detroit
+America/Kentucky/Monticello = America/Detroit
+America/Knox_IN = America/Chicago
+America/Kralendijk = America/Anguilla
+America/La_Paz = America/Anguilla
+America/Lima = America/Atikokan
+America/Los_Angeles = America/Ensenada
+America/Louisville = America/Detroit
+America/Lower_Princes = America/Anguilla
+America/Maceio = America/Araguaina
+America/Managua = America/Bahia_Banderas
+America/Manaus = America/Anguilla
+America/Marigot = America/Anguilla
+America/Martinique = America/Anguilla
+America/Matamoros = America/Chicago
+America/Mazatlan = America/Creston
+America/Mendoza = America/Araguaina
+America/Menominee = America/Chicago
+America/Merida = America/Bahia_Banderas
+America/Metlakatla = America/Anchorage
+America/Mexico_City = America/Bahia_Banderas
+America/Miquelon -2 2026-11-01T04:00 -3 2027-03-14T05:00 -2 2027-11-07T04:00 -3 2028-03-12T05:00 -2 2028-11-05T04:00 -3 2029-03-11T05:00 -2 2029-11-04T04:00 -3 2030-03-10T05:00 -2 2030-11-03T04:00 -3
+America/Moncton = America/Glace_Bay
+America/Monterrey = America/Bahia_Banderas
+America/Montevideo = America/Araguaina
+America/Montreal = America/Detroit
+America/Montserrat = America/Anguilla
+America/Nassau = America/Detroit
+America/New_York = America/Detroit
+America/Nipigon = America/Detroit
+America/Nome = America/Anchorage
+America/Noronha -2
+America/North_Dakota/Beulah = America/Chicago
+America/North_Dakota/Center = America/Chicago
+America/North_Dakota/New_Salem = America/Chicago
+America/Nuuk = America/Godthab
+America/Ojinaga = America/Chicago
+America/Panama = America/Atikokan
+America/Pangnirtung = America/Detroit
+America/Paramaribo = America/Araguaina
+America/Phoenix = America/Creston
+America/Port-au-Prince = America/Detroit
+America/Port_of_Spain = America/Anguilla
+America/Porto_Acre = America/Atikokan
+America/Porto_Velho = America/Anguilla
+America/Puerto_Rico = America/Anguilla
+America/Punta_Arenas = America/Araguaina
+America/Rainy_River = America/Chicago
+America/Rankin_Inlet = America/Chicago
+America/Recife = America/Araguaina
+America/Regina = America/Bahia_Banderas
+America/Resolute = America/Chicago
+America/Rio_Branco = America/Atikokan
+America/Rosario = America/Araguaina
+America/Santa_Isabel = America/Ensenada
+America/Santarem = America/Araguaina
+America/Santiago -4 2026-09-06T04:00 -3 2027-04-04T03:00 -4 2027-09-05T04:00 -3 2028-04-02T03:00 -4 2028-09-03T04:00 -3 2029-04-08T03:00 -4 2029-09-02T04:00 -3 2030-04-07T03:00 -4 2030-09-08T04:00 -3
+America/Santo_Domingo = America/Anguilla
+America/Sao_Paulo = America/Araguaina
+America/Scoresbysund = America/Godthab
+America/Shiprock = America/Boise
+America/Sitka = America/Anchorage
+America/St_Barthelemy = America/Anguilla
+America/St_Johns -2:30 2026-11-01T04:30 -3:30 2027-03-14T05:30 -2:30 2027-11-07T04:30 -3:30 2028-03-12T05:30 -2:30 2028-11-05T04:30 -3:30 2029-03-11T05:30 -2:30 2029-11-04T04:30 -3:30 2030-03-10T05:30 -2:30 2030-11-03T04:30 -3:30
+America/St_Kitts = America/Anguilla
+America/St_Lucia = America/Anguilla
+America/St_Thomas = America/Anguilla
+America/St_Vincent = America/Anguilla
+America/Swift_Current = America/Bahia_Banderas
+America/Tegucigalpa = America/Bahia_Banderas
+America/Thule = America/Glace_Bay
+America/Thunder_Bay = America/Detroit
+America/Tijuana = America/Ensenada
+America/Toronto = America/Detroit
+America/Tortola = America/Anguilla
+America/Vancouver = America/Ensenada
+America/Virgin = America/Anguilla
+America/Whitehorse = America/Creston
+America/Winnipeg = America/Chicago
+America/Yakutat = America/Anchorage
+America/Yellowknife = America/Boise
+Antarctica/Casey +8
+Antarctica/Davis +7
+Antarctica/DumontDUrville +10
+Antarctica/Macquarie +10 2026-10-03T16:00 +11 2027-04-03T16:00 +10 2027-10-02T16:00 +11 2028-04-01T16:00 +10 2028-09-30T16:00 +11 2029-03-31T16:00 +10 2029-10-06T16:00 +11 2030-04-06T16:00 +10 2030-10-05T16:00 +11
+Antarctica/Mawson +5
+Antarctica/McMurdo +12 2026-09-26T14:00 +13 2027-04-03T14:00 +12 2027-09-25T14:00 +13 2028-04-01T14:00 +12 2028-09-23T14:00 +13 2029-03-31T14:00 +12 2029-09-29T14:00 +13 2030-04-06T14:00 +12 2030-09-28T14:00 +13
+Antarctica/Palmer = America/Araguaina
+Antarctica/Rothera = America/Araguaina
+Antarctica/South_Pole = Antarctica/McMurdo
+Antarctica/Syowa = Africa/Addis_Ababa
+Antarctica/Troll +2 2026-10-25T01:00 +0 2027-03-28T01:00 +2 2027-10-31T01:00 +0 2028-03-26T01:00 +2 2028-10-29T01:00 +0 2029-03-25T01:00 +2 2029-10-28T01:00 +0 2030-03-31T01:00 +2 2030-10-27T01:00 +0
+Antarctica/Vostok = Antarctica/Mawson
+Arctic/Longyearbyen = Africa/Ceuta
+Asia/Aden = Africa/Addis_Ababa
+Asia/Almaty = Antarctica/Mawson
+Asia/Amman = Africa/Addis_Ababa
+Asia/Anadyr +12
+Asia/Aqtau = Antarctica/Mawson
+Asia/Aqtobe = Antarctica/Mawson
+Asia/Ashgabat = Antarctica/Mawson
+Asia/Ashkhabad = Antarctica/Mawson
+Asia/Atyrau = Antarctica/Mawson
+Asia/Baghdad = Africa/Addis_Ababa
+Asia/Bahrain = Africa/Addis_Ababa
+Asia/Baku +4
+Asia/Bangkok = Antarctica/Davis
+Asia/Barnaul = Antarctica/Davis
+Asia/Beirut +3 2026-10-24T21:00 +2 2027-03-27T22:00 +3 2027-10-30T21:00 +2 2028-03-25T22:00 +3 2028-10-28T21:00 +2 2029-03-24T22:00 +3 2029-10-27T21:00 +2 2030-03-30T22:00 +3 2030-10-26T21:00 +2
+Asia/Bishkek +6
+Asia/Brunei = Antarctica/Casey
+Asia/Calcutta +5:30
+Asia/Chita +9
+Asia/Choibalsan = Antarctica/Casey
+Asia/Chongqing = Antarctica/Casey
+Asia/Chungking = Antarctica/Casey
+Asia/Colombo = Asia/Calcutta
+Asia/Dacca = Asia/Bishkek
+Asia/Damascus = Africa/Addis_Ababa
+Asia/Dhaka = Asia/Bishkek
+Asia/Dili = Asia/Chita
+Asia/Dubai = Asia/Baku
+Asia/Dushanbe = Antarctica/Mawson
+Asia/Famagusta +3 2026-10-25T01:00 +2 2027-03-28T01:00 +3 2027-10-31T01:00 +2 2028-03-26T01:00 +3 2028-10-29T01:00 +2 2029-03-25T01:00 +3 2029-10-28T01:00 +2 2030-03-31T01:00 +3 2030-10-27T01:00 +2
+Asia/Gaza +3 2026-10-23T23:00 +2 2027-03-27T00:00 +3 2027-10-29T23:00 +2 2028-03-25T00:00 +3 2028-10-27T23:00 +2 2029-03-24T00:00 +3 2029-10-26T23:00 +2 2030-03-30T00:00 +3 2030-10-25T23:00 +2
+Asia/Harbin = Antarctica/Casey
+Asia/Hebron = Asia/Gaza
+Asia/Ho_Chi_Minh = Antarctica/Davis
+Asia/Hong_Kong = Antarctica/Casey
+Asia/Hovd = Antarctica/Davis
+Asia/Irkutsk = Antarctica/Casey
+Asia/Istanbul = Africa/Addis_Ababa
+Asia/Jakarta = Antarctica/Davis
+Asia/Jayapura = Asia/Chita
+Asia/Jerusalem +3 2026-10-24T23:00 +2 2027-03-26T00:00 +3 2027-10-30T23:00 +2 2028-03-24T00:00 +3 2028-10-28T23:00 +2 2029-03-23T00:00 +3 2029-10-27T23:00 +2 2030-03-29T00:00 +3 2030-10-26T23:00 +2
+Asia/Kabul +4:30
+Asia/Kamchatka = Asia/Anadyr
+Asia/Karachi = Antarctica/Mawson
+Asia/Kashgar = Asia/Bishkek
+Asia/Kathmandu +5:45
+Asia/Katmandu = Asia/Kathmandu
+Asia/Khandyga = Asia/Chita
+Asia/Kolkata = Asia/Calcutta
+Asia/Krasnoyarsk = Antarctica/Davis
+Asia/Kuala_Lumpur = Antarctica/Casey
+Asia/Kuching = Antarctica/Casey
+Asia/Kuwait = Africa/Addis_Ababa
+Asia/Macao = Antarctica/Casey
+Asia/Macau = Antarctica/Casey
+Asia/Magadan +11
+Asia/Makassar = Antarctica/Casey
+Asia/Manila = Antarctica/Casey
+Asia/Muscat = Asia/Baku
+Asia/Nicosia = Asia/Famagusta
+Asia/Novokuznetsk = Antarctica/Davis
+Asia/Novosibirsk = Antarctica/Davis
+Asia/Omsk = Asia/Bishkek
+Asia/Oral = Antarctica/Mawson
+Asia/Phnom_Penh = Antarctica/Davis
+Asia/Pontianak = Antarctica/Davis
+Asia/Pyongyang = Asia/Chita
+Asia/Qatar = Africa/Addis_Ababa
+Asia/Qostanay = Antarctica/Mawson
+Asia/Qyzylorda = Antarctica/Mawson
+Asia/Rangoon +6:30
+Asia/Riyadh = Africa/Addis_Ababa
+Asia/Saigon = Antarctica/Davis
+Asia/Sakhalin = Asia/Magadan
+Asia/Samarkand = Antarctica/Mawson
+Asia/Seoul = Asia/Chita
+Asia/Shanghai = Antarctica/Casey
+Asia/Singapore = Antarctica/Casey
+Asia/Srednekolymsk = Asia/Magadan
+Asia/Taipei = Antarctica/Casey
+Asia/Tashkent = Antarctica/Mawson
+Asia/Tbilisi = Asia/Baku
+Asia/Tehran +3:30
+Asia/Tel_Aviv = Asia/Jerusalem
+Asia/Thimbu = Asia/Bishkek
+Asia/Thimphu = Asia/Bishkek
+Asia/Tokyo = Asia/Chita
+Asia/Tomsk = Antarctica/Davis
+Asia/Ujung_Pandang = Antarctica/Casey
+Asia/Ulaanbaatar = Antarctica/Casey
+Asia/Ulan_Bator = Antarctica/Casey
+Asia/Urumqi = Asia/Bishkek
+Asia/Ust-Nera = Antarctica/DumontDUrville
+Asia/Vientiane = Antarctica/Davis
+Asia/Vladivostok = Antarctica/DumontDUrville
+Asia/Yakutsk = Asia/Chita
+Asia/Yangon = Asia/Rangoon
+Asia/Yekaterinburg = Antarctica/Mawson
+Asia/Yerevan = Asia/Baku
+Atlantic/Azores +0 2026-10-25T01:00 -1 2027-03-28T01:00 +0 2027-10-31T01:00 -1 2028-03-26T01:00 +0 2028-10-29T01:00 -1 2029-03-25T01:00 +0 2029-10-28T01:00 -1 2030-03-31T01:00 +0 2030-10-27T01:00 -1
+Atlantic/Bermuda = America/Glace_Bay
+Atlantic/Canary +1 2026-10-25T01:00 +0 2027-03-28T01:00 +1 2027-10-31T01:00 +0 2028-03-26T01:00 +1 2028-10-29T01:00 +0 2029-03-25T01:00 +1 2029-10-28T01:00 +0 2030-03-31T01:00 +1 2030-10-27T01:00 +0
+Atlantic/Cape_Verde -1
+Atlantic/Faeroe = Atlantic/Canary
+Atlantic/Faroe = Atlantic/Canary
+Atlantic/Jan_Mayen = Africa/Ceuta
+Atlantic/Madeira = Atlantic/Canary
+Atlantic/Reykjavik = Africa/Abidjan
+Atlantic/South_Georgia = America/Noronha
+Atlantic/St_Helena = Africa/Abidjan
+Atlantic/Stanley = America/Araguaina
+Australia/ACT = Antarctica/Macquarie
+Australia/Adelaide +9:30 2026-10-03T16:30 +10:30 2027-04-03T16:30 +9:30 2027-10-02T16:30 +10:30 2028-04-01T16:30 +9:30 2028-09-30T16:30 +10:30 2029-03-31T16:30 +9:30 2029-10-06T16:30 +10:30 2030-04-06T16:30 +9:30 2030-10-05T16:30 +10:30
+Australia/Brisbane = Antarctica/DumontDUrville
+Australia/Broken_Hill = Australia/Adelaide
+Australia/Canberra = Antarctica/Macquarie
+Australia/Currie = Antarctica/Macquarie
+Australia/Darwin +9:30
+Australia/Eucla +8:45
+Australia/Hobart = Antarctica/Macquarie
+Australia/LHI +10:30 2026-10-03T15:30 +11 2027-04-03T15:00 +10:30 2027-10-02T15:30 +11 2028-04-01T15:00 +10:30 2028-09-30T15:30 +11 2029-03-31T15:00 +10:30 2029-10-06T15:30 +11 2030-04-06T15:00 +10:30 2030-10-05T15:30 +11
+Australia/Lindeman = Antarctica/DumontDUrville
+Australia/Lord_Howe = Australia/LHI
+Australia/Melbourne = Antarctica/Macquarie
+Australia/NSW = Antarctica/Macquarie
+Australia/North = Australia/Darwin
+Australia/Perth = Antarctica/Casey
+Australia/Queensland = Antarctica/DumontDUrville
+Australia/South = Australia/Adelaide
+Australia/Sydney = Antarctica/Macquarie
+Australia/Tasmania = Antarctica/Macquarie
+Australia/Victoria = Antarctica/Macquarie
+Australia/West = Antarctica/Casey
+Australia/Yancowinna = Australia/Adelaide
+Brazil/Acre = America/Atikokan
+Brazil/DeNoronha = America/Noronha
+Brazil/East = America/Araguaina
+Brazil/West = America/Anguilla
+CET = Africa/Ceuta
+CST6CDT = America/Chicago
+Canada/Atlantic = America/Glace_Bay
+Canada/Central = America/Chicago
+Canada/Eastern = America/Detroit
+Canada/Mountain = America/Boise
+Canada/Newfoundland = America/St_Johns
+Canada/Pacific = America/Ensenada
+Canada/Saskatchewan = America/Bahia_Banderas
+Canada/Yukon = America/Creston
+Chile/Continental = America/Santiago
+Chile/EasterIsland -6 2026-09-06T04:00 -5 2027-04-04T03:00 -6 2027-09-05T04:00 -5 2028-04-02T03:00 -6 2028-09-03T04:00 -5 2029-04-08T03:00 -6 2029-09-02T04:00 -5 2030-04-07T03:00 -6 2030-09-08T04:00 -5
+Cuba = America/Havana
+EET = Asia/Famagusta
+EST = America/Atikokan
+EST5EDT = America/Detroit
+Egypt = Africa/Cairo
+Eire = Atlantic/Canary
+Etc/GMT = Africa/Abidjan
+Etc/GMT+0 = Africa/Abidjan
+Etc/GMT+1 = Atlantic/Cape_Verde
+Etc/GMT+10 -10
+Etc/GMT+11 -11
+Etc/GMT+12 -12
+Etc/GMT+2 = America/Noronha
+Etc/GMT+3 = America/Araguaina
+Etc/GMT+4 = America/Anguilla
+Etc/GMT+5 = America/Atikokan
+Etc/GMT+6 = America/Bahia_Banderas
+Etc/GMT+7 = America/Creston
+Etc/GMT+8 -8
+Etc/GMT+9 -9
+Etc/GMT-0 = Africa/Abidjan
+Etc/GMT-1 = Africa/Algiers
+Etc/GMT-10 = Antarctica/DumontDUrville
+Etc/GMT-11 = Asia/Magadan
+Etc/GMT-12 = Asia/Anadyr
+Etc/GMT-13 +13
+Etc/GMT-14 +14
+Etc/GMT-2 = Africa/Blantyre
+Etc/GMT-3 = Africa/Addis_Ababa
+Etc/GMT-4 = Asia/Baku
+Etc/GMT-5 = Antarctica/Mawson
+Etc/GMT-6 = Asia/Bishkek
+Etc/GMT-7 = Antarctica/Davis
+Etc/GMT-8 = Antarctica/Casey
+Etc/GMT-9 = Asia/Chita
+Etc/GMT0 = Africa/Abidjan
+Etc/Greenwich = Africa/Abidjan
+Etc/UCT = Africa/Abidjan
+Etc/UTC = Africa/Abidjan
+Etc/Universal = Africa/Abidjan
+Etc/Zulu = Africa/Abidjan
+Europe/Amsterdam = Africa/Ceuta
+Europe/Andorra = Africa/Ceuta
+Europe/Astrakhan = Asia/Baku
+Europe/Athens = Asia/Famagusta
+Europe/Belfast = Atlantic/Canary
+Europe/Belgrade = Africa/Ceuta
+Europe/Berlin = Africa/Ceuta
+Europe/Bratislava = Africa/Ceuta
+Europe/Brussels = Africa/Ceuta
+Europe/Bucharest = Asia/Famagusta
+Europe/Budapest = Africa/Ceuta
+Europe/Busingen = Africa/Ceuta
+Europe/Chisinau +3 2026-10-25T00:00 +2 2027-03-28T00:00 +3 2027-10-31T00:00 +2 2028-03-26T00:00 +3 2028-10-29T00:00 +2 2029-03-25T00:00 +3 2029-10-28T00:00 +2 2030-03-31T00:00 +3 2030-10-27T00:00 +2
+Europe/Copenhagen = Africa/Ceuta
+Europe/Dublin = Atlantic/Canary
+Europe/Gibraltar = Africa/Ceuta
+Europe/Guernsey = Atlantic/Canary
+Europe/Helsinki = Asia/Famagusta
+Europe/Isle_of_Man = Atlantic/Canary
+Europe/Istanbul = Africa/Addis_Ababa
+Europe/Jersey = Atlantic/Canary
+Europe/Kaliningrad = Africa/Blantyre
+Europe/Kiev = Asia/Famagusta
+Europe/Kirov = Africa/Addis_Ababa
+Europe/Kyiv = Asia/Famagusta
+Europe/Lisbon = Atlantic/Canary
+Europe/Ljubljana = Africa/Ceuta
+Europe/London = Atlantic/Canary
+Europe/Luxembourg = Africa/Ceuta
+Europe/Madrid = Africa/Ceuta
+Europe/Malta = Africa/Ceuta
+Europe/Mariehamn = Asia/Famagusta
+Europe/Minsk = Africa/Addis_Ababa
+Europe/Monaco = Africa/Ceuta
+Europe/Moscow = Africa/Addis_Ababa
+Europe/Nicosia = Asia/Famagusta
+Europe/Oslo = Africa/Ceuta
+Europe/Paris = Africa/Ceuta
+Europe/Podgorica = Africa/Ceuta
+Europe/Prague = Africa/Ceuta
+Europe/Riga = Asia/Famagusta
+Europe/Rome = Africa/Ceuta
+Europe/Samara = Asia/Baku
+Europe/San_Marino = Africa/Ceuta
+Europe/Sarajevo = Africa/Ceuta
+Europe/Saratov = Asia/Baku
+Europe/Simferopol = Africa/Addis_Ababa
+Europe/Skopje = Africa/Ceuta
+Europe/Sofia = Asia/Famagusta
+Europe/Stockholm = Africa/Ceuta
+Europe/Tallinn = Asia/Famagusta
+Europe/Tirane = Africa/Ceuta
+Europe/Tiraspol = Europe/Chisinau
+Europe/Ulyanovsk = Asia/Baku
+Europe/Uzhgorod = Asia/Famagusta
+Europe/Vaduz = Africa/Ceuta
+Europe/Vatican = Africa/Ceuta
+Europe/Vienna = Africa/Ceuta
+Europe/Vilnius = Asia/Famagusta
+Europe/Volgograd = Africa/Addis_Ababa
+Europe/Warsaw = Africa/Ceuta
+Europe/Zagreb = Africa/Ceuta
+Europe/Zaporozhye = Asia/Famagusta
+Europe/Zurich = Africa/Ceuta
+GB = Atlantic/Canary
+GB-Eire = Atlantic/Canary
+GMT = Africa/Abidjan
+GMT+0 = Africa/Abidjan
+GMT-0 = Africa/Abidjan
+GMT0 = Africa/Abidjan
+Greenwich = Africa/Abidjan
+HST = Etc/GMT+10
+Hongkong = Antarctica/Casey
+Iceland = Africa/Abidjan
+Indian/Antananarivo = Africa/Addis_Ababa
+Indian/Chagos = Asia/Bishkek
+Indian/Christmas = Antarctica/Davis
+Indian/Cocos = Asia/Rangoon
+Indian/Comoro = Africa/Addis_Ababa
+Indian/Kerguelen = Antarctica/Mawson
+Indian/Mahe = Asia/Baku
+Indian/Maldives = Antarctica/Mawson
+Indian/Mauritius = Asia/Baku
+Indian/Mayotte = Africa/Addis_Ababa
+Indian/Reunion = Asia/Baku
+Iran = Asia/Tehran
+Israel = Asia/Jerusalem
+Jamaica = America/Atikokan
+Japan = Asia/Chita
+Kwajalein = Asia/Anadyr
+Libya = Africa/Blantyre
+MET = Africa/Ceuta
+MST = America/Creston
+MST7MDT = America/Boise
+Mexico/BajaNorte = America/Ensenada
+Mexico/BajaSur = America/Creston
+Mexico/General = America/Bahia_Banderas
+NZ = Antarctica/McMurdo
+NZ-CHAT +12:45 2026-09-26T14:00 +13:45 2027-04-03T14:00 +12:45 2027-09-25T14:00 +13:45 2028-04-01T14:00 +12:45 2028-09-23T14:00 +13:45 2029-03-31T14:00 +12:45 2029-09-29T14:00 +13:45 2030-04-06T14:00 +12:45 2030-09-28T14:00 +13:45
+Navajo = America/Boise
+PRC = Antarctica/Casey
+PST8PDT = America/Ensenada
+Pacific/Apia = Etc/GMT-13
+Pacific/Auckland = Antarctica/McMurdo
+Pacific/Bougainville = Asia/Magadan
+Pacific/Chatham = NZ-CHAT
+Pacific/Chuuk = Antarctica/DumontDUrville
+Pacific/Easter = Chile/EasterIsland
+Pacific/Efate = Asia/Magadan
+Pacific/Enderbury = Etc/GMT-13
+Pacific/Fakaofo = Etc/GMT-13
+Pacific/Fiji = Asia/Anadyr
+Pacific/Funafuti = Asia/Anadyr
+Pacific/Galapagos = America/Bahia_Banderas
+Pacific/Gambier = Etc/GMT+9
+Pacific/Guadalcanal = Asia/Magadan
+Pacific/Guam = Antarctica/DumontDUrville
+Pacific/Honolulu = Etc/GMT+10
+Pacific/Johnston = Etc/GMT+10
+Pacific/Kanton = Etc/GMT-13
+Pacific/Kiritimati = Etc/GMT-14
+Pacific/Kosrae = Asia/Magadan
+Pacific/Kwajalein = Asia/Anadyr
+Pacific/Majuro = Asia/Anadyr
+Pacific/Marquesas -9:30
+Pacific/Midway = Etc/GMT+11
+Pacific/Nauru = Asia/Anadyr
+Pacific/Niue = Etc/GMT+11
+Pacific/Norfolk +11 2026-10-03T15:00 +12 2027-04-03T15:00 +11 2027-10-02T15:00 +12 2028-04-01T15:00 +11 2028-09-30T15:00 +12 2029-03-31T15:00 +11 2029-10-06T15:00 +12 2030-04-06T15:00 +11 2030-10-05T15:00 +12
+Pacific/Noumea = Asia/Magadan
+Pacific/Pago_Pago = Etc/GMT+11
+Pacific/Palau = Asia/Chita
+Pacific/Pitcairn = Etc/GMT+8
+Pacific/Pohnpei = Asia/Magadan
+Pacific/Ponape = Asia/Magadan
+Pacific/Port_Moresby = Antarctica/DumontDUrville
+Pacific/Rarotonga = Etc/GMT+10
+Pacific/Saipan = Antarctica/DumontDUrville
+Pacific/Samoa = Etc/GMT+11
+Pacific/Tahiti = Etc/GMT+10
+Pacific/Tarawa = Asia/Anadyr
+Pacific/Tongatapu = Etc/GMT-13
+Pacific/Truk = Antarctica/DumontDUrville
+Pacific/Wake = Asia/Anadyr
+Pacific/Wallis = Asia/Anadyr
+Pacific/Yap = Antarctica/DumontDUrville
+Poland = Africa/Ceuta
+Portugal = Atlantic/Canary
+ROC = Antarctica/Casey
+ROK = Asia/Chita
+Singapore = Antarctica/Casey
+Turkey = Africa/Addis_Ababa
+UCT = Africa/Abidjan
+US/Alaska = America/Anchorage
+US/Aleutian = America/Adak
+US/Arizona = America/Creston
+US/Central = America/Chicago
+US/East-Indiana = America/Detroit
+US/Eastern = America/Detroit
+US/Hawaii = Etc/GMT+10
+US/Indiana-Starke = America/Chicago
+US/Michigan = America/Detroit
+US/Mountain = America/Boise
+US/Pacific = America/Ensenada
+US/Samoa = Etc/GMT+11
+UTC = Africa/Abidjan
+Universal = Africa/Abidjan
+W-SU = Africa/Addis_Ababa
+WET = Atlantic/Canary
+Zulu = Africa/Abidjan

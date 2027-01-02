@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::money;
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
@@ -23,6 +24,7 @@ use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
 use crate::schedule::rules::{self, Asks, Cover, Holds, Terms};
 use crate::schedule::sessions::{self, Session};
+use crate::schedule::time;
 
 const ASK_THE_CLUB: &str = "This can't be booked online. Please see the front desk.";
 const ASK_TO_CANCEL: &str = "This can't be cancelled online. Please see the front desk.";
@@ -160,18 +162,22 @@ impl ClassRow {
             () => "full",
         };
         let free_until = late_cost.is_some().then(|| s.terms.free_until(starts));
+        let zone = Zone::of_club(&self.time_zone);
+        let opens_at = (state == "not_yet").then_some(opens);
         let class = Class {
             id: self.id,
             group: self.group_name,
             description: self.description,
             date: self.on_date,
             starts_at: starts,
+            starts_local: time::write(zone, starts),
             ends_at: s.ends_at,
             coach: s.coach.as_deref().and_then(coach),
             places: self.capacity,
             places_left: (self.capacity - self.taken).max(0),
             state: state.into(),
-            opens_at: (state == "not_yet").then_some(opens),
+            opens_at,
+            opens_local: opens_at.map(|at| time::write(zone, at)),
             name: self.name,
             room: self.shown.room,
         };
@@ -204,17 +210,20 @@ impl BookingRow {
         };
         // Once it was given up or has begun, the old time is no news.
         let ahead = ["booked", "waiting"].contains(&self.state.as_str()) && now < self.shown.starts_at;
+        let zone = Zone::of_club(&self.time_zone);
         MemberBooking {
             id: self.id,
             person_id: self.person_id,
             class_id: self.session_id,
             club_id: self.club_id,
             starts_at: self.shown.starts_at,
+            starts_local: time::write(zone, self.shown.starts_at),
             ends_at: self.shown.ends_at,
             coach: self.shown.coach.as_deref().and_then(coach),
             state: if self.state == "no_show" { "missed".into() } else { self.state },
             in_line: self.in_line,
             in_line_at: self.in_line_at,
+            in_line_at_local: self.in_line_at.map(|at| time::write(zone, at)),
             free_until: ["fee", "lose_session"].contains(&asks).then(|| terms.free_until(self.shown.starts_at)),
             late_cost,
             can_cancel,

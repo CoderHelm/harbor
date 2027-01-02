@@ -69,6 +69,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "view.removed": return `Removed the view ${(e.before as { name?: string } | null)?.name ?? ""}`;
     case "job.removed": return `Took ${(e.before as { name?: string } | null)?.name ?? "something"} off their running work`;
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "clock.put_right": return `Kept ${many(Number(after.moved ?? 0), "class or other plan", "classes and other plans")} at the same hour after a time zone changed${Number(after.stay ?? 0) ? `. ${many(Number(after.stay), "plan")} could not be moved` : ""}`;
     case "setup.left": return "Left a step of the setup for later";
     case "setup.taken_up": return "Took up a step of the setup again";
     case "content.started": return "Began a draft of";

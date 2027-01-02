@@ -3,8 +3,8 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::FromRow;
 use sqlx::types::Json as Stored;
+use sqlx::{FromRow, PgPool};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -30,6 +30,28 @@ pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Cl
     let sql = "SELECT c.id, c.name, c.time_zone, c.currency::text AS currency, c.state, x.region_id FROM platform.club c
       LEFT JOIN platform.club_region x ON x.club_id = c.id WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY c.name, c.id";
     Ok(Json(sqlx::query_as(sql).bind(caller.any_clubs()).fetch_all(&app.pool).await?))
+}
+
+/// The clock of a time zone, by the rules Harbor goes by.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ClubClock {
+    pub time_zone: String,
+    /// When the clock changes, in seconds since 1970.
+    pub moments: Vec<i64>,
+    /// Seconds from UTC: the first is before every moment, and each of the others from its moment on.
+    pub offsets: Vec<i32>,
+}
+
+/// The clocks your clubs go by, each once. Use them to show a time at a club, since what your own software knows of time zones may be older.
+#[utoipa::path(get, path = "/v1/clubs/clocks", operation_id = "listClubClocks", tag = "Clubs", responses((status = 200, body = [ClubClock])))]
+pub async fn clocks(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ClubClock>>> {
+    Ok(Json(clocks_of(&app.pool, caller.any_clubs()).await?))
+}
+
+pub(crate) async fn clocks_of(pool: &PgPool, clubs: Option<Vec<Uuid>>) -> sqlx::Result<Vec<ClubClock>> {
+    let sql = "SELECT DISTINCT ON (time_zone) time_zone, ARRAY(SELECT extract(epoch FROM m)::bigint FROM unnest(zone_moments) WITH ORDINALITY x(m, n) ORDER BY n) AS moments, zone_offsets AS offsets
+               FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY time_zone, id";
+    sqlx::query_as(sql).bind(clubs).fetch_all(pool).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

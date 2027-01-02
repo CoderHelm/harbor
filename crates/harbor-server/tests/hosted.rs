@@ -124,12 +124,20 @@ fn id(reply: &Reply) -> Uuid {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let main = app(pool);
-    keep(&main, &limits(), true).await.unwrap();
+    if !each_has_their_own(&main).await {
+        assert!(each_has_their_own(&main).await, "two days began within minutes");
+    }
+    end(&main).await;
+}
+
+/// False when the demo's next day began before the last visitor came. That one has the data of another day, so nothing can be compared.
+async fn each_has_their_own(main: &App) -> bool {
+    let day = keep(main, &limits(), true).await.unwrap().day;
     let demo = Demo::new(main.clone(), limits(), 2, 1);
     let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
     a.enter().await;
     b.enter().await;
-    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    let (of_a, of_b) = (a.place(main).await, b.place(main).await);
     assert_ne!(of_a.place.as_ref().unwrap().name, of_b.place.as_ref().unwrap().name);
     assert_eq!(a.get("/v1/session").await.body["name"], "Grace Lin");
 
@@ -229,7 +237,9 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 5);
     assert_eq!(b.get("/v1/companies").await.body, companies);
     // Whoever comes next finds everything as it was.
-    keep(&main, &limits(), false).await.unwrap();
+    if keep(main, &limits(), false).await.unwrap().day != day {
+        return false;
+    }
     let mut next = Visitor::new(&demo, "192.0.2.5");
     next.enter().await;
     assert_eq!(next.get(&week).await.body["sessions"], before);
@@ -253,7 +263,7 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
     assert!(!folder.join("events").exists());
     assert!(of_a.files.put("events/1.json", vec![]).await.is_err());
-    end(&main).await;
+    true
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1006,12 +1016,20 @@ async fn doors(app: &App) -> Vec<Value> {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let main = app(pool);
-    keep(&main, &limits(), true).await.unwrap();
+    if !doors_stay_as_they_are(&main).await {
+        assert!(doors_stay_as_they_are(&main).await, "two days began within minutes");
+    }
+    end(&main).await;
+}
+
+/// False when the demo's day changed on the way, since whoever comes next then finds another one.
+async fn doors_stay_as_they_are(main: &App) -> bool {
+    let day = keep(main, &limits(), true).await.unwrap().day;
     let demo = Demo::new(main.clone(), limits(), 2, 4);
     let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
     a.enter().await;
     b.enter().await;
-    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    let (of_a, of_b) = (a.place(main).await, b.place(main).await);
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
@@ -1095,11 +1113,13 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         .unwrap();
     assert!(a.send("POST", "/v1/exports", json!({})).await.status.is_success());
     // Whoever comes next finds the same.
-    keep(&main, &limits(), false).await.unwrap();
+    if keep(main, &limits(), false).await.unwrap().day != day {
+        return false;
+    }
     let mut next = Visitor::new(&demo, "192.0.2.3");
     next.enter().await;
-    assert_eq!(doors(&next.place(&main).await).await, before);
-    end(&main).await;
+    assert_eq!(doors(&next.place(main).await).await, before);
+    true
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

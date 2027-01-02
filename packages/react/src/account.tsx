@@ -317,7 +317,7 @@ function ComingUp() {
       ) : (
         <ul {...p("list")}>
           {all.data.slice(0, many).map((b) => {
-            const when = write.dayAndTime(b.starts_at, b.time_zone);
+            const when = write.dayAndTime(b.starts_at, b.time_zone, b.starts_local);
             const under = [name(b.person_id), b.coach && words.withCoach(b.coach)].filter(Boolean).join(", ");
             return (
               <li key={b.id} {...p("row")}>
@@ -328,7 +328,7 @@ function ComingUp() {
                 </div>
                 <div {...p("cell")}>
                   {b.room}
-                  {b.state === "waiting" && <span {...p("quiet")}>{!b.in_line ? words.onWaitlist : b.in_line_at ? words.waitingThen(b.in_line, write.dayAndTime(b.in_line_at, b.time_zone)) : words.waiting(b.in_line)}</span>}
+                  {b.state === "waiting" && <span {...p("quiet")}>{!b.in_line ? words.onWaitlist : b.in_line_at ? words.waitingThen(b.in_line, write.dayAndTime(b.in_line_at, b.time_zone, b.in_line_at_local)) : words.waiting(b.in_line)}</span>}
                   {b.state === "cancelled" && <span {...p("quiet")}>{words.cancelledByClub}</span>}
                 </div>
                 <div {...p("cell", "action")}>

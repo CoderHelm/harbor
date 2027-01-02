@@ -65,7 +65,7 @@ function ClassRow({ item, timeZone, action, standing, below }: ClassRowProps) {
   return (
     <div {...p("row")} role="row">
       <div {...p("cell")} role="cell">
-        <span {...p("strong")}>{write.time(item.starts_at, timeZone)}</span>
+        <span {...p("strong")}>{write.time(item.starts_at, timeZone, item.starts_local)}</span>
         <span {...p("quiet")}>{words.minutes(minutes(item.starts_at, item.ends_at))}</span>
       </div>
       <div {...p("cell")} role="cell">

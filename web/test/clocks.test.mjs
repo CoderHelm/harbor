@@ -34,3 +34,9 @@ test("only what belongs to no single club goes by the clock of the reader", () =
   const found = globSync("src/**/*.{ts,tsx}").filter((file) => own.exec(readFileSync(file, "utf8"))?.[1].split(",").some((name) => ["clock", "dayOf", "moment", "today"].includes(name.trim())));
   assert.deepEqual(found.toSorted(), Object.keys(reads).toSorted());
 });
+
+test("a browser's own rules of time zones are asked in one place only", () => {
+  const asks = (file) => readFileSync(file, "utf8").split("\n").some((line) => /(?<!\.)\btimeZone(: (?!"UTC"|zone && "UTC"|utc \? undefined : "UTC")| \}|, )/.test(line));
+  // `format.ts` passes on UTC, or nothing for the clock of the reader.
+  assert.deepEqual(globSync("src/**/*.{ts,tsx}").filter(asks).toSorted(), ["src/format.ts", "src/zone.ts"]);
+});

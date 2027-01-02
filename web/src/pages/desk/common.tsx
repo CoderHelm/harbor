@@ -2,10 +2,11 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { moment, momentIn, zoneName } from "../../format";
+import { moment, momentIn } from "../../format";
 import { useKept } from "../../kept";
 import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
+import { wall, zoneName } from "../../zone";
 
 /** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
 export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done, failed }: { fresh?: string[]; done?: (answer: O, input: I) => void; failed?: (e: Error) => void } = {}) {
@@ -40,11 +41,13 @@ export function Face({ id, name, photo, large }: { id: string; name: string; pho
   return src && src !== lost ? <img className={look} src={src} alt="" onError={() => setLost(src)} /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
 }
 
-const inZone = (zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) => new Intl.DateTimeFormat(language, { ...how, timeZone: zone });
+/** A moment on the clock of a club, by the rules of Harbor. Without a zone it is the clock of this device. */
+const shown = (text: string, zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) =>
+  new Intl.DateTimeFormat(language, { ...how, timeZone: zone && "UTC" }).format(zone ? wall(Date.parse(text), zone) : new Date(text));
 /** The day of a moment where the club is, as 2030-01-31. Without a zone it is the day of this device. */
-export const dayThere = (text: string, zone?: string) => inZone(zone, { dateStyle: "short" }, "sv-SE").format(new Date(text));
+export const dayThere = (text: string, zone?: string) => shown(text, zone, { dateStyle: "short" }, "sv-SE");
 export const todayThere = (zone?: string) => dayThere(new Date().toISOString(), zone);
-export const clockThere = (text: string, zone?: string) => inZone(zone, { timeStyle: "short" }).format(new Date(text));
+export const clockThere = (text: string, zone?: string) => shown(text, zone, { timeStyle: "short" });
 /** A time of today is a time, and any other has its day. */
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
 
