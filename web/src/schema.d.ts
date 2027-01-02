@@ -6170,6 +6170,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/member-sign-in/hand-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The systems whose members can come over, and whether that is on. */
+        get: operations["listHandOvers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/member-sign-in/hand-over/{connection}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Let members of the current system come over to Harbor by themselves, or stop it. It works while that system decides who comes in. */
+        put: operations["saveHandOver"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/member-sign-in/providers": {
         parameters: {
             query?: never;
@@ -16643,6 +16677,54 @@ export interface components {
             /** Format: date */
             valid_on: string;
         };
+        /** @description Whether members who are signed in to the club's app with the current system can come over to Harbor by themselves. */
+        HandOver: {
+            /**
+             * @description Where the members' app asks that system.
+             * @example https://members.example.com
+             */
+            address?: string | null;
+            /** Format: uuid */
+            connection_id: string;
+            /**
+             * @description The hosts where that system can be asked as a member. No other is taken.
+             * @example [
+             *       "members.example.com"
+             *     ]
+             */
+            hosts: string[];
+            /**
+             * Format: date-time
+             * @description Since when it is on. Empty while it is off.
+             */
+            on_since?: string | null;
+            /**
+             * Format: date-time
+             * @description Until when nobody comes over, because that system did not know many sign-ins in a row. Members sign in by email then.
+             */
+            paused_until?: string | null;
+            /**
+             * Format: int64
+             * @description Phones that are signed in by it now.
+             */
+            signed_in: number;
+            /** @description The plain name of the current system. */
+            system: string;
+            /**
+             * Format: int32
+             * @description Send it in `If-Match` to change this. 0 before the first time.
+             */
+            version: number;
+        };
+        HandOverFields: {
+            /**
+             * @description Scheme and host, with nothing after them. A member's sign-in is shown to this address and to no other.
+             * @example https://members.example.com
+             */
+            address: string;
+            /** @description Switching it off signs out every phone that came over. */
+            on: boolean;
+        };
         HarborIsRight: {
             /** @description The `key` of each membership. Several have to differ for the same cause. */
             keys: string[];
@@ -26989,6 +27071,8 @@ export interface components {
         };
         /** @description Sent as `application/x-www-form-urlencoded`, as OAuth says. */
         TokenAsk: {
+            /** @description With `urn:harbor:token-type:current-system`: the id of the connection, where it is on for several. */
+            audience?: string | null;
             /** @description The app's publishable key. */
             client_id?: string | null;
             /** @description For an app with a server: its secret, unless it is sent with `Authorization: Basic`. */
@@ -27008,9 +27092,11 @@ export interface components {
             refresh_token?: string | null;
             /** @description For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for. */
             scope?: string | null;
-            /** @description For token exchange: the token your own sign-in signed. */
+            /** @description With `urn:harbor:token-type:current-system`: the name that came with that token. */
+            subject_name?: string | null;
+            /** @description For token exchange: the token your own sign-in signed, or what the system the club still uses gave the app. */
             subject_token?: string | null;
-            /** @description For token exchange: always `urn:ietf:params:oauth:token-type:jwt`. */
+            /** @description For token exchange: `urn:ietf:params:oauth:token-type:jwt` for your own sign-in, or `urn:harbor:token-type:current-system`. */
             subject_token_type?: string | null;
         };
         /** @description A problem that also has the fields OAuth libraries look for. */
@@ -50181,6 +50267,126 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listHandOvers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandOver"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveHandOver: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                connection: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandOverFields"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandOver"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
