@@ -497,7 +497,12 @@ async fn a_class_there_has_no_cover_and_no_cost_by_harbors_rules(pool: PgPool) {
     let covers = p.ada("GET", &format!("/v1/me/classes/{}/cover", p.class), None).await;
     let ada: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ada'").fetch_one(&p.f.pool).await.unwrap();
     let hers = covers.body.as_array().unwrap().iter().find(|c| c["person_id"] == json!(ada)).cloned();
-    assert_eq!(hers, Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null, "late_cost": null, "missed_cost": null })), "{}", covers.text);
+    assert_eq!(
+        hers,
+        Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null, "late_cost": null, "missed_cost": null, "sign_first": [] })),
+        "{}",
+        covers.text
+    );
 
     sqlx::query("UPDATE bookings.booking_rule SET late_cancel = 'fee', no_show = 'fee', fee_minor = 1000").execute(&p.f.pool).await.unwrap();
     let (today, last) = (common::day(), common::day() + Days::new(7));
