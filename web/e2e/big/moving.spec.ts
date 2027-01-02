@@ -61,3 +61,21 @@ test("whoever lets Harbor charge says there whether it bills the club by itself"
   }
   expect(sent).toEqual([true, false].map((bills_by_itself) => ({ payers: 1, made_at: null, settled: null, bills_by_itself })));
 });
+
+test("whoever asks for an address of their own reads that AWS charges for it, and where the price is", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.route((url) => url.pathname.startsWith(`/v1/moves/${id}`), (route) => route.fulfill({ json: move("switching") }));
+  await page.route("**/v1/connections", (route) => route.fulfill({ json: [] }));
+  await page.route("**/v1/connections/address", (route) => route.fulfill({ json: { can: true, changing: false, address: null, problem: null } }));
+  await page.goto(`/move/club/${id}/files/database`);
+  await page.getByRole("button", { name: "Get an address" }).click();
+  const asks = page.getByRole("dialog");
+  await expect(asks).toContainText("AWS charges for it by the hour for as long as you have it.");
+  await expect(asks).not.toContainText("$");
+  await expect(asks.getByRole("link", { name: "What AWS charges for" })).toHaveAttribute("href", "https://harborforclubs.com/docs/costs/#only-while-you-read-another-system");
+  for (const width of [390, 1440, 1728]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    if (process.env.ADDRESS_PICTURES) await page.screenshot({ path: `${process.env.ADDRESS_PICTURES}/address-${width}.png` });
+  }
+});

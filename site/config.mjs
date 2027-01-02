@@ -45,7 +45,7 @@ export const AREAS = [
   { name: "Run Harbor", sections: [
     { name: "On your own AWS account", folder: "docs/running", pages: [
       { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "One stack in your own account, from a browser or a terminal." },
-      { slug: "costs", file: "docs/costs.md", name: "AWS costs", about: "What AWS charges for, with the sums and where each price comes from." },
+      { slug: "costs", file: "docs/costs.md", name: "AWS costs", about: "What AWS charges for, what makes it more or less, and how to set a budget." },
       { slug: "alarms", file: "docs/alarms.md", name: "Alarms", about: "What each email from AWS means, and what to do first." },
       { slug: "speed", file: "docs/speed.md", name: "Speed and scaling", about: "What grows by itself, what holds it back, and how to measure how fast Harbor is." },
       { slug: "updating", file: "docs/updating.md", name: "Update Harbor", about: "One press, and it is taken back if requests start to fail." },
