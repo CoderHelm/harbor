@@ -74,7 +74,7 @@ impl Club {
     }
     async fn ok(&self, method: &str, path: &str, body: Value) -> Value {
         let r = self.ask(method, path, body).await;
-        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
+        assert!(r.status.is_success(), "{method}: {}", r.status);
         r.body
     }
     async fn detail(&self) -> Value {
