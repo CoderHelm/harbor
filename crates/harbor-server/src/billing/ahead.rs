@@ -21,6 +21,8 @@ pub struct Ahead {
     pub corrected_minor: i64,
     /// The last day that a person settles by hand: another system billed it, or the membership was given back since.
     pub billed_elsewhere: Option<NaiveDate>,
+    /// Nobody has said until when another system billed it, so nobody knows when Harbor bills it next.
+    pub no_last_day: bool,
 }
 
 /// Looks ahead from a membership as it is given, which may be how it would stand after a change.
@@ -40,7 +42,8 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
     let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;
     noted.retain(|f| f.membership_id == Some(k.membership_id));
-    let mut out = Ahead { next: None, corrected_minor, billed_elsewhere };
+    let no_last_day = k.billed_through.is_none() && !owed::nobody_said(db, &[k.membership_id]).await?.is_empty();
+    let mut out = Ahead { next: None, corrected_minor, billed_elsewhere, no_last_day };
 
     let (month, owed) = match next {
         Some(next) => next,
@@ -82,10 +85,11 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
 }
 
 /// The last bill there will be for a membership that ends: its day and its sum. Nothing where that is not certain, as with a change
-/// of club or payer before the end, or credit that is used up somewhere on the way.
+/// of club or payer before the end, credit that is used up somewhere on the way, or days that another system may have billed.
 pub async fn last(db: &mut PgConnection, k: &Known) -> Result<Option<(NaiveDate, i64)>> {
     let Some(ends) = k.life.ends_on else { return Ok(None) };
-    let Some(next) = of(db, k).await?.next else { return Ok(None) };
+    let ahead = of(db, k).await?;
+    let Some(next) = ahead.next.filter(|_| !ahead.no_last_day) else { return Ok(None) };
     let now = k.life.term_on(next.on);
     let same = |t: &harbor_core::membership::Term| t.club_id == now.club_id && t.account_id == now.account_id && t.currency == now.currency;
     let club = settings::club(db, now.club_id).await?;

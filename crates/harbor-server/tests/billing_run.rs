@@ -292,6 +292,7 @@ async fn the_preview_explains_every_cent_of_the_change(pool: PgPool) {
         last,
     )
     .await;
+    w.made_here(self::membership(&w, 2).await).await;
     sqlx::query(
         "UPDATE memberships.membership_price_line SET starts_on = $2 WHERE membership_id = (SELECT id FROM memberships.membership WHERE account_id = $1)",
     )
@@ -612,6 +613,7 @@ async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
             .unwrap();
         let m = membership(&w, 0).await;
         w.let_days_go_back().await;
+        w.made_here(m).await;
         sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
             .bind(m)
             .bind(joined)

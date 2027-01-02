@@ -287,6 +287,11 @@ impl World {
         id
     }
 
+    /// Makes a membership one that was sold in Harbor, with no other system behind it.
+    pub async fn made_here(&self, membership: Uuid) {
+        sqlx::query("DELETE FROM platform.import_record WHERE target_id = $1").bind(membership).execute(&self.pool).await.unwrap();
+    }
+
     pub async fn say_start(&self, id: Uuid) {
         let n = sqlx::query(
             "UPDATE billing.run SET state = 'running', started_by = $2, started_at = now(), version = version + 1 WHERE id = $1 AND state = 'ready'",

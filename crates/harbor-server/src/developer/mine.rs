@@ -23,6 +23,7 @@ use crate::change::looked;
 use crate::connected::door;
 use crate::error::{Error, Problem, Result};
 use crate::memberships::changes::{self, Alone, NewChange, Wanted};
+use crate::memberships::effect::Outlook;
 use crate::memberships::freezing::{BY_THEMSELVES, FreezeWay};
 
 pub struct Mine;
@@ -62,18 +63,28 @@ fn told(ask: &ChangeAsk, done: &Alone) -> ChangeEffect {
             }
         }
     }
-    match (&effect.after.next_payment, last_payment) {
-        (Some(p), Some((on, amount))) if p.on == *on => says.push(format!("Your last payment is {} on {on}.", sum(*amount))),
-        (Some(p), last) => {
-            says.push(format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on));
-            says.extend(last.map(|(on, amount)| format!("Your last payment is {} on {on}.", sum(amount))));
-        }
-        (None, _) => says.push("There is nothing more to pay.".into()),
-    }
+    says.extend(payments(&effect.after, last_payment.as_ref(), sum));
     if effect.paid_ahead_minor > 0 {
         says.push(format!("{} that you have paid ahead comes off it.", sum(effect.paid_ahead_minor)));
     }
     ChangeEffect { says, from, fee }
+}
+
+/// The next payment and the last one, as far as they are known.
+fn payments(after: &Outlook, last: Option<&(NaiveDate, i64)>, sum: impl Fn(i64) -> String) -> Vec<String> {
+    let ends = |(on, amount): &(NaiveDate, i64)| format!("Your last payment is {} on {on}.", sum(*amount));
+    match (&after.next_payment, last) {
+        (Some(p), Some(l)) if p.on == l.0 => vec![ends(l)],
+        (Some(p), last) => {
+            let next = format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on);
+            let rest = after
+                .no_last_day
+                .then(|| "It's without the membership itself. We don't know yet when your next payment for that is. The front desk can tell you more.".into());
+            [next].into_iter().chain(rest).chain(last.map(ends)).collect()
+        }
+        (None, _) if after.no_last_day => vec!["We don't know yet when your next payment is. The front desk can tell you more.".into()],
+        (None, _) => vec!["There is nothing more to pay.".into()],
+    }
 }
 
 async fn changed(tx: &mut PgConnection, actor: &serde_json::Value, id: Uuid, ask: &ChangeAsk, keep: bool) -> Result<ChangeEffect> {
@@ -255,4 +266,31 @@ pub async fn messages(State(app): State<App>, me: Member, Query(q): Query<Find>)
     let next = (messages.len() > size).then(|| messages[size - 1].id);
     messages.truncate(size);
     Ok(Json(MemberMessages { messages, next }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memberships::effect::ExpectedPayment;
+
+    #[test]
+    fn a_payment_that_nobody_knows_yet_is_not_called_none() {
+        let day = |month| NaiveDate::from_ymd_opt(2027, month, 1).unwrap_or_default();
+        let says = |next: Option<i64>, no_last_day, last: Option<(NaiveDate, i64)>| {
+            let next_payment = next.map(|amount_minor| ExpectedPayment { on: day(2), amount_minor, parts: vec![], tax_included_minor: None });
+            let after = Outlook { moments: vec![], ends_on: None, commitment_ends_on: None, next_payment, no_last_day };
+            payments(&after, last.as_ref(), |minor| money::format(minor, "USD"))
+        };
+        assert_eq!(says(None, true, None), ["We don't know yet when your next payment is. The front desk can tell you more."]);
+        assert_eq!(says(None, false, None), ["There is nothing more to pay."]);
+        assert_eq!(
+            says(Some(1_500), true, None),
+            [
+                "Your next payment is 15.00 on 2027-02-01.",
+                "It's without the membership itself. We don't know yet when your next payment for that is. The front desk can tell you more."
+            ]
+        );
+        assert_eq!(says(Some(1_500), false, Some((day(2), 1_500))), ["Your last payment is 15.00 on 2027-02-01."]);
+        assert_eq!(says(Some(1_500), false, Some((day(3), 700))), ["Your next payment is 15.00 on 2027-02-01.", "Your last payment is 7.00 on 2027-03-01."]);
+    }
 }

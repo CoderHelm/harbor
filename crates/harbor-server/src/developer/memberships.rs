@@ -47,7 +47,7 @@ pub struct MyMembership {
     /// Only for the member who pays.
     pub commitment_ends_on: Option<NaiveDate>,
     pub notice_days: Option<i32>,
-    /// The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come, and where another system bills it.
+    /// The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come, where another system bills it, and while nobody has said until when one did.
     pub next_payment: Option<NextPayment>,
 }
 
