@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { across } from "./across";
 import { test } from "./sign-in";
 
 type Session = { id: string; name: string; starts_local: string; minutes: number; turnover_minutes: number; space_id: string | null; state: string; taken: number; capacity: number; staff: { instructor_id: string }[] };
@@ -259,6 +260,9 @@ test("a member is booked from the calendar that was opened for them", async ({ p
   }
   await page.goto(`/schedule?view=day&by=room&day=${chosen!.starts_local.slice(0, 10)}&for=${who.id}`);
   await expect(page.getByRole("status").filter({ hasText: `Booking for ${who.first_name} ${who.last_name}` })).toBeVisible();
+  // However many rooms the club has, the class is in the column of its own.
+  await expect(page.locator(".cal-column").first()).toBeVisible();
+  await across(page, chosen!.id);
   await its(page, chosen!.id).click();
   await page.getByRole("button", { name: `Book ${who.first_name}` }).click();
   const form = page.getByRole("dialog"), why = form.getByLabel("Let them in anyway because");
