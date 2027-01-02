@@ -105,6 +105,7 @@ pub async fn settle(app: &App) -> Result<()> {
                 trouble: Some(directory::Trouble {
                     kind: directory::TroubleKind::Unreachable,
                     text: "The check did not finish. Save it again to repeat it.".into(),
+                    after: None,
                 }),
                 ..Default::default()
             },

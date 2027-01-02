@@ -57086,6 +57086,76 @@
         ]
       }
     },
+    "/v1/staff/{id}/invitation": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Send the invitation to a password account again, with a new first password. The one before it stops working. Only for somebody\nwho has not signed in yet, and at most three times in an hour. Only a person can do this.",
+        "operationId": "inviteStaffAgain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/staff/{id}/passkeys": {
       "get": {
         "tags": [
@@ -101322,6 +101392,42 @@
           }
         }
       },
+      "StaffInvitation": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "again_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it can be sent again, when AWS sends no more until then. Null otherwise."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last one went out. Null when none did, and when Harbor did not write the day down yet."
+          },
+          "state": {
+            "type": "string",
+            "description": "`sending`, `sent`, `ended` when the first password no longer works, or `not_sent` when `problem` says what happened."
+          },
+          "works_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "How long the first password in it works."
+          }
+        }
+      },
       "StaffMember": {
         "type": "object",
         "required": [
@@ -101359,6 +101465,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invitation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StaffInvitation",
+                "description": "The invitation to a password account, until they sign in for the first time."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "last_seen_at": {
             "type": [

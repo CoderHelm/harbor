@@ -1,9 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { Failure, sure } from "../../api";
 import { useGoAfter, useKept } from "../../kept";
-import { many } from "../../format";
+import { clock, many, moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, Page, Problem, Section, TextButton, toast } from "../../ui";
 import { Email } from "./email";
@@ -71,6 +71,26 @@ export function User() {
 
 const states: Record<string, string> = { active: "Active", invited: "Invited, and has not signed in yet", waiting: "Has no role, so sees nothing", off: "Turned off, and cannot sign in" };
 
+/** What became of the email with the first password, for as long as they have not signed in. */
+function Invitation({ it, problem, again, error }: { it: NonNullable<Staff["invitation"]>; problem?: string | null; again: ReactNode; error: Error | null }) {
+  const [sent, until] = [it.sent_at && moment(it.sent_at), it.works_until && moment(it.works_until)];
+  return (
+    <Section title="Invitation">
+      <div className="stack">
+        <div role="status">
+          {it.state === "sending" ? <p>On its way</p>
+            : it.state === "not_sent" ? <><p><Problem>{problem}{it.again_after && (new Date(it.again_after) > new Date() ? ` Send it again after ${new Date(it.again_after).toDateString() === new Date().toDateString() ? clock(it.again_after) : moment(it.again_after)}.` : " You can send it again now.")}</Problem></p>{sent && <p className="quiet">The one before went out on {sent}.</p>}</>
+            : it.state === "ended" ? <p><Problem>The invitation ran out on {until}.</Problem></p>
+            : sent ? <p>Sent on {sent}. It works until {until}.</p>
+            : <p>Sent. Harbor did not keep the day.</p>}
+        </div>
+        {error && <Failed error={error} />}
+        {it.state !== "sending" && again && <div className="actions">{again}</div>}
+      </div>
+    </Section>
+  );
+}
+
 function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: string[]; clubs: Club[] }) {
   const client = useQueryClient();
   const [session, options] = [useSession(), useOptions()];
@@ -85,6 +105,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   );
   const out = useKept((_: void, key) => sure(() => api.DELETE("/v1/staff/{id}/sessions", { params: path, headers: key })), () => { settle(); toast(`${who.name} is signed out everywhere.`); });
   const step = useKept((_: void, key) => sure(() => api.POST("/v1/staff/{id}/second-step", { params: path, headers: key })), () => { setAsking(undefined); settle(); toast("Two step is reset."); });
+  const again = useKept((_: void, key) => sure(() => api.POST("/v1/staff/{id}/invitation", { params: path, headers: key })), settle);
   const me = session.data?.id === who.id;
   const changed = JSON.stringify(grants) !== JSON.stringify(who.roles);
   const off = who.state === "off";
@@ -97,7 +118,8 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   return (
     <Page title={who.name} about={<Email at={who.email} />} actions={<LinkButton to={`/settings/roles/check?person=${who.id}`}>Check what {first(who)} can do</LinkButton>}>
       <div className="narrow">
-        {who.problem && <p role="status"><Problem>{who.problem}</Problem></p>}
+        {who.invitation && <Invitation it={who.invitation} problem={who.problem} again={!emergency && options.data?.ways.some((w) => w.kind === "password") && <Button busy={again.isPending} onClick={() => again.mutate()}>Send again</Button>} error={again.error} />}
+        {who.problem && !who.invitation && <p role="status"><Problem>{who.problem}</Problem></p>}
         <Section title="Role">
           {waiting.length > 0 && <p><Problem>{waiting.join(" and ")} {waiting.length > 1 ? "count" : "counts"} only with the company directory, and {first(who)} has not signed in with it.</Problem></p>}
           {emergency ? <p>{roleNames(who, roles)}</p> : only ? <p>{administrator.name}, all clubs. Harbor always keeps one, and {who.name} is the only one. Give someone else the role before you change this.</p> : (

@@ -12,6 +12,7 @@ export function done(e: Entry): string | undefined {
   const name = e.subject_name ?? "someone";
   switch (e.action) {
     case "staff.invited": return `Invited ${name}`;
+    case "staff.invited_again": return `Sent ${name} the invitation again`;
     case "staff.changed": return "roles" in after ? `Changed what ${name} can do` : `Changed the name of ${name}`;
     case "staff.off": return `Turned off access for ${name}`;
     case "staff.on": return `Turned access back on for ${name}`;
