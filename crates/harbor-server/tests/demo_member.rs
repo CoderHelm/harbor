@@ -80,7 +80,7 @@ impl Visitor {
     }
     async fn get(&mut self, path: &str) -> Value {
         let reply = self.mine("GET", path, Value::Null).await;
-        assert_eq!(reply.status, 200, "{path}: {:?}", reply.body);
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
         reply.body
     }
     async fn mine(&mut self, method: &str, path: &str, body: Value) -> Reply {
@@ -145,6 +145,7 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
     all.push(("GET", format!("/coach-photos/{some}")));
     all.push(("GET", format!("/documents/{some}/file")));
     all.push(("GET", format!("/receipts/{some}")));
+    all.push(("GET", format!("/receipts/{some}/file")));
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
     all.push(("PATCH", String::new()));
@@ -461,6 +462,7 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
         ("POST", "/sign-links".into(), json!({ "person_id": person })),
         ("GET", format!("/documents/{}/file", Uuid::now_v7()), Value::Null),
         ("GET", format!("/receipts/{bill}"), Value::Null),
+        ("GET", format!("/receipts/{bill}/file"), Value::Null),
         ("GET", format!("/entry-code?person_id={person}"), Value::Null),
         ("GET", format!("/classes/fits?club_id={at}&person_id={person}"), Value::Null),
         ("POST", "/payments".into(), json!({ "club_id": at, "invoice_id": bill, "amount_minor": 100 })),
@@ -511,6 +513,14 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
     // What waits for whoever comes in.
     let begun = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().clone();
     assert!(begun.iter().filter(|b| b["state"] == "booked" && b["person_id"] == json!(me)).count() >= 2, "{begun:?}");
+    assert!(begun.iter().any(|b| b["state"] == "waiting"), "{begun:?}");
+    // Nobody is at two places at once, and where they wait for a place counts as well.
+    let at = |b: &Value, name: &str| b[name].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    for (n, one) in begun.iter().enumerate() {
+        for other in begun[n + 1..].iter().filter(|o| o["person_id"] == one["person_id"]) {
+            assert!(at(one, "ends_at") <= at(other, "starts_at") || at(other, "ends_at") <= at(one, "starts_at"), "{one:?} {other:?}");
+        }
+    }
 
     // Booked by the member, seen by the staff.
     let days = a.get(&format!("/classes?club_id={club}")).await;
@@ -828,6 +838,127 @@ async fn a_member_reads_what_a_freeze_an_end_and_a_paper_mean(pool: PgPool) {
     let at = |v: &Value| v["starts_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
     assert!(theirs.iter().all(|p| at(&p["before"]) <= at(&class)), "{theirs:?}");
     assert_eq!(a.mine("POST", "/sign-links", json!({ "person_id": person })).await.status, 201);
+    end(&main).await;
+}
+
+/// The paper of a bill and its page are compared fact by fact, in the words and the order they are drawn.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_paper_of_a_bill_says_what_its_page_says(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let place = a.place(&main).await;
+    let me = uuid(&a.get("").await["id"]);
+    sqlx::query("UPDATE people.person SET first_name = 'Żółcisława', last_name = 'Παπαδοπούλου-Núñez' WHERE id = $1")
+        .bind(me)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let (account, club): (Uuid, Uuid) = sqlx::query_as("SELECT id, club_id FROM billing.account WHERE person_id = $1 ORDER BY created_at, id LIMIT 1")
+        .bind(me)
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    let (sender, number): (String, String) =
+        sqlx::query_as("SELECT legal_name, tax_number FROM billing.club_settings WHERE club_id = $1").bind(club).fetch_one(&place.pool).await.unwrap();
+    let usd = |v: &Value| {
+        let n = v.as_i64().unwrap();
+        format!("{}${}.{:02}", if n < 0 { "-" } else { "" }, n.abs() / 100, n.abs() % 100)
+    };
+    let day = |d: chrono::NaiveDate| d.format("%B %-d, %Y").to_string();
+
+    // What was put against each, and what its paper is called then.
+    for (title, heading, open, put) in [
+        ("Invoice", "", true, &[][..]),
+        ("Receipt", "Paid", false, &[("payment", 60), ("payment", 40)]),
+        ("Receipt", "Paid", false, &[("credit", 30), ("payment", 70)]),
+        ("Invoice", "Paid", true, &[("payment", 25)]),
+        ("Receipt", "Paid and taken off", false, &[("payment", 50), ("write_off", 50)]),
+        ("Invoice", "Taken off", false, &[("write_off", 100)]),
+    ] {
+        let lines = json!([{ "description": "Swim camp", "amount_minor": 4_300 }, { "description": "Towel", "amount_minor": 1_100, "tax_category": "none" }]);
+        let bill = a.staff("POST", "/v1/invoices", json!({ "account_id": account, "lines": lines })).await;
+        assert_eq!(bill.status, 201, "{:?}", bill.body);
+        let (id, total) = (uuid(&bill.body["id"]), bill.body["total_minor"].as_i64().unwrap());
+        for (n, (kind, percent)) in put.iter().enumerate() {
+            // Late in the evening by the clock of the club, which is another day in London.
+            sqlx::query("INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id, created_at) VALUES ($1, $2, $3, $4, $2, '2027-01-02T03:30:00Z'::timestamptz + make_interval(mins => $5))")
+                .bind(Uuid::now_v7())
+                .bind(id)
+                .bind(if *percent == 50 && n == 1 { total - total / 2 } else if *percent == 70 { total - total * 30 / 100 } else if *percent == 40 { total - total * 60 / 100 } else { total * percent / 100 })
+                .bind(kind)
+                .bind(n as i32)
+                .execute(&place.pool)
+                .await
+                .unwrap();
+        }
+        let page = a.get(&format!("/receipts/{id}")).await;
+        assert_eq!((page["open_minor"].as_i64().unwrap() > 0, page["tax_minor"].as_i64().unwrap() > 0), (open, true), "{put:?} {page:?}");
+
+        let file = a.mine("GET", &format!("/receipts/{id}/file"), Value::Null).await;
+        let is = |name: &str| file.headers[name].to_str().unwrap().to_string();
+        assert_eq!(
+            (file.status.as_u16(), is("content-type"), is("cache-control"), is("x-content-type-options")),
+            (200, "application/pdf".into(), "no-store".into(), "nosniff".into())
+        );
+        assert_eq!(is("content-disposition"), format!("attachment; filename=\"{title}-{}.pdf\"", page["number"].as_str().unwrap()));
+        assert!(file.bytes.len() < 200_000, "{}", file.bytes.len());
+        let text = common::pdf::text(&file.bytes);
+        let says = |what: &str| assert!(text.contains(what), "{what:?} is not in {text}");
+        assert!(text.starts_with(&format!("{title}\n{}\nFrom\n{sender}\n", page["number"].as_str().unwrap())), "{text}");
+        says(&format!("Tax number {number}\n"));
+        says("\nTo\nŻółcisława Παπαδοπούλου-Núñez\n");
+
+        // Every sum of the page with the words before it, and no other.
+        let mut sums = vec![("Total".to_string(), usd(&page["total_minor"]))];
+        sums.extend(page["lines"].as_array().unwrap().iter().map(|l| (l["what"].as_str().unwrap().to_string(), usd(&l["amount_minor"]))));
+        for t in page["taxes"].as_array().unwrap() {
+            let rate = format!("{}%", t["rate_ppm"].as_i64().unwrap() as f64 / 10_000.0);
+            sums.push((format!("Includes {}, {rate} of {}", t["name"].as_str().unwrap(), usd(&t["base_minor"])), usd(&t["tax_minor"])));
+        }
+        for p in page["put"].as_array().unwrap() {
+            let what = match p["kind"].as_str().unwrap() {
+                "payment" => "Payment",
+                "credit" => "Your credit",
+                "write_off" => "Taken off by the club",
+                other => panic!("{other}"),
+            };
+            sums.push((what.into(), usd(&p["amount_minor"])));
+            says(&format!("{what}\n{}\nJanuary 1, 2027\n", usd(&p["amount_minor"])));
+        }
+        if open {
+            sums.push(("Still to pay".into(), usd(&page["open_minor"])));
+            says("Due\n");
+            says(&day(page["due_on"].as_str().unwrap().parse().unwrap()));
+        }
+        for (what, sum) in &sums {
+            says(&format!("{what}\n{sum}\n"));
+        }
+        let drawn = text.lines().filter(|l| l.trim_start_matches('-').starts_with('$')).count();
+        assert_eq!(drawn, sums.len(), "{text}");
+        says(&day(page["date"].as_str().unwrap().parse().unwrap()));
+        assert_eq!(
+            ["Paid", "Paid and taken off", "Taken off"].into_iter().filter(|h| text.contains(&format!("\n{h}\n"))).collect::<Vec<_>>(),
+            if heading.is_empty() { vec![] } else { vec![heading] },
+            "{text}"
+        );
+    }
+
+    // The name and the number of the club on a bill are the ones it was sent with.
+    let sent: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1 AND kind = 'invoice' ORDER BY created_at DESC, id DESC LIMIT 1")
+        .bind(account)
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE billing.club_settings SET legal_name = 'Another Name Ltd', tax_number = '99-9999999' WHERE club_id = $1")
+        .bind(club)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let text = common::pdf::text(&a.mine("GET", &format!("/receipts/{sent}/file"), Value::Null).await.bytes);
+    assert!(text.contains(&sender) && text.contains(&number) && !text.contains("Another Name") && !text.contains("99-9999999"), "{text}");
     end(&main).await;
 }
 

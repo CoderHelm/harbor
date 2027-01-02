@@ -453,3 +453,96 @@ async fn more_than_was_asked_for_is_listed_until_somebody_decides(pool: PgPool) 
     assert_eq!(stand(&w).await, (3_500, 0));
     w.sound().await;
 }
+
+/// Money that goes back, whoever sent it. The page of the member and its paper say who has to pay, and only when somebody has to.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_says_what_became_of_money_that_went_back(pool: PgPool) {
+    const PART: i64 = 4_300;
+    for (case, kind, title, heading, open, put) in [
+        ("refund", "card", "Receipt", "Paid and taken off", 0, &[("payment", PRICE), ("refund", -PART), ("taken_off", PART)][..]),
+        ("refund-all", "card", "Receipt", "Paid and taken off", 0, &[("payment", PRICE), ("refund", -PRICE), ("taken_off", PRICE)]),
+        ("refund-owed", "card", "Invoice", "Paid", PART, &[("payment", PRICE), ("refund_owed", -PART)]),
+        (
+            "note-then-refund",
+            "card",
+            "Receipt",
+            "Paid and taken off",
+            0,
+            &[("payment", PRICE), ("refund", -PART), ("taken_off", PART), ("to_credit", -PART), ("to_credit", PART)],
+        ),
+        (
+            "note-then-refund-owed",
+            "card",
+            "Receipt",
+            "Paid and taken off",
+            0,
+            &[("payment", PRICE), ("refund", -PART), ("taken_off", PART), ("to_credit", -PART), ("to_credit", PART)],
+        ),
+        ("returned", "bank", "Invoice", "Paid", PRICE, &[("dispute", -PRICE), ("payment", PRICE)]),
+        ("dispute-open", "card", "Receipt", "Paid", 0, &[("payment", PRICE)]),
+        ("dispute-lost", "card", "Invoice", "Paid", PRICE, &[("dispute", -PRICE), ("payment", PRICE)]),
+        ("dispute-lost-then-won", "card", "Receipt", "Paid", 0, &[("dispute", -PRICE), ("dispute", PRICE), ("payment", PRICE)]),
+    ] {
+        let (w, payment) = taken(&pool, case, kind).await;
+        let bill: Uuid = sqlx::query_scalar("SELECT invoice_id FROM billing.settlement WHERE source_id = $1").bind(payment).fetch_one(&w.pool).await.unwrap();
+        let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+        let refund = async |amount: i64, owes_less: bool| {
+            let why = json!({ "amount_minor": amount, "reason": "The pool was closed", "owes_less": owes_less });
+            w.done("POST", &format!("/v1/payments/{payment}/refunds"), why).await;
+        };
+        if case.starts_with("note") {
+            w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "amount_minor": PART, "reason": "The pool was closed" })).await;
+        }
+        match case {
+            "refund" | "note-then-refund" => refund(PART, true).await,
+            "refund-all" => refund(PRICE, true).await,
+            "refund-owed" | "note-then-refund-owed" => refund(PART, false).await,
+            "returned" => told(&w, named(payment, "R1", PRICE, "lost")).await,
+            _ => {
+                told(&w, named(payment, "D1", PRICE, "open")).await;
+                if case != "dispute-open" {
+                    told(&w, named(payment, "D1", PRICE, "lost")).await;
+                }
+                if case == "dispute-lost-then-won" {
+                    told(&w, named(payment, "D1", PRICE, "won")).await;
+                }
+            }
+        }
+        // The ledger and the page say the same.
+        assert_eq!(w.owes(0).await, open, "{case}");
+        let mut db = w.pool.acquire().await.unwrap();
+        let page = serde_json::to_value(harbor::developer::bills::read(&mut db, person, bill).await.unwrap()).unwrap();
+        let mut parts: Vec<(&str, i64)> =
+            page["put"].as_array().unwrap().iter().map(|p| (p["kind"].as_str().unwrap(), p["amount_minor"].as_i64().unwrap())).collect();
+        parts.sort_unstable();
+        assert_eq!((page["open_minor"].as_i64(), parts.as_slice()), (Some(open), put), "{case}");
+
+        let (name, bytes) = harbor::developer::bills::written(&mut db, person, bill).await.unwrap();
+        let text = common::pdf::text(&bytes);
+        let number = page["number"].as_str().unwrap();
+        assert_eq!(name, format!("{title}-{number}.pdf"), "{case}");
+        assert!(text.starts_with(&format!("{title}\n{number}\n")) && text.contains(&format!("\n{title} {number}, as it stood on ")), "{case}: {text}");
+        assert!(text.contains(&format!("\n{heading}\n")), "{case}: {text}");
+        let usd = |n: i64| format!("{}${}.{:02}", if n < 0 { "-" } else { "" }, n.abs() / 100, n.abs() % 100);
+        for (kind, amount) in put {
+            let what = match (*kind, *amount > 0) {
+                ("payment", _) => continue,
+                ("refund", _) => "Refund",
+                ("refund_owed", _) => "Given back, to pay again",
+                ("taken_off", _) => "Taken off by the club",
+                ("dispute", false) => "Payment returned",
+                ("dispute", true) => "Payment came after all",
+                ("to_credit", false) => "Kept as credit",
+                ("to_credit", true) => "Taken from your credit",
+                other => panic!("{other:?}"),
+            };
+            assert!(text.contains(&format!("{what}\n{}\n", usd(*amount))), "{case}: {what} is not in {text}");
+        }
+        assert_eq!(text.contains("\nRefund\n"), put.iter().any(|p| p.0 == "refund"), "{case}: {text}");
+        assert_eq!(text.contains("Still to pay"), open > 0, "{case}: {text}");
+        if open > 0 {
+            assert!(text.contains(&format!("Still to pay\n{}\n", usd(open))), "{case}: {text}");
+        }
+        w.sound().await;
+    }
+}

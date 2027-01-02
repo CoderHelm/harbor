@@ -2,15 +2,15 @@ import { Link } from "react-router";
 import type { Schemas } from "../../api";
 import { Failed } from "../../ui";
 import { Coming, together } from "./coming";
-import { ageOn, dayAt, useBookings, useChildren, useFamily, usePapers, useVisit } from "./data";
+import { ageOn, dayAt, useAlsoCovered, useBookings, useChildren, useFamily, usePapers, useVisit } from "./data";
 import { ToSign } from "./papers";
-import { Back, both, Nothing, Part, Waits } from "./parts";
+import { Back, both, Nothing, Part, Row, Waits } from "./parts";
 
 const mays: [string, string][] = [["book_for", "book classes"], ["sign_for", "sign papers"]];
 
 /** Everyone the member may look after, with what is ahead for each. */
 export function Family() {
-  const children = useChildren(), visit = useVisit(), asked = both(children, visit);
+  const children = useChildren(), visit = useVisit(), others = useAlsoCovered() ?? [], asked = both(children, visit);
   return (
     <>
       <Back />
@@ -18,6 +18,7 @@ export function Family() {
       {asked.isPending || asked.error || !children.data?.length || !visit.data
         ? <Part title="Children" asked={asked}><Nothing>Nobody is linked to you. To add a child, please see the front desk.</Nothing></Part>
         : <div className="m-children">{children.data.map((c) => <One key={c.id} c={c} zone={visit.data.club.time_zone} />)}</div>}
+      {others.length > 0 && <Part title="Also on your membership"><ul>{others.map((name) => <Row key={name} title={name} text={`You can't book or sign for ${name}.`} />)}</ul></Part>}
     </>
   );
 }

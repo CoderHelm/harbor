@@ -823,6 +823,7 @@ pub const ANYONE: &[&str] = &[
     "previewMyChange",
     "changeMyMembership",
     "downloadMyDocument",
+    "downloadMyReceipt",
     "listMyClasses",
     "listMyClubs",
     "listMyMessages",
