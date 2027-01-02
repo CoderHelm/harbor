@@ -43,7 +43,7 @@ function Line({ p, own, to, on }: { p: Program; own: Place[]; to: string; on: bo
       : <><b>{p.price_minor ? money(p.price_minor, p.currency) : "Free"}</b><small className={p.state === "open" && p.places_left < 4 ? "m-red" : undefined}>{p.state === "open" ? (p.places_left === 1 ? "1 place" : `${p.places_left} places`) : p.can_wait ? "Waitlist" : "Full"}</small></>;
   return (
     <li><Link className="m-row" to={to} aria-current={on || undefined}>
-      <span className="m-what m-all"><b>{p.name}</b><small><Aloud />{said(usual(p).replace(/ (?=[AP]M)/g, "\u00a0"), ages(p) && `ages ${ages(p)}`.replaceAll(" ", "\u00a0"))}</small></span><Aloud />
+      <span className="m-what m-all"><b>{p.name}</b><small><Aloud />{said(usual(p)?.replace(/ (?=[AP]M)/g, "\u00a0"), ages(p) && `ages ${ages(p)}`.replaceAll(" ", "\u00a0"))}</small></span><Aloud />
       <span className="m-end">{end}</span>
     </Link></li>
   );
