@@ -213,7 +213,7 @@ pub enum ChangeAsk {
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct ChangeEffect {
     /// The effect in plain sentences.
-    #[schema(example = json!(["Frozen from January 3 to January 31.", "Your next payment is $145.00 on February 1."]))]
+    #[schema(example = json!(["Frozen from 2030-01-03 to 2030-01-31.", "Your next payment is $145.00 USD on 2030-02-01."]))]
     pub says: Vec<String>,
     pub from: NaiveDate,
     pub fee: Option<Money>,
@@ -227,6 +227,18 @@ pub struct Paper {
     pub title: String,
     /// Who it is about.
     pub person_id: Uuid,
+    /// Whether the door stays closed for them until it is signed.
+    pub at_door: bool,
+    /// The booked class that asks for it. Null when it is asked of them whatever they book.
+    pub before: Option<PaperFor>,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PaperFor {
+    #[schema(example = "Junior Sailing")]
+    pub name: String,
+    pub starts_at: DateTime<Utc>,
+    pub time_zone: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -240,6 +252,9 @@ pub struct Receipt {
     pub total: Money,
     /// `paid`, `open`, `refunded` or `part_refunded`.
     pub state: String,
+    pub due_on: NaiveDate,
+    /// The day it was paid in full. Null while something is open.
+    pub paid_on: Option<NaiveDate>,
 }
 
 /// An address on Harbor's or the payment provider's own site to send the member to.
