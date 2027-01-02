@@ -725,7 +725,7 @@ async fn a_change_of_the_database_under_a_server_at_work_costs_nobody_a_charge(p
     let payer = harbor::billing::invoices::hold(&mut tx, w.accounts[0]).await.unwrap();
     let actor = common::actor();
     let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
-    let payments::Began::Asked(_, ask) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("nothing is in the way") };
+    let payments::Began::Asked(_, ask) = payments::begin_charge(&w.app, &mut tx, &payer, want).await.unwrap() else { panic!("nothing is in the way") };
     tx.commit().await.unwrap();
     new_shape(&pool, "address").await;
     payments::send(&crate::common::program(&w.app).await, *ask).await.unwrap();

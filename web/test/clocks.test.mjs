@@ -5,6 +5,7 @@ import test from "node:test";
 // The clock of the reader is right only where no single club is meant. Everything else is told by `useClock` and `useDay`.
 const reads = {
   "src/pages/activity.tsx": "everything that was done, over all clubs",
+  "src/pages/billing/put-back.tsx": "a restore is of every club at once",
   "src/pages/content/going.tsx": "a release can be for every club",
   "src/pages/demo.tsx": "when this copy ends for whoever tries it",
   "src/pages/desk/common.tsx": "where no zone is given",

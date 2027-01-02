@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::{Post, post};
 use crate::billing::payments::{self, ByHand, Meant, by_hand};
-use crate::billing::{accounts, debts, invoices, settings};
+use crate::billing::{accounts, debts, invoices, put_back, settings};
 use crate::change::{self, Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
@@ -780,6 +780,9 @@ pub struct NewDeskPayment {
     /// The one bill it is for. Without it what is due first is paid first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invoice_id: Option<Uuid>,
+    /// Take it although the database was put back to an earlier state and an earlier payment may be missing.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Closes the page on which they could pay the same at home.
@@ -849,6 +852,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let account = account(tx, person, &club).await?;
     let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
     payments::none_open_at_desk(tx, &payer).await?;
+    let unchecked = put_back::warn(&app, tx, &caller, &payer, body.despite_restore, true).await?;
     payments::as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount, saw_owed: body.owed_minor, again: body.again }).await?;
     payments::not_too_much(tx, &billing, &payer, body.invoice_id, amount, false, &actor).await?;
     let sale = NewSaleRow {
@@ -882,6 +886,9 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
         }
         let h = ByHand { how: &how, amount, invoice, reference: reference.as_deref(), received_on: None, cause: "staff" };
         let payment = by_hand(tx, &billing, &payer, &h, &actor).await?;
+        if unchecked {
+            put_back::unchecked(tx, &actor, &payer, payment).await?;
+        }
         sqlx::query("INSERT INTO desk.balance_payment (sale_payment_id, payment_id) VALUES ($1, $2)").bind(part).bind(payment).execute(&mut **tx).await?;
     }
     finish_sale(app, change, &caller, &sale, "payment.taken").await
@@ -903,6 +910,9 @@ pub struct NewDeskCharge {
     /// The one bill it is for. Without it what is due first is paid first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invoice_id: Option<Uuid>,
+    /// Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
@@ -937,6 +947,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         more_than_owed: false,
         even_if_open: false,
         open_reason: None,
+        despite_restore: body.despite_restore,
     };
     payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
 }

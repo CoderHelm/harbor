@@ -614,6 +614,8 @@ async fn after_a_few_tries_a_person_is_told_and_one_payer_does_not_hold_up_the_m
         assert_eq!(troubles(&w, run).await, 1);
         bill(&w, run).await;
         assert_eq!(states(&w, run).await, [waits, "paid"], "nobody is billed while it is paused");
+        let who = w.get(&format!("/v1/billing/runs/{run}/items?state=left")).await;
+        assert_eq!((who["count"].as_i64(), &who["items"][0]["account_id"]), (Some(1), &json!(w.accounts[0])), "the list has whom the page speaks of: {who}");
 
         // Somebody looked and went on, and it is the same again.
         go_on(&w, run).await;

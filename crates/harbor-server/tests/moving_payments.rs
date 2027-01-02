@@ -784,7 +784,7 @@ async fn a_lost_charge_is_not_sent_again_for_somebody_harbor_no_longer_charges(p
     let payer = harbor::billing::invoices::hold(&mut tx, account).await.unwrap();
     let actor = common::actor();
     let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
-    let payments::Began::Asked(..) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("Harbor charges here") };
+    let payments::Began::Asked(..) = payments::begin_charge(&m.app, &mut tx, &payer, want).await.unwrap() else { panic!("Harbor charges here") };
     tx.commit().await.unwrap();
     let no = "CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$";
     sqlx::query(no).execute(&m.pool).await.unwrap();

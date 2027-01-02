@@ -23,16 +23,18 @@ Every command prints its own help with `--help`.
 | `harbor import ...` | Moves data in. See below |
 | `harbor export <folder>` | Exports the records of your clubs to a new folder |
 | `harbor openapi` | Prints the API description |
-| `harbor tidy` | Does the hourly work once. A running Harbor does it by itself, so this is only needed while none runs |
+| `harbor restored` | Pauses automatic charges until somebody [resumes them](backups.md#billing-after-a-restore). Run it after every restore, before `harbor serve` |
+| `harbor tidy` | Does the hourly work once. A running Harbor does it by itself, so this is only needed while none runs. Ends with an error when the files folder is not the one that belongs to the database |
 
 ### Settings
 
 | Option | Variable | Used for |
 | --- | --- | --- |
 | `--database-url` | `DATABASE_URL` | The PostgreSQL database. Needed by every command that reads or writes data |
-| `--files` | `HARBOR_FILES` | Where uploaded and exported files are kept. `data/files` unless you say otherwise |
+| `--files` | `HARBOR_FILES` | Where uploaded and exported files are kept. `data/files` unless you say otherwise. Give commands the same folder as the server, and keep it when the server restarts. `demo`, `import run`, `import deliver` and `tidy` end with an error when the folder belongs to another database |
 | `--listen` | `HARBOR_LISTEN` | The address `serve` answers on. `127.0.0.1:4600` unless you say otherwise |
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
+| | `HARBOR_INSTALL_ID` | A value of your own that differs on every server, so Harbor notices a database that [came from another one](backups.md#on-your-own-server) |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 | | `HARBOR_CONNECTORS` | A folder with [connectors](connectors.md) to add to the list |
 

@@ -117,6 +117,7 @@ pub const MOVES: &[(&str, &str)] = &[
 /// the days of a program somebody has a place in, and the days a price is for sale.
 /// What another system says it did has the days that system gave.
 /// How far a provider's list has been read is about the provider, and the demo asks none.
+/// The demo is never restored.
 pub const STAYS: &[(&str, &str)] = &[
     ("billing.billed_days", "first_day last_day there_until"),
     ("billing.by_itself", "month once_at said_late said_month"),
@@ -133,6 +134,7 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.price", "sold_from sold_to"),
     ("billing.proof_run", "next_run"),
     ("billing.provider_look", "created_at listed_to read_to updated_at worked_at"),
+    ("billing.put_back", "found_at knows_until resumed_at"),
     ("billing.run", "due_at period_end period_start"),
     ("billing.split", "ends_on starts_on"),
     ("billing.tax_rate", "ends_on starts_on"),

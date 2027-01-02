@@ -99,7 +99,7 @@ pub async fn fill(app: &App) -> Result<()> {
         }
     }
     // Each copy of the demo has this database, and files of its own.
-    sqlx::query("UPDATE billing.on_record SET kept = false").execute(&app.pool).await?;
+    sqlx::query("UPDATE billing.on_record SET kept = false, asked_kept = false").execute(&app.pool).await?;
     app.publish().await;
     Ok(())
 }

@@ -8,6 +8,7 @@ import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, 
 import { Credit, feeWords, SettleFee, settles } from "./account";
 import { billsItself, NotByItself, PriceQuestion, PriceQuestions, Reasons } from "./by-itself";
 import { Comparisons } from "./compare";
+import { usePutBack } from "./put-back";
 import { runWord } from "./runs";
 import { WorksAgain } from "./works-again";
 import { how, leftOut, less, NothingHere, priceWords, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
@@ -35,7 +36,7 @@ const asks = (i: Item) => {
   return [...i.raised.map((p) => priceWords(p, i.currency)), ...(i.odd.includes("large") ? [odd.large!] : [])].join(", ");
 };
 const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
-const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
+const itemWord: Record<string, string> = { left: "Not done yet", new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
 const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", fixed_above: "Billed more than their fixed amount", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
 const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
@@ -66,13 +67,14 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
   const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), day = useDay(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
   const waiting = r.state === "ready" && r.not_billed_payers > 0 ? [{ key: "waits_for", count: r.not_billed_payers, amount_minor: r.not_billed_minor }] : [];
+  const restored = !!usePutBack();
   const plan = useQuery({ queryKey: ["billing", "by-itself", r.club_id], enabled: r.kind === "bill" && r.state === "ready", queryFn: () => ask(api.GET("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: r.club_id } } })) });
   const p = plan.data, hour = billsItself(p, r);
   const next = waits ? "approve it" : { ready: hour ? "bill it sooner" : "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, day, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
       {p && zone && r.kind === "bill" && r.state === "ready" && <NotByItself plan={p} club={{ id: r.club_id, time_zone: zone }} />}
-      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}{r.tries_again_at && zone && ` Trying again at ${clockIn(r.tries_again_at, zone)}${sameClock(r.tries_again_at, zone) ? "" : ` ${zoneName(r.tries_again_at, zone)}`}.`}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : restored ? "This run waits" : "Not everybody is done yet"}><p><Trouble words={r.failure} show={() => { setParams({ state: "left" }, { replace: true, preventScrollReset: true }); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} />{r.tries_again_at && zone && ` Trying again at ${clockIn(r.tries_again_at, zone)}${sameClock(r.tries_again_at, zone) ? "" : ` ${zoneName(r.tries_again_at, zone)}`}.`}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
       {r.state === "ready" && r.cannot_charge && !r.stopped && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
@@ -171,6 +173,11 @@ function Few({ run: r, busy, error, onYes, onClose }: { run: Run; busy: boolean;
       </form>
     </Dialog>
   );
+}
+
+/** What went wrong in a run. Where it speaks of those who are left, it opens the list of them. */
+function Trouble({ words, show }: { words: string; show: () => void }) {
+  return words.split(/(\S+ payers? (?:is|are) not done yet|See who is waiting)/).map((part, n) => (n % 2 ? <button key={n} type="button" className="link" onClick={show}>{part}</button> : part));
 }
 
 function Progress({ run: r }: { run: Run }) {
@@ -315,7 +322,7 @@ function Payers({ run: r }: { run: Run }) {
     <div id="payers" ref={here}>
       <Section title={chosen ?? "Everyone"} aside={chosen && <Link to="." replace preventScrollReset>Show everyone</Link>}>
         <Search label="Find a payer" hint="Find a payer" value={search} onChange={setSearch} results={q.data && items.length > 0 && <span role="status">{many(q.data.count, "payer")}{!chosen && !query.search && r.nothing_to_pay > 0 && `, ${count(r.nothing_to_pay)} with nothing to pay`}, {money(q.data.total_minor, r.currency)}{["card", "bank"].includes(query.how ?? "") && less(q.data) && ` billed, ${money(q.data.charged_minor!, r.currency)} charged`}</span>}>
-          {started && <select aria-label="Status" value={query.state ?? ""} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true, preventScrollReset: true })}><option value="">Any status</option>{r.by_state.map((s) => <option key={s.key} value={s.key}>{itemWord[s.key] ?? s.key}</option>)}</select>}
+          {started && <select aria-label="Status" value={query.state ?? ""} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true, preventScrollReset: true })}><option value="">Any status</option>{(query.state === "left" || r.by_state.some((s) => ["new", "invoiced"].includes(s.key))) && <option value="left">{itemWord.left}</option>}{r.by_state.map((s) => <option key={s.key} value={s.key}>{itemWord[s.key] ?? s.key}</option>)}</select>}
         </Search>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>

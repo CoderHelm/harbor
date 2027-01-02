@@ -2218,7 +2218,7 @@ async fn staff_who_press_while_the_news_is_written_did_not_know(pool: PgPool) {
         }
         let payer = harbor::billing::invoices::hold(&mut tx, b.w.accounts[0]).await.unwrap();
         let want = payments::Want { amount: OWED, invoice: None, run_item: None, cause: "staff", method: None, actor };
-        match payments::begin_charge(&mut tx, &payer, want).await.unwrap() {
+        match payments::begin_charge(&b.w.app, &mut tx, &payer, want).await.unwrap() {
             payments::Began::Asked(..) => None,
             payments::Began::No(why) => Some(why),
         }

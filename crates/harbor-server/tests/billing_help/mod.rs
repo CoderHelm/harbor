@@ -12,7 +12,8 @@ use harbor_core::check::Folder;
 use harbor_core::membership::What;
 use harbor_core::zone::Zone;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::common::{Client, Reply, actor, folder, with_person};
@@ -254,6 +255,25 @@ impl World {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         panic!("somebody is still at a run after half a minute: {held:?}");
+    }
+
+    /// Four workers go at one run at the same time. Only one at a time is at it. Whoever waits for that one for longer than a few
+    /// seconds gives up, and says false while somebody is left to bill, so on a slow machine only one of them has to come to the end.
+    pub async fn four_at_a_run(&self, run: Uuid) {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let app = self.app.clone();
+                tokio::spawn(async move { harbor::billing::runs::bill(&crate::common::program(&app).await, run, None).await })
+            })
+            .collect();
+        let mut done = vec![];
+        for worker in workers {
+            done.push(worker.await.unwrap().unwrap());
+        }
+        assert!(done.contains(&true), "nobody came to the end of the run: {done:?}");
+        // To say false because something went wrong is another thing, and the run says so.
+        let failure = self.text("SELECT failure FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "{failure:?}: {done:?}");
     }
 
     /// Works this month out.
@@ -554,4 +574,80 @@ pub async fn send(client: &Client, method: &str, path: &str, body: Value, versio
         c = c.with("if-match", &format!("\"{v}\""));
     }
     c.send(method, path, Some(body)).await
+}
+
+/// From now on every card is of this kind. Each payer keeps their own.
+pub async fn cards(w: &World, kind: &str) {
+    sqlx::query("UPDATE billing.payment_method SET token_ref = regexp_replace(token_ref, '^tok_[a-z]+', 'tok_' || $1)")
+        .bind(kind)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+}
+
+/// What the provider took in all, by its own books, whatever the database knows.
+pub async fn taken(w: &World) -> i64 {
+    let mut sum = 0;
+    for file in w.app.files.list("payments/demo/charges").await.unwrap() {
+        let kept: Value = serde_json::from_slice(&w.app.files.get(&file).await.unwrap().unwrap()).unwrap();
+        sum += if kept["state"] == "paid" { kept["amount_minor"].as_i64().unwrap() } else { 0 };
+    }
+    sum
+}
+
+/// The same club in another database, with the same files.
+pub async fn world_in(w: &World, pool: PgPool) -> World {
+    let app = App { pool: pool.clone(), ..w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    World { app, pool, desk, club: w.club, accounts: w.accounts.clone() }
+}
+
+/// A backup as the database is at this moment. Both can be worked in afterwards.
+pub async fn backup(w: &mut World) -> World {
+    let options = (*w.pool.connect_options()).clone();
+    let name = options.get_database().unwrap().to_owned();
+    // A name of its own, since a longer one would be cut off.
+    let copy = format!("by_copy_{}", Uuid::now_v7().simple());
+    crate::common::program(&w.app).await.pool.close().await;
+    w.pool.close().await;
+    // Nothing runs any more, and a connection of the test itself may still be there.
+    let mut other: PgConnection = options.clone().database("postgres").connect().await.unwrap();
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1").bind(&name).execute(&mut other).await.unwrap();
+    other.close().await.unwrap();
+    let mut server: PgConnection = options.clone().database("postgres").connect().await.unwrap();
+    let mut done = Err(sqlx::Error::PoolClosed);
+    for _ in 0..50 {
+        done = sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\""))).execute(&mut server).await;
+        if done.is_ok() {
+            break;
+        }
+        // A connection that was closed takes a moment to be gone.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    done.unwrap();
+    server.close().await.unwrap();
+    let open = async |name: &str| PgPoolOptions::new().max_connections(5).connect_with(options.clone().database(name)).await.unwrap();
+    *w = world_in(w, open(&name).await).await;
+    world_in(w, open(&copy).await).await
+}
+
+pub async fn gone(copy: World) {
+    let options = (*copy.pool.connect_options()).clone();
+    let name = options.get_database().unwrap().to_owned();
+    crate::common::program(&copy.app).await.pool.close().await;
+    copy.pool.close().await;
+    let mut server: PgConnection = options.database("postgres").connect().await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(format!("DROP DATABASE \"{name}\" WITH (FORCE)"))).execute(&mut server).await.unwrap();
+}
+
+/// Why Harbor charges nobody by itself, if it was put back.
+pub async fn put_back(w: &World) -> Value {
+    w.get("/v1/billing/put-back").await["put_back"].clone()
+}
+
+/// A person who has compared the payments lets Harbor go on.
+pub async fn goes_on(w: &World) {
+    let id = put_back(w).await["id"].as_str().expect("nothing stands still").to_owned();
+    let now = w.done("POST", &format!("/v1/billing/put-back/{id}/go-on"), json!({})).await;
+    assert_eq!(now["put_back"], Value::Null);
 }

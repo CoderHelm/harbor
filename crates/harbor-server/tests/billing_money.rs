@@ -1061,7 +1061,7 @@ async fn an_old_charge_is_looked_up_and_never_sent_again(pool: PgPool) {
     let payer = harbor::billing::invoices::hold(&mut tx, w.accounts[0]).await.unwrap();
     let actor = common::actor();
     let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
-    assert!(matches!(payments::begin_charge(&mut tx, &payer, want).await.unwrap(), payments::Began::Asked(..)));
+    assert!(matches!(payments::begin_charge(&w.app, &mut tx, &payer, want).await.unwrap(), payments::Began::Asked(..)));
     tx.commit().await.unwrap();
     // Nobody comes back for two days, and by then the provider may have forgotten the key.
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '2 days'").execute(&w.pool).await.unwrap();
@@ -1092,7 +1092,7 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
         let payer = harbor::billing::invoices::hold(&mut tx, *account).await.unwrap();
         let actor = common::actor();
         let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
-        let payments::Began::Asked(_, ask) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("it was allowed then") };
+        let payments::Began::Asked(_, ask) = payments::begin_charge(&w.app, &mut tx, &payer, want).await.unwrap() else { panic!("it was allowed then") };
         tx.commit().await.unwrap();
         asks.push(*ask);
     }

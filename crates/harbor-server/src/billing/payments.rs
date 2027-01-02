@@ -29,9 +29,10 @@ use super::provider::{
     self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Payout, Refund as RefundAsk,
     RefundOutcome, Seen, What, Whom,
 };
+use super::put_back::Way;
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club};
-use super::{accounts, debts, failures, harbor, matching, pay_links, places, provider_said, stops, terminals};
+use super::{accounts, debts, failures, harbor, matching, on_record, pay_links, places, provider_said, put_back, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::asking;
 use crate::auth::Caller;
@@ -243,6 +244,15 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
             ask.what = ask.what.only_find();
         }
         None => {}
+    }
+    match put_back::way(app, &ask.what).await? {
+        Way::Leaves => {}
+        // An earlier question may still arrive there, and then the payment stays open.
+        Way::Stays(why) => {
+            let said = if none_arrives(app, &ask).await? { Said::refused(why) } else { Said::Unknown { why: why.into() } };
+            record(app.clone(), Heard { ask, said }).await?;
+            return Ok(());
+        }
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
@@ -1097,7 +1107,7 @@ pub(super) async fn not_saved(tx: &mut PgConnection, payer: Uuid) -> Result<&'st
 }
 
 /// Saves a charge that is about to be asked for. The payer must be held.
-pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) -> Result<Began> {
+pub async fn begin_charge(app: &App, tx: &mut PgConnection, payer: &Payer, want: Want<'_>) -> Result<Began> {
     #[derive(FromRow)]
     struct Method {
         id: Uuid,
@@ -1105,6 +1115,9 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         token_ref: String,
         payer_ref: Option<String>,
         kind: String,
+    }
+    if put_back::holds(app, tx, payer.club_id, want.cause, want.actor).await? {
+        return Ok(Began::No(put_back::STOPPED));
     }
     if !may_charge(tx, payer.id).await? {
         return Ok(Began::No(NOT_OURS));
@@ -1276,6 +1289,11 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 return refusals::undo(tx, id, "club").await;
             }
             item_said(tx, &pay, "declined", Some(why)).await?;
+            if why == put_back::STOPPED {
+                // The bill is charged once a person has resumed.
+                sqlx::query("UPDATE billing.run_item SET held_back = true WHERE id = $1").bind(pay.run_item_id).execute(&mut *tx).await?;
+                return Ok(());
+            }
             if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED, UNDECIDED].contains(&why.as_str()) {
                 // No bank said anything, so it is no debt until a person has looked.
                 let code = if *about == Whom::Kind { "kind_off" } else { "refused" };
@@ -1978,6 +1996,9 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
         return Ok(());
     }
     stops::here().await;
+    if let About::Charge { reference: Some(payment), outcome: Outcome::Paid { .. } | Outcome::Pending { .. }, .. } = &notice.about {
+        on_record::bring_back(app, &mut tx, &same, *payment).await?;
+    }
     let mut outcome = act_on(&mut tx, account, &notice.about).await?;
     let answered = outcome == ANSWERED;
     if outcome == "not_ours" {
@@ -3618,6 +3639,9 @@ pub struct NewPayment {
     pub even_if_open: bool,
     /// Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in.
     pub open_reason: Option<String>,
+    /// Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Uses up account credit, and refuses to take more than is owed then unless that is meant. For a bill it never takes more
@@ -4033,6 +4057,7 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
     if right != "billing.write" {
         no_news(tx, &payer).await?;
     }
+    let unchecked = put_back::warn(&app, tx, &caller, &payer, body.despite_restore, body.how != "stored").await?;
     as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let (id, ask) = if body.how == "stored" {
@@ -4045,7 +4070,7 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
             }
         }
         let want = Want { amount: body.amount_minor, invoice: body.invoice_id, run_item: None, cause: "staff", method: body.method_id, actor: &actor };
-        match begin_charge(tx, &payer, want).await? {
+        match begin_charge(&app, tx, &payer, want).await? {
             Began::Asked(id, ask) => (id, Some(ask)),
             Began::No(why) => return Err(Error::conflict(why)),
         }
@@ -4079,6 +4104,9 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
         Some(json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "how": body.how })),
     )
     .await?;
+    if unchecked {
+        put_back::unchecked(tx, &actor, &payer, id).await?;
+    }
     let doubt = match &beside {
         Some(beside) => go_on(tx, &payer, beside, open, ("payment", id, body.amount_minor), &actor).await?,
         None => false,

@@ -267,6 +267,31 @@ test("the same part of one invoice is taken once more only by whoever says so", 
   expect(await taken()).toBe(before + 2);
 });
 
+test("after a restore staff read which payment Harbor knew last before they take one", async ({ page }) => {
+  const { invoices } = await get<{ invoices: { id: string; account_id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+  const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
+  const invoice = await own(invoices, (i) => i.open_minor > 1000 && !busy.has(i.account_id)), asked: boolean[] = [];
+  // The other tests take payments at the same time, so only this page hears that the database was put back.
+  await page.route("**/v1/payments", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { despite_restore } = route.request().postDataJSON() as { despite_restore: boolean };
+    asked.push(despite_restore);
+    if (despite_restore) return route.continue();
+    await route.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", title: "Check this", status: 422, field: "despite_restore", detail: "The database was put back to an earlier state, so they may already have made an earlier payment that is missing here. The last payment Harbor knows of is 129.00 USD on January 3, 2030. Ask them first. Nothing was taken." } });
+  });
+  await page.goto(`/invoices/${invoice.id}`);
+  await page.getByRole("button", { name: "Take payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How").selectOption("cash");
+  await dialog.getByLabel("Amount").fill("1.47");
+  await dialog.getByRole("button", { name: /^Record / }).click();
+  await expect(page.getByRole("dialog", { name: "They may have paid already" })).toContainText("The last payment Harbor knows of");
+  await page.screenshot({ path: "shots/after-a-restore-take.png" });
+  await dialog.getByRole("button", { name: "Take $1.47 all the same" }).click();
+  await expect(dialog).toBeHidden();
+  expect(asked).toEqual([false, true]);
+});
+
 test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {
@@ -533,8 +558,31 @@ test.describe("looked at from another clock", () => {
   test("a run in which something went wrong says when it is tried again, and can be tried at once", async ({ page }) => {
     await chooseClub(page);
     const run = (await runs(page)).find((r) => r.state === "ready" && r.club === "Tidewater Harbour")!;
-    const { payers } = await get<{ payers: number }>(page, `/v1/billing/runs/${run.id}`);
-    const by_state = [{ key: "paid", count: payers - 3, amount_minor: run.total_minor - 21_000 }, { key: "new", count: 3, amount_minor: 21_000 }];
+    // Everybody in the run is done but three, and the list says the same as the page above it.
+    type Item = { state: string; how: string; total_minor: number };
+    const all: Item[] = [];
+    for (let more = true; more; ) {
+      const part = await get<{ items: Item[]; count: number }>(page, `/v1/billing/runs/${run.id}/items?limit=200&offset=${all.length}`);
+      all.push(...part.items);
+      more = part.items.length > 0 && all.length < part.count;
+    }
+    const open = all.filter((i) => i.how === "card" && i.total_minor > 0).slice(3, 6);
+    for (const i of all) i.state = open.includes(i) ? "new" : i.total_minor <= 0 ? "nothing" : i.how === "invoice" ? "billed" : i.how === "none" ? "declined" : "paid";
+    open[2]!.state = "invoiced";
+    const sum = (of: Item[]) => of.reduce((s, i) => s + i.total_minor, 0);
+    const by_state = [...new Set(all.map((i) => i.state))].map((key) => { const of = all.filter((i) => i.state === key); return { key, count: of.length, amount_minor: sum(of) }; });
+    await page.route(`**/v1/billing/runs/${run.id}/items*`, (route) => {
+      const asked = new URL(route.request().url()).searchParams, state = asked.get("state");
+      const of = all.filter((i) => !state || i.state === state || (state === "left" && open.includes(i)));
+      return route.fulfill({ json: { items: of.slice(0, Number(asked.get("limit"))), count: of.length, total_minor: sum(of), charged_minor: null } });
+    });
+    const payers = page.getByRole("table", { name: "Payers" }).getByRole("row");
+    const three = async (link: string) => {
+      await page.getByRole("button", { name: link, exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Not done yet", exact: true })).toBeVisible();
+      await expect(page.getByLabel("Status", { exact: true })).toHaveValue("left");
+      await expect(payers).toHaveCount(4);
+    };
     let now: Record<string, unknown> = { state: "running", failure: "3 payers are not done yet. The connection to the database was lost.", tries_again_at: "2030-01-02T17:20:00Z", by_state };
     const asked: unknown[] = [];
     await page.route(`**/v1/billing/runs/${run.id}`, async (route) => {
@@ -551,14 +599,18 @@ test.describe("looked at from another clock", () => {
     await expect(page.getByRole("heading", { name: "Not everybody is done yet" })).toBeVisible();
     // By the clock of the club, which is named to whoever has another one.
     await expect(page.getByText(/^3 payers are not done yet\. The connection to the database was lost\. Trying again at 12:20.PM EST\.$/)).toBeVisible();
-    await expect(page.getByText(`${(payers - 3).toLocaleString("en-US")} of ${payers.toLocaleString("en-US")} payers done.`)).toBeVisible();
+    await expect(page.getByText(`${(all.length - 3).toLocaleString("en-US")} of ${all.length.toLocaleString("en-US")} payers done.`)).toBeVisible();
     await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+    await expect(payers).toHaveCount(51);
     await sound(page, "a run that is tried again");
     for (const width of [1728, 2560]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.screenshot({ path: `shots/a-run-that-is-tried-again-${width}.png`, fullPage: true });
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+    await three("3 payers are not done yet");
+    await expect(payers.last()).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: "shots/a-run-and-who-is-left-1440.png" });
     await page.getByRole("button", { name: "Try now", exact: true }).click();
     await expect(page.getByText("Trying again now.")).toBeVisible();
     expect(asked).toEqual([{ action: "resume", first_accounts: [] }]);
@@ -570,6 +622,9 @@ test.describe("looked at from another clock", () => {
     await expect(page.getByRole("heading", { name: "Harbor paused this run" })).toBeVisible();
     await expect(page.getByText(/Trying again at/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Go on billing" })).toBeVisible();
+    await three("See who is waiting");
+    await page.goto(`/billing/${run.id}`);
+    await expect(payers).toHaveCount(51);
     await page.screenshot({ path: "shots/a-run-that-harbor-paused-1440.png", fullPage: true });
   });
 });

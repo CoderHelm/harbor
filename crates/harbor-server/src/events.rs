@@ -31,6 +31,8 @@ pub const MADE: &[&str] = &[
     "bill.split_ended",
     "bill.split_removed",
     "billing.nobody_charges",
+    "billing.put_back",
+    "billing.resumed",
     "billing.returns_high",
     "billing_by_itself.changed",
     "billing_by_itself.off",

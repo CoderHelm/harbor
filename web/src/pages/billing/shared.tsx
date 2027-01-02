@@ -84,6 +84,17 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
   );
 }
 
+/** After a restore an earlier payment may be missing, so whoever takes one reads that first. */
+export const maybePaid = (error: unknown) => wrong(error, "despite_restore");
+export function MaybePaid({ said, button, busy, onGo, onClose }: { said: string; button: string; busy: boolean; onGo: () => void; onClose: () => void }) {
+  return (
+    <Dialog title="They may have paid already" onClose={onClose}>
+      <p role="alert">{said}</p>
+      <footer><Button busy={busy} onClick={onGo}>{button}</Button><Button data-first onClick={onClose}>Close</Button></footer>
+    </Dialog>
+  );
+}
+
 /** What whoever takes other money says about a payment that can still come. */
 export type Besides = { even_if_open?: boolean; open_reason?: string };
 const beside: Record<string, { title: string; twice: string }> = {

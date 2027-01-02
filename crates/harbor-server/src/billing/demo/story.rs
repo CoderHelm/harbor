@@ -87,7 +87,7 @@ pub async fn tell(app: &App) -> Result<()> {
         starts_by_itself(app, club.id, next).await?;
     }
     // Each copy of the demo has this database, and files of its own.
-    sqlx::query("UPDATE billing.on_record SET kept = false").execute(&app.pool).await?;
+    sqlx::query("UPDATE billing.on_record SET kept = false, asked_kept = false").execute(&app.pool).await?;
     kept_lists(app).await?;
     past::sound(&app.pool).await
 }
@@ -583,7 +583,7 @@ async fn still_open(app: &App, id: Uuid) -> Result<()> {
         };
         let made = issue(&mut tx, &club, &payer, new).await?;
         let want = Want { amount: made.open, invoice: Some(made.id), run_item: None, cause: "staff", method: None, actor: &actor };
-        if let Began::Asked(_, ask) = begin_charge(&mut tx, &payer, want).await? {
+        if let Began::Asked(_, ask) = begin_charge(app, &mut tx, &payer, want).await? {
             asks.push(*ask);
         }
     }

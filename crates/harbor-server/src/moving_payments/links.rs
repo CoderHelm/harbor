@@ -226,7 +226,7 @@ pub async fn open(State(app): State<App>, from: Address, headers: HeaderMap, Jso
     let mut ask = None;
     let origin = origin(&app, &headers);
     if link.what == "pay" {
-        ask = pay_links::begin(&mut tx, &payer, link.id, &link.kind, &origin).await?;
+        ask = pay_links::begin(&app, &mut tx, &payer, link.id, &link.kind, &origin).await?;
     } else if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
         let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay")).await?;
         let by = agreements::Given {

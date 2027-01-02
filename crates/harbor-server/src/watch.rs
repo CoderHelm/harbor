@@ -30,9 +30,9 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
         // the time on at which Harbor was there to see it.
         (
             "billing_stopped",
-            "SELECT (SELECT count(*) FROM billing.payout_report WHERE read_at IS NULL AND arrived_at < now() - interval '2 hours') + count(*)
+            "SELECT (SELECT count(*) FROM billing.payout_report WHERE read_at IS NULL AND arrived_at < now() - interval '2 hours') + (SELECT count(*) FROM billing.put_back WHERE resumed_at IS NULL) + count(*)
              FROM billing.run r WHERE (r.by_itself AND r.told_at IS NOT NULL AND r.state IN ('ready', 'paused'))
-               OR r.updated_at < now() - interval '2 hours' AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND still_since > now() - interval '105 minutes') AND (r.state = 'previewing' OR (r.state = 'running'
+               OR NOT billing.is_put_back() AND r.updated_at < now() - interval '2 hours' AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND still_since > now() - interval '105 minutes') AND (r.state = 'previewing' OR (r.state = 'running'
                AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
                AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND updated_at > now() - interval '2 hours')))"
                 .to_owned(),
@@ -40,7 +40,7 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
         // A run in which nothing has happened for an hour, although nobody told it to wait. Whoever is at it hangs. After two hours it counts as stopped.
         (
             "billing_waits",
-            "SELECT count(*) FROM billing.run r WHERE r.state = 'running' AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
+            "SELECT count(*) FROM billing.run r WHERE r.state = 'running' AND NOT billing.is_put_back() AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
                AND greatest(r.updated_at, (SELECT max(updated_at) FROM billing.run_item WHERE run_id = r.id)) BETWEEN now() - interval '2 hours' AND now() - interval '1 hour'
                AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND (next_at > now() - interval '10 minutes' OR still_since > now() - interval '45 minutes'))"
                 .to_owned(),

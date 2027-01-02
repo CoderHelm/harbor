@@ -96,6 +96,23 @@ impl std::fmt::Display for Placed {
 
 impl std::error::Error for Placed {}
 
+/// The storage does not let this program at a file. Trying again does not help: a person has to put a right in order.
+#[derive(Debug)]
+struct NotAllowed;
+
+impl std::fmt::Display for NotAllowed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Harbor has no right to read this in its own storage")
+    }
+}
+
+impl std::error::Error for NotAllowed {}
+
+/// Whether reading failed for want of a right, and not because of a fault that passes.
+pub(crate) fn not_allowed(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<NotAllowed>().is_some()
+}
+
 /// Whether a file may be there although storing it ended in this error.
 fn may_be_there(e: &anyhow::Error) -> bool {
     let placed = |e: &std::io::Error| e.get_ref().is_some_and(|e| e.is::<Placed>());
@@ -204,8 +221,12 @@ async fn listed(client: &aws_sdk_s3::Client, bucket: &str, prefix: &str, most: u
     while out.len() < most
         && let Some(page) = pages.next().await
     {
+        let page = match page {
+            Err(e) if e.code() == Some("AccessDenied") => return Err(e).context(NotAllowed),
+            page => page.context("could not list files")?,
+        };
         // Some programs make an empty file for a folder.
-        out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key()).filter(|k| !k.ends_with('/')).map(String::from));
+        out.extend(page.contents().iter().filter_map(|o| o.key()).filter(|k| !k.ends_with('/')).map(String::from));
     }
     out.truncate(most);
     Ok(out)
@@ -432,6 +453,16 @@ impl Files {
         }
     }
 
+    /// Where this is, for a person who looks for it.
+    pub fn at(&self) -> String {
+        match self {
+            Files::Within { files, place, .. } => format!("{} for {place}", files.at()),
+            Files::Folder(folder) => std::path::absolute(folder).unwrap_or_else(|_| folder.clone()).display().to_string(),
+            #[cfg(feature = "aws")]
+            Files::Bucket { bucket, .. } => format!("the bucket {bucket}"),
+        }
+    }
+
     /// The file, or nothing when it was never stored.
     pub async fn get(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
         match self {
@@ -439,6 +470,7 @@ impl Files {
             Files::Folder(folder) => match tokio::fs::read(Self::path(folder, key)?).await {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => Err(e).context(NotAllowed).with_context(|| format!("could not read {key}")),
                 Err(e) => Err(e).context("could not read a file"),
             },
             #[cfg(feature = "aws")]
@@ -446,6 +478,7 @@ impl Files {
                 Ok(object) => Ok(Some(object.body.collect().await?.to_vec())),
                 Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => Ok(None),
                 Err(e) if !lists && e.code() == Some("AccessDenied") => Ok(None),
+                Err(e) if e.code() == Some("AccessDenied") => Err(e).context(NotAllowed).with_context(|| format!("could not read {key}")),
                 Err(e) => Err(e).context("could not read a file"),
             },
         }

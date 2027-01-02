@@ -35,7 +35,7 @@ use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, 
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club, Rates};
 use super::slips::{self, RaisedPrice};
-use super::{by_itself, check, debts, harbor, on_record, stops, tries};
+use super::{by_itself, check, debts, harbor, on_record, put_back, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -1013,6 +1013,15 @@ pub enum Pass {
 /// One try at a run. What went wrong is in the log, and never looks like the end of the run.
 pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
     let soon = || Pass::Again(Utc::now() + tries::SOON);
+    // It stays as it is, and goes on by itself once a person has resumed.
+    match put_back::stands(app).await {
+        Ok(false) => {}
+        Ok(true) => return Pass::Through,
+        Err(e) => {
+            tracing::error!(run = %id, error = %e, "nobody knows whether the database was put back");
+            return soon();
+        }
+    }
     let went = match tries::take(app, id).await {
         Ok(Some(mut mine)) => {
             // Named by its type, or the compiler gives up on how deep everything below goes.
@@ -1078,12 +1087,12 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     let Some((club, month, actor)) = row else { return Ok(End::Through) };
     // Who decided that Harbor starts it stands on the run, and not on every bill.
     let actor = if actor["kind"] == "harbor" { harbor() } else { actor };
-    let record = match on_record::begin(app, club, month, id, false).await? {
-        Ok(record) => record,
-        Err(mark) => {
-            Box::pin(by_itself::stand_still(app, club, id, mark)).await?;
-            return Ok(End::Through);
-        }
+    if put_back::noticed(app, &mut *app.pool.acquire().await?, club).await? {
+        return Ok(End::Through);
+    }
+    let Some(record) = on_record::begin(app, club, month, id, false).await? else {
+        put_back::found(app, "older", None).await?;
+        return Ok(End::Through);
     };
     let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
@@ -1307,6 +1316,9 @@ pub async fn carry_on(app: &App) -> Result<()> {
     for id in previews {
         app.start(Job::Preview(id)).await?;
     }
+    if put_back::stands(app).await? {
+        return Ok(());
+    }
     let open: Vec<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM billing.run r WHERE r.state = 'running' AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND next_at > now()) AND (
            EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
@@ -1404,6 +1416,11 @@ impl Run<'_> {
             return Err(Went::Late);
         }
         let miss = |item, why| Miss { group, item, why };
+        match put_back::stands(self.app).await {
+            Ok(false) => {}
+            Ok(true) => return Err(Went::Paused),
+            Err(e) => return Ok(vec![miss(invoiced, e)]),
+        }
         let items = match invoiced {
             Some(item) => {
                 let state: sqlx::Result<String> =
@@ -1762,8 +1779,13 @@ impl Run<'_> {
             debts::open(&mut tx, self.club, account).await?;
             ("declined", Some("There is no way to pay on file."))
         } else {
-            match begin_charge(&mut tx, &payer, Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor })
-                .await?
+            match begin_charge(
+                self.app,
+                &mut tx,
+                &payer,
+                Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor },
+            )
+            .await?
             {
                 Began::Asked(payment, a) => {
                     ask = Some((payment, a));
@@ -1777,6 +1799,10 @@ impl Run<'_> {
                 Began::No(PAID_THERE) => {
                     held_back = true;
                     ("declined", Some(PAID_THERE))
+                }
+                Began::No(put_back::STOPPED) => {
+                    held_back = true;
+                    ("declined", Some(put_back::STOPPED))
                 }
                 Began::No(UNREAD) => {
                     held_back = true;
@@ -1835,10 +1861,10 @@ pub async fn held_back(app: &App, club: &Club) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     let Some(&(_, run, month)) = held.last() else { return Ok(()) };
-    let record = match on_record::begin(app, club.id, month, run, true).await? {
-        Ok(record) => record,
-        Err(mark) => return by_itself::nobody_charged(app, club, month, mark).await,
-    };
+    if put_back::noticed(app, &mut *app.pool.acquire().await?, club.id).await? {
+        return Ok(());
+    }
+    let Some(record) = on_record::begin(app, club.id, month, run, true).await? else { return put_back::found(app, "older", None).await };
     let actor = harbor();
     let mut went = Ok(());
     for (item, run, month) in held {
@@ -1862,7 +1888,7 @@ pub struct RunRow {
     pub period_end: NaiveDate,
     /// `previewing`, `ready`, `running`, `paused`, `done`, `dropped` or `failed`.
     pub state: String,
-    /// What went wrong. While it is `running`, Harbor tries again by itself.
+    /// What went wrong. While it is `running`, Harbor tries again by itself, or once a person has resumed after a restore.
     pub failure: Option<String>,
     /// When Harbor tries it again after something went wrong. `resume` tries it at once.
     pub tries_again_at: Option<DateTime<Utc>>,
@@ -1925,11 +1951,14 @@ const WAITS: &str = "coalesce(i.group_no = ANY(wait.groups) AND (i.state = 'held
 /// Whether item `i` is not billed in its run.
 static APART: LazyLock<String> = LazyLock::new(|| format!("(i.state IN ('held', 'gone') OR {WAITS})"));
 
+/// Whether run `r` stands still until a person resumes. What went wrong in it before the restore is not why it waits now.
+const WAITS_AFTER_RESTORE: &str = "(r.state = 'running' AND billing.is_put_back())";
+
 static ROWS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
-      CASE WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
-        THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, (SELECT w.next_at FROM billing.run_work w WHERE w.run_id = r.id AND r.state = 'running') AS tries_again_at, c.currency::text AS currency,
+      CASE WHEN {WAITS_AFTER_RESTORE} THEN '{}' WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
+        THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, (SELECT w.next_at FROM billing.run_work w WHERE w.run_id = r.id AND r.state = 'running' AND NOT {WAITS_AFTER_RESTORE}) AS tries_again_at, c.currency::text AS currency,
     coalesce(t.total, 0)::bigint AS total_minor, t.used::bigint AS credit_used_minor, t.charged::bigint AS charged_minor, coalesce(t.payers, 0) AS payers, coalesce(t.apart, 0)::bigint AS not_billed_minor, coalesce(t.apart_payers, 0) AS not_billed_payers, coalesce(t.nothing, 0) AS nothing_to_pay, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
   {WAIT}
@@ -1938,6 +1967,7 @@ static ROWS: LazyLock<String> = LazyLock::new(|| {
       count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart) AS apart_payers, count(*) FILTER (WHERE i.total_minor <= 0) AS nothing
     FROM billing.run_item i, LATERAL (SELECT {} AS apart) x WHERE i.run_id = r.id) t ON true
   CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w",
+        put_back::RUN_WAITS,
         *APART
     )
 });
@@ -2246,7 +2276,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ItemFind {
-    /// A state, as in `by_state`.
+    /// A state, as in `by_state`, or `left` for everybody who is still to be billed or charged.
     pub state: Option<String>,
     /// How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums.
     pub how: Option<String>,
@@ -2359,7 +2389,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?, "billing run")?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let filter = format!(
-        "FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id WHERE r.id = $1 AND (coalesce($3::text, $4::text, $6::text) IS NULL OR NOT {apart}) AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > coalesce(i.credit_used_minor, 0)) OR ($3 = 'credit' AND i.credit_used_minor > 0))
+        "FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id WHERE r.id = $1 AND (coalesce($3::text, $4::text, $6::text) IS NULL OR NOT {apart}) AND ($2::text IS NULL OR i.state = $2 OR ($2 = 'left' AND i.state IN ('new', 'invoiced'))) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > coalesce(i.credit_used_minor, 0)) OR ($3 = 'credit' AND i.credit_used_minor > 0))
          AND ($4::text IS NULL OR i.changes @> jsonb_build_array(jsonb_build_object('kind', $4)) OR ($4 = 'none' AND i.changes = '[]')) AND ($5::text IS NULL OR $5 = ANY(i.odd) OR ($5 = 'any' AND i.odd <> '{{}}'))
          AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)
          AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8))) AND ($9::bool IS NULL OR {WAITS} = $9)",
@@ -2431,14 +2461,14 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, String, String, i32, Value, bool, bool, bool)> = sqlx::query_as(
-        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL, refused,
+    let row: Option<(Uuid, String, String, i32, Value, bool, bool)> = sqlx::query_as(
+        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL,
            state = 'running' AND EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = $1 AND next_at IS NOT NULL) FROM billing.run WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    let (club, kind, state, version, created_by, waits, refused, tries_later) = row.ok_or_else(|| Error::not_found("billing run"))?;
+    let (club, kind, state, version, created_by, waits, tries_later) = row.ok_or_else(|| Error::not_found("billing run"))?;
     for permission in caller.bills_a_club() {
         caller.need_of(permission, club, "billing run")?;
     }
@@ -2465,6 +2495,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
         _ => return Err(Error::invalid("action", "Choose approve, start, pause, resume or drop.")),
     };
+    if to == "running" {
+        put_back::first_resume(tx).await?;
+    }
     if to == "running" && half_written(tx, club).await? {
         return Err(Error::conflict(HALF_WRITTEN));
     }
@@ -2516,10 +2549,6 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     if done == "billing_run.approved" {
         sqlx::query("UPDATE billing.run SET approved_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
-    }
-    // Whoever says that the provider works again has said nothing about a database that was put back.
-    if done == "billing_run.resumed" && !refused && !tries_later {
-        on_record::let_go(tx, club).await?;
     }
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
     goes_to(tx, id, to, done, &actor, detail).await?;

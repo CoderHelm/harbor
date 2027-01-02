@@ -15,7 +15,7 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, ledger, provider_said, settings};
+use super::{failures, harbor, ledger, provider_said, put_back, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -189,13 +189,16 @@ pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> R
 
 /// Asks for a page for what is due now. The payer must be held. Nothing comes back when a page
 /// is open already or another payment is on its way.
-pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind: &str, origin: &str) -> Result<Option<Ask>> {
+pub(crate) async fn begin(app: &App, tx: &mut PgConnection, payer: &Payer, link: Uuid, kind: &str, origin: &str) -> Result<Option<Ask>> {
     if let Some(open) = open(tx, payer.id).await? {
         let waited = Utc::now() - open.created_at > TimeDelta::minutes(1) || open.page_state.as_deref() == Some("no_answer");
         return if open.is_page() && (open.over_time() || (open.page_ref.is_none() && waited)) { next(tx, &open).await } else { Ok(None) };
     }
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
+    }
+    if put_back::noticed(app, tx, payer.club_id).await? {
+        return Err(Error::conflict(put_back::FOR_MEMBERS));
     }
     let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.pages_stopped WHERE club_id = $1 AND until > now())")
         .bind(payer.club_id)

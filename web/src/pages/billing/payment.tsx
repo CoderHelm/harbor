@@ -6,7 +6,8 @@ import { useClock, useToday } from "../../club";
 import { date, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
-import { Beside, type Besides, comesBeside, how, lately, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { MaybeBack } from "./put-back";
+import { Beside, type Besides, comesBeside, how, lately, maybePaid, MaybePaid, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
@@ -33,22 +34,24 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
   const [on, setOn] = useState<string | null>(null), today = useToday(a.club_id);
   const hand = ["cash", "check", "wire"].includes(way);
   const [after, setAfter] = useState<Payment>();
-  const [besides, setBesides] = useState<Besides>();
-  const take = useDo((more: Besides & { again?: boolean }, key) => sure(() => api.POST("/v1/payments", { headers: key, body: { account_id: a.id, amount_minor: minor ?? 0, how: hand ? way : "stored", method_id: hand ? null : way, invoice_id: invoice?.id ?? null, owed_minor: invoice ? null : Math.max(0, a.owes_minor), more_than_owed: !invoice && (minor ?? 0) > a.owes_minor, again: Boolean(more.again), even_if_open: Boolean(more.even_if_open), open_reason: more.open_reason ?? null, reference: reference.trim() || null, received_on: hand ? on : null } })), (p) => {
+  const [besides, setBesides] = useState<Besides>(), [despite, setDespite] = useState(false);
+  const take = useDo((more: Besides & { again?: boolean; despite?: boolean }, key) => sure(() => api.POST("/v1/payments", { headers: key, body: { account_id: a.id, amount_minor: minor ?? 0, how: hand ? way : "stored", method_id: hand ? null : way, invoice_id: invoice?.id ?? null, owed_minor: invoice ? null : Math.max(0, a.owes_minor), more_than_owed: !invoice && (minor ?? 0) > a.owes_minor, again: Boolean(more.again), even_if_open: Boolean(more.even_if_open), open_reason: more.open_reason ?? null, despite_restore: Boolean(more.despite), reference: reference.trim() || null, received_on: hand ? on : null } })), (p) => {
     if (p.state === "paid") { toast(p.note ?? tell(p)); onClose(); } else setAfter(p);
   });
   const fields = ["amount_minor", "how", "method_id", "reference", "received_on"];
+  const maybe = maybePaid(take.error);
+  if (maybe) return <MaybePaid said={maybe} button={`Take ${money(minor ?? 0, a.currency)} all the same`} busy={take.isPending} onGo={() => { setDespite(true); take.mutate({ ...besides, despite: true }); }} onClose={onClose} />;
   const twice = wrong(take.error, "again");
   if (twice) {
     return (
       <Dialog title="Taken a moment ago" onClose={onClose}>
         <p role="alert">{twice}</p>
-        <footer><Button busy={take.isPending} onClick={() => take.mutate({ ...besides, again: true })}>Take {money(minor ?? 0, a.currency)} once more</Button><Button data-first onClick={onClose}>Close</Button></footer>
+        <footer><Button busy={take.isPending} onClick={() => take.mutate({ ...besides, despite, again: true })}>Take {money(minor ?? 0, a.currency)} once more</Button><Button data-first onClick={onClose}>Close</Button></footer>
       </Dialog>
     );
   }
   if (comesBeside(take.error) || besides) {
-    return <Beside error={take.error} busy={take.isPending} button={`Take ${money(minor ?? 0, a.currency)} all the same`} onClose={onClose} onGo={(what) => { setBesides(what); take.mutate(what); }} />;
+    return <Beside error={take.error} busy={take.isPending} button={`Take ${money(minor ?? 0, a.currency)} all the same`} onClose={onClose} onGo={(what) => { setBesides(what); take.mutate({ ...what, despite }); }} />;
   }
   if (after) {
     return (
@@ -201,6 +204,7 @@ function Refund({ payment: p, left, first, onClose }: { payment: Payment; left: 
   return (
     <Dialog title={`Refund ${p.payer ?? ""}`.trim()} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!give.isPending && minor && !over) give.mutate(); }}>
+        <MaybeBack />
         <MoneyField label="Amount" currency={p.currency} value={minor} onChange={setMinor} hint={`Up to ${money(left, p.currency)}, back to ${p.label ?? (how[p.how] ?? "").toLowerCase()}.`} error={over ? `At most ${money(left, p.currency)}.` : wrong(give.error, "amount_minor")} />
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(give.error, "reason")} />
         <Tick label="Take it off the bill too" checked={less} onChange={(e) => setLess(e.target.checked)} />

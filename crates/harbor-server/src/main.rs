@@ -6,6 +6,7 @@ use clap::{Args, Parser, Subcommand};
 use harbor::address::Address;
 use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::asking::{Asking, ENDS_WITHIN};
+use harbor::billing::put_back::{Home, right_folder};
 use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
@@ -145,6 +146,11 @@ enum Command {
         #[command(flatten)]
         store: Store,
     },
+    /// Say that the database and the files were put back to an earlier state. Run it before Harbor starts again.
+    Restored {
+        #[command(flatten)]
+        store: Store,
+    },
     /// Remove old uploads, answers and sessions.
     Tidy {
         #[command(flatten)]
@@ -236,10 +242,14 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     // Secrets stay beside the files, and never among what can be downloaded.
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
     let sign_in = Install { links: true, ..Install::default() };
+    let home = Home::from_env();
+    // Only a server works here. Whoever types a command may have named another folder by mistake.
+    let home = if matches!(work, Work::Here) { home } else { home.typed() };
     Ok(App {
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
         reader: Some(Arc::new(reader_of(store, true))),
+        home: Arc::new(home),
         ..App::new(pool, Files::Folder(store.files.clone()), work)
     })
 }
@@ -363,6 +373,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             println!("This takes about 20 minutes for a million people, and 6 GB.");
+            right_folder(&app).await?;
             demo::large(&app.pool, people.unwrap_or(1_000_000)).await?;
             println!("Done. staff1@tidewater.example.com may do everything: harbor sign-in-link staff1@tidewater.example.com");
         }
@@ -375,6 +386,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
+            right_folder(&app).await?;
             show_done(demo::fill(&app, people, mistakes).await?)?;
             if moving {
                 harbor::moves::demo::fill(&app).await?;
@@ -421,7 +433,24 @@ async fn run(command: Command) -> anyhow::Result<()> {
             anyhow::ensure!(broken.is_empty(), "the audit log does not fit {} of its seals", broken.len());
             println!("The audit log fits all its seals.");
         }
-        Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
+        Command::Restored { store } => {
+            let app = open(&store, Work::Caller).await?;
+            db::migrate(&app.pool).await?;
+            let new = harbor::billing::put_back::restored(&app).await?;
+            println!(
+                "{}",
+                if new {
+                    "Harbor charges nobody by itself until somebody has compared the payments and resumes under Billing."
+                } else {
+                    "That was said already. Harbor charges nobody by itself until somebody resumes under Billing."
+                }
+            );
+        }
+        Command::Tidy { store } => {
+            let app = open(&store, Work::Caller).await?;
+            right_folder(&app).await?;
+            app.run(Job::Tidy, None).await?;
+        }
     }
     Ok(())
 }
@@ -587,11 +616,13 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         Import::Run { store, folder, overwrite } => {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
+            right_folder(&app).await?;
             let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
             load(&app, &imports::read_folder(&folder)?, &name, overwrite).await?;
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
+            right_folder(&app).await?;
             let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
             println!("Delivered as {name}. Move data shows what became of it.");
         }

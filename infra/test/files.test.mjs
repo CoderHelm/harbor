@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { build } from "../build.mjs";
 import { may } from "../lib/may.mjs";
 import { where } from "../lib/where.mjs";
+import { functions, reached } from "./calls.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
 const source = new URL("../../crates/harbor-server/src/", import.meta.url);
@@ -38,9 +39,14 @@ const USES = {
   "aws.rs relay": [["Relay"], "events/2026/01/01/00/1.ndjson"],
   "aws.rs courier": [["Courier"], { get: ["outgoing/1-1.json"], put: ["outgoing/wake-202601010000.json", "jobs/1.json"], remove: ["outgoing/1-1.json"], put_new: ["sent/1-1-1.mark"] }],
   "aws.rs tell": [["Courier"], "sent/1.json", "jobs/1.json"],
-  "billing/on_record.rs look": [LATER, "moves/by-itself/1.json"],
+  "billing/on_record.rs look": [BOTH, "moves/by-itself/1.json"],
+  "billing/on_record.rs read_beside": [BOTH, "moves/asked/1.json"],
+  "billing/on_record.rs ask_beside": [BOTH, "moves/asked/1.json"],
+  "billing/on_record.rs any": [BOTH, "moves/by-itself/"],
   "billing/on_record.rs put": [LATER, "moves/by-itself/1.json"],
   "billing/on_record.rs asks": [LATER, "moves/by-itself/1.json"],
+  "billing/put_back.rs marks": [BOTH, "moves/asked/install.json"],
+  "billing/put_back.rs mark": [BOTH, "moves/asked/install.json"],
   "billing/payments.rs send": [BOTH, "payments/asks/1.json"],
   "billing/payments.rs heard_file_until": [BOTH, "payments/answers/1.json"],
   "billing/payments.rs tell_until": [["Teller"], { get: ["payments/asks/1.json"], put_new: ["payments/begun/1", "payments/begun/1.end"], put: ["payments/answers/1.json", "jobs/1.json"], remove: ["payments/asks/1.json"] }],
@@ -125,6 +131,7 @@ const USES = {
   "reader/outside.rs forget_answer": [BOTH, "reading/answers/1.json"],
   "reader/outside.rs seal": [WEB, "reading/public.json"],
   "reader/outside.rs seal_key": [WEB, "reading/public.json"],
+  "reader/outside.rs seal_sign_in": [WEB, "reading/public.json"],
   "routing.rs left": [LATER, { get: ["sent/1-1-1.mark"], put_new: ["sent/1-1-1.mark"] }],
   "routing.rs hand_over": [LATER, "outgoing/1-1.json"],
   "routing.rs check_sender": [LATER, "outgoing/look-1.json"],
@@ -178,6 +185,14 @@ const bucket = (kind) => `arn:aws:s3:::harbor-main-${kind}-1`;
 
 test("every place that uses a file is in this list, and nothing else is", () => {
   assert.deepEqual(Object.keys(calls()).sort(), Object.keys({ ...USES, ...PYTHON }).sort());
+});
+
+/** A request only comes here where the program does its later work itself, and on AWS the worker does that. */
+const NOT_IN_A_REQUEST = ["list_export.rs write_in"];
+
+test("whatever a request can come to names the role that answers requests", () => {
+  const all = functions((file) => !file.startsWith("hosted/") && file !== "files.rs"), way = reached(all, Object.keys(all).filter((place) => all[place].asked)), wrong = Object.entries(USES).filter(([place, [roles]]) => way[place] && roles !== ELSEWHERE && !roles.includes("Api") && !NOT_IN_A_REQUEST.includes(place));
+  assert.deepEqual(wrong.map(([place]) => `${place}: ${way[place]}`), []);
 });
 
 test("whoever uses a file on AWS may do so, by its role and by the limit of every role", () => {

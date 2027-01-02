@@ -9,6 +9,7 @@ import { Blank, Frame } from "./frame";
 import { HOSTED, HOSTING } from "./hosting";
 import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
+import { PutBack } from "./pages/billing/put-back";
 import { PayLink } from "./pages/pay-link";
 import { useWhoCharges, WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, isTurning, MemberBar, useTurning, Welcome } from "./pages/demo";
@@ -109,7 +110,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       <main id="main" className={here?.alone ? undefined : known ? "wide" : "wide held"} ref={main} tabIndex={-1}>
         <Offline />
         <Guard turn={key} broken={() => <PageBroken />}>
-          <UnderTitle value={here?.area === "Billing" && <WhoCharges />}><WithClubs>
+          <UnderTitle value={here?.area === "Billing" && <><PutBack /><WhoCharges /></>}><WithClubs>
             <Routes>
               {places.flatMap((p) => [
                 <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs} only={p.only}><Needs session={session} any={p.and}><p.page /></Needs></Needs>} />,

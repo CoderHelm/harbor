@@ -18,6 +18,7 @@ use super::harbor;
 use super::invoices::{reason, use_credit};
 use super::ledger::PAYER;
 use super::payments::{self, Began, Pay, Want};
+use super::put_back;
 use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
@@ -677,6 +678,9 @@ pub struct Decide {
     /// For `not_collected` within ten days: the provider said that it will not try again.
     #[serde(default)]
     pub provider_says_final: bool,
+    /// Charge it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.
@@ -725,6 +729,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         "again" if kind == "refused" => {
             over_by(tx, id, &caller.actor(), said).await?;
             looked_at(tx, id).await?;
+            put_back::warn(&app, tx, &caller, &payer, body.despite_restore, false).await?;
             payments::none_just_taken(tx, &payer).await?;
             let club = settings::club(tx, pay.club_id).await?;
             use_credit(tx, &club, &payer, &caller.actor()).await?;
@@ -734,7 +739,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             };
             if due > 0 {
                 let want = Want { amount: due, invoice: pay.invoice_id, run_item: None, cause: "staff", method: pay.method_id, actor: &caller.actor() };
-                match payments::begin_charge(tx, &payer, want).await? {
+                match payments::begin_charge(&app, tx, &payer, want).await? {
                     Began::Asked(_, it) => ask = Some(*it),
                     Began::No(why) => return Err(Error::conflict(why)),
                 }
