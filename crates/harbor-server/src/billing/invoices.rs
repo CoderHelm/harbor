@@ -14,6 +14,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::ledger::{self, PAYER, Post, post};
+use super::places::{self, BilledPlace};
 use super::settings::{self, Club, Rates};
 use super::{accounts, debts, stops};
 use crate::app::App;
@@ -217,9 +218,10 @@ impl Usable {
 /// The same for many payers. Whoever has nothing is not in it.
 pub async fn usable(db: &mut PgConnection, accounts: &[Uuid]) -> Result<HashMap<Uuid, Usable>> {
     let sql = format!(
-        "SELECT * FROM (SELECT a.id, greatest(o.open - l.owes, 0)::bigint AS ahead, {} AS credit, greatest(l.owes, 0)::bigint AS owes, least({}, greatest(l.credit, 0))::bigint AS waits FROM unnest($1::uuid[]) a(id)
+        "SELECT * FROM (SELECT a.id, greatest(o.open - l.owes, 0)::bigint AS ahead, {} AS credit, greatest(l.owes - u.open, 0)::bigint AS owes, least({}, greatest(l.credit, 0))::bigint AS waits FROM unnest($1::uuid[]) a(id)
          CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0) AS owes, coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0) AS credit
            FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code IN ('receivable', 'credit')) l
+         CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0) AS open FROM billing.invoice_standing WHERE account_id = a.id AND open_minor > 0 AND billing.place_waits(id)) u
          CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0) AS open FROM billing.invoice_standing WHERE account_id = a.id) o) x
          WHERE ahead > 0 OR credit <> 0 OR owes > 0 OR waits > 0",
         ledger::free_credit_of("a.id"),
@@ -417,7 +419,14 @@ pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor
 
 /// The same under the name `source`, which leads to what it paid.
 pub async fn use_credit_as(tx: &mut PgConnection, club: &Club, payer: &Payer, source: Uuid, actor: &Value) -> Result<i64> {
-    let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
+    // Nothing they have is put on a bill whose money waits for a decision.
+    let undecided: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 AND billing.place_waits(id)",
+    )
+    .bind(payer.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await? - undecided);
     if amount <= 0 {
         return Ok(0);
     }
@@ -440,14 +449,16 @@ pub async fn sold_card(tx: &mut PgConnection, invoice: Uuid) -> Result<Option<(U
 }
 
 /// Puts money against what a payer owes: the chosen invoice, then what came over from an old
-/// system, then the oldest invoices. Gives back what is left over. Call before posting it.
+/// system, then the oldest invoices. A bill whose money waits for a decision comes last, unless it is the chosen one. Gives
+/// back what is left over. Call before posting it.
 pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, source: Uuid, first: Option<Uuid>) -> Result<i64> {
     let owes = ledger::owes(tx, account).await?;
-    let mut open: Vec<(Uuid, i64)> =
-        sqlx::query_as("SELECT id, open_minor FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number")
-            .bind(account)
-            .fetch_all(&mut *tx)
-            .await?;
+    let mut open: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT id, open_minor FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 ORDER BY billing.place_waits(id), due_on, number",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
     let mut carried = (owes - open.iter().map(|i| i.1).sum::<i64>()).max(0);
     let mut left = amount;
     if let Some(at) = first.and_then(|f| open.iter().position(|i| i.0 == f)) {
@@ -469,7 +480,7 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
 pub async fn put_on_its_own(tx: &mut PgConnection, account: Uuid, amount: i64, payment: Uuid, bill: Option<Uuid>, asked_at: DateTime<Utc>) -> Result<i64> {
     let open: Vec<(Uuid, i64, bool)> = sqlx::query_as(
         "SELECT id, open_minor, CASE WHEN $2::uuid IS NULL THEN created_at <= $3 ELSE id = $2 END FROM billing.invoice_standing
-         WHERE account_id = $1 AND open_minor > 0 ORDER BY due_on, number",
+         WHERE account_id = $1 AND open_minor > 0 ORDER BY billing.place_waits(id), due_on, number",
     )
     .bind(account)
     .bind(bill)
@@ -993,6 +1004,8 @@ pub struct Invoice {
     pub settlements: Vec<Settlement>,
     pub credit_notes: Vec<CreditNote>,
     pub installments: Vec<Installment>,
+    /// The place in a program this bill is for.
+    pub place: Option<BilledPlace>,
 }
 
 pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
@@ -1059,6 +1072,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
     .bind(row.open_minor)
     .fetch_all(&mut *db)
     .await?;
+    let place = places::on_bill(db, id).await?;
     let behind = behind(db, &[id]).await?.remove(&id);
     Ok(Invoice {
         row,
@@ -1081,6 +1095,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
         settlements,
         credit_notes,
         installments,
+        place,
     })
 }
 
@@ -1210,6 +1225,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let amount = body.amount_minor.unwrap_or(left);
     limit(&caller, &club, amount)?;
     credit_note(tx, &club, &payer, id, amount, why, &caller.actor()).await?;
+    places::decide(tx, id, "taken_off", &caller.actor()).await?;
     debts::look(tx, &club, payer.id).await?;
     let invoice = one(tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, 2, &invoice)?;

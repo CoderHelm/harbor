@@ -5,6 +5,7 @@
 mod common;
 
 use common::desk::{Place, agrees, email, id, member, person, place};
+use common::limits::carry;
 use common::{Browser, Client, Reply};
 use harbor::app::{App, Job, Work};
 use harbor::files::Files;
@@ -130,6 +131,7 @@ async fn a_forwarded_link_is_worth_nothing_without_the_code(pool: PgPool) {
     let phone = opened(&p, p.leo).await;
     let mut said = Vec::new();
     for _ in 0..6 {
+        carry(&p.app.pool, "sign-code", 3600).await;
         said.push(phone.send("POST", "/v1/sign/code", None).await.status.as_u16());
     }
     assert_eq!(said, [200, 200, 200, 200, 200, 429]);
@@ -142,6 +144,7 @@ async fn links_cannot_be_guessed(pool: PgPool) {
     let phone = opened(&p, p.ada).await;
     let mut last = 0;
     for n in 0..21 {
+        carry(&p.app.pool, "sign-guess", 900).await;
         last = Client::new(&p.app).with("x-harbor-link", &format!("guess {n}")).get("/v1/sign").await.status.as_u16();
     }
     assert_eq!((last, phone.get("/v1/sign").await.status.as_u16()), (429, 200), "and nobody with a real link is shut out by it");

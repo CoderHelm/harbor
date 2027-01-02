@@ -168,6 +168,7 @@ const FREE: &[&str] = &[
     "PUT /v1/apps/{id}/own-sign-in",
     "DELETE /v1/apps/{id}/own-sign-in",
     "PUT /v1/member-sign-in",
+    "PUT /v1/member-sign-in/hand-over/{connection}",
     "POST /v1/member-sign-in/providers",
     "DELETE /v1/member-sign-in/providers/{id}",
     "POST /v1/email-changes/{id}/settle",
@@ -212,6 +213,7 @@ const FREE: &[&str] = &[
     "PUT /v1/instructors/{id}",
     "POST /v1/instructors/{id}/away",
     "PUT /v1/instructors/{id}/hours",
+    "PUT /v1/instructors/{id}/members",
     "PUT /v1/instructors/{id}/photo",
     "POST /v1/instructors/{id}/qualifications",
     "POST /v1/instructors/{id}/rates",
@@ -225,6 +227,8 @@ const FREE: &[&str] = &[
     "POST /v1/prices-for-new-members/publish",
     "POST /v1/programs",
     "PUT /v1/programs/{id}",
+    // What the next person pays. Nobody who has a place owes anything else.
+    "PUT /v1/programs/{id}/price",
     "POST /v1/programs/{id}/games",
     "POST /v1/programs/{id}/levels",
     "POST /v1/programs/{id}/parts",
@@ -278,11 +282,13 @@ const FREE: &[&str] = &[
     "PUT /v1/sign-in/settings",
     "POST /v1/spaces",
     "PUT /v1/spaces/{id}",
+    "PUT /v1/spaces/{id}/parts",
     "POST /v1/staff",
     "PATCH /v1/staff/{id}",
     "DELETE /v1/staff/{id}/passkeys/{passkey}",
     "POST /v1/staff/{id}/passkeys/{passkey}/allow",
     "POST /v1/staff/{id}/second-step",
+    "POST /v1/staff/{id}/invitation",
     "DELETE /v1/staff/{id}/sessions",
     "POST /v1/team-members/{id}/answer",
     "POST /v1/teams/{id}/invites",
@@ -296,6 +302,8 @@ const FREE: &[&str] = &[
     "PUT /v1/access/rules",
     "PUT /v1/access/screens",
     "POST /v1/access/screens/follow",
+    "PUT /v1/members/look",
+    "POST /v1/members/look/follow",
     "POST /v1/attachments/{id}/remove",
     "POST /v1/desk/entries",
     "POST /v1/desk/entries/{id}/undo",
@@ -374,10 +382,13 @@ const FREE: &[&str] = &[
 
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
+    ("ProgramPrice", "ledger_code"),
     // Where a club sends things, which staff who may change it can read again, and where a button leads.
     ("Adapter", "url"),
     ("Endpoint", "url"),
     ("MessageBlock", "link"),
+    // A color.
+    ("MembersShade", "link"),
     ("PayMethod", "code"),
     // Whether a code has to be typed in, and what there is to do for somebody.
     ("SignPage", "asks_code"),

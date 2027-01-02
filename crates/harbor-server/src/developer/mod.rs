@@ -8,6 +8,7 @@ pub mod demo;
 pub mod describe;
 pub mod door;
 pub mod elements;
+pub mod handed_over;
 pub mod limits;
 pub mod mail;
 pub mod me;
@@ -39,6 +40,8 @@ use utoipa_axum::routes;
 use crate::app::App;
 use crate::connected::{entry, mine as requests};
 use crate::error::Result;
+use crate::members_look;
+use crate::schedule::coach_card;
 
 /// The documented routes.
 pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
@@ -49,6 +52,8 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(settings::make_secret))
         .routes(routes!(own_sign_in::show, own_sign_in::save, own_sign_in::remove).layer(DefaultBodyLimit::max(own_sign_in::MOST_BYTES)))
         .routes(routes!(own_sign_in::link))
+        .routes(routes!(handed_over::list))
+        .routes(routes!(handed_over::save))
         .routes(routes!(provider::list, provider::add))
         .routes(routes!(provider::remove))
         .routes(routes!(settings::email_changes))
@@ -69,8 +74,12 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::end_session))
         .routes(routes!(classes::clubs))
         .routes(routes!(classes::club_day))
+        .routes(routes!(members_look::mine))
+        .routes(routes!(members_look::picture))
+        .routes(routes!(coach_card::photo))
         .routes(routes!(classes::list))
         .routes(routes!(classes::cover))
+        .routes(routes!(classes::fits))
         .routes(routes!(classes::usual))
         .routes(routes!(me::bookings, me::book))
         .routes(routes!(me::cancel_booking))
@@ -85,6 +94,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::balance))
         .routes(routes!(me::receipts))
         .routes(routes!(bills::bill))
+        .routes(routes!(bills::file))
         .routes(routes!(me::payment_page))
         .routes(routes!(memberships::list, memberships::join))
         .routes(routes!(memberships::quote))
@@ -124,7 +134,7 @@ pub async fn tidy(pool: &PgPool) -> Result<()> {
         "DELETE FROM members.proof_used WHERE expires_at < now()",
         "DELETE FROM members.rate WHERE starts_at < now() - interval '1 day'",
         "DELETE FROM members.token t USING members.session s WHERE s.id = t.session_id
-           AND ((t.kind = 'access' AND t.expires_at < now()) OR s.expires_at < now() OR s.ended_at < now() - interval '7 days')",
+           AND ((t.kind IN ('access', 'over_access') AND t.expires_at < now()) OR s.expires_at < now() OR s.ended_at < now() - interval '7 days')",
         // A code nobody came to collect.
         "DELETE FROM members.session WHERE code_used_at IS NULL AND code_expires_at < now() - interval '1 day'",
     ] {

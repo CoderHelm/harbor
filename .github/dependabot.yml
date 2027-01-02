@@ -40,6 +40,10 @@ updates:
     labels: ["dependencies", "rust"]
     commit-message:
       prefix: "deps"
+    # It has to be the version that krilla, which writes the PDFs, is built with.
+    ignore:
+      - dependency-name: skrifa
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       cargo-minor:
         patterns: ["*"]

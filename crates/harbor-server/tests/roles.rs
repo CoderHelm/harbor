@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn, Together};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -61,7 +61,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     // else, and somebody with that at one club.
     let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],
-        Both(p, q) => vec![*p, *q],
+        Both(p, q) | Together(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
         BillsAndSets(_) => vec!["billing.write", "billing.read", "settings.manage"],
         Report(p) => vec!["reports.read", *p],
@@ -70,7 +70,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
+        Both(..) | Together(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -149,7 +149,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             // The same at one club only. What names a club names another one here.
             let r = ask(at_one).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_));
+            let passes = matches!(asks, May(_, Its) | Together(..) | Bills(Its) | Report(_) | Any(_));
             assert_eq!(refused, !passes, "{name} with {way:?} at one club: {} {}", r.status, r.body);
         }
     }
@@ -207,7 +207,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
                 continue;
             }
             May(p, _) => &[*p],
-            Both(p, q) => &[*p, *q],
+            Both(p, q) | Together(p, q) => &[*p, *q],
             Bills(_) => &["billing.write", "billing.read"],
             BillsAndSets(_) => &["billing.write", "billing.read", "settings.manage"],
             Report(p) => &["reports.read", *p],
@@ -295,7 +295,7 @@ fn what_a_key_can_do_with_money_is_named() {
     let (table, spec) = (routes::all(), spec());
     let asks = |route: &routes::Route, permission: &str| match inside(&route.1) {
         May(p, _) => *p == permission,
-        Both(p, q) => [*p, *q].contains(&permission),
+        Both(p, q) | Together(p, q) => [*p, *q].contains(&permission),
         Bills(_) => permission == "billing.write",
         BillsAndSets(_) => ["billing.write", "settings.manage"].contains(&permission),
         Report(p) => ["reports.read", *p].contains(&permission),
@@ -369,6 +369,9 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
         }
         assert!(!(auth::SENSITIVE.contains(p) && auth::WITHOUT_A_LAST_DAY.contains(p)), "{p} is sensitive, so it is not for good");
     }
+    for p in auth::SEEN_WITH.iter().flat_map(|(p, reads)| reads.iter().chain([p])) {
+        assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
+    }
     for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(auth::WITHOUT_A_LAST_DAY).chain(&HARMLESS) {
         assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
     }
@@ -379,7 +382,8 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
     let all: Vec<(&str, bool)> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| (*p, !HARMLESS.contains(p))).collect();
     assert_eq!(said, all);
     for p in r.body.as_array().unwrap() {
-        assert_eq!(p["needs_last_day"], auth::needs_a_last_day(p["name"].as_str().unwrap()), "{p}");
+        let name = p["name"].as_str().unwrap();
+        assert_eq!((&p["needs_last_day"], &p["seen_with"]), (&json!(auth::needs_a_last_day(name)), &json!(auth::key_seen_with(name))), "{p}");
     }
 }
 
@@ -432,7 +436,7 @@ async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool)
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 62] = [
+const BESIDE: [&str; 68] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -444,6 +448,7 @@ const BESIDE: [&str; 62] = [
     "/v1/demo/me/bookings/{id}",
     "/v1/demo/me/card",
     "/v1/demo/me/classes",
+    "/v1/demo/me/classes/fits",
     "/v1/demo/me/classes/{id}/cover",
     "/v1/demo/me/clubs",
     "/v1/demo/me/clubs/{id}/today",
@@ -452,6 +457,9 @@ const BESIDE: [&str; 62] = [
     "/v1/demo/me/documents/{id}/file",
     "/v1/demo/me/entry-code",
     "/v1/demo/me/household",
+    "/v1/demo/me/coach-photos/{id}",
+    "/v1/demo/me/images/{id}/{width}",
+    "/v1/demo/me/look",
     "/v1/demo/me/memberships",
     "/v1/demo/me/memberships/{id}/changes",
     "/v1/demo/me/memberships/{id}/changes/preview",
@@ -460,11 +468,13 @@ const BESIDE: [&str; 62] = [
     "/v1/demo/me/payments",
     "/v1/demo/me/receipts",
     "/v1/demo/me/receipts/{id}",
+    "/v1/demo/me/receipts/{id}/file",
+    "/v1/demo/me/requests",
+    "/v1/demo/me/requests/{id}",
     "/v1/demo/me/sign-links",
     "/v1/demo/me/usual-classes",
     "/v1/demo/me/{*rest}",
     "/v1/demo/member",
-    "/v1/demo/pictures/{word}",
     // The front door of a server with many teams, for people who are in no team yet. tests/teams.rs asks for each.
     "/v1/hosting/start",
     "/v1/hosting/codes",
@@ -842,6 +852,112 @@ async fn nobody_can_give_more_than_they_have(pool: PgPool) {
     assert_eq!(refused.status, 403);
     assert!(refused.body["detail"].as_str().unwrap().contains("about health"), "{}", refused.body);
     assert_eq!(ada.post("/v1/keys", ask("health.read")).await.status, 201);
+}
+
+/// Whoever may change something but not see it cannot do the work. Saving the role puts that right, and nothing else does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn saving_a_role_adds_what_its_permissions_cannot_do_without(pool: PgPool) {
+    let c = clubs(pool).await;
+    let app = &c.app;
+    let ada = Browser::new(app);
+    ada.link("ada@example.com").await;
+    for (permission, reads) in auth::SEEN_WITH {
+        let terms = json!({ "name": format!("Only {permission}"), "permissions": [permission] });
+        let made = ada.post("/v1/roles", terms).await;
+        let mut all: Vec<&str> = reads.iter().copied().chain([*permission]).collect();
+        all.sort();
+        assert_eq!((made.status.as_u16(), &made.body["permissions"]), (201, &json!(all)), "{}", made.body);
+        let noted: Value =
+            sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'role.added' ORDER BY id DESC LIMIT 1").fetch_one(&app.pool).await.unwrap();
+        assert_eq!(noted["permissions"], json!(all));
+    }
+    // What is only looked at brings nothing.
+    let looks = ada.post("/v1/roles", json!({ "name": "Looks", "permissions": ["billing.read"] })).await;
+    assert_eq!(looks.body["permissions"], json!(["billing.read"]));
+
+    // A role from before keeps to what it was given until somebody saves it.
+    let held: Uuid = sqlx::query_scalar("SELECT id FROM memberships.membership WHERE club_id = $1").bind(c.north).fetch_one(&app.pool).await.unwrap();
+    let preview = format!("/v1/memberships/{held}/changes/preview");
+    let sells = someone(app, "changes only", &["memberships.write"]).await;
+    assert_eq!(sells.post(&preview, json!({ "kind": "cancel" })).await.status, 403);
+    let id = role(app, "changes only").await;
+    let terms = json!({ "name": "changes only", "permissions": ["memberships.write"] });
+    let saved = ada.send("PUT", &format!("/v1/roles/{id}"), Some(1), Some(terms)).await;
+    assert_eq!((saved.status.as_u16(), &saved.body["permissions"]), (200, &json!(["memberships.read", "memberships.write"])), "{}", saved.body);
+    let seen = sells.post(&preview, json!({ "kind": "cancel" })).await;
+    assert_eq!(seen.status, 200, "{}", seen.body);
+
+    // Nobody adds what they do not have by saving a role.
+    let keeper = someone(app, "keeps roles", &["staff.manage", "people.write"]).await;
+    assert_eq!(keeper.post("/v1/roles", json!({ "name": "Edits", "permissions": ["people.write"] })).await.status, 403);
+
+    // A key that adds people need not see them.
+    let until = chrono::Utc::now() + chrono::Duration::days(30);
+    let made = ada.post("/v1/keys", json!({ "name": "Form", "permissions": ["people.write"], "expires_at": until })).await;
+    assert_eq!((made.status.as_u16(), &made.body["permissions"]), (201, &json!(["people.write"])), "{}", made.body);
+    assert_eq!(Client::new(app).with("x-api-key", made.body["key"].as_str().unwrap()).get("/v1/people").await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_roles_harbor_begins_with_lack_nothing_to_see(pool: PgPool) {
+    let app = app(pool);
+    let ada = Browser::staff(&app, "ada@example.com", &[("Administrator", None)]).await;
+    let roles = async || ada.get("/v1/roles").await.body["roles"].as_array().unwrap().clone();
+    let can = |r: &Value| r["permissions"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect::<BTreeSet<_>>();
+    let before = roles().await;
+    for r in before.iter().filter(|r| r["everything"] == false) {
+        let terms = json!({ "name": r["name"], "about": r["about"], "permissions": r["permissions"] });
+        let saved = ada.send("PUT", &format!("/v1/roles/{}", r["id"].as_str().unwrap()), r["version"].as_i64(), Some(terms)).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+    }
+    let after = roles().await;
+    assert_eq!(after.iter().filter(|r| r["everything"] == false).count(), BUILT_IN.len());
+    for (was, now) in before.iter().zip(&after) {
+        assert_eq!((&was["name"], can(was)), (&now["name"], can(now)));
+    }
+}
+
+/// Setting up a desk takes seeing the desks and what is sold there, and nobody who came in, bought or works there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_sets_up_the_desks_sees_them_at_their_clubs(pool: PgPool) {
+    let c = clubs(pool).await;
+    let app = &c.app;
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Sets up', '{access.manage}')").execute(&app.pool).await.unwrap();
+    let ada = Browser::new(app);
+    ada.link("ada@example.com").await;
+    for club in [c.north, c.south] {
+        assert_eq!(ada.post("/v1/access/points", json!({ "club_id": club, "name": "Side desk", "kind": "desk" })).await.status, 201);
+        let item = json!({ "club_id": club, "name": "Water", "barcodes": [], "price_minor": 200, "tax_rate": 0, "counted": true, "on_hand": 4 });
+        let made = ada.post("/v1/stock", item).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+    }
+    let ben = Browser::staff(app, "setup@example.com", &[("Sets up", Some(vec![c.north]))]).await;
+    let points = ben.get("/v1/access/points").await;
+    assert_eq!(points.status, 200, "{}", points.body);
+    let points = points.body.as_array().unwrap().clone();
+    assert!(!points.is_empty() && points.iter().all(|p| p["club_id"] == json!(c.north)), "{points:?}");
+    let stock = ben.get("/v1/stock/page").await.body;
+    let rows = stock["rows"].as_array().unwrap();
+    assert!(rows.len() == 1 && rows[0]["item"]["club_id"] == json!(c.north), "{stock}");
+    assert_eq!(rows[0]["item"]["sold_lately"], json!(0), "how much is sold is not for them");
+    assert_eq!(ben.get("/v1/stock/marks").await.status, 200);
+    let item = rows[0]["item"]["id"].as_str().unwrap();
+    for path in [
+        format!("/v1/stock?club_id={}", c.north),
+        format!("/v1/stock/{item}/movements?club_id={}", c.north),
+        "/v1/desk/entries".into(),
+        "/v1/desk/sales".into(),
+        "/v1/people".into(),
+    ] {
+        assert_eq!(ben.get(&path).await.status, 403, "{path}");
+    }
+
+    // A key is not a person who sets up a desk. It sees the lists with the permission of the desk, as it always did.
+    let (sets, works) = (common::with_key(app, &["access.manage"]).await, common::with_key(app, &["desk.use"]).await);
+    for path in ["/v1/access/points", "/v1/stock/page", "/v1/stock/marks"] {
+        assert_eq!(sets.get(path).await.status, 403, "{path}");
+        assert_eq!(works.get(path).await.status, 200, "{path}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

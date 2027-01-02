@@ -84,6 +84,30 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     Ok(out)
 }
 
+/// The last bill there will be for a membership that ends: its day and its sum. Nothing where that is not certain, as with a change
+/// of club or payer before the end, credit that is used up somewhere on the way, or days that another system may have billed.
+pub async fn last(db: &mut PgConnection, k: &Known) -> Result<Option<(NaiveDate, i64)>> {
+    let Some(ends) = k.life.ends_on else { return Ok(None) };
+    let ahead = of(db, k).await?;
+    let Some(next) = ahead.next.filter(|_| !ahead.no_last_day) else { return Ok(None) };
+    let now = k.life.term_on(next.on);
+    let same = |t: &harbor_core::membership::Term| t.club_id == now.club_id && t.account_id == now.account_id && t.currency == now.currency;
+    let club = settings::club(db, now.club_id).await?;
+    if ends > club.today + Months::new(23) || !k.life.terms.iter().filter(|t| t.from > next.on).all(same) {
+        return Ok(None);
+    }
+    let mut months = owed::coming(db, k, &club, owed::Since::LastBilled, 24).await?;
+    let (Some((month, owed)), false) = (months.pop(), months.is_empty()) else { return Ok(Some((next.on, next.amount_minor))) };
+    if next.amount_minor == 0 {
+        return Ok(None);
+    }
+    let paying = payers_named(db, &club, &owed, Before::Bills(&[])).await?;
+    let Some(due) = dues(&owed, &paying, &books(db, club.id).await?, &Ways::default(), &club).remove(&(now.account_id, None)) else { return Ok(None) };
+    let sum = due.bill(&settings::rates(db, club.id, month).await?, &club).priced.total();
+    let on = owed.iter().filter(|o| o.amount() != 0).map(|o| o.from).min().unwrap_or(month);
+    Ok((sum > 0).then_some((on, sum)))
+}
+
 fn part(text: String, period: Option<(NaiveDate, NaiveDate)>, amount_minor: i64) -> ExpectedPart {
     let dated = period.filter(|p| p.1 < NaiveDate::MAX);
     ExpectedPart { text, from: dated.map(|p| p.0), to: dated.map(|p| p.1), days: None, of_days: None, amount_minor, company_minor: 0 }

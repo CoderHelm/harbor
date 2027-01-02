@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::Asks::{Any, May};
+use super::Asks::{Any, May, Together};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -57,8 +57,10 @@ pub fn routes() -> Vec<Route> {
         ("changeInstructor", May("schedule.write", Named), json!({ "name": "x", "club_ids": [NOBODY] })),
         ("addInstructorAway", Any(&["schedule.away", "schedule.write"]), json!({ "first_day": "2030-01-07", "last_day": "2030-01-07" })),
         ("setInstructorHours", May("schedule.write", Its), json!({ "hours": [] })),
-        ("readInstructorPhoto", May("schedule.read", Its), none()),
-        ("setInstructorPhoto", May("schedule.write", Its), none()),
+        ("readInstructorPhoto", Any(&["schedule.own", "schedule.read"]), none()),
+        ("setInstructorPhoto", Any(&["schedule.own", "schedule.write"]), none()),
+        ("readCoachCard", Any(&["schedule.own", "schedule.read"]), none()),
+        ("saveCoachCard", Any(&["schedule.own", "schedule.write"]), json!({ "version": 1 })),
         ("addInstructorQualification", May("schedule.write", Its), json!({ "qualification_id": NOBODY })),
         ("addPayRate", May("schedule.write", Its), json!({ "basis": "x", "amount_minor": 30, "currency": "x", "starts_on": "2030-01-07" })),
         ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
@@ -69,6 +71,8 @@ pub fn routes() -> Vec<Route> {
         ("addProgram", May("schedule.write", Its), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
         ("readProgram", May("schedule.read", Its), none()),
         ("changeProgram", May("schedule.write", Its), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
+        ("setProgramPrice", person(Together("schedule.write", "billing.write")), json!({ "money": "outside" })),
+        ("quoteProgram", person(May("bookings.write", Its)), query(&format!("person_id={NOBODY}"))),
         ("enroll", May("bookings.write", Its), json!({ "person_id": NOBODY })),
         ("addGame", May("schedule.write", Its), json!({ "home_team_id": NOBODY, "away_team_id": NOBODY, "starts_local": "x" })),
         ("passLevel", May("bookings.write", Its), json!({ "person_id": NOBODY, "level_id": NOBODY })),
@@ -107,6 +111,9 @@ pub fn routes() -> Vec<Route> {
         ("rollSeason", May("schedule.write", Its), json!({ "name": "x", "starts_on": "2030-01-07" })),
         ("addSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
         ("changeSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
+        // It needs schedule.read as well, because the answer names what is booked.
+        ("readSpaceAhead", May("schedule.read", Its), query("setup_minutes=5&clearing_minutes=5")),
+        ("divideSpace", May("schedule.write", Its), json!({ "rows": 1, "across": 2, "parts": [] })),
         ("answerTeamInvite", May("bookings.write", Its), json!({ "state": "x" })),
         ("inviteToTeam", May("bookings.write", Its), json!({ "person_id": NOBODY })),
     ]

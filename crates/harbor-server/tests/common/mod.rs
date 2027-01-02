@@ -4,8 +4,10 @@ pub mod club;
 pub mod desk;
 pub mod far;
 pub mod front;
+pub mod limits;
 pub mod members;
 pub mod payer;
+pub mod pdf;
 pub mod phone;
 pub mod provider;
 #[cfg(feature = "aws")]
@@ -253,7 +255,8 @@ pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
             continue;
         }
         found.extend(area.copied());
-        let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
+        let nobody = uuid::Uuid::nil().to_string();
+        let path = path.replace("{id}", &nobody).replace("{connection}", &nobody).replace("{width}", "320");
         assert!(!path.contains('{'), "{path}");
         // Also with a method it does not have.
         all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));
@@ -313,6 +316,15 @@ impl Client {
     pub async fn get(&self, path: &str) -> Reply {
         self.send("GET", path, None).await
     }
+}
+
+/// Changes what never changes, such as the time of something that is over. Harbor may be at work on the same table, so only
+/// the rows are held, and the rules stay on for everybody else.
+pub async fn past_the_rules(pool: &PgPool, sql: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 /// For how many hours the list a door gets now is good.

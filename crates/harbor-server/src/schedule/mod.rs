@@ -4,12 +4,15 @@
 //! then an offering, then sessions by id. A booking locks only its session.
 
 pub mod bookings;
+pub mod coach_card;
 pub mod cover;
 pub mod demo;
+pub mod floors;
 pub mod holds;
 pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
+pub mod minutes;
 pub mod outside;
 pub mod patterns;
 pub mod programs;
@@ -35,6 +38,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::places;
 use crate::error::{Error, Problem, Result};
 use crate::messages::together;
 
@@ -63,6 +67,8 @@ fn setup_routes() -> OpenApiRouter<App> {
         .routes(routes!(setup::set_activity_club))
         .routes(routes!(setup::add_space))
         .routes(routes!(setup::change_space))
+        .routes(routes!(floors::divide))
+        .routes(routes!(minutes::read))
         .routes(routes!(setup::add_rule))
         .routes(routes!(setup::change_rule))
         .routes(routes!(setup::add_qualification))
@@ -131,6 +137,8 @@ fn program_routes() -> OpenApiRouter<App> {
         .routes(routes!(programs::roll))
         .routes(routes!(programs::add_offering))
         .routes(routes!(programs::read_offering, programs::change_offering))
+        .routes(routes!(places::set_price))
+        .routes(routes!(places::quote))
         .routes(routes!(programs::add_part))
         .routes(routes!(programs::enrol))
         .routes(routes!(programs::cancel_enrolment))
@@ -150,13 +158,15 @@ pub struct By {
     pub quiet: bool,
     /// Whether people hear of it. When they do not, every event says `"tell": false`, and no message goes out for it.
     pub tells: bool,
+    /// The clubs where whoever asks may read the schedule, and so hears what is in the way. None is every club.
+    reads: Option<Vec<Uuid>>,
     /// Holds what is done to several classes at once together, so that each member gets one message about all of it.
     pub together: Option<Uuid>,
 }
 
 impl By {
     pub fn quietly(actor: Value) -> Self {
-        Self { actor, quiet: true, tells: false, together: None }
+        Self { quiet: true, tells: false, ..Self::from(actor) }
     }
 
     /// The same person, doing something to several classes at once. `bookings::tell_together` ends it.
@@ -166,12 +176,26 @@ impl By {
 
     /// The same person, telling others of what they do or not.
     pub fn telling(actor: Value, tells: bool) -> Self {
-        Self { actor, quiet: false, tells, together: None }
+        Self { tells, ..Self::from(actor) }
+    }
+
+    /// Somebody at work here. What is in the way of them is named where they may read the schedule.
+    pub fn of(caller: &Caller) -> Self {
+        Self { reads: caller.clubs_or_none("schedule.read"), ..Self::from(caller.actor()) }
+    }
+
+    /// Harbor itself. What it notes is read only by those who may read the schedule.
+    pub fn harbor() -> Self {
+        Self { reads: None, ..Self::from(json!({ "kind": "system", "name": "Harbor" })) }
+    }
+
+    pub fn reads(&self, club: Uuid) -> bool {
+        self.reads.as_ref().is_none_or(|at| at.contains(&club))
     }
 }
 impl From<Value> for By {
     fn from(actor: Value) -> Self {
-        Self { actor, quiet: false, tells: true, together: None }
+        Self { actor, quiet: false, tells: true, together: None, reads: Some(vec![]) }
     }
 }
 impl std::ops::Deref for By {
@@ -259,6 +283,9 @@ impl<T> Said<T> for Result<T, sqlx::Error> {
                 ("booking_spot_once", _) => "That spot has just been taken. Choose another.",
                 ("enrolment_once", _) => "They already have a place, or are on the waitlist.",
                 ("pack_not_overdrawn", _) => "The last session in that pack has just been used.",
+                ("part_of_club" | "part_of_one_floor" | "part_of_another", _) => {
+                    return Error::invalid("parts", "A part is a space of the same club. It belongs to one floor and has no parts of its own.");
+                }
                 ("space_name", _) => return Error::invalid("name", "This club already has a space with that name."),
                 ("activity_group_name" | "qualification_kind_name" | "team_name", _) => return Error::invalid("name", "That name is already in use."),
                 ("team_member_one_team", _) => "They already play for another team in this league.",
@@ -272,7 +299,7 @@ impl<T> Said<T> for Result<T, sqlx::Error> {
 
 /// There is no place left. Its own kind, so a caller can offer the waitlist.
 pub fn full(detail: &str) -> Error {
-    Error::Told(Box::new(Problem { kind: "full".into(), status: StatusCode::CONFLICT.as_u16(), detail: detail.into(), field: None }))
+    Error::Told(Box::new(Problem { kind: "full".into(), status: StatusCode::CONFLICT.as_u16(), detail: detail.into(), field: None, blocked_by: None }))
 }
 
 /// A text someone must fill in, without the spaces around it.

@@ -296,7 +296,7 @@ pub async fn places(db: &mut PgConnection, club: &Club, people: Option<&[Uuid]>,
 }
 
 /// When a plan opens a club: `own` is the club the membership was sold for. Empty when it does not. A plan that says nothing opens its own at any hour.
-fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) -> Vec<Hours> {
+fn hours_at(opens: &Opens, plan: Uuid, own: bool) -> Vec<Hours> {
     match opens.get(&plan) {
         Some(rows) => rows.iter().filter(|(every, _)| *every || own).map(|(_, h)| h.clone()).collect(),
         None if own => vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }],
@@ -305,17 +305,19 @@ fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) ->
 }
 
 /// Whether a plan opens a club at this moment of its clock, or the sentence that says why not.
-pub async fn plan_opens(db: &mut PgConnection, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Result<Option<String>> {
-    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(&opens(db).await?, plan, own) };
+pub fn plan_opens(opens: &Opens, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Option<String> {
+    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(opens, plan, own) };
     let said = rules::decide(&Facts { holds: vec![hold], ..Default::default() }, at);
-    Ok((!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day."))))
+    (!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day.")))
 }
 
 /// Where and when each plan opens the door. True is every club.
-async fn opens(db: &mut PgConnection) -> Result<HashMap<Uuid, Vec<(bool, Hours)>>> {
+pub type Opens = HashMap<Uuid, Vec<(bool, Hours)>>;
+
+pub async fn opens(db: &mut PgConnection) -> Result<Opens> {
     let rows: Vec<(Uuid, bool, Vec<i32>, i32, i32)> =
         sqlx::query_as("SELECT plan_id, every_club, days, opens, closes FROM access.plan_access ORDER BY opens").fetch_all(db).await?;
-    let mut out: HashMap<Uuid, Vec<(bool, Hours)>> = HashMap::new();
+    let mut out = Opens::new();
     for (plan, every, days, opens, closes) in rows {
         out.entry(plan).or_default().push((every, Hours { days: days.into_iter().map(|d| d as u32).collect(), opens: opens as u32, closes: closes as u32 }));
     }
@@ -784,6 +786,12 @@ pub async fn save_plan_access(
     change.finish(&app, answer).await
 }
 
+/// Where a caller sees the desks and doors and what is sold there: whoever works at them, and a person who sets them up. A key
+/// sees them only with the permission of the desk.
+pub(crate) fn desks_seen_by(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
+    if caller.is_key() { caller.clubs("desk.use") } else { caller.clubs_of(&["desk.use", "access.manage"]) }
+}
+
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Point {
     pub id: Uuid,
@@ -803,7 +811,7 @@ pub struct MaybeClub {
 /// The desks and doors people come in by.
 #[utoipa::path(get, path = "/v1/access/points", operation_id = "listPoints", tag = "Access", params(MaybeClub), responses((status = 200, body = Vec<Point>)))]
 pub async fn points(State(app): State<App>, caller: Caller, Query(q): Query<MaybeClub>) -> Result<Json<Vec<Point>>> {
-    let clubs = caller.clubs("desk.use")?;
+    let clubs = desks_seen_by(&caller)?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, club_id, name, kind, version FROM access.point

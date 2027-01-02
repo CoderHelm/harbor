@@ -6,12 +6,9 @@
 mod bills;
 mod scene;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::Path;
 use axum::http::{HeaderMap, header};
-use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Router};
 use chrono::Utc;
@@ -21,10 +18,12 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth;
-use crate::content::photos;
+use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
 use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
+use crate::members_look::{self, MyLook};
+use crate::schedule::coach_card;
 
 /// What a member may do here. Joining a plan is not among it.
 const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membership", "entry"];
@@ -32,15 +31,21 @@ const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membe
 pub fn routes() -> Router<App> {
     let shared: parts::Shared = Arc::new(mine::Mine);
     Router::new()
-        .route("/v1/demo/me", get(me::read))
+        .route("/v1/demo/me", get(me::read).patch(me::update))
         .route("/v1/demo/me/household", get(me::household))
         .route("/v1/demo/me/clubs", get(classes::clubs))
         .route("/v1/demo/me/clubs/{id}/today", get(classes::club_day))
+        .route("/v1/demo/me/look", get(members_look::mine))
+        .route("/v1/demo/me/images/{id}/{width}", get(members_look::picture))
+        .route("/v1/demo/me/coach-photos/{id}", get(coach_card::photo))
         .route("/v1/demo/me/classes", get(classes::list))
         .route("/v1/demo/me/classes/{id}/cover", get(classes::cover))
+        .route("/v1/demo/me/classes/fits", get(classes::fits))
         .route("/v1/demo/me/usual-classes", get(classes::usual))
         .route("/v1/demo/me/bookings", get(me::bookings).post(me::book))
         .route("/v1/demo/me/bookings/{id}", delete(me::cancel_booking))
+        .route("/v1/demo/me/requests", get(requests::all))
+        .route("/v1/demo/me/requests/{id}", get(requests::one))
         .route("/v1/demo/me/entry-code", get(mine::entry_code))
         .route("/v1/demo/me/messages", get(mine::messages))
         .route("/v1/demo/me/documents", get(me::documents))
@@ -50,6 +55,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
         .route("/v1/demo/me/receipts/{id}", get(receipts::bill))
+        .route("/v1/demo/me/receipts/{id}/file", get(receipts::file))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
@@ -66,8 +72,8 @@ pub struct Visit {
     /// Good for this copy and as long as it is there. The page keeps it in memory only.
     access_token: String,
     club: ItsClub,
-    /// A picture for each kind of class, by its name, and one of the club under an empty name.
-    pictures: HashMap<String, String>,
+    /// So that the first page is never in another color than the one the club chose.
+    look: MyLook,
 }
 
 #[derive(Serialize, FromRow)]
@@ -85,14 +91,15 @@ fn token(secret: &str) -> String {
 
 pub async fn enter(app: &App, secret: &str) -> Result<Visit> {
     let id = scene::ready(app).await?;
-    let club = sqlx::query_as(
+    let mut db = app.pool.acquire().await?;
+    let club: ItsClub = sqlx::query_as(
         "SELECT c.id, c.name, c.time_zone, (SELECT r.phone FROM messages.club_rule r WHERE r.club_id = c.id) AS phone FROM people.person p JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1",
     )
     .bind(id)
-    .fetch_one(&app.pool)
+    .fetch_one(&mut *db)
     .await?;
-    let pictures = PICTURES.iter().map(|(name, word)| ((*name).into(), format!("/v1/demo/pictures/{word}"))).collect();
-    Ok(Visit { access_token: token(secret), club, pictures })
+    let look = members_look::of(&mut db, club.id).await?.into();
+    Ok(Visit { access_token: token(secret), club, look })
 }
 
 /// The member of this copy, when the request brings its token as well as its cookie.
@@ -117,27 +124,5 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
         needs_key: false,
         has_secret: false,
     };
-    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now() })
-}
-
-/// Photographs of rooms and of sport, and of no member.
-const PICTURES: &[(&str, &str)] = &[
-    ("", "hall"),
-    ("Row 45", "rowers"),
-    ("Ride 45", "bikes"),
-    ("Strength Hour", "weights"),
-    ("Boxing Basics", "gym"),
-    ("Morning Flow", "studio"),
-    ("Slow Yoga", "studio"),
-    ("Mat Pilates", "studio"),
-    ("Aqua Fit", "hall"),
-    ("Family Swim", "hall"),
-    ("Masters Swim", "pool"),
-    ("Learn to Swim", "water"),
-];
-
-/// The same for everybody, and nothing of a club.
-pub async fn picture(Path(word): Path<String>) -> Result<Response> {
-    let bytes = photos::named(&word).ok_or_else(|| Error::not_found("picture"))?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response())
+    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now(), handed_over: false })
 }

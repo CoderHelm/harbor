@@ -146,8 +146,8 @@ pub const OPEN: &[&str] = &[
     "webhooks",
 ];
 /// Whoever runs the server updates it, for all teams at once. What members and websites use without staff is
-/// closed until somebody from outside has looked at it.
-pub const CLOSED: &[&str] = &["apps", "email-changes", "me", "member-sign-in", "oauth", "public", "updates"];
+/// closed until somebody from outside has looked at it, and so is what a club sets for the pages of its members.
+pub const CLOSED: &[&str] = &["apps", "email-changes", "me", "member-sign-in", "members", "oauth", "public", "updates"];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);

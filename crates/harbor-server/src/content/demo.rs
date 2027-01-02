@@ -257,8 +257,19 @@ pub async fn tidewater(app: &App) -> Result<()> {
     Box::pin(rules(&mut d)).await?;
     Box::pin(words(&mut d)).await?;
     Box::pin(under_way(&mut d)).await?;
+    members_see(&mut d).await?;
     tx.commit().await?;
     arrive(app).await?;
+    Ok(())
+}
+
+/// What members see of the club. No color, logo or picture, which a club chooses for itself, and who the coach is.
+async fn members_see(d: &mut Demo<'_>) -> Result<()> {
+    sqlx::query("INSERT INTO members.look (id, settings) VALUES ($1, $2) ON CONFLICT (club_id) DO NOTHING")
+        .bind(Uuid::now_v7())
+        .bind(json!({ "coaches": true }))
+        .execute(&mut *d.db)
+        .await?;
     Ok(())
 }
 

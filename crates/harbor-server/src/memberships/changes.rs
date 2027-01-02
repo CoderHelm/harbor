@@ -841,9 +841,17 @@ async fn passed_on(tx: &mut PgConnection, caller: &Caller, right: &str, id: Uuid
     Ok(connected::members::passed_on(tx, row.club_id, payer).await?.map(|link| (link, row, payer)))
 }
 
+/// What came of a change that somebody made alone.
+pub(crate) struct Alone {
+    pub effect: Effect,
+    pub what: What,
+    /// The day and the sum of the last bill, for a membership that ends.
+    pub last_payment: Option<(NaiveDate, i64)>,
+}
+
 /// A change a member makes without staff, as far as the terms allow it. What would need a term set aside is refused in its words.
 /// Nothing is saved without `keep`.
-pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, keep: bool) -> Result<(Effect, What)> {
+pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, keep: bool) -> Result<Alone> {
     let record = store::open(tx, id).await?;
     may_touch(&record)?;
     let before = record.built()?;
@@ -854,10 +862,11 @@ pub(crate) async fn alone(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &
     let p = place(tx, record, before, worked, &ask.reason, actor).await?;
     let ahead = (ahead::of(tx, &p.record.known_as(&p.before.life)).await?, ahead::of(tx, &p.record.known_as(&p.after.life)).await?);
     let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says.clone(), ahead);
+    let last_payment = ahead::last(tx, &p.record.known_as(&p.after.life)).await?;
     if keep {
         save(tx, actor, &p, None).await?;
     }
-    Ok((effect, p.worked.what))
+    Ok(Alone { effect, what: p.worked.what, last_payment })
 }
 
 /// What decides which changes a member is offered.
@@ -997,7 +1006,13 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         return Err(Error::invalid("fee_minor", text.clone()));
     }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
-        return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
+        return Err(Error::Told(Box::new(Problem {
+            kind: "terms".into(),
+            status: 409,
+            detail: no.text.clone(),
+            field: Some("waive".into()),
+            blocked_by: None,
+        })));
     }
     price_was_shown(&p, &body)?;
     let (status, made) = if p.worked.says.iter().any(|s| !s.ok) {

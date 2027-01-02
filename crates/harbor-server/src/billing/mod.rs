@@ -26,6 +26,7 @@ pub mod owed;
 pub mod pay_links;
 pub mod payment_find;
 pub mod payments;
+pub mod places;
 pub mod provider;
 pub mod refusals;
 pub mod runs;

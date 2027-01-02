@@ -284,6 +284,53 @@ struct Here {
     settled: bool,
     /// Harbor had it changed in the other system after these files were taken from it, so they are older.
     older: bool,
+    /// Of a membership with changes of its own, how far its plan is billed.
+    billed: Option<BilledTo>,
+}
+
+/// How far the plan of a membership is billed that was changed in Harbor.
+#[derive(Clone, Copy)]
+enum BilledTo {
+    /// Harbor has billed no day of it. This is what a file said last.
+    There(Option<NaiveDate>),
+    /// Harbor bills it, so far up to `last`, and began after `before`. Somebody may have said that it is paid up to a later day, `paid`.
+    Here { last: NaiveDate, before: Option<NaiveDate>, paid: Option<NaiveDate> },
+}
+
+impl Here {
+    /// The last billed day a file gives although all else stays as Harbor has it. What else was sold or changed here bills no day of
+    /// the plan, so until Harbor does, only the other system knows that day.
+    fn last_day(&self, file: &str, row: &Row) -> Option<NaiveDate> {
+        let Some(BilledTo::There(known)) = self.billed.filter(|_| file == "memberships") else { return None };
+        billed_day(row).filter(|day| known.is_none_or(|known| *day > known))
+    }
+
+    /// Another last billed day in a file, once Harbor has billed.
+    fn other_day(&self, file: &str, row: &Row) -> Option<OtherDay> {
+        let Some(BilledTo::Here { last, before, paid }) = self.billed.filter(|_| file == "memberships") else { return None };
+        let day = billed_day(row).filter(|day| *day < last && Some(*day) != before || *day > paid.unwrap_or(last).max(last))?;
+        Some(OtherDay { day, last })
+    }
+}
+
+/// A last billed day in a file that Harbor does not follow, because Harbor billed the plan up to `last`.
+#[derive(Clone, Copy)]
+struct OtherDay {
+    day: NaiveDate,
+    last: NaiveDate,
+}
+
+impl OtherDay {
+    fn why(&self) -> String {
+        format!(
+            "Harbor billed this membership up to {}, so the last billed day in this row, {}, isn't followed. If the same days were billed twice, give the member a credit in Harbor.",
+            self.last, self.day
+        )
+    }
+}
+
+fn billed_day(row: &Row) -> Option<NaiveDate> {
+    row.text("billed_through").and_then(|d| d.parse().ok())
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -320,6 +367,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
                 gone: r.get("gone"),
                 settled: false,
                 older: false,
+                billed: None,
             };
             (r.get("key"), here)
         })
@@ -337,7 +385,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .fetch_all(db)
         .await?;
         for (key, target, fingerprint) in away {
-            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, older: false });
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, older: false, billed: None });
         }
     }
     Ok(found)
@@ -485,6 +533,20 @@ async fn mark_settled(db: &mut PgConnection, source: &str, file: &str, here: &mu
         // What somebody changes in Harbor is settled above. Harbor's own billing is no such change.
         let charged = charged_here(db, here.values().filter(|h| h.edited && !h.settled).map(|h| h.target).collect()).await?;
         here.values_mut().filter(|h| !h.settled && charged.contains(&h.target)).for_each(|h| h.edited = false);
+    }
+    if file == "memberships" && !settled.is_empty() {
+        let billed: Vec<(Uuid, Option<NaiveDate>, Option<NaiveDate>, Option<NaiveDate>)> = sqlx::query_as(
+            "SELECT m.id, m.billed_through, d.last, d.before FROM memberships.membership m JOIN memberships.membership_start s ON s.membership_id = m.id
+             CROSS JOIN LATERAL (SELECT max(b.last_day) AS last, max(b.there_until) AS before FROM billing.days_to_settle t JOIN billing.billed_days b ON b.id = t.id
+               WHERE t.membership_id = m.id AND t.addon_id IS NULL) d
+             WHERE m.id = ANY($1)",
+        )
+        .bind(settled.iter().copied().collect::<Vec<_>>())
+        .fetch_all(&mut *db)
+        .await?;
+        let billed: HashMap<Uuid, BilledTo> =
+            billed.into_iter().map(|(id, to, last, before)| (id, last.map_or(BilledTo::There(to), |last| BilledTo::Here { last, before, paid: to }))).collect();
+        here.values_mut().for_each(|h| h.billed = billed.get(&h.target).copied());
     }
     Ok(())
 }
@@ -675,8 +737,17 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let mut touched = Vec::new();
             let mut kept = Vec::new();
             for row in chunk {
-                let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
+                let found = here.get(&row.id);
+                let mut what = fate(&checked.source, file.spec.name, found, &row.fingerprint(), overwrite);
                 let stand = around.stands.of(file.spec.name, row);
+                if what == Fate::Kept
+                    && let Some(h) = found.filter(|h| h.last_day(file.spec.name, row).is_some())
+                {
+                    what = Fate::Changed;
+                    if stand == Stand::Take {
+                        kept.push(NotFollowed { row, target: h.target, day: None, rest: true });
+                    }
+                }
                 if stand == Stand::Take && matches!(what, Fate::New | Fate::Changed) {
                     touched.push((row, here.get(&row.id).map(|h| h.target)));
                 }
@@ -689,7 +760,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                     _ if what == Fate::Kept
                         && let Some(h) = here.get(&row.id) =>
                     {
-                        kept.push(NotFollowed { row, target: h.target })
+                        kept.push(NotFollowed { row, target: h.target, day: h.other_day(file.spec.name, row), rest: false })
                     }
                     _ => counts.add(what),
                 }
@@ -1198,6 +1269,7 @@ async fn load_chunk(
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
     let mut kept: Vec<NotFollowed> = Vec::new();
+    let mut only_days: HashSet<Uuid> = HashSet::new();
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
         .map(|row| match around.open.merge(w.spec.name, row)? {
@@ -1255,10 +1327,16 @@ async fn load_chunk(
             }
             _ => row,
         };
+        if let Some((h, day)) = found.filter(|_| what == Fate::Kept).and_then(|h| Some((h, h.last_day(w.spec.name, row)?))) {
+            only_days.insert(h.target);
+            ready.push((Fate::Changed, Ready { row, target: h.target, fingerprint, values: json!({ "billed_through": day }) }));
+            kept.push(NotFollowed { row, target: h.target, day: None, rest: true });
+            continue;
+        }
         if what == Fate::Kept
             && let Some(h) = found
         {
-            kept.push(NotFollowed { row, target: h.target });
+            kept.push(NotFollowed { row, target: h.target, day: h.other_day(w.spec.name, row), rest: false });
             continue;
         }
         if what == Fate::Same {
@@ -1355,6 +1433,14 @@ async fn load_chunk(
             }
             true
         });
+    }
+    if !only_days.is_empty() {
+        let (days, rest): (Vec<_>, Vec<_>) = ready.into_iter().partition(|(_, r)| only_days.contains(&r.target));
+        ready = rest;
+        let days: Vec<Ready> = days.into_iter().map(|d| d.1).collect();
+        last_days(db, &days).await?;
+        open_days(db, w.spec.name, &days).await?;
+        days.iter().for_each(|_| counts.add(Fate::Changed));
     }
     if w.spec.name == "memberships" {
         // A fixed amount is in the currency it was agreed on in, and is never read as the same number in another.
@@ -1498,6 +1584,10 @@ async fn load_chunk(
 struct NotFollowed<'a> {
     row: &'a Row,
     target: Uuid,
+    /// The row names another last billed day.
+    day: Option<OtherDay>,
+    /// Its last billed day is followed, and only the rest of it is not.
+    rest: bool,
 }
 
 const CHANGED_HERE: &str = "The files say something else about this membership. It was changed in Harbor, so make this change there if the files are right.";
@@ -1516,14 +1606,22 @@ async fn keep(
     refused: &mut Vec<Refused>,
     told: &mut Vec<Told>,
 ) -> Result<()> {
+    // Later days than Harbor billed are asked about on their own, and an answer stays an answer.
+    let days: Vec<_> = kept.iter().filter_map(|k| k.day.map(|d| (k.target, d.day, d.day > d.last))).collect();
+    let heard = said_paid::heard(db, source, source != HARBOR_SOURCE, &days).await?;
+    let another = |k: &NotFollowed| k.day.filter(|d| !heard.contains(&(k.target, d.day))).map(|d| d.why());
+    let say = |k: &NotFollowed, message: String| Told { line: k.row.line, id: k.row.id.clone(), message, kind: None };
+    let all = kept.iter().filter(|k| !k.rest).count() as i64;
     if source == HARBOR_SOURCE || !["memberships", "freezes", "price_changes"].contains(&file) {
-        counts.kept += kept.len() as i64;
+        counts.kept += all;
+        told.extend(kept.iter().filter_map(|k| Some(say(k, another(k)?))));
         return Ok(());
     }
     let of = |k: &NotFollowed| if file == "memberships" { Some(k.target) } else { links.find("memberships", k.row.text("membership_id")?) };
     let charged = charged_here(db, kept.iter().filter_map(of).collect()).await?;
     let (asked, rest): (Vec<&NotFollowed>, Vec<&NotFollowed>) = kept.iter().partition(|k| of(k).is_some_and(|m| charged.contains(&m)));
-    counts.kept += rest.len() as i64;
+    counts.kept += rest.iter().filter(|k| !k.rest).count() as i64;
+    told.extend(rest.iter().filter_map(|k| Some(say(k, another(k)?))));
     if asked.is_empty() {
         return Ok(());
     }
@@ -1532,11 +1630,11 @@ async fn keep(
         let what = if file == "freezes" { "freeze" } else { "price" };
         let message =
             format!("The files say something else about this {what}. The membership was changed in Harbor, so make this change there if the files are right.");
-        told.extend(asked.iter().map(|k| Told { line: k.row.line, id: k.row.id.clone(), message: message.clone(), kind: None }));
+        told.extend(asked.iter().map(|k| say(k, message.clone())));
         return Ok(());
     }
-    let rows: Vec<_> = asked.iter().map(|k| (k.row, Some(k.target))).collect();
-    let mut found = around.listed.look_at(db, source, batch, links, file, &rows).await?;
+    let rows: Vec<_> = asked.iter().map(|k| (k.row, k.target, k.day.is_some() || k.rest)).collect();
+    let (mut no, mut others) = around.listed.beside(db, source, batch, links, &rows).await?;
     let ends: Vec<(Uuid, Option<NaiveDate>)> = sqlx::query_as("SELECT id, ends_on FROM memberships.membership WHERE id = ANY($1) AND state <> 'ended'")
         .bind(asked.iter().map(|k| k.target).collect::<Vec<_>>())
         .fetch_all(db)
@@ -1545,24 +1643,43 @@ async fn keep(
     let ends_on = |r: &Row| r.text("ends_on").and_then(|d| d.parse::<NaiveDate>().ok());
     for k in asked {
         let id = &k.row.id;
-        let waits = found.waiting.iter().find(|a| a.number == *id);
-        // Days that the files call paid are asked about on their own.
-        let mut differs: Vec<_> = waits.into_iter().flat_map(|a| a.differs.iter().filter(|c| c.what != "billed_through").cloned()).collect();
+        let mut differs = others.remove(id).unwrap_or_default();
         if let Some((theirs, before)) = ends.get(&k.target).and_then(|here| Some((ends_on(k.row)?, *here))).filter(|(e, here)| here.is_none_or(|h| *e < h)) {
             let (what, before) = ("ends_on".into(), before.map_or("none".into(), |d| d.to_string()));
             differs.push(twice::ArrivalChange { what, before, now: theirs.to_string() });
         }
-        match found.refused.remove(id) {
-            _ if !differs.is_empty() => {
-                let message = format!("{CHANGED_HERE} In the files {}.", twice::in_words(&differs));
-                refused.push(Refused { line: k.row.line, id: id.clone(), column: None, message, kind: Some(CHANGED_HERE) });
+        let another = another(k);
+        if !differs.is_empty() {
+            let mut message = format!("{CHANGED_HERE} In the files {}.", twice::in_words(&differs));
+            if k.rest {
+                told.push(Told { kind: Some(CHANGED_HERE), ..say(k, message) });
+                continue;
             }
-            Some(Refusal { column, message, kind }) if waits.is_none() => {
-                refused.push(Refused { line: k.row.line, id: id.clone(), column: Some(column), message, kind: Some(kind) });
+            if let Some(another) = another {
+                message += &format!(" {another}");
             }
-            _ => counts.kept += 1,
+            refused.push(Refused { line: k.row.line, id: id.clone(), column: None, message, kind: Some(CHANGED_HERE) });
+        } else if let Some(Refusal { column, message, kind }) = no.remove(id) {
+            refused.push(Refused { line: k.row.line, id: id.clone(), column: Some(column), message, kind: Some(kind) });
+        } else if !k.rest {
+            counts.kept += 1;
+            told.extend(another.map(|message| say(k, message)));
         }
     }
+    Ok(())
+}
+
+/// Writes only the last billed day of memberships that were changed in Harbor. Their rows are not remembered as loaded, since nothing
+/// else in them was.
+async fn last_days(db: &mut PgConnection, rows: &[Ready<'_>]) -> Result<()> {
+    let days: Vec<Value> = rows.iter().map(|r| json!({ "id": r.target, "day": r.values["billed_through"] })).collect();
+    sqlx::query(
+        "UPDATE memberships.membership m SET billed_through = r.day, version = m.version + 1, updated_at = now()
+         FROM jsonb_to_recordset($1) r(id uuid, day date) WHERE m.id = r.id AND (m.billed_through IS NULL OR m.billed_through < r.day)",
+    )
+    .bind(json!(days))
+    .execute(db)
+    .await?;
     Ok(())
 }
 

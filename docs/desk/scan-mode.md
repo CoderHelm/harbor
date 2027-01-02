@@ -59,6 +59,7 @@ This computer stays signed in as you, and one press leads to the front desk. Whe
 
 | What you see | What to do |
 | --- | --- |
+| A grey head and shoulders where a photo should be | Nothing. The photo didn’t load, and they are checked in all the same. |
 | A loudspeaker with a cross | Press it. After the page was loaded again, a browser is silent until the first scan or press. |
 | This browser lets the screen go dark | Turn off sleep for the screen in the settings of the computer. |
 | **Checking** stays for some seconds | Harbor is still asking. After ten seconds without an answer, the member is sent to the front desk. |

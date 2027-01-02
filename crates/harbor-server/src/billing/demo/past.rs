@@ -7,7 +7,8 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Utc};
+use harbor_core::zone::Zone;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -86,6 +87,9 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.payout", "arrived_on created_at"),
     ("billing.payout_report", "arrived_at read_at"),
     ("billing.payout_usual", "first"),
+    ("billing.place", "sold_at"),
+    ("billing.place_end", "decided_at ended_at"),
+    ("billing.price", "created_at ended_at"),
     ("billing.proof_item", "asked_at"),
     ("billing.proof_run", "created_at finished_at updated_at"),
     ("billing.provider_account", "created_at payouts_to updated_at"),
@@ -95,7 +99,7 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.refund", "created_at settled_at"),
     ("billing.run", "asked_at created_at finished_at previewed_at reminded_at started_at told_at updated_at"),
     ("billing.run_item", "confirmed_at updated_at"),
-    ("billing.run_work", "updated_at"),
+    ("billing.run_work", "next_at still_since updated_at"),
     ("billing.settlement", "created_at"),
     ("billing.shared_fee", "ended_at made_at"),
     ("billing.shared_line", "placed_at"),
@@ -109,7 +113,8 @@ pub const MOVES: &[(&str, &str)] = &[
     ("billing.write_off", "created_at decided_at"),
 ];
 
-/// Days of the calendar: the months that are billed and the hour they are billed at, how long a card can be used, and since when a tax is asked for.
+/// Days of the calendar: the months that are billed and the hour they are billed at, how long a card can be used, since when a tax is asked for,
+/// the days of a program somebody has a place in, and the days a price is for sale.
 /// What another system says it did has the days that system gave.
 /// How far a provider's list has been read is about the provider, and the demo asks none.
 pub const STAYS: &[(&str, &str)] = &[
@@ -126,6 +131,8 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.old_payment", "created_at decided_at paid_on period_from period_to taken_at updated_at"),
     ("billing.owing", "method_until"),
     ("billing.payment_method", "expires_on"),
+    ("billing.place", "first_on last_on"),
+    ("billing.price", "sold_from sold_to"),
     ("billing.proof_run", "next_run"),
     ("billing.provider_look", "created_at listed_to read_to updated_at worked_at"),
     ("billing.run", "due_at period_end period_start"),
@@ -174,10 +181,10 @@ impl Day {
     fn hour(self) -> u32 {
         if self.on.day() == 1 { 6 } else { 9 + (self.on.num_days_from_ce().unsigned_abs() * 5) % 7 }
     }
-    /// The minute this day's work is said to have begun. Today it is now.
-    fn at(self, now: NaiveDateTime) -> NaiveDateTime {
+    /// The minute this day's work is said to have begun. Today it is now, or the last minute that is still today at every club.
+    fn at(self, now: NaiveDateTime, last: NaiveDateTime) -> NaiveDateTime {
         let hour = NaiveTime::from_hms_opt(self.hour(), 4 + self.on.day() % 40, 0).unwrap_or_default();
-        if self.on == self.today { now } else { self.on.and_time(hour) }
+        if self.on == self.today { now.min(last) } else { self.on.and_time(hour) }
     }
 }
 
@@ -193,33 +200,67 @@ pub fn days(today: NaiveDate) -> Vec<Day> {
     all.into_iter().filter(|d| *d >= begins).map(|on| Day { on, today }).collect()
 }
 
+/// The last minute that is still this day at every club. For two hours each night it is over at some of them, and what is
+/// dated today cannot have happened later.
+pub fn last_minute<'a>(today: NaiveDate, zones: impl IntoIterator<Item = &'a str>) -> Option<DateTime<Utc>> {
+    let midnight = today.succ_opt()?.and_time(NaiveTime::MIN);
+    let ends = zones.into_iter().filter_map(|name| {
+        let zone = Zone::of_club(name);
+        // Where the clock skips midnight, the next day begins an hour later on it.
+        let begins = zone.from_local_datetime(&midnight).earliest().or_else(|| zone.from_local_datetime(&(midnight + TimeDelta::hours(1))).earliest())?;
+        Some(begins.to_utc() - TimeDelta::minutes(1))
+    });
+    ends.min()
+}
+
 /// What was there before the work began, and how far the last day was moved so far.
 pub struct Past {
     /// The lines of the activity and the events that were there before.
     before: Vec<Uuid>,
     zone: String,
+    /// See [`last_minute`].
+    last: DateTime<Utc>,
     /// How far this day's work is from where it belongs.
     away: Option<(TimeDelta, i64)>,
     moved: (TimeDelta, i64),
 }
 
 impl Past {
-    pub async fn begin(db: &mut PgConnection, zone: &str) -> Result<Self> {
+    pub async fn begin(db: &mut PgConnection, zone: &str, last: DateTime<Utc>) -> Result<Self> {
         let before = sqlx::query_scalar("SELECT id FROM platform.audit_log UNION ALL SELECT id FROM platform.outbox_event").fetch_all(db).await?;
-        Ok(Self { before, zone: zone.into(), away: None, moved: Default::default() })
+        Ok(Self { before, zone: zone.into(), last, away: None, moved: Default::default() })
     }
 
     /// Makes room for the work of a day: all that was done so far goes back by the days that lie between.
     pub async fn turn_to(&mut self, db: &PgPool, day: Day) -> Result<()> {
-        let now: NaiveDateTime =
-            sqlx::query_scalar("SELECT platform.local(now(), moments, offsets) FROM platform.zone WHERE name = $1").bind(&self.zone).fetch_one(db).await?;
-        let away = (day.at(now) - now, (day.on - now.date()).num_days());
+        let (now, last) = self.clock(db).await?;
+        let away = (day.at(now, last) - now, (day.on - now.date()).num_days());
         if let Some(was) = self.away {
-            let by = (was.0 - away.0, was.1 - away.1);
-            move_all(db, &self.zone, by, &self.before).await?;
-            self.moved = (self.moved.0 + by.0, self.moved.1 + by.1);
+            self.go(db, (was.0 - away.0, was.1 - away.1)).await?;
         }
         self.away = Some(away);
+        Ok(())
+    }
+
+    /// Puts today's work where it belongs when it is not said to have happened now.
+    pub async fn today_is_done(&mut self, db: &PgPool) -> Result<()> {
+        let (now, last) = self.clock(db).await?;
+        let by = (now.min(last) - now, self.away.take().map_or(0, |away| away.1));
+        if by == Default::default() { Ok(()) } else { self.go(db, by).await }
+    }
+
+    /// Now, and the last minute of today, on the clock everything is moved by.
+    async fn clock(&self, db: &PgPool) -> Result<(NaiveDateTime, NaiveDateTime)> {
+        Ok(sqlx::query_as("SELECT platform.local(now(), moments, offsets), platform.local($2, moments, offsets) FROM platform.zone WHERE name = $1")
+            .bind(&self.zone)
+            .bind(self.last)
+            .fetch_one(db)
+            .await?)
+    }
+
+    async fn go(&mut self, db: &PgPool, by: (TimeDelta, i64)) -> Result<()> {
+        move_all(db, &self.zone, by, &self.before).await?;
+        self.moved = (self.moved.0 + by.0, self.moved.1 + by.1);
         Ok(())
     }
 
@@ -389,9 +430,48 @@ mod tests {
     fn the_work_of_a_day_is_done_while_the_club_is_open_and_today_is_now() {
         let now = d("2027-01-31").and_hms_opt(2, 7, 9).unwrap();
         for day in days(now.date()) {
-            let at = day.at(now);
+            let at = day.at(now, now.date().and_hms_opt(21, 59, 0).unwrap());
             assert_eq!(at.date(), day.on);
             assert!(day.on == now.date() && at == now || (6..=15).contains(&day.hour()), "{at}");
         }
+    }
+
+    #[test]
+    fn what_is_dated_a_day_happened_on_that_day_at_every_club() {
+        let zones: Vec<&str> = crate::demo::CLUBS.iter().map(|c| c.1).collect();
+        // The first of a month, days of a reminder, an ordinary one, and both changes of the clock.
+        for first in ["2027-01-01", "2027-01-04", "2027-01-08", "2027-01-15", "2027-01-19", "2027-03-13", "2027-03-14", "2027-11-06", "2027-11-07"] {
+            // From the evening until it is the next day everywhere, with 05:17 UTC among them.
+            for minutes in 0..=360 {
+                let now = d(first).and_hms_opt(0, 0, 0).unwrap().and_utc() + TimeDelta::minutes(25 * 60 + minutes);
+                let today = crate::demo::day_at(now);
+                let last = last_minute(today, zones.iter().copied()).unwrap();
+                // The clock all clubs count by meanwhile: the one where the day begins last.
+                let zone = Zone::of_club("America/Denver");
+                let on = |t: DateTime<Utc>| t.with_timezone(&zone).naive_local();
+                let mut before = None;
+                for day in days(today) {
+                    let at = zone.from_local_datetime(&day.at(on(now), on(last))).earliest().unwrap().to_utc();
+                    assert!(at <= now, "{now}: {} lies ahead", day.on);
+                    assert!(before < Some(at), "{now}: {} is before what it follows", day.on);
+                    before = Some(at);
+                    for name in &zones {
+                        assert_eq!(at.with_timezone(&Zone::of_club(name)).date_naive(), day.on, "{now} at a club in {name}");
+                    }
+                }
+                let over = zones.iter().any(|name| now.with_timezone(&Zone::of_club(name)).date_naive() > today);
+                assert!(if over { before == Some(last) } else { before > Some(now - TimeDelta::minutes(2)) }, "{now}: {before:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_day_ends_where_it_ends_first() {
+        let at = |day, zones: &[&str]| last_minute(d(day), zones.iter().copied()).unwrap().to_rfc3339();
+        assert_eq!(at("2027-01-01", &["America/Denver", "America/New_York", "America/Chicago"]), "2027-01-02T04:59:00+00:00");
+        // Between midnight and one in Chicago the day is over in New York as well, and there it ended first.
+        assert_eq!(at("2027-01-01", &["America/Denver", "America/Chicago"]), "2027-01-02T05:59:00+00:00");
+        // Clocks in Cairo go from midnight to one.
+        assert_eq!(at("2027-04-29", &["Africa/Cairo"]), "2027-04-29T21:59:00+00:00");
     }
 }

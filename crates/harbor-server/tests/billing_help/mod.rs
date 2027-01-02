@@ -4,12 +4,13 @@
 use std::panic::Location;
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Days, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Duration, Months, NaiveDate, Utc};
 use harbor::app::App;
 use harbor::billing::provider::{About, Notice, Outcome, sign_demo_notice};
 use harbor::imports::run_folder;
 use harbor_core::check::Folder;
 use harbor_core::membership::What;
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -23,6 +24,15 @@ pub fn month() -> (NaiveDate, NaiveDate) {
     let today = harbor::billing::settings::today("America/New_York");
     let first = today.with_day(1).unwrap();
     (first, first + Months::new(1) - chrono::Days::new(1))
+}
+
+/// No month ends in the middle of a test: in its last minute the test waits for the next one.
+async fn month_stays() {
+    let zone = Zone::of_club("America/New_York");
+    let month = |at: DateTime<Utc>| at.with_timezone(&zone).month();
+    while month(Utc::now()) != month(Utc::now() + Duration::minutes(1)) {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 /// The n-th day of this month.
@@ -156,6 +166,7 @@ pub fn club_files(name: &str, tokens: &[&str], billed_through: NaiveDate, ends_o
 
 /// `name` keeps clubs in one database apart.
 pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
+    month_stays().await;
     let files = club_files(name, tokens, month().0 - Days::new(1), None);
     let done = run_folder(&app, &files, name, false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
@@ -245,6 +256,25 @@ impl World {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         panic!("somebody is still at a run after half a minute: {held:?}");
+    }
+
+    /// Four workers go at one run at the same time. Only one at a time is at it. Whoever waits for that one for longer than a few
+    /// seconds gives up, and says false while somebody is left to bill, so on a slow machine only one of them has to come to the end.
+    pub async fn four_at_a_run(&self, run: Uuid) {
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let app = self.app.clone();
+                tokio::spawn(async move { harbor::billing::runs::bill(&crate::common::program(&app).await, run, None).await })
+            })
+            .collect();
+        let mut done = vec![];
+        for worker in workers {
+            done.push(worker.await.unwrap().unwrap());
+        }
+        assert!(done.contains(&true), "nobody came to the end of the run: {done:?}");
+        // To say false because something went wrong is another thing, and the run says so.
+        let failure = self.text("SELECT failure FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "{failure:?}: {done:?}");
     }
 
     /// Works this month out.

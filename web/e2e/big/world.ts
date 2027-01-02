@@ -79,11 +79,17 @@ export const coaches = Array.from({ length: 180 }, (_, n) => {
   };
 });
 const groupOf = (n: number) => (n < 2 ? "g0" : n < 6 || n === 10 || n === 18 ? "g1" : n > 10 && n < 16 ? "g3" : "g2");
+/** The Big Pool is divided into its eight lanes, and is not free while one of them is in use. */
+const partOf = (club: string, n: number) => {
+  const pool = `${club}-room-5`, lane = n - 18;
+  if (n === 5) return { rows: 1, across: 8, cells: [], touches: Array.from({ length: 8 }, (_, k) => `${club}-room-${k + 18}`) };
+  return lane >= 0 && lane < 8 ? { floor_id: pool, cells: [lane + 1], touches: [pool] } : { cells: [], touches: [] };
+};
 const setup = {
   busiest_club_id: "club-0-3", activity_kinds: [{ code: "class", name: "Class", books: "places" }], entitlements: [], hold_kinds: [], levels: [], qualifications: [], season_kinds: [], space_kinds: [], rules: [],
   groups: ["Cycling", "Mind and body", "Strength", "Pool and courts"].map((name, n) => ({ id: `g${n}`, name, version: 1 })),
   activities: classes.map((name, n) => ({ id: `act-${n}`, name, group_id: groupOf(n), kind: "class", capacity: 24, minutes: name.endsWith("60") ? 60 : 45, state: "offered", clubs: [], club_id: null, qualification_id: null, qualification_level: 1, rule_id: "r", turnover_minutes: 10, waitlist_size: 10, picks_spot: false, version: 1 })),
-  spaces: clubs.filter((c) => c.region === 0).flatMap((c) => Array.from({ length: 40 }, (_, n) => ({ id: `${c.id}-room-${n}`, club_id: c.id, name: n < 6 ? ["Ride Room", "Studio 1", "Studio 2", "Boxing Room", "Rowing Loft", "Big Pool"][n] : n < 18 ? `Court ${n - 5}` : n < 26 ? `Lane ${n - 17}` : `Studio ${n - 23}`, kind: "studio", state: "open", holds: 24, spots: [], version: 1 }))),
+  spaces: clubs.filter((c) => c.region === 0).flatMap((c) => Array.from({ length: 40 }, (_, n) => ({ id: `${c.id}-room-${n}`, club_id: c.id, name: n < 6 ? ["Ride Room", "Studio 1", "Studio 2", "Boxing Room", "Rowing Loft", "Big Pool"][n] : n < 18 ? `Court ${n - 5}` : n < 26 ? `Lane ${n - 17}` : `Studio ${n - 23}`, kind: "studio", state: "open", holds: 24, spots: [], version: 1, ...partOf(c.id, n) }))),
 };
 
 const documents = ["Pool and gym waiver", "Membership agreement", "House rules", "Photo permission", "Health questions", "Junior code of conduct", "Climbing wall waiver", "Personal training terms", "Direct debit mandate", "Locker agreement", "Guest waiver", "Camp medical form", "Tennis league rules", "Data notice", "Sauna and spa rules"];
@@ -153,6 +159,10 @@ export const staff = byName(Array.from({ length: 6000 }, (_, n): Row & { name: s
 /** What no key can be given. */
 const forPeople = ["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
 const every_ = [...everything, "memberships.except", "billing.books", "schedule.own", "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"];
+const reads: Record<string, string[]> = {
+  "people.write": ["people.read"], "memberships.sell": ["memberships.read"], "memberships.write": ["memberships.read"], "memberships.except": ["memberships.read"], "billing.write": ["accounts.read"], "billing.refund": ["billing.read", "accounts.read"],
+  "schedule.write": ["schedule.read"], "bookings.write": ["schedule.read"], "content.write": ["content.read"], "content.publish": ["content.read"], "documents.write": ["documents.read"],
+};
 const roleOf = (id: string, name: string, about: string, permissions: string[], groups = 0) => ({ id, name, about, permissions, everything: id === "role-admin", offered: [], offered_away: [], people: id === "role-admin" ? 6 : staff.filter((s) => (s.role_id as string[]).includes(id)).length, groups, version: 1 });
 export const roleRows = [
   roleOf("role-admin", "Administrator", "Runs Harbor for every club.", every_), roleOf("role-manager", "Club manager", "Runs a club: its members, staff, classes and money.", everything, 12),
@@ -514,7 +524,7 @@ const KEPT = ["people", "unpaid", "invoices", "content", "prices", "club-hours",
 export function answer(method: string, address: string, body: string | null, role: Role = "regional-manager"): Said {
   const url = new URL(address, "http://x"), q = url.searchParams, path = url.pathname.replace("/v1/", ""), who = roles[role], may = who.at && new Set(who.at);
   const seen = clubs.filter((c) => !may || may.has(c.id)), sent = () => JSON.parse(body ?? "{}") as Record<string, unknown>, desk = role === "front-desk";
-  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views"], lists: KEPT, setup: { left: 0, finished: true }, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
+  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views", "members"], lists: KEPT, setup: { left: 0, finished: true }, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
   if (method === "GET" && path.startsWith("clubs/") && seen.some((c) => c.id === path.slice(6))) { const { region: _, ...c } = seen.find((x) => x.id === path.slice(6))!; return ok({ ...c, state: "open", country: regions[Number(c.id.split("-")[1])]![1], address: "1 Quay Street\nHarbour Point", version: 3 }); }
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
@@ -567,8 +577,8 @@ export function answer(method: string, address: string, body: string | null, rol
   }
   if (/^membership-changes\/change-\d+\/undo$/.test(path)) return ok(method === "GET" ? { currency: "USD", outlook: { moments: [], commitment_ends_on: null, ends_on: null, next_payment: { on: "2027-01-01", amount_minor: 12_900, parts: [] } } } : {});
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
-  if (path === "roles") return ok({ roles: roleRows, permissions: every_ });
-  if (path === "keys/permissions") return ok(every_.filter((p) => !forPeople.includes(p)).map((name) => ({ name, sensitive: !name.endsWith(".read"), needs_last_day: !name.endsWith(".read") })));
+  if (path === "roles") return ok({ roles: roleRows, permissions: every_, seen_with: Object.entries(reads).map(([permission, all]) => ({ permission, reads: all })) });
+  if (path === "keys/permissions") return ok(every_.filter((p) => !forPeople.includes(p)).map((name) => ({ name, sensitive: !name.endsWith(".read"), needs_last_day: !name.endsWith(".read"), seen_with: name === "access.manage" ? ["desk.use"] : (reads[name] ?? []) })));
   const one_ = path.match(/^staff\/(staff-\d+)$/) && staff.find((s) => s.id === path.slice(6));
   if (one_ && method === "GET") return ok(employee(one_));
   if (path === "schedule/setup") return ok(setup);

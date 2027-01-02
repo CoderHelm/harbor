@@ -7,9 +7,9 @@ import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useInstructors, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, kept, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
-import { dayOf, span } from "./plan";
+import { dayOf, edges, span } from "./plan";
 import { heardOf, TellCoaches } from "./tell";
 
 type Detail = Schemas["SessionDetail"];
@@ -18,7 +18,7 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 
 /** One class beside the timetable: who teaches it, who comes, and everything that can be done with it. */
 export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The class is looked for to book this person. */ guest?: Pick<Guest, "id" | "person" | "done">; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
-  const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
+  const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: async () => kept(await ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } }))) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover" | "book">();
   const who = guest?.person, writes = useMay("schedule.write") && !guest?.id, looks = useMay("schedule.read");
   const s = q.data, zone = useZone(s?.club_id);
@@ -31,7 +31,7 @@ export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The 
     >
       <Facts rows={[
         ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}>{looks ? <Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link> : x.name}{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{writes && live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live && s.needs_coach ? <><Problem>No coach</Problem>{writes && !over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
-        ["Room", s.space ?? "No room"],
+        ["Room", <>{s.space ?? "No room"}{live && s.space && edges(s, "this class").map((e) => <small key={e.key}>{e.says}.</small>)}</>],
         ["Status", s.state === "cancelled" ? <>Cancelled<small>{s.cancel_reason}</small></> : s.state === "planned" ? <>Planned<small>Only staff can see it.</small></> : "Published"],
         ["Free to cancel", live && s.state === "published" && !over && zone && `Until ${clubMoment(s.free_until, zone)}`],
         ["Note", s.note],

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -87,8 +87,27 @@ pub struct StaffMember {
     pub two_step: Option<bool>,
     /// What went wrong with their password account.
     pub problem: Option<String>,
+    /// The invitation to a password account, until they sign in for the first time.
+    pub invitation: Option<StaffInvitation>,
     pub version: i32,
 }
+
+#[derive(Serialize, ToSchema)]
+pub struct StaffInvitation {
+    /// `sending`, `sent`, `ended` when the first password no longer works, or `not_sent` when `problem` says what happened.
+    pub state: String,
+    /// When the last one went out. Null when none did, and when Harbor did not write the day down yet.
+    pub sent_at: Option<DateTime<Utc>>,
+    /// How long the first password in it works.
+    pub works_until: Option<DateTime<Utc>>,
+    /// When it can be sent again, when AWS sends no more until then. Null otherwise.
+    pub again_after: Option<DateTime<Utc>>,
+}
+
+/// How long the first password in an invitation works. The pool says the same.
+pub(crate) const FIRST_PASSWORD_LASTS: TimeDelta = TimeDelta::days(7);
+/// How often somebody can send one person the invitation again within an hour.
+const AGAIN_AN_HOUR: usize = 3;
 
 #[derive(FromRow)]
 struct Row {
@@ -105,6 +124,10 @@ struct Row {
     two_step: Option<bool>,
     problem: Option<String>,
     has_directory: bool,
+    by_password: bool,
+    sending: bool,
+    invitation_sent_at: Option<DateTime<Utc>>,
+    invitation_after: Option<DateTime<Utc>>,
     version: i32,
 }
 
@@ -112,6 +135,7 @@ const ROW: &str = "SELECT u.id, u.name, u.email, u.number, u.invited_to IS NOT N
     GREATEST(u.last_sign_in_at, (SELECT max(last_seen_at) FROM platform.staff_session WHERE staff_user_id = u.id)) AS last_seen_at, u.created_at AS added_at,
     (SELECT count(*) FROM platform.staff_session WHERE staff_user_id = u.id AND ended_at IS NULL AND expires_at > now()) AS open_sessions,
     (SELECT two_step FROM platform.staff_identity WHERE staff_user_id = u.id ORDER BY last_sign_in_at DESC LIMIT 1) AS two_step, u.problem, u.version,
+    COALESCE(u.invited_to = 'password', false) AS by_password, COALESCE(u.invitation_asked = u.asked, false) AS sending, u.invitation_sent_at, u.invitation_after,
     EXISTS (SELECT 1 FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = u.id AND p.on_at IS NOT NULL) AS has_directory
     FROM platform.staff_user u";
 
@@ -166,6 +190,19 @@ async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
         () if held.is_empty() => "waiting",
         () => "active",
     };
+    let works_until = r.invitation_sent_at.map(|at| at + FIRST_PASSWORD_LASTS);
+    let invitation = (state == "invited" && r.by_password).then(|| StaffInvitation {
+        state: match () {
+            () if r.sending => "sending",
+            () if r.problem.is_some() => "not_sent",
+            () if works_until.is_some_and(|until| until <= Utc::now()) => "ended",
+            () => "sent",
+        }
+        .into(),
+        sent_at: r.invitation_sent_at,
+        works_until,
+        again_after: r.invitation_after.filter(|_| !r.sending && r.problem.is_some()),
+    });
     Ok(StaffMember {
         id: r.id,
         name: r.name,
@@ -183,6 +220,7 @@ async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
         open_sessions: r.open_sessions,
         two_step: r.two_step,
         problem: r.problem,
+        invitation,
         version: r.version,
     })
 }
@@ -201,27 +239,43 @@ fn within(clubs: &Option<Vec<Uuid>>, s: &StaffMember) -> bool {
 
 /// Reads what became of changes to password accounts, of these people or of everyone.
 pub(crate) async fn settle(app: &App, ids: Option<&[Uuid]>) -> Result<()> {
-    let waiting: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT id, asked, updated_at < now() - interval '5 minutes' FROM platform.staff_user WHERE asked IS NOT NULL AND ($1::uuid[] IS NULL OR id = ANY($1))",
+    let waiting: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(
+        "SELECT id, asked, updated_at < now() - interval '5 minutes', COALESCE(invitation_asked = asked, false) FROM platform.staff_user WHERE asked IS NOT NULL AND ($1::uuid[] IS NULL OR id = ANY($1))",
     )
     .bind(ids)
     .fetch_all(&app.pool)
     .await?;
-    for (id, asked, late) in waiting {
-        let problem = match directory::answer_to(&app.files, asked).await? {
-            Some(a) => a.trouble.map(|t| t.text),
-            None if late => Some("Their password account was not changed in time. Try again.".into()),
+    for (id, asked, late, invited) in waiting {
+        let (problem, after) = match directory::answer_to(&app.files, asked).await? {
+            Some(a) => a.trouble.map_or((None, None), |t| (Some(t.text), t.after)),
+            None if late && invited => (Some(directory::UNSURE.into()), None),
+            None if late => (Some("Their password account was not changed in time. Try again.".into()), None),
             None => continue,
         };
-        sqlx::query("UPDATE platform.staff_user SET asked = NULL, problem = $3 WHERE id = $1 AND asked = $2")
-            .bind(id)
-            .bind(asked)
-            .bind(problem)
-            .execute(&app.pool)
-            .await?;
+        // The day it was asked for, because the answer may be read much later. Somebody who came in needs no invitation.
+        let sent = invited && problem.is_none();
+        sqlx::query(
+            "UPDATE platform.staff_user SET asked = NULL, problem = CASE WHEN $4 AND last_sign_in_at IS NOT NULL THEN NULL ELSE $3 END,
+               invitation_sent_at = CASE WHEN $5 THEN $6 ELSE invitation_sent_at END,
+               invitation_after = $7 WHERE id = $1 AND asked = $2",
+        )
+        .bind(id)
+        .bind(asked)
+        .bind(problem)
+        .bind(invited)
+        .bind(sent)
+        .bind(asked_at(asked))
+        .bind(after)
+        .execute(&app.pool)
+        .await?;
         directory::forget_answer(&app.files, asked).await?;
     }
     Ok(())
+}
+
+/// When a question was asked. Its id says so.
+fn asked_at(question: Uuid) -> DateTime<Utc> {
+    question.get_timestamp().and_then(|t| DateTime::from_timestamp(t.to_unix().0.cast_signed(), t.to_unix().1)).unwrap_or_else(Utc::now)
 }
 
 /// Everyone who can sign in, or could.
@@ -437,7 +491,7 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     };
     let id = Uuid::now_v7();
     let asked = (invited_to.as_deref() == Some(PASSWORD)).then(Uuid::now_v7);
-    sqlx::query("INSERT INTO platform.staff_user (id, email, name, invited_to, asked, number) VALUES ($1, $2, $3, $4, $5, $6)")
+    sqlx::query("INSERT INTO platform.staff_user (id, email, name, invited_to, asked, invitation_asked, number) VALUES ($1, $2, $3, $4, $5, $5, $6)")
         .bind(id)
         .bind(&email)
         .bind(name)
@@ -655,6 +709,63 @@ pub async fn second_step(State(app): State<App>, caller: Caller, Path(id): Path<
     Ok(answer)
 }
 
+/// Send the invitation to a password account again, with a new first password. The one before it stops working. Only for somebody
+/// who has not signed in yet, and at most three times in an hour. Only a person can do this.
+#[utoipa::path(post, path = "/v1/staff/{id}/invitation", operation_id = "inviteStaffAgain", tag = "Administration", params(("id" = Uuid, Path)),
+    responses((status = 202, body = StaffMember), (status = 409, body = Problem)))]
+pub async fn invite_again(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.clubs("staff.manage")?;
+    caller.person()?;
+    caller.just_proved()?;
+    settle(&app, Some(&[id])).await?;
+    let mut c = match change::begin(&app, &caller, &headers, &id, "inviteStaffAgain").await? {
+        Begin::New(c) => c,
+        Begin::Repeat(a) => return Ok(a),
+    };
+    let was = one(&mut c.tx, id, true).await?;
+    may_change(&mut c.tx, &caller, &was).await?;
+    if was.state == "off" {
+        return Err(Error::conflict("Their access is turned off. Turn it on first."));
+    }
+    if was.last_sign_in_at.is_some() {
+        return Err(Error::conflict("They have already signed in, so they need no invitation."));
+    }
+    let Some(invitation) = was.invitation.as_ref().filter(|_| app.sign_in.password.is_some()) else {
+        return Err(Error::conflict("They don't sign in with a password, so no email goes out. Send them the address of Harbor."));
+    };
+    if invitation.state == "sending" {
+        return Err(Error::conflict("The last invitation is still on its way. Look again in a minute."));
+    }
+    let (directory_only, tries): (bool, Vec<DateTime<Utc>>) = sqlx::query_as(
+        "SELECT (SELECT directory_only FROM platform.sign_in_setting), ARRAY(SELECT t FROM unnest(invitation_tries) t WHERE t > now() - interval '1 hour' ORDER BY t)
+         FROM platform.staff_user WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *c.tx)
+    .await?;
+    if directory_only {
+        return Err(Error::conflict("Staff sign in with the company directory only, so a password does not open Harbor."));
+    }
+    if tries.len() >= AGAIN_AN_HOUR {
+        return Err(Error::conflict("This invitation was sent again three times within an hour. Wait a while before you send another."));
+    }
+    let asked = Uuid::now_v7();
+    sqlx::query(
+        "UPDATE platform.staff_user SET asked = $2, invitation_asked = $2, invitation_tries = $3 || now(), problem = NULL, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(asked)
+    .bind(&tries)
+    .execute(&mut *c.tx)
+    .await?;
+    audit(&mut c.tx, &caller.actor(), "staff.invited_again", ("staff_user", id), None, None, None).await?;
+    let now = one(&mut c.tx, id, false).await?;
+    let answer = Answer::new(StatusCode::ACCEPTED, now.version, &now)?;
+    let answer = c.finish(&app, answer).await?;
+    app.ask(asked, Question::Account { act: Act::InviteAgain, username: was.email, name: was.name }).await?;
+    Ok(answer)
+}
+
 // ------------------------------------------------------------------- roles
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -685,6 +796,14 @@ pub struct Roles {
     pub roles: Vec<Role>,
     /// Every permission a role can have.
     pub permissions: Vec<String>,
+    /// What saving a role adds to these permissions, because nobody can use them without seeing what they change.
+    pub seen_with: Vec<SeenWith>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SeenWith {
+    pub permission: String,
+    pub reads: Vec<String>,
 }
 
 const ROLE: &str =
@@ -706,7 +825,9 @@ async fn role(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Role> {
 pub async fn roles(State(app): State<App>, caller: Caller) -> Result<Json<Roles>> {
     caller.clubs("staff.manage")?;
     let roles = sqlx::query_as(crate::db::fixed(format!("{ROLE} ORDER BY r.everything DESC, r.created_at, r.name"))).fetch_all(&app.pool).await?;
-    Ok(Json(Roles { roles, permissions: PERMISSIONS.iter().map(|p| p.to_string()).collect() }))
+    let words = |list: &[&str]| list.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    let seen_with = auth::SEEN_WITH.iter().map(|(p, reads)| SeenWith { permission: p.to_string(), reads: words(reads) }).collect();
+    Ok(Json(Roles { roles, permissions: words(PERMISSIONS), seen_with }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -714,6 +835,7 @@ pub struct RoleTerms {
     pub name: String,
     #[serde(default)]
     pub about: String,
+    /// What `seen_with` names for them is added when it is missing.
     pub permissions: Vec<String>,
 }
 
@@ -725,6 +847,8 @@ fn role_admin(caller: &Caller, body: Option<&mut RoleTerms>) -> Result<()> {
     if let Some(body) = body {
         body.name = body.name.trim().into();
         body.about = body.about.trim().into();
+        let reads: Vec<String> = body.permissions.iter().flat_map(|p| auth::seen_with(p)).map(|p| p.to_string()).collect();
+        body.permissions.extend(reads);
         body.permissions.sort();
         body.permissions.dedup();
         if body.name.is_empty() || body.name.len() > 80 {
@@ -746,6 +870,7 @@ fn same_name(e: sqlx::Error) -> Error {
             status: 409,
             detail: "There is already a role with that name.".into(),
             field: Some("name".into()),
+            blocked_by: None,
         })),
         Some(d) if d.is_foreign_key_violation() => Error::conflict("People or groups still have this role. Give them another one first."),
         _ => e.into(),

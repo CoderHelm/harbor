@@ -78,7 +78,7 @@ impl JoiningFee {
             Some(_) => ("price_changed", 409, format!("The joining fee is not the one that was shown any more. It is {now} now. Nothing was saved.")),
             None => ("invalid", 422, format!("There is a joining fee of {now}. Look at it first, and send back what the preview gives.")),
         };
-        Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown_joining_fee".into()) })))
+        Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown_joining_fee".into()), blocked_by: None })))
     }
 }
 

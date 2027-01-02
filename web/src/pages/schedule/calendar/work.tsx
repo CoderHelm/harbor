@@ -8,7 +8,7 @@ import { Button, Choose, DateField, Dialog, Effect, Failed, Field, PickerButton,
 import { ask, changeSession, fresh, longDay, putAhead, type useLists } from "../data";
 import { counted, heardOf, TellCoaches } from "../tell";
 import { type Clash, clash, clock, clockOf, dayOf, localOf, minutesOf, type Place, placeOf, type Session, startOf, type Timetable } from "../plan";
-import { bodyOf, couldTake, type Going, inTheWay, inTurn, moved, nearDay, onceDone, qualified, told, useOf } from "./plans";
+import { bodyOf, couldTake, type Going, inTheWay, inTurn, moved, nearDay, onceDone, qualified, told, undoing, useOf } from "./plans";
 
 export type Doing = "move" | "copy" | "coach" | "room" | "cancel";
 /** They are saved one after the other, so this many at once. */
@@ -26,11 +26,11 @@ export function useWork({ timetable, queryKey, lists, chosen, clear }: { timetab
   const names = useMemo(() => new Map(lists.coaches.map((c) => [c.id, c.name])), [lists.coaches]);
   const now = timetable ? minutesOf(timetable.now_local) : 0;
   const move = async (s: Session, to: Place, tell?: boolean) => {
-    putAhead(client, queryKey, { ...s, starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id, space: to.space_id ? lists.rooms.get(to.space_id) : null, staff: to.staff.map((id) => s.staff.find((x) => x.instructor_id === id) ?? { instructor_id: id, name: names.get(id) ?? "", role: "lead", away: false }) });
+    putAhead(client, queryKey, { ...s, starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id, ...lists.rooms.around(s, to.space_id), space: to.space_id ? lists.rooms.get(to.space_id) : null, staff: to.staff.map((id) => s.staff.find((x) => x.instructor_id === id) ?? { instructor_id: id, name: names.get(id) ?? "", role: "lead", away: false }) });
     try {
       const after = await changeSession(s, { ...bodyOf(s, to), tell_coaches: tell });
       fresh(client);
-      toast(`${s.name} is now ${longDay(dayOf(after.starts_local))}, ${words(startOf(after), after.minutes)}${after.space ? `, ${after.space}` : ""}.`, async () => { await changeSession(after, { ...bodyOf(after, placeOf(s)), tell_coaches: tell }); fresh(client); });
+      toast(`${s.name} is now ${longDay(dayOf(after.starts_local))}, ${words(startOf(after), after.minutes)}${after.space ? `, ${after.space}` : ""}.`, async () => { await changeSession(after, { ...undoing(after, s), tell_coaches: tell }); fresh(client); });
     } catch (e) {
       putAhead(client, queryKey, s);
       fresh(client);
@@ -45,7 +45,7 @@ export function useWork({ timetable, queryKey, lists, chosen, clear }: { timetab
     else if (counted(s) && startOf(s) > now) setAsking({ kind: "one", s, to });
     else void move(s, to);
   };
-  const check = (s: Session | undefined, to: Place) => (timetable ? clash(timetable, { id: s?.id ?? "", turnover_minutes: s?.turnover_minutes ?? 0, staff: teaching(to.staff, names) }, to, lists.rooms) : null);
+  const check = (s: Session | undefined, to: Place) => (timetable ? clash(timetable, { id: s?.id ?? "", ...(s ? lists.rooms.around(s, to.space_id) : lists.rooms.usual("", to.space_id)), staff: teaching(to.staff, names) }, to, lists.rooms) : null);
   const dialogs: ReactNode = !asking || !timetable ? null : asking.kind === "one"
     ? <One {...asking} lists={lists} names={names} onClose={() => setAsking(undefined)} onSave={(tell) => { setAsking(undefined); void move(asking.s, asking.to, tell); }} />
     : <Many key={asking.what} {...asking} timetable={timetable} lists={lists} names={names} now={now} onClose={() => setAsking(undefined)} onDone={() => { setAsking(undefined); clear(); }} />;
@@ -107,7 +107,7 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
   const stops = useMemo(() => {
     const stop = new Map<string, string>(), hits = new Map<string, Clash>();
     // Copies are new classes beside the ones that are there.
-    if (what === "copy") for (const g of going) { const hit = clash(t, { id: "", turnover_minutes: g.s.turnover_minutes, staff: teaching(g.to.staff, names) }, g.to, lists.rooms); if (hit) hits.set(g.s.id, hit); }
+    if (what === "copy") for (const g of going) { const hit = clash(t, { id: "", ...lists.rooms.around(g.s, g.to.space_id), staff: teaching(g.to.staff, names) }, g.to, lists.rooms); if (hit) hits.set(g.s.id, hit); }
     else if (what !== "cancel") for (const [id, hit] of inTheWay(t, going.filter((g) => !out.has(g.s.id) && g.s.state !== "cancelled"), lists.rooms, names)) hits.set(id, hit);
     for (const { s, to } of going) {
       const hit = hits.get(s.id);
@@ -138,7 +138,7 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
     if (what === "cancel") { await each(s.id, (key) => ask(api.POST("/v1/schedule/sessions/{id}/cancel", { params: { path: { id: s.id } }, headers: key, body: { reason, ...hears } }))); return undefined; }
     if (what !== "copy") return changeSession(s, { ...bodyOf(s, to), ...hears });
     await each(s.id, (key) => ask(api.POST("/v1/schedule/sessions", { headers: key, body: {
-      activity_id: s.activity_id, club_id: s.club_id, space_id: to.space_id, minutes: s.minutes, capacity: s.capacity, turnover_minutes: s.turnover_minutes, waitlist_size: s.waitlist_size, title: s.title, note: s.note,
+      activity_id: s.activity_id, club_id: s.club_id, space_id: to.space_id, minutes: s.minutes, capacity: s.capacity, ...lists.rooms.around(s, to.space_id), waitlist_size: s.waitlist_size, title: s.title, note: s.note,
       staff: to.staff.map((id) => { const x = s.staff.find((w) => w.instructor_id === id); return { instructor_id: id, role: !x || x.role === "cover" ? "lead" : x.role, reason: x?.reason }; }), starts_local: localOf(to.start), publish: false,
     } })));
     return undefined;
@@ -155,7 +155,7 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
     if (good) toast(`${many(good, "class is", "classes are")} ${done[what]}.`, after.length ? async () => {
       let left = 0;
       const back = setOf();
-      for (const x of after.toReversed()) { try { await changeSession(x.now, { ...bodyOf(x.now, placeOf(x.was)), ...back(x === after[0]) }); } catch { left++; } }
+      for (const x of after.toReversed()) { try { await changeSession(x.now, { ...undoing(x.now, x.was), ...back(x === after[0]) }); } catch { left++; } }
       fresh(client);
       if (left) throw new Error(`${many(left, "class", "classes")} could not be undone.`);
     } : undefined);
@@ -199,8 +199,8 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
 /** Another room or another coach for one that is in the way of something, where it stands. */
 function WayOut({ g: { s, to }, going, t, lists, names, onChoose }: { g: Going; going: Going[]; t: Timetable; lists: Lists; names: Map<string, string>; onChoose: (p: Partial<Place>) => void }) {
   const [room, its] = useMemo(() => {
-    const after = onceDone(t, going, names), alone = { ...s, staff: [] }, kind = lists.spaces.find((r) => r.id === s.space_id)?.kind;
-    if (to.space_id && clash(after, alone, { ...to, staff: [] }, lists.rooms)) return [true, lists.spaces.filter((r) => r.state === "open" && !clash(after, alone, { ...to, staff: [], space_id: r.id }, lists.rooms)).sort((a, b) => Number(b.kind === kind) - Number(a.kind === kind)).map((r) => ({ id: r.id, name: r.name }))] as const;
+    const after = onceDone(t, going, lists.rooms, names), alone = (space: string | null) => ({ ...s, ...lists.rooms.around(s, space), staff: [] }), kind = lists.spaces.find((r) => r.id === s.space_id)?.kind;
+    if (to.space_id && clash(after, alone(to.space_id), { ...to, staff: [] }, lists.rooms)) return [true, lists.spaces.filter((r) => r.state === "open" && !clash(after, alone(r.id), { ...to, staff: [], space_id: r.id }, lists.rooms)).sort((a, b) => Number(b.kind === kind) - Number(a.kind === kind)).map((r) => ({ id: r.id, name: r.name }))] as const;
     const at = localOf(to.start);
     return [false, couldTake({ ...s, starts_local: at, on_date: dayOf(at) }, after, useOf(after), lists.coaches, lists.setup?.activities.find((a) => a.id === s.activity_id)).filter((c) => !to.staff.includes(c.id)).map((c) => ({ id: c.id, name: c.name }))] as const;
   }, [s, to, going, t, lists.spaces, lists.coaches, lists.setup, lists.rooms, names]);

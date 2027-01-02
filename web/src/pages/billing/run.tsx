@@ -3,7 +3,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useDay, useOnly, useZone } from "../../club";
-import { count, date, local, many, momentIn, money, month, soonIn } from "../../format";
+import { clockIn, count, date, local, many, momentIn, money, month, sameClock, soonIn, zoneName } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { Credit, feeWords, SettleFee, settles } from "./account";
 import { billsItself, NotByItself, PriceQuestion, PriceQuestions, Reasons } from "./by-itself";
@@ -84,7 +84,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, day, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
       {p && zone && r.kind === "bill" && r.state === "ready" && <NotByItself plan={p} club={{ id: r.club_id, time_zone: zone }} />}
-      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}{r.tries_again_at && zone && ` Trying again at ${clockIn(r.tries_again_at, zone)}${sameClock(r.tries_again_at, zone) ? "" : ` ${zoneName(r.tries_again_at, zone)}`}.`}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
       {r.state === "ready" && r.cannot_charge && !r.stopped && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
       {r.no_last_day > 0 && <Now title={`${many(r.no_last_day, "membership")} without a last billed day`}><p>{r.no_last_day === 1 ? "It" : "They"} came from another system, and nobody has said until when that system billed {r.no_last_day === 1 ? "it" : "them"}. Harbor bills nothing for {r.no_last_day === 1 ? "it" : "them"} until then. <Link to={`/unbilled?club=${r.club_id}`}>See who</Link></p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
@@ -135,7 +135,7 @@ function Actions({ run: r, named, plan: p, known }: { run: Run; named: string; p
   const location = useLocation(), [asking, setAsking] = useState<"start" | "few" | "drop" | "again" | undefined>(r.state === "ready" && (location.state as { start?: boolean } | null)?.start ? "start" : undefined);
   const act = useDo(
     (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
-    (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
+    (now) => { setAsking(undefined); toast({ running: r.state === "running" ? "Trying again now." : "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
   const [, setParams] = useSearchParams();
@@ -155,6 +155,7 @@ function Actions({ run: r, named, plan: p, known }: { run: Run; named: string; p
       {r.state === "ready" && waits && approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button>}
       {r.state === "ready" && known && starts && !hidden && <Button kind="blue" onClick={begin.do}>{begin.name}</Button>}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
+      {r.state === "running" && r.tries_again_at && <Button kind="blue" busy={act.isPending} onClick={does("resume")}>Try now</Button>}
       {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={r.refused ? () => setAsking("again") : does("resume")}>Go on billing</Button>}
       {asking === "again" && <WorksAgain club={r.club_id} onClose={() => setAsking(undefined)} />}
       {asking === "start" && (

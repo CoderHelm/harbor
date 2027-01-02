@@ -267,6 +267,33 @@ pub(crate) async fn harbor_is_right(db: &mut PgConnection, source: &str, said: &
     Ok(found.into_iter().collect())
 }
 
+/// Of these last billed days in files, each with whether it is later than what Harbor billed, the ones a person is asked about or has
+/// answered for.
+pub(crate) async fn heard(db: &mut PgConnection, source: &str, asks: bool, days: &[(Uuid, NaiveDate, bool)]) -> Result<HashSet<(Uuid, NaiveDate)>> {
+    if days.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let (ids, to, later) = days.iter().fold((Vec::new(), Vec::new(), Vec::new()), |(mut ids, mut to, mut later), d| {
+        ids.push(d.0);
+        to.push(d.1);
+        later.push(d.2);
+        (ids, to, later)
+    });
+    let found: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT f.id, f.day FROM unnest($2::uuid[], $3::date[], $4::boolean[]) f(id, day, later) JOIN memberships.membership m ON m.id = f.id JOIN billing.account a ON a.id = m.account_id
+         WHERE $5 AND f.later AND platform.billed_by_harbor(m.club_id, a.person_id) AND platform.harbor_began(m.club_id, a.person_id)
+           OR EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.membership_id = f.id AND s.source = $1 AND s.paid_to = f.day AND s.answered_at IS NOT NULL)",
+    )
+    .bind(source)
+    .bind(ids)
+    .bind(to)
+    .bind(later)
+    .bind(asks)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
 /// Days of a membership that files call paid, while Harbor has not billed them or has billed them too.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct DaysSaidPaid {

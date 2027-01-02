@@ -40,12 +40,18 @@ impl Visitor {
         it
     }
     async fn ask(&mut self, method: &str, path: &str, body: Option<Value>, token: Option<&str>) -> Reply {
+        self.ask_with(method, path, body, token, &[]).await
+    }
+    async fn ask_with(&mut self, method: &str, path: &str, body: Option<Value>, token: Option<&str>, more: &[(&str, String)]) -> Reply {
         let mut r = Request::builder().method(method).uri(path).header("x-harbor-request", "1").header("content-type", "application/json");
         if !self.cookies.is_empty() {
             r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
-        if path == "/v1/invoices" {
+        if path.starts_with("/v1/invoices") {
             r = r.header("idempotency-key", Uuid::now_v7().to_string());
+        }
+        for (name, value) in more {
+            r = r.header(*name, value);
         }
         if let Some(token) = token {
             r = r.header(header::AUTHORIZATION, format!("Bearer {token}"));
@@ -74,12 +80,18 @@ impl Visitor {
     }
     async fn get(&mut self, path: &str) -> Value {
         let reply = self.mine("GET", path, Value::Null).await;
-        assert_eq!(reply.status, 200, "{path}: {:?}", reply.body);
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
         reply.body
     }
     async fn mine(&mut self, method: &str, path: &str, body: Value) -> Reply {
         let token = self.token.clone();
         self.ask(method, &format!("/v1/demo/me{path}"), (!body.is_null()).then_some(body), token.as_deref()).await
+    }
+    /// The member changes their own details, as they were at this version.
+    async fn change(&mut self, version: &Value, body: Value) -> Reply {
+        let token = self.token.clone();
+        let more = [("if-match", format!("\"{version}\"")), ("idempotency-key", Uuid::now_v7().to_string())];
+        self.ask_with("PATCH", "/v1/demo/me", Some(body), token.as_deref(), &more).await
     }
     async fn place(&self, main: &App) -> App {
         let places = Places::new(main.clone(), 2, 1);
@@ -126,11 +138,17 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
     .collect();
     all.push(("GET", format!("/classes?club_id={some}")));
     all.push(("GET", format!("/classes/{some}/cover")));
+    all.push(("GET", format!("/classes/fits?club_id={some}")));
     all.push(("GET", format!("/clubs/{some}/today")));
+    all.push(("GET", format!("/look?club_id={some}")));
+    all.push(("GET", format!("/images/{some}/800")));
+    all.push(("GET", format!("/coach-photos/{some}")));
     all.push(("GET", format!("/documents/{some}/file")));
     all.push(("GET", format!("/receipts/{some}")));
+    all.push(("GET", format!("/receipts/{some}/file")));
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
+    all.push(("PATCH", String::new()));
     for path in ["/bookings", "/sign-links", "/payments", "/card"] {
         all.push(("POST", path.into()));
     }
@@ -149,7 +167,6 @@ async fn no_other_install_has_a_members_side(pool: PgPool) {
     let staff = common::someone(&main, &["people.read"]).await;
     for client in [&visitor, &staff] {
         assert_eq!(client.send("POST", "/v1/demo/member", Some(json!({}))).await.status, 404);
-        assert_eq!(client.get("/v1/demo/pictures/pool").await.status, 404);
         for (method, path) in everything(Uuid::now_v7()) {
             let reply = client.send(method, &format!("/v1/demo/me{path}"), (method != "GET").then(|| json!({}))).await;
             assert_eq!(reply.status, 404, "{method} {path}: {:?}", reply.body);
@@ -243,6 +260,170 @@ async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_changes_how_the_club_reaches_them(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo).await, Visitor::new(&demo).await);
+    a.member().await;
+    b.member().await;
+    let (was, others) = (a.get("").await, b.get("").await);
+    let id = uuid(&was["id"]);
+    let home = json!({ "line1": "9 Mole Street", "line2": null, "city": "Tidewater", "region": "NY", "postal_code": "10011", "country": "US" });
+
+    // Nothing is taken without the version that was read, and nothing of a change that is refused.
+    let wanted = json!({ "phone": "+1 212 555 0177", "address": home });
+    assert_eq!(a.mine("PATCH", "", wanted.clone()).await.status, 428);
+    assert_eq!(a.change(&was["version"], json!({ "phone": "call me", "address": home })).await.body["field"], "phone");
+    assert_eq!(a.change(&was["version"], json!({ "phone": "+1 212 555 0177", "address": { "city": "Tidewater" } })).await.body["field"], "address");
+    assert_eq!(a.get("").await, was);
+
+    let done = a.change(&was["version"], wanted).await;
+    assert_eq!(done.status, 200, "{:?}", done.body);
+    assert_eq!((&done.body["phone"], &done.body["address"]), (&json!("+12125550177"), &home));
+    assert_eq!(a.change(&was["version"], json!({ "phone": "" })).await.status, 412);
+
+    // The staff have it at once, and who did it.
+    let seen = a.staff("GET", &format!("/v1/people/{id}"), Value::Null).await.body;
+    let of = |kind: &str| seen["contacts"].as_array().unwrap().iter().find(|c| c["kind"] == kind).cloned().unwrap();
+    assert_eq!(of("phone")["value"], "+12125550177");
+    assert_eq!((&of("address")["line1"], &of("address")["city"]), (&json!("9 Mole Street"), &json!("Tidewater")));
+    let place = a.place(&main).await;
+    let by: Value =
+        sqlx::query_scalar("SELECT actor FROM platform.audit_log WHERE action = 'person.updated' AND person_id = $1 ORDER BY occurred_at DESC LIMIT 1")
+            .bind(id)
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    assert_eq!(by["kind"], "member", "{by}");
+
+    // The name, the birth date and the email are the club's to change. They are not taken from here, and no other copy has any of it.
+    let now = a.get("").await;
+    a.change(&now["version"], json!({ "first_name": "Zed", "last_name": "Zed", "birth_date": "2001-01-01", "email": "zed@example.com" })).await;
+    let still = a.get("").await;
+    for kept in ["first_name", "last_name", "birth_date", "email", "version"] {
+        assert_eq!(still[kept], now[kept], "{kept}");
+    }
+    assert_eq!(b.get("").await, others);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_sees_the_club_the_way_the_staff_set_it(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let visit = a.member().await.body;
+    let club = visit["club"]["id"].as_str().unwrap().to_string();
+    let path = format!("/look?club_id={club}");
+    let first = a.get(&path).await;
+    assert_eq!(first, visit["look"], "the page starts with the look it will be told");
+    assert_eq!((&first["shades"], &first["logo"]), (&Value::Null, &Value::Null), "the demo has no color of its own");
+
+    assert_eq!(first["picture"], Value::Null, "and no picture");
+
+    // The library holds images, and a member learns of none of them, not even by its id.
+    let place = a.place(&main).await;
+    let (mark, room): (Uuid, Uuid) =
+        sqlx::query_as("SELECT (array_agg(id ORDER BY id))[1], (array_agg(id ORDER BY id))[2] FROM catalog.image WHERE state = 'ready'")
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    assert_eq!(a.mine("GET", &format!("/images/{mark}/800"), Value::Null).await.status, 404);
+
+    // Here members have pages, so staff are shown what changes them.
+    assert!(a.ask("GET", "/v1/session", None, None).await.body["has"].as_array().unwrap().contains(&json!("members")));
+    // Staff choose a color, a logo and a picture, and the member has them at once.
+    let ask = json!({ "club_id": club, "version": 0, "look": { "color": "#7a1420", "logo": mark, "picture": room } });
+    let more = [("idempotency-key", Uuid::now_v7().to_string())];
+    let saved = a.ask_with("PUT", "/v1/members/look", Some(ask), None, &more).await;
+    assert_eq!(saved.status, 200, "{:?}", saved.body);
+    let now = a.get(&path).await;
+    assert_eq!((&now["shades"]["light"]["button"], &now["logo"], &now["picture"]), (&json!("#7a1420"), &json!(mark), &json!(room)));
+    for id in [mark, room] {
+        let r = a.mine("GET", &format!("/images/{id}/800"), Value::Null).await;
+        assert_eq!((r.status.as_u16(), r.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+        assert!(r.headers[header::CACHE_CONTROL].to_str().unwrap().starts_with("private"));
+    }
+    assert_eq!(a.mine("GET", &format!("/look?club_id={}", Uuid::now_v7()), Value::Null).await.status, 404);
+
+    // What one visitor chose is nothing in the copy of another.
+    let mut b = Visitor::new(&demo).await;
+    let theirs = b.member().await.body;
+    for id in [mark, room] {
+        assert_eq!(b.mine("GET", &format!("/images/{id}/800"), Value::Null).await.status, 404);
+    }
+    assert_eq!(b.get(&format!("/look?club_id={}", theirs["club"]["id"].as_str().unwrap())).await, first);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_sees_of_a_coach_only_what_the_coach_agreed_to(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let place = a.place(&main).await;
+    // A coach with a class in the days that the member reads, and the photo that staff have of them.
+    let coach: Uuid = sqlx::query_scalar(
+        "SELECT i.id FROM bookings.instructor i JOIN bookings.session_staff st ON st.instructor_id = i.id AND st.removed_at IS NULL JOIN bookings.session s ON s.id = st.session_id
+         JOIN bookings.activity a ON a.id = s.activity_id WHERE s.club_id = $1::uuid AND s.state = 'published' AND s.offering_id IS NULL AND s.starts_at BETWEEN now() + interval '1 day' AND now() + interval '5 days' AND a.name = 'Boxing Basics' LIMIT 1",
+    )
+    .bind(Uuid::parse_str(&club).unwrap())
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    let photo = Uuid::now_v7();
+    place.files.put(&format!("photos/{photo}"), include_bytes!("../src/content/photos/studio.jpg").to_vec()).await.unwrap();
+    let start = "UPDATE bookings.instructor SET photo_key = $2, member_text = 'I teach boxing.', adult = true, agreed_photo_key = $2, agreed_text = 'I teach boxing.', members_agreed_at = now(), staff_user_id = coalesce(staff_user_id, (SELECT u.id FROM platform.staff_user u WHERE NOT EXISTS (SELECT 1 FROM bookings.instructor o WHERE o.staff_user_id = u.id) LIMIT 1)) WHERE id = $1";
+    let all = format!("/classes?club_id={club}");
+    let shown = async |a: &mut Visitor| {
+        let classes = a.get(&all).await;
+        let mut of: Vec<(Value, Value)> = classes["classes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"] == "Boxing Basics")
+            .map(|c| (c["coach_text"].clone(), c["coach_photo"].clone()))
+            .collect();
+        of.retain(|x| !x.0.is_null() || !x.1.is_null());
+        of.first().cloned().unwrap_or_default()
+    };
+    let (none, whole) = ((Value::Null, Value::Null), (json!("I teach boxing."), json!(photo)));
+    let sees = async |a: &mut Visitor| a.mine("GET", &format!("/coach-photos/{photo}"), Value::Null).await.status.as_u16();
+    let back = async || sqlx::query(start).bind(coach).bind(format!("photos/{photo}")).execute(&place.pool).await.unwrap();
+    back().await;
+    assert_eq!((shown(&mut a).await, sees(&mut a).await), (whole.clone(), 200));
+
+    // Each of these leaves the name alone, whatever the coach agreed to.
+    for (what, change) in [
+        ("under 18", "adult = false"),
+        ("nobody said how old", "adult = NULL"),
+        ("no sign-in", "staff_user_id = NULL"),
+        ("no longer teaches", "state = 'left'"),
+        ("no yes", "members_agreed_at = NULL, agreed_text = NULL, agreed_photo_key = NULL"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE bookings.instructor SET {change} WHERE id = $1"))).bind(coach).execute(&place.pool).await.unwrap();
+        assert_eq!((shown(&mut a).await, sees(&mut a).await), (none.clone(), 404), "{what}");
+        sqlx::query("UPDATE bookings.instructor SET state = 'active' WHERE id = $1").bind(coach).execute(&place.pool).await.unwrap();
+        back().await;
+    }
+    // Words and a photo that were put under a yes are not shown, also when they came in the same second.
+    sqlx::query("UPDATE bookings.instructor SET member_text = 'Something else.' WHERE id = $1").bind(coach).execute(&place.pool).await.unwrap();
+    assert_eq!(shown(&mut a).await, (Value::Null, json!(photo)));
+    sqlx::query("UPDATE bookings.instructor SET photo_key = 'photos/' || gen_random_uuid() WHERE id = $1").bind(coach).execute(&place.pool).await.unwrap();
+    assert_eq!((shown(&mut a).await, sees(&mut a).await), (none.clone(), 404));
+    back().await;
+
+    // The club can turn it off.
+    sqlx::query("UPDATE members.look SET settings = settings - 'coaches'").execute(&place.pool).await.unwrap();
+    assert_eq!((shown(&mut a).await, sees(&mut a).await), (none, 404));
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
     let main = app(pool);
     keep(&main, &limits(), true).await.unwrap();
@@ -281,6 +462,9 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
         ("POST", "/sign-links".into(), json!({ "person_id": person })),
         ("GET", format!("/documents/{}/file", Uuid::now_v7()), Value::Null),
         ("GET", format!("/receipts/{bill}"), Value::Null),
+        ("GET", format!("/receipts/{bill}/file"), Value::Null),
+        ("GET", format!("/entry-code?person_id={person}"), Value::Null),
+        ("GET", format!("/classes/fits?club_id={at}&person_id={person}"), Value::Null),
         ("POST", "/payments".into(), json!({ "club_id": at, "invoice_id": bill, "amount_minor": 100 })),
     ] {
         let reply = a.mine(method, &path, body).await;
@@ -329,6 +513,14 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
     // What waits for whoever comes in.
     let begun = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().clone();
     assert!(begun.iter().filter(|b| b["state"] == "booked" && b["person_id"] == json!(me)).count() >= 2, "{begun:?}");
+    assert!(begun.iter().any(|b| b["state"] == "waiting"), "{begun:?}");
+    // Nobody is at two places at once, and where they wait for a place counts as well.
+    let at = |b: &Value, name: &str| b[name].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    for (n, one) in begun.iter().enumerate() {
+        for other in begun[n + 1..].iter().filter(|o| o["person_id"] == one["person_id"]) {
+            assert!(at(one, "ends_at") <= at(other, "starts_at") || at(other, "ends_at") <= at(one, "starts_at"), "{one:?} {other:?}");
+        }
+    }
 
     // Booked by the member, seen by the staff.
     let days = a.get(&format!("/classes?club_id={club}")).await;
@@ -416,6 +608,357 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
     let code = a.mine("GET", "/entry-code", Value::Null).await;
     assert_eq!(code.headers[header::CACHE_CONTROL], "no-store");
     assert!(code.body["picture"].as_str().unwrap().contains("<svg") && !code.body["code"].as_str().unwrap().is_empty());
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_parent_shows_the_code_of_a_child_and_of_nobody_else(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let place = a.place(&main).await;
+    let me = a.get("").await["id"].clone();
+    let household = a.get("/household").await;
+    let may = |c: &Value| c["rights"].as_array().unwrap().contains(&json!("book_for"));
+    let child = household.as_array().unwrap().iter().find(|c| may(c)).expect("a child of the member")["id"].clone();
+    let of = |who: &Value| format!("/entry-code?person_id={}", who.as_str().unwrap());
+
+    let own = a.get("/entry-code").await;
+    assert_eq!((&own["person_id"], &own["people"][0]), (&me, &me));
+    assert!(own["people"].as_array().unwrap().contains(&child), "{own:?}");
+    let first = a.mine("GET", &of(&child), Value::Null).await;
+    assert_eq!((first.status.as_u16(), &first.body["person_id"]), (200, &child));
+    assert_eq!(first.headers[header::CACHE_CONTROL], "no-store");
+    // The desk reads the child from it, and not the parent.
+    let (desk, club): (Uuid, Uuid) =
+        sqlx::query_as("SELECT x.id, x.club_id FROM access.point x JOIN people.person p ON p.home_club_id = x.club_id WHERE p.id = $1 AND x.kind = 'desk' AND x.closed_at IS NULL LIMIT 1")
+            .bind(uuid(&child))
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    let scan = a.staff("POST", "/v1/desk/scan", json!({ "club_id": club, "point_id": desk, "text": first.body["code"] })).await;
+    assert_eq!((scan.status.as_u16(), &scan.body["card"]["person_id"]), (200, &child), "{:?}", scan.body);
+
+    // Activity names the parent, and once for as long as the page is open.
+    assert_eq!(a.mine("GET", &of(&child), Value::Null).await.status, 200);
+    let shown: Vec<(Value, Uuid)> =
+        sqlx::query_as("SELECT actor, person_id FROM platform.audit_log WHERE action = 'entry_code.shown'").fetch_all(&place.pool).await.unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!((&shown[0].0["id"], &shown[0].0["kind"], json!(shown[0].1)), (&me, &json!("member"), child.clone()));
+
+    // Somebody who is not there, another adult, and a child without the right all read the same.
+    let adult: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE id <> $1 AND status = 'active' AND birth_date < current_date - 7300 LIMIT 1")
+        .bind(uuid(&me))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    let none = a.mine("GET", &of(&json!(Uuid::now_v7())), Value::Null).await;
+    assert_eq!(none.status, 404);
+    assert_eq!(a.mine("GET", &of(&json!(adult)), Value::Null).await.body, none.body);
+    sqlx::query("UPDATE people.relationship SET rights = array_remove(rights, 'book_for') WHERE from_person_id = $1")
+        .bind(uuid(&me))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    assert_eq!(a.mine("GET", &of(&child), Value::Null).await.body, none.body);
+    assert_eq!(a.get("/entry-code").await["people"], json!([me]));
+    end(&main).await;
+}
+
+/// For every class of two weeks and everybody the member may book for: what the list of fitting classes says, and what the page of the
+/// class and the desk say. A full class and one that cannot be booked yet still fit.
+async fn same_as_the_class(a: &mut Visitor, club: &str) -> (usize, usize) {
+    const DECIDE: [&str; 6] = ["age", "no_birth_date", "plan_closed", "not_covered", "members_only", "staff_only"];
+    let start = a.get(&format!("/classes?club_id={club}")).await["from"].as_str().unwrap().parse::<chrono::NaiveDate>().unwrap();
+    let span = format!("club_id={club}&from={start}&to={}", start + chrono::Days::new(13));
+    let classes = a.get(&format!("/classes?{span}")).await;
+    let people: Vec<Value> = a.get("/entry-code").await["people"].as_array().unwrap().clone();
+    let mut fits = Vec::new();
+    for p in &people {
+        let found = a.get(&format!("/classes/fits?{span}&person_id={}", p.as_str().unwrap())).await;
+        fits.push(found["class_ids"].as_array().unwrap().clone());
+    }
+    let (mut yes, mut no) = (0, 0);
+    for c in classes["classes"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        let cover = a.get(&format!("/classes/{id}/cover")).await;
+        assert_eq!(cover.as_array().unwrap().len(), people.len());
+        for (person, fits) in people.iter().zip(&fits) {
+            let fits = fits.contains(&c["id"]);
+            let said = cover.as_array().unwrap().iter().find(|x| x["person_id"] == *person).unwrap();
+            let stands = if said["covered"] == true {
+                true
+            } else {
+                let check = a.staff("GET", &format!("/v1/bookings/check?session_id={id}&person_id={}", person.as_str().unwrap()), Value::Null).await;
+                !check.body["refusals"].as_array().unwrap().iter().any(|r| DECIDE.contains(&r["code"].as_str().unwrap()))
+            };
+            assert_eq!(fits, stands, "{} on {}: {said:?}", c["name"], c["date"]);
+            // What cancelling late costs is said for this person, by what they pay with.
+            let pack = said["by"].as_str().is_some_and(|b| b.ends_with(" left"));
+            let costs =
+                c["late_cost"].as_str().filter(|_| said["covered"] == true).and_then(|all| match all.strip_suffix("the session if you book with a pack.") {
+                    Some(act) => pack.then(|| format!("{act}a visit.")),
+                    None => Some(all.to_string()),
+                });
+            assert_eq!(said["late_cost"], json!(costs), "{} on {}: {said:?}", c["name"], c["date"]);
+            if fits { yes += 1 } else { no += 1 }
+        }
+    }
+    (yes, no)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_fits_says_the_same_as_the_class(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let place = a.place(&main).await;
+    let (yes, no) = same_as_the_class(&mut a, &club).await;
+    assert!(yes > 0 && no > 0, "{yes} fit and {no} do not");
+
+    // A plan for some hours only, a freeze in the middle, a pack, and classes that ask for more.
+    let run = async |sql: &'static str| sqlx::query(sql).bind(uuid(&json!(club))).execute(&place.pool).await.unwrap();
+    run("INSERT INTO access.plan_access (id, plan_id, every_club, opens, closes) SELECT gen_random_uuid(), id, false, 540, 1020 FROM catalog.plan WHERE $1::uuid IS NOT NULL").await;
+    run("UPDATE bookings.booking_rule SET who = 'members' WHERE $1::uuid IS NOT NULL AND is_default").await;
+    same_as_the_class(&mut a, &club).await;
+    run("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) SELECT gen_random_uuid(), m.id, platform.today($1) + 4, platform.today($1) + 8 FROM memberships.membership m
+         JOIN billing.account a ON a.id = m.account_id WHERE platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'there' AND m.club_id = $1
+           AND m.state = 'active' AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND coalesce(f.ends_on, 'infinity') >= platform.today($1))")
+    .await;
+    let me = uuid(&a.get("").await["id"]);
+    sqlx::query("INSERT INTO bookings.pack (id, person_id, name, entitlement, sessions, used, expires_on) SELECT gen_random_uuid(), $1, 'Ten classes', code, 10, 3, current_date + 6 FROM bookings.entitlement")
+        .bind(me)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    same_as_the_class(&mut a, &club).await;
+
+    // One question is for two weeks at most.
+    let today: chrono::NaiveDate = a.get(&format!("/classes?club_id={club}")).await["from"].as_str().unwrap().parse().unwrap();
+    let long = a.mine("GET", &format!("/classes/fits?club_id={club}&from={today}&to={}", today + chrono::Days::new(14)), Value::Null).await;
+    assert_eq!((long.status.as_u16(), long.body["field"].as_str()), (422, Some("to")));
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_reads_what_a_freeze_an_end_and_a_paper_mean(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let place = a.place(&main).await;
+    let plan = a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["pays"] == json!(true) && m["state"] == "active").cloned().unwrap();
+    let id = plan["id"].as_str().unwrap().to_string();
+    let (options, preview) = (a.get(&format!("/memberships/{id}/options")).await, format!("/memberships/{id}/changes/preview"));
+    let says = |r: &Reply| r.body["says"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    // Everybody on it, and the classes of the member and the children that fall into the freeze.
+    let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+    let until = first + chrono::Days::new(29);
+    let freeze = a.mine("POST", &preview, json!({ "kind": "freeze", "from": first, "until": until })).await;
+    let told = says(&freeze);
+    let covers: Vec<&str> = plan["covers"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+    if covers.len() > 1 {
+        let all = told.iter().find(|s| s.starts_with("This is for everyone on the membership")).unwrap_or_else(|| panic!("{told:?}"));
+        assert!(covers.iter().all(|c| all.contains(c)), "{all}");
+    }
+    let ours: Vec<Uuid> = a.get("/entry-code").await["people"].as_array().unwrap().iter().map(uuid).collect();
+    let booked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.person_id = ANY($1) AND b.state = 'booked' AND b.covered_by = 'membership'
+           AND s.state = 'published' AND s.on_date BETWEEN $2 AND $3 AND b.person_id IN (SELECT person_id FROM memberships.membership_person WHERE membership_id = $4)",
+    )
+    .bind(&ours)
+    .bind(first)
+    .bind(until)
+    .bind(uuid(&plan["id"]))
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    let of_ours = |s: &&String| (s.contains("stays booked") || s.contains("They stay booked")) && !s.starts_with("A class that");
+    assert_eq!(told.iter().any(|s| of_ours(&s)), booked > 0, "{booked} booked: {told:?}");
+
+    // The last payment is the last bill there will be, and never before the next one.
+    let last: chrono::NaiveDate = options["cancel"]["first_last_day"].as_str().unwrap().parse().unwrap();
+    for day in [last, last + chrono::Days::new(70)] {
+        let left = a.mine("POST", &preview, json!({ "kind": "cancel", "last_day": day })).await;
+        let told = says(&left);
+        assert_eq!(left.status, 200, "{:?}", left.body);
+        assert_eq!(told[0], format!("Your last day is {day}."));
+        let payments: Vec<&String> = told.iter().filter(|s| s.contains("payment is")).collect();
+        let on = |s: &str| s.trim_end_matches('.').rsplit(' ').next().unwrap().parse::<chrono::NaiveDate>().unwrap();
+        match payments.as_slice() {
+            [] => assert!(told.contains(&"There is nothing more to pay.".to_string()), "{told:?}"),
+            [only] => assert!(only.starts_with("Your last payment is") && on(only) <= day, "{told:?}"),
+            [next, end] => {
+                assert!(next.starts_with("Your next payment is") && end.starts_with("Your last payment is"), "{told:?}");
+                assert!(on(next) < on(end) && on(end) <= day, "{told:?}");
+            }
+            _ => panic!("{told:?}"),
+        }
+    }
+
+    // A bill says when it is due, and when it was paid.
+    for r in a.get("/receipts?limit=100").await["receipts"].as_array().unwrap() {
+        let bill = a.get(&format!("/receipts/{}", r["id"].as_str().unwrap())).await;
+        assert_eq!(r["due_on"], bill["due_on"]);
+        assert_eq!(
+            r["paid_on"].is_null(),
+            r["state"] == "open" || bill["put"].as_array().unwrap().iter().all(|p| p["amount_minor"].as_i64().unwrap() <= 0 || p["kind"] == "taken_off"),
+            "{r:?}"
+        );
+    }
+
+    // A paper that only a class asks for names the next one of it, and is signed like any other.
+    let waits = a.get("/documents").await[0].clone();
+    assert!(waits["before"].is_null(), "{waits:?}");
+    let person = waits["person_id"].clone();
+    let has = a.get("/bookings?limit=100").await.to_string();
+    let classes = a.get(&format!("/classes?club_id={}", plan["club_id"].as_str().unwrap())).await;
+    let free = |c: &&Value| c["state"] == "open" && later(c) && !has.contains(c["id"].as_str().unwrap());
+    let class = classes["classes"].as_array().unwrap().iter().find(free).cloned().unwrap();
+    sqlx::query("INSERT INTO bookings.booking (id, session_id, person_id, state, covered_by) VALUES (gen_random_uuid(), $1, $2, 'booked', 'open')")
+        .bind(uuid(&class["id"]))
+        .bind(uuid(&person))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE documents.requirement SET activity = (SELECT upper(a.name) FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id WHERE s.id = $1)")
+        .bind(uuid(&class["id"]))
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let papers = a.get("/documents").await;
+    let theirs: Vec<&Value> = papers.as_array().unwrap().iter().filter(|p| p["person_id"] == person).collect();
+    assert!(!theirs.is_empty() && papers.as_array().unwrap().iter().all(|p| p["at_door"] == false && p["before"].is_object()), "{papers:?}");
+    let at = |v: &Value| v["starts_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    assert!(theirs.iter().all(|p| at(&p["before"]) <= at(&class)), "{theirs:?}");
+    assert_eq!(a.mine("POST", "/sign-links", json!({ "person_id": person })).await.status, 201);
+    end(&main).await;
+}
+
+/// The paper of a bill and its page are compared fact by fact, in the words and the order they are drawn.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_paper_of_a_bill_says_what_its_page_says(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let place = a.place(&main).await;
+    let me = uuid(&a.get("").await["id"]);
+    sqlx::query("UPDATE people.person SET first_name = 'Żółcisława', last_name = 'Παπαδοπούλου-Núñez' WHERE id = $1")
+        .bind(me)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let (account, club): (Uuid, Uuid) = sqlx::query_as("SELECT id, club_id FROM billing.account WHERE person_id = $1 ORDER BY created_at, id LIMIT 1")
+        .bind(me)
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    let (sender, number): (String, String) =
+        sqlx::query_as("SELECT legal_name, tax_number FROM billing.club_settings WHERE club_id = $1").bind(club).fetch_one(&place.pool).await.unwrap();
+    let usd = |v: &Value| {
+        let n = v.as_i64().unwrap();
+        format!("{}${}.{:02}", if n < 0 { "-" } else { "" }, n.abs() / 100, n.abs() % 100)
+    };
+    let day = |d: chrono::NaiveDate| d.format("%B %-d, %Y").to_string();
+
+    // What was put against each, and what its paper is called then.
+    for (title, heading, open, put) in [
+        ("Invoice", "", true, &[][..]),
+        ("Receipt", "Paid", false, &[("payment", 60), ("payment", 40)]),
+        ("Receipt", "Paid", false, &[("credit", 30), ("payment", 70)]),
+        ("Invoice", "Paid", true, &[("payment", 25)]),
+        ("Receipt", "Paid and taken off", false, &[("payment", 50), ("write_off", 50)]),
+        ("Invoice", "Taken off", false, &[("write_off", 100)]),
+    ] {
+        let lines = json!([{ "description": "Swim camp", "amount_minor": 4_300 }, { "description": "Towel", "amount_minor": 1_100, "tax_category": "none" }]);
+        let bill = a.staff("POST", "/v1/invoices", json!({ "account_id": account, "lines": lines })).await;
+        assert_eq!(bill.status, 201, "{:?}", bill.body);
+        let (id, total) = (uuid(&bill.body["id"]), bill.body["total_minor"].as_i64().unwrap());
+        for (n, (kind, percent)) in put.iter().enumerate() {
+            // Late in the evening by the clock of the club, which is another day in London.
+            sqlx::query("INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id, created_at) VALUES ($1, $2, $3, $4, $2, '2027-01-02T03:30:00Z'::timestamptz + make_interval(mins => $5))")
+                .bind(Uuid::now_v7())
+                .bind(id)
+                .bind(if *percent == 50 && n == 1 { total - total / 2 } else if *percent == 70 { total - total * 30 / 100 } else if *percent == 40 { total - total * 60 / 100 } else { total * percent / 100 })
+                .bind(kind)
+                .bind(n as i32)
+                .execute(&place.pool)
+                .await
+                .unwrap();
+        }
+        let page = a.get(&format!("/receipts/{id}")).await;
+        assert_eq!((page["open_minor"].as_i64().unwrap() > 0, page["tax_minor"].as_i64().unwrap() > 0), (open, true), "{put:?} {page:?}");
+
+        let file = a.mine("GET", &format!("/receipts/{id}/file"), Value::Null).await;
+        let is = |name: &str| file.headers[name].to_str().unwrap().to_string();
+        assert_eq!(
+            (file.status.as_u16(), is("content-type"), is("cache-control"), is("x-content-type-options")),
+            (200, "application/pdf".into(), "no-store".into(), "nosniff".into())
+        );
+        assert_eq!(is("content-disposition"), format!("attachment; filename=\"{title}-{}.pdf\"", page["number"].as_str().unwrap()));
+        assert!(file.bytes.len() < 200_000, "{}", file.bytes.len());
+        let text = common::pdf::text(&file.bytes);
+        let says = |what: &str| assert!(text.contains(what), "{what:?} is not in {text}");
+        assert!(text.starts_with(&format!("{title}\n{}\nFrom\n{sender}\n", page["number"].as_str().unwrap())), "{text}");
+        says(&format!("Tax number {number}\n"));
+        says("\nTo\nŻółcisława Παπαδοπούλου-Núñez\n");
+
+        // Every sum of the page with the words before it, and no other.
+        let mut sums = vec![("Total".to_string(), usd(&page["total_minor"]))];
+        sums.extend(page["lines"].as_array().unwrap().iter().map(|l| (l["what"].as_str().unwrap().to_string(), usd(&l["amount_minor"]))));
+        for t in page["taxes"].as_array().unwrap() {
+            let rate = format!("{}%", t["rate_ppm"].as_i64().unwrap() as f64 / 10_000.0);
+            sums.push((format!("Includes {}, {rate} of {}", t["name"].as_str().unwrap(), usd(&t["base_minor"])), usd(&t["tax_minor"])));
+        }
+        for p in page["put"].as_array().unwrap() {
+            let what = match p["kind"].as_str().unwrap() {
+                "payment" => "Payment",
+                "credit" => "Your credit",
+                "write_off" => "Taken off by the club",
+                other => panic!("{other}"),
+            };
+            sums.push((what.into(), usd(&p["amount_minor"])));
+            says(&format!("{what}\n{}\nJanuary 1, 2027\n", usd(&p["amount_minor"])));
+        }
+        if open {
+            sums.push(("Still to pay".into(), usd(&page["open_minor"])));
+            says("Due\n");
+            says(&day(page["due_on"].as_str().unwrap().parse().unwrap()));
+        }
+        for (what, sum) in &sums {
+            says(&format!("{what}\n{sum}\n"));
+        }
+        let drawn = text.lines().filter(|l| l.trim_start_matches('-').starts_with('$')).count();
+        assert_eq!(drawn, sums.len(), "{text}");
+        says(&day(page["date"].as_str().unwrap().parse().unwrap()));
+        assert_eq!(
+            ["Paid", "Paid and taken off", "Taken off"].into_iter().filter(|h| text.contains(&format!("\n{h}\n"))).collect::<Vec<_>>(),
+            if heading.is_empty() { vec![] } else { vec![heading] },
+            "{text}"
+        );
+    }
+
+    // The name and the number of the club on a bill are the ones it was sent with.
+    let sent: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1 AND kind = 'invoice' ORDER BY created_at DESC, id DESC LIMIT 1")
+        .bind(account)
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE billing.club_settings SET legal_name = 'Another Name Ltd', tax_number = '99-9999999' WHERE club_id = $1")
+        .bind(club)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let text = common::pdf::text(&a.mine("GET", &format!("/receipts/{sent}/file"), Value::Null).await.bytes);
+    assert!(text.contains(&sender) && text.contains(&number) && !text.contains("Another Name") && !text.contains("99-9999999"), "{text}");
     end(&main).await;
 }
 
@@ -570,6 +1113,88 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
         page.body["papers"].as_array().unwrap().iter().filter(|p| p["person_id"] == person).count(),
         papers.iter().filter(|p| p["person_id"] == person).count()
     );
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_paid_while_the_club_decides_about_an_ended_place(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].clone();
+    let me = uuid(&a.get("").await["id"]);
+    let place = a.place(&main).await;
+    let program: Uuid = sqlx::query_scalar(
+        "SELECT o.id FROM bookings.offering o JOIN bookings.season n ON n.id = o.season_id WHERE n.club_id = $1 AND n.state = 'published' AND o.state = 'published' AND o.team_size IS NULL
+           AND n.starts_on > platform.today($1) AND o.taken < o.capacity AND NOT EXISTS (SELECT 1 FROM bookings.offering_part p WHERE p.offering_id = o.id) ORDER BY o.id LIMIT 1",
+    )
+    .bind(uuid(&club))
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO billing.price (id, offering_id, amount_minor, actor) VALUES (gen_random_uuid(), $1, 18000, '{}')")
+        .bind(program)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bookings.offering SET money = 'here' WHERE id = $1").bind(program).execute(&place.pool).await.unwrap();
+    let quote = a.staff("GET", &format!("/v1/programs/{program}/quote?person_id={me}&payer_id={me}"), Value::Null).await;
+    assert_eq!(quote.status, 200, "{:?}", quote.body);
+    let sale = json!({ "person_id": me, "payer_id": me, "seen": quote.body["seen"], "agreed": true, "reason": "Asked at the desk" });
+    let made = a.staff("POST", &format!("/v1/programs/{program}/enrolments"), sale).await;
+    assert_eq!(made.status, 201, "{:?}", made.body);
+    let ended = a.staff("POST", &format!("/v1/enrolments/{}/cancel", made.body["id"].as_str().unwrap()), json!({ "reason": "Moves away" })).await;
+    assert_eq!(ended.status, 200, "{:?}", ended.body);
+
+    // Neither money nor credit moves, and the card that was picked is not kept.
+    let owes = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["club_id"] == club).unwrap()["owes_minor"].as_i64().unwrap();
+    assert!(owes > 0);
+    let left = || {
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT (SELECT count(*) FROM billing.payment p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id = $1),
+               (SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1),
+               (SELECT count(*) FROM billing.settlement s JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1)",
+        )
+        .bind(me)
+        .fetch_one(&place.pool)
+    };
+    let before = left().await.unwrap();
+    let bill = uuid(&made.body["place"]["invoice_id"]);
+    let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(bill).fetch_one(&place.pool).await.unwrap();
+    let one = |bill: Uuid, minor: i64| json!({ "club_id": club, "invoice_id": bill, "amount_minor": minor, "card": "mastercard" });
+    for body in [one(bill, open), json!({ "club_id": club, "amount_minor": owes, "card": "mastercard" })] {
+        let no = a.mine("POST", "/payments", body).await;
+        assert_eq!(
+            (no.status.as_u16(), no.body["detail"].as_str()),
+            (409, Some("The club is still working out what you owe for this. Nothing was taken.")),
+            "{:?}",
+            no.body
+        );
+        assert_eq!(left().await.unwrap(), before);
+    }
+
+    // Another bill is paid by itself meanwhile, and nothing of it goes to the one that waits.
+    let (other, minor): (Uuid, i64) = sqlx::query_as(
+        "SELECT i.id, i.open_minor FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1 AND i.club_id = $2 AND i.open_minor > 0 AND i.id <> $3 LIMIT 1",
+    )
+    .bind(me)
+    .bind(uuid(&club))
+    .bind(bill)
+    .fetch_one(&place.pool)
+    .await
+    .expect("a bill waits for whoever comes in");
+    let paid = a.mine("POST", "/payments", one(other, minor)).await;
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    let standing = |id: Uuid| sqlx::query_scalar::<_, i64>("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(id).fetch_one(&place.pool);
+    assert_eq!((standing(other).await.unwrap(), standing(bill).await.unwrap()), (0, open));
+
+    // Once the club has kept the bill, it is owed and paid like any other.
+    let kept = a.staff("POST", &format!("/v1/invoices/{bill}/keep"), json!({})).await;
+    assert_eq!(kept.status, 200, "{:?}", kept.body);
+    let paid = a.mine("POST", "/payments", one(bill, open)).await;
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    assert_eq!(standing(bill).await.unwrap(), 0);
     end(&main).await;
 }
 

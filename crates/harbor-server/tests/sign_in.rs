@@ -6,6 +6,7 @@ mod common;
 
 use std::sync::Arc;
 
+use common::limits::fill;
 use common::provider::{CLIENT, HOME, Provider, SECRET, trip, with_passwords};
 use common::{Browser, Client, Reply, app};
 use harbor::app::App;
@@ -670,21 +671,6 @@ async fn a_plain_provider_is_asked_when_the_sign_in_was(pool: PgPool) {
     }
 }
 
-/// Makes a count full, in this stretch of time and the next, so that no test depends on when a minute ends.
-async fn fill(app: &App, name: &str, seconds: i32, most: i32) {
-    let filled = sqlx::query("UPDATE members.rate SET n = $2 WHERE bucket LIKE $1 || ':%'").bind(name).bind(most).execute(&app.pool).await.unwrap();
-    assert!(filled.rows_affected() > 0, "nothing is counted as {name}");
-    sqlx::query(
-        "INSERT INTO members.rate (bucket, starts_at, n) SELECT bucket, starts_at + make_interval(secs => $2), n FROM members.rate
-         WHERE bucket LIKE $1 || ':%' ON CONFLICT DO NOTHING",
-    )
-    .bind(name)
-    .bind(f64::from(seconds))
-    .execute(&app.pool)
-    .await
-    .unwrap();
-}
-
 async fn some_time_later(app: &App) {
     sqlx::query("DELETE FROM members.rate").execute(&app.pool).await.unwrap();
 }
@@ -709,7 +695,7 @@ async fn a_whole_building_signs_in_from_one_address_and_there_is_an_end_to_it(po
     for (name, seconds, most) in [("sign-in-begun", 60, 300), ("sign-in-begun-long", 900, 1500)] {
         some_time_later(&app).await;
         assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", begin.clone()).await.status, 200);
-        fill(&app, name, seconds, most).await;
+        fill(&app.pool, name, seconds, most).await;
         full(&Browser::at(&app, "203.0.113.7").post("/v1/session/begin", begin.clone()).await);
         // Everybody else comes in, and whoever is in already can still open a locked screen.
         assert_eq!(Browser::at(&app, "203.0.113.8").post("/v1/session/begin", begin.clone()).await.status, 200);
@@ -724,7 +710,7 @@ async fn one_network_of_long_addresses_counts_as_one(pool: PgPool) {
     let (app, _, _, id) = ready(pool).await;
     let begin = json!({ "purpose": "sign_in", "way": id, "address": HOME });
     assert_eq!(Browser::at(&app, "2001:db8:1:2::1").post("/v1/session/begin", begin.clone()).await.status, 200);
-    fill(&app, "sign-in-begun", 60, 300).await;
+    fill(&app.pool, "sign-in-begun", 60, 300).await;
     full(&Browser::at(&app, "2001:db8:1:2:a:b:c:d").post("/v1/session/begin", begin.clone()).await);
     assert_eq!(Browser::at(&app, "2001:db8:1:3::1").post("/v1/session/begin", begin).await.status, 200);
 }
@@ -736,7 +722,7 @@ async fn the_password_page_has_room_of_its_own(pool: PgPool) {
     let app = with_passwords(app, &p);
     let way = |way: &str| json!({ "purpose": "sign_in", "way": way, "address": HOME });
     assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", way(&id)).await.status, 200);
-    fill(&app, "sign-in-begun", 60, 300).await;
+    fill(&app.pool, "sign-in-begun", 60, 300).await;
     full(&Browser::at(&app, "203.0.113.7").post("/v1/session/begin", way(&id)).await);
     assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", way("password")).await.status, 200);
 }
@@ -751,7 +737,7 @@ async fn a_return_that_found_no_room_can_be_sent_again(pool: PgPool) {
         let begun = b.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
         let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
         let back = json!({ "state": state, "code": code });
-        fill(&app, name, seconds, most).await;
+        fill(&app.pool, name, seconds, most).await;
         full(&b.post("/v1/session/return", back.clone()).await);
         some_time_later(&app).await;
         assert_eq!(b.post("/v1/session/return", back).await.status, 200);
@@ -795,7 +781,7 @@ async fn only_the_first_to_come_back_waits_for_the_directory(pool: PgPool) {
     // There is an end to asking about one trip.
     let back = go().await;
     timed(&back).await;
-    fill(&app, "sign-in-trip", 600, 60).await;
+    fill(&app.pool, "sign-in-trip", 600, 60).await;
     full(&b.post("/v1/session/return", back).await);
 }
 
@@ -811,7 +797,7 @@ async fn sign_ins_that_name_nobody_are_written_down_once_an_hour(pool: PgPool) {
         assert_eq!(b.post("/v1/session/return", json!({ "state": state, "error": why })).await.status, 403);
     };
     turned_back("203.0.113.7", "word").await;
-    fill(&app, "sign-in-refused", 3600, 1).await;
+    fill(&app.pool, "sign-in-refused", 3600, 1).await;
     for n in 0..4 {
         turned_back("203.0.113.7", &format!("word {n}")).await;
     }

@@ -14,6 +14,34 @@ Do this once before you plan the first week. It is all under **Settings**, **Sch
 
 Add the rooms, courts and pools with how many people fit. For a room with bikes or mats that people choose, give the rows and how many are in each. Nothing can then be planned twice in one place.
 
+### Divide a room into parts
+
+Do this for a field, a rink or a hall that is sometimes used in halves or quarters. When the whole is in use, none of its parts can be booked. When a part is in use, the whole and every part that overlaps it cannot be booked. Parts that do not overlap can be used at the same time.
+
+1. Open **Rooms**, choose the room and press **Divide it into parts**.
+2. Press **Add parts** and choose halves, thirds or quarters. You can add more than one of them, such as halves and thirds of the same field.
+3. Give each part the name your staff use. To change where a part lies, choose it and tick its squares in the picture.
+4. If you already have a room for a part, choose it under **Add a room you have**. It keeps its bookings.
+5. Press **Save parts**.
+
+If two bookings would be in each other's way, Harbor lists them. Move or cancel one of the two, and then save.
+
+A class on the whole counts for the whole in the reports, and not again for each part.
+
+### Keep time to set up and to clear
+
+Some rooms need time between two uses, such as 10 minutes to put up goals and 15 to clean. Nobody can be booked then.
+
+1. Open **Rooms** and choose the room.
+2. Fill in **Minutes to set up** and **Minutes to clear**.
+3. Read what it means for what is booked already, and press **Save changes**.
+
+Every new class, rental and closure for your own use gets these minutes. A closure for upkeep gets none. When a class type needs longer to clear the room, the longer time counts. For one class or one closure you can enter other minutes, also 0.
+
+What is booked already keeps the time it has. Weekly classes that follow each other more closely stay as they are, in the weeks to come as well. To change one, open it and enter the minutes under **Keep the room free**.
+
+The calendar shows this time with fine stripes before and after a class. Members do not see it.
+
 ## Booking rules
 
 A rule says when people can book and what it costs to change one's mind. Several classes can use the same rule.

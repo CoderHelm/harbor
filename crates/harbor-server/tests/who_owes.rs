@@ -272,11 +272,12 @@ async fn of_two_changes_at_once_the_later_one_sees_both(pool: PgPool) {
 /// The rules read more tables one day, and then the rows have to follow those as well.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
-    let named = "SELECT DISTINCT t[1] FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, regexp_matches(p.prosrc, '((?:billing|platform|memberships|people|catalog)\\.[a-z_]+)', 'g') t WHERE n.nspname || '.' || p.proname = $1";
-    let (mut open, mut read) = (vec!["billing.owing_now".to_string()], BTreeSet::new());
+    // A function keeps its bracket, because a table can have the same name, as `billing.place` has.
+    let named = "SELECT DISTINCT t[1] FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, regexp_matches(p.prosrc, '((?:billing|platform|memberships|people|catalog)\\.[a-z_]+\\M\\(?)', 'g') t WHERE n.nspname || '.' || p.proname = $1";
+    let (mut open, mut read) = (vec!["billing.owing_now(".to_string()], BTreeSet::new());
     while let Some(name) = open.pop() {
         if read.insert(name.clone()) {
-            open.extend(sqlx::query_scalar::<_, String>(named).bind(&name).fetch_all(&pool).await.unwrap());
+            open.extend(sqlx::query_scalar::<_, String>(named).bind(name.trim_end_matches('(')).fetch_all(&pool).await.unwrap());
             let view: Option<String> = sqlx::query_scalar("SELECT pg_get_viewdef(c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'v' AND n.nspname || '.' || c.relname = $1")
                 .bind(&name)
                 .fetch_optional(&pool)
@@ -284,7 +285,7 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
                 .unwrap();
             if let Some(view) = view {
                 let inside: Vec<String> =
-                    sqlx::query_scalar("SELECT DISTINCT t[1] FROM regexp_matches($1, '((?:billing|platform|memberships)\\.[a-z_]+)', 'g') t")
+                    sqlx::query_scalar("SELECT DISTINCT t[1] FROM regexp_matches($1, '((?:billing|platform|memberships)\\.[a-z_]+\\M\\(?)', 'g') t")
                         .bind(view)
                         .fetch_all(&pool)
                         .await

@@ -74,6 +74,8 @@ pub struct Record {
     pub changes: Vec<Stored>,
     /// The first day of a freeze that came without dates.
     undated: Option<NaiveDate>,
+    /// Its life with the prices of the files alone, when billed days keep another one.
+    in_files: Option<Life>,
     /// Records of people and accounts that were made one with another. What was written
     /// before keeps its old id, and is read as the new one.
     now_known_as: Arc<HashMap<Uuid, Uuid>>,
@@ -145,11 +147,11 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
         .into_iter()
         .map(|mut row| {
             let today = today_in(&row.time_zone, now);
-            let (start, undated) = match row.life.take() {
-                Some(life) => (life.0, None),
+            let (start, undated, in_files) = match row.life.take() {
+                Some(life) => (life.0, None, None),
                 None => first_life(&row, brought.remove(&row.id).unwrap_or_default(), harbor_from.get(&row.id).copied(), today),
             };
-            Record { now, today, start, undated, changes: changes.remove(&row.id).unwrap_or_default(), now_known_as: now_known_as.clone(), row }
+            Record { now, today, start, undated, in_files, changes: changes.remove(&row.id).unwrap_or_default(), now_known_as: now_known_as.clone(), row }
         })
         .collect())
 }
@@ -173,7 +175,7 @@ pub async fn given_back(db: &mut PgConnection, now: &[Record]) -> Result<Vec<Rec
             .await?;
     let old = rows.into_iter().filter_map(|(id, Json(began), Json(changes))| {
         let mut r = now.iter().find(|r| r.row.id == id)?.clone();
-        (r.start, r.changes, r.undated) = (began.life, changes, None);
+        (r.start, r.changes, r.undated, r.in_files) = (began.life, changes, None, None);
         (r.row.how, r.row.began_reason, r.row.began_by, r.row.began_at) = (Some(began.how), began.reason, Some(began.made_by), Some(began.made_at));
         Some(r)
     });
@@ -268,8 +270,9 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     Ok(out)
 }
 
-/// How it was moved in, and the first day of a freeze that came without dates.
-fn first_life(row: &Row, mut b: Brought, harbor_from: Option<NaiveDate>, today: NaiveDate) -> (Life, Option<NaiveDate>) {
+/// How it was moved in, the first day of a freeze that came without dates, and the prices as the files have them when
+/// billed days keep another one.
+fn first_life(row: &Row, mut b: Brought, harbor_from: Option<NaiveDate>, today: NaiveDate) -> (Life, Option<NaiveDate>, Option<Life>) {
     let day = today.max(row.starts_on);
     let covered = b.freezes.iter().any(|f| within(f.from, f.to, day));
     // Without dates it began once the other system had nothing more to bill, so nobody is asked to pay for those days.
@@ -313,7 +316,11 @@ fn first_life(row: &Row, mut b: Brought, harbor_from: Option<NaiveDate>, today: 
         charges: vec![],
         free: vec![],
     };
-    (life.with_dated_prices(b.dated), undated)
+    let in_files = b.dated.iter().any(|p| p.reason == KEPT).then(|| {
+        let dated = b.dated.iter().filter(|p| p.reason != KEPT).cloned().collect();
+        life.clone().with_dated_prices(dated)
+    });
+    (life.with_dated_prices(b.dated), undated, in_files)
 }
 
 impl Record {
@@ -412,7 +419,9 @@ pub async fn write_brought(db: &mut PgConnection, r: &Record, life: &Life) -> Re
             .execute(&mut *db)
             .await?;
     }
-    put(db, id, prices(&life, r.today.max(life.starts_on)), PRICES).await?;
+    // What billed days cost stands beside these prices, and the next file is compared with them.
+    let in_files = r.in_files.as_ref().map(Life::trimmed);
+    put(db, id, prices(in_files.as_ref().unwrap_or(&life), r.today.max(life.starts_on)), PRICES).await?;
     let (version,): (i32,) = sqlx::query_as(
         "UPDATE memberships.membership SET state = $2, next_on = coalesce($3, '9999-12-31'::date), updated_at = now() WHERE id = $1 RETURNING version",
     )
@@ -433,12 +442,14 @@ async fn put(db: &mut PgConnection, id: Uuid, rows: Vec<Value>, statements: &[&'
     Ok(())
 }
 
-/// The prices that hold or held by this day.
+/// The prices that hold or held by this day. One came with the last import, and the ones before it were set earlier.
 fn prices(life: &Life, by: NaiveDate) -> Vec<Value> {
+    let last = life.prices.iter().filter(|p| p.from <= by && p.reason == "imported").map(|p| p.from).max();
     let all = life.prices.iter().map(|p| (p, false)).chain(life.extras.iter().map(|p| (p, true)));
     all.filter(|(p, _)| p.from <= by)
         .map(|(p, for_a_while)| {
-            json!({ "id": Uuid::now_v7(), "amount_minor": p.amount_minor, "currency": life.term_on(p.from).currency, "reason": p.reason, "note": p.note,
+            let reason = if p.reason == "imported" && Some(p.from) != last { "set_before" } else { &p.reason };
+            json!({ "id": Uuid::now_v7(), "amount_minor": p.amount_minor, "currency": life.term_on(p.from).currency, "reason": reason, "note": p.note,
                 "approved_by": p.approved_by, "for_a_while": for_a_while, "starts_on": p.from, "ends_on": p.to })
         })
         .collect()

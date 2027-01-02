@@ -52,12 +52,13 @@ pub async fn tell(app: &App) -> Result<()> {
         sqlx::query_as("SELECT id, time_zone FROM platform.club ORDER BY platform.local(now(), zone_moments, zone_offsets), id").fetch_all(&app.pool).await?;
     let Some((_, zone)) = zones.first() else { return Ok(()) };
     sqlx::query("UPDATE platform.club SET time_zone = $1 WHERE time_zone <> $1").bind(zone).execute(&app.pool).await?;
-    let mut past = Past::begin(&mut *app.pool.acquire().await?, zone).await?;
     let tale = Tale { app, clubs };
     let mut billed: Vec<Billed> =
         tale.billed().into_iter().map(|(n, id)| Billed { app, id, largest: n == 0, checks: 0, sold: 0, fell_short: n != 0 }).collect();
     let today: NaiveDate =
         sqlx::query_scalar("SELECT platform.local(now(), moments, offsets)::date FROM platform.zone WHERE name = $1").bind(zone).fetch_one(&app.pool).await?;
+    let Some(last) = past::last_minute(today, zones.iter().map(|z| z.1.as_str())) else { return Ok(()) };
+    let mut past = Past::begin(&mut *app.pool.acquire().await?, zone, last).await?;
     let days = past::days(today);
     let Some(first) = days.first() else { return Ok(()) };
     tale.before(first.on).await?;
@@ -73,6 +74,7 @@ pub async fn tell(app: &App) -> Result<()> {
         tracing::debug!(day = %day.on, moved, all = began.elapsed().as_millis(), "a day of the demo went by");
         app.publish().await;
     }
+    past.today_is_done(&app.pool).await?;
     if let Some(second) = tale.clubs.get(1) {
         past.came_today(&app.pool, *second).await?;
     }

@@ -131,6 +131,8 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 
 - **The app keeps its sign-in with Harbor.** When the current system does not answer, a member gets Harbor's entry code, 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
 - **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked. `GET /v1/me/requests` lists what is still open, so a page that is opened again shows it.
+- **A member always sees what is open.** A request has the name of the class or the plan, and when the class starts. Harbor's pages show it on the first page, at the class and with the bookings. After two minutes they say to see the front desk before coming. A refusal stays in sight until the member has read it, and says whether the booking still stands.
+- **Before a club connects or switches,** `GET /v1/me` has `not_yet`, and the member's pages say to keep using the app or website of today. Nothing can be pressed there that would not work.
 - **A refusal is in Harbor's words.** Staff see what the current system answered.
 
 ## Memberships and people
@@ -207,6 +209,7 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 - **A door without network cannot hear of a sign-out.** A person who signed out or left can still come in until its list ends. That is 24 hours, or what the club chose, up to 168. While the other system decides, it is 24 at most, since that system can stop somebody without a door hearing of it. The club's own number stays saved and counts after the switch. The page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
 - **While the other system decides,** the same card shows the code it gives, for its own readers and for Harbor's. Harbor asks for it when the member opens the card and does not keep it. How long such a code lives is up to that system. If it does not answer, the card shows Harbor's code, which only Harbor's readers take.
+- **Members of the club's app need not sign in again.** Their sign-in in the current system can [come over to Harbor](11-developers.md#from-the-clubs-current-system) for entry and bookings.
 
 ## Payments
 

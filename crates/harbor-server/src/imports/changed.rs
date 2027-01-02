@@ -51,6 +51,9 @@ struct Stands {
     ends_on: Option<NaiveDate>,
     ended: bool,
     billed_through: Option<NaiveDate>,
+    /// It was changed in Harbor, so a file brings no more than its last billed day, as long as Harbor has billed no day of its plan.
+    changed_here: bool,
+    plan_billed: bool,
     /// The last day that Harbor billed itself and may still correct.
     settles_to: Option<NaiveDate>,
     later: Value,
@@ -97,6 +100,33 @@ fn day(d: Option<NaiveDate>) -> String {
 }
 
 impl Listed {
+    /// What rows of memberships say that Harbor does not follow, because they were changed in Harbor: why a last billed day can't be, and
+    /// all else that differs. Where the last billed day of a row is dealt with already, nothing is said of it here.
+    pub(super) async fn beside(
+        &self,
+        db: &mut PgConnection,
+        source: &str,
+        batch: Option<Uuid>,
+        links: &Links,
+        rows: &[(&Row, Uuid, bool)],
+    ) -> Result<(HashMap<String, Refusal>, HashMap<String, Vec<ArrivalChange>>)> {
+        const FILE: &str = "memberships";
+        let own: Vec<(&str, Option<Uuid>)> = rows.iter().map(|(r, id, _)| (r.id.as_str(), Some(*id))).collect();
+        let mut found = self.look(db, source, batch, links, &own).await?;
+        rows.iter().filter(|r| r.2).for_each(|(r, ..)| {
+            found.refused.remove(&r.id);
+        });
+        let there: Vec<(String, Uuid)> = rows.iter().filter(|(r, ..)| !found.refused.contains_key(&r.id)).map(|(r, id, _)| (r.id.clone(), *id)).collect();
+        let mut others = HashMap::new();
+        for (mut d, charged) in self.differ(db, source, batch, links, &there, &found.billed, FILE, true).await? {
+            d.differs.retain(|c| c.what != "billed_through");
+            if charged && d.differs.iter().any(|c| brought_by(FILE, &c.what)) {
+                others.insert(d.number, d.differs);
+            }
+        }
+        Ok((found.refused, others))
+    }
+
     /// Looks at rows of plans, memberships and prices for a time that are about to be written.
     pub async fn look_at(
         &self,
@@ -113,7 +143,7 @@ impl Listed {
                 let mut found = self.look(db, source, batch, links, &own).await?;
                 let there: Vec<(String, Uuid)> =
                     own.iter().filter(|(number, _)| !found.refused.contains_key(*number)).filter_map(|(n, id)| Some((n.to_string(), (*id)?))).collect();
-                for (d, charged) in self.differ(db, source, batch, links, &there, &found.billed, file).await? {
+                for (d, charged) in self.differ(db, source, batch, links, &there, &found.billed, file, false).await? {
                     if d.also_paid.is_some() {
                         found.apart.insert(d.number.clone(), d.billed_here);
                     }
@@ -145,7 +175,7 @@ impl Listed {
                 let mut waits: HashMap<&str, usize> = HashMap::new();
                 let mut billed: HashMap<&str, usize> = HashMap::new();
                 let mut follow: HashMap<&str, usize> = HashMap::new();
-                for (d, charged) in self.differ(db, source, batch, links, &there, &HashMap::new(), file).await? {
+                for (d, charged) in self.differ(db, source, batch, links, &there, &HashMap::new(), file, false).await? {
                     if !charged && let Some(row) = plan_of.get(d.number.as_str()) {
                         *follow.entry(row).or_default() += 1;
                     }
@@ -201,7 +231,7 @@ impl Listed {
                     by.entry(number.clone()).or_default().push(&row.id);
                     there.insert(number, id);
                 }
-                for (d, charged) in self.differ(db, source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), file).await? {
+                for (d, charged) in self.differ(db, source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), file, false).await? {
                     if !charged && file != "price_changes" {
                         continue;
                     }
@@ -218,7 +248,7 @@ impl Listed {
     pub async fn shares_that_wait(&self, db: &mut PgConnection, source: &str, batch: Option<Uuid>, links: &Links) -> Result<Vec<Arrival>> {
         let Some(here) = links.0.get("memberships").filter(|_| !self.shared_anew.is_empty()) else { return Ok(Vec::new()) };
         let there: Vec<(String, Uuid)> = here.iter().filter(|(_, id)| self.shared_anew.contains(id)).map(|(number, id)| (number.clone(), *id)).collect();
-        let all = self.differ(db, source, batch, links, &there, &HashMap::new(), "membership_payers").await?;
+        let all = self.differ(db, source, batch, links, &there, &HashMap::new(), "membership_payers", false).await?;
         Ok(all.into_iter().filter(|(d, charged)| *charged && !self.agreed_to(d)).map(|(d, _)| self.asked(d)).collect())
     }
 
@@ -254,7 +284,7 @@ impl Listed {
         );
         let gone: Vec<(String, String, Uuid)> = sqlx::query_as(fixed(sql)).bind(&checked.source).bind(kept).bind(file).fetch_all(&mut *db).await?;
         let there: HashMap<String, Uuid> = gone.iter().map(|(_, number, id)| (number.clone(), *id)).collect();
-        for (d, charged) in self.differ(db, &checked.source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), file).await? {
+        for (d, charged) in self.differ(db, &checked.source, batch, links, &there.into_iter().collect::<Vec<_>>(), &HashMap::new(), file, false).await? {
             if freezes && !charged {
                 continue;
             }
@@ -316,7 +346,8 @@ impl Listed {
         d
     }
 
-    /// The memberships that would be different after these files, as they would be, and whether Harbor charges them.
+    /// The memberships that would be different after these files, as they would be, and whether Harbor charges them. One that was changed
+    /// in Harbor takes only its last billed day from them. With `also_changed_here` all that the files say of it is compared.
     #[allow(clippy::too_many_arguments)]
     async fn differ(
         &self,
@@ -327,6 +358,7 @@ impl Listed {
         there: &[(String, Uuid)],
         billed: &HashMap<String, NaiveDate>,
         file: &str,
+        also_changed_here: bool,
     ) -> Result<Vec<(Arrival, bool)>> {
         if there.is_empty() {
             return Ok(Vec::new());
@@ -353,8 +385,11 @@ impl Listed {
                  WHERE o.membership_id = m.id AND (o.ends_on IS NULL OR o.ends_on >= platform.today(m.club_id))) AS people,
                (SELECT o.person_id FROM memberships.membership_person o WHERE o.membership_id = m.id ORDER BY o.ends_on IS NULL OR o.ends_on >= platform.today(m.club_id) DESC, o.id LIMIT 1) AS member_id,
                coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
-                 ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0) AS amount,
+                 ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC,
+                   starts_on <= platform.today(m.club_id) DESC, starts_on DESC LIMIT 1), 0) AS amount,
                a.currency::text AS currency, m.starts_on, m.ends_on, m.state = 'ended' AS ended, m.billed_through,
+               EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) AS changed_here,
+               EXISTS (SELECT 1 FROM billing.days_to_settle WHERE membership_id = m.id AND addon_id IS NULL) AS plan_billed,
                (SELECT max(last_day) FROM billing.days_to_settle WHERE membership_id = m.id) AS settles_to,
                coalesce((SELECT jsonb_agg(jsonb_build_object('key', x.source_key, 'starts_on', b.starts_on, 'ends_on', b.ends_on, 'amount_minor', b.amount_minor))
                  FROM memberships.brought_price b LEFT JOIN platform.import_record x ON x.source = $3 AND x.file = 'price_changes' AND x.target_id = b.id WHERE b.membership_id = m.id), '[]') AS later,
@@ -373,7 +408,8 @@ impl Listed {
                -- A plan that was changed in Harbor stays as it is there. Any other one becomes what the files say.
                coalesce((SELECT i.target_version IS DISTINCT FROM n.version FROM platform.import_record i WHERE i.source = $3 AND i.file = 'plans' AND i.target_id = n.id LIMIT 1), true) AS new_plan_kept
              FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid, plan_id uuid) JOIN memberships.membership m ON m.id = r.id JOIN platform.club c ON c.id = m.club_id
-             JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id LEFT JOIN catalog.plan n ON n.id = coalesce(r.plan_id, m.plan_id)
+             JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id LEFT JOIN catalog.plan n ON n.id =
+               CASE WHEN r.plan_id IS NULL OR NOT $4 AND EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) THEN m.plan_id ELSE r.plan_id END
              -- One that came with this same import was looked at as a new one.
              WHERE NOT EXISTS (SELECT 1 FROM platform.import_record i JOIN platform.import_batch b ON b.id = i.batch_id
                WHERE i.target_id = m.id AND i.file = 'memberships' AND b.id = $2 AND m.version = 1 AND m.created_at >= b.created_at) ORDER BY r.number",
@@ -381,8 +417,12 @@ impl Listed {
         .bind(json!(told))
         .bind(batch)
         .bind(source)
+        .bind(also_changed_here)
         .fetch_all(&mut *db)
         .await?;
+        if also_changed_here {
+            all.iter_mut().for_each(|s| s.changed_here = false);
+        }
         let no_day: Vec<Uuid> = all.iter().filter(|s| s.asks && s.billed_through.is_none()).map(|s| s.id).collect();
         if !no_day.is_empty() {
             let nobody = crate::billing::owed::nobody_said(db, &no_day).await?;
@@ -428,7 +468,8 @@ impl Listed {
     }
 
     fn as_it_would_be(&self, s: &Stands, to: Option<Places>, billed: Option<NaiveDate>, plans: &HashMap<Uuid, &String>) -> Result<Arrival> {
-        let b = self.rows.get(&s.number);
+        let sent = self.rows.get(&s.number);
+        let (b, to) = if s.changed_here { (None, None) } else { (sent, to) };
         // A company or somebody whose record was cleared has no name here.
         let payer = s.payer.clone().unwrap_or_default();
         let current = |l: &LaterPrice| l.ends_on.is_none_or(|e| e >= s.today);
@@ -444,7 +485,8 @@ impl Listed {
             }
             was.push(price);
         }
-        let mut later: Vec<LaterPrice> = self.later.get(&s.number).into_iter().flatten().map(|l| l.1.clone()).chain(stay).collect();
+        let mut later: Vec<LaterPrice> =
+            if s.changed_here { was.clone() } else { self.later.get(&s.number).into_iter().flatten().map(|l| l.1.clone()).chain(stay).collect() };
         let first = s.settles_to.and_then(|d| d.succ_opt());
         let dates: HashMap<LaterPrice, NaiveDate> =
             later.iter().filter_map(|l| Some((LaterPrice { starts_on: first.filter(|f| *f > l.starts_on)?, ..l.clone() }, l.starts_on))).collect();
@@ -479,7 +521,7 @@ impl Listed {
                     cadence,
                     starts_on: s.starts_on,
                     ends_on: s.ends_on,
-                    billed_through: s.billed_through,
+                    billed_through: sent.filter(|_| s.changed_here && !s.plan_billed).and_then(|b| billed.or(b.billed)).max(s.billed_through),
                     payer: payer.clone(),
                     shared: self.shared.get(&s.number).cloned().unwrap_or_default(),
                     numbers: ArrivalNumbers {

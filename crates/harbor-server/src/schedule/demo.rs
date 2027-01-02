@@ -7,6 +7,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::minutes::Stay;
 use super::patterns::{self, NewPattern};
 use super::sessions::{self, Assign, Make};
 use super::{By, Site, programs, site, time};
@@ -198,6 +199,8 @@ const SPACES: &[(&str, &str, &str, i32)] = &[
     ("Harbour", "pool", "Main Pool", 60),
     ("Harbour", "pool", "Small Pool", 20),
     ("Harbour", "court", "Sports Hall", 80),
+    ("Harbour", "court", "Sports Hall North", 40),
+    ("Harbour", "court", "Sports Hall South", 40),
     ("Harbour", "room", "Boxing Room", 18),
     ("North Shore", "studio", "Studio", 26),
     ("North Shore", "studio", "Ride Room", 20),
@@ -412,6 +415,9 @@ async fn lay_out(tx: &mut PgConnection) -> Result<Option<Town>> {
         }
         space.insert((*club, *name), id);
     }
+    let halves =
+        json!([{ "space_id": space[&("Harbour", "Sports Hall North")], "cells": [1] }, { "space_id": space[&("Harbour", "Sports Hall South")], "cells": [2] }]);
+    sqlx::query("SELECT spaces.divide($1, 1, 2, $2)").bind(space[&("Harbour", "Sports Hall")]).bind(halves).execute(&mut *tx).await?;
     let today = time::today(sites["Harbour"].zone);
     let mut coach = HashMap::new();
     for (name, bio, clubs, holds, pay) in COACHES {
@@ -529,6 +535,8 @@ async fn repeat(
         ends_on,
         weeks_ahead: Some(4),
         publishes: program.is_some(),
+        setup_minutes: None,
+        turnover_minutes: None,
         staff: vec![Assign { instructor_id: town.coach[coach], role: Some("lead".into()), reason: None }],
         dry_run: false,
     };
@@ -927,13 +935,14 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
     for (room, kind, title, day, at, minutes) in [
         ("Main Pool", "upkeep", "Filter service", 1, clock(13, 0), 150),
         ("Sports Hall", "rental", "Quay Road School, sports morning", 2, clock(9, 0), 180),
+        ("Sports Hall North", "rental", "Quay Road Badminton Club", 2, clock(18, 0), 120),
         ("Studio 1", "own_use", "Staff meeting", 3, clock(14, 0), 60),
         ("Small Pool", "upkeep", "Water test", 4, clock(13, 0), 30),
     ] {
         let starts = time::moment(site.zone, (today + Days::new(day)).and_time(at));
         let ends = starts + Duration::minutes(minutes);
         let space = town.space[&("Harbour", room)];
-        if sessions::space_taken(tx, site, space, starts, ends, Uuid::nil()).await?.is_none() {
+        if sessions::space_taken(tx, site, space, Stay { starts, ends, setup: 0, turnover: 0 }, Uuid::nil()).await?.is_none() {
             sqlx::query("INSERT INTO bookings.space_hold (id, space_id, kind, title, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5, $6)")
                 .bind(Uuid::now_v7())
                 .bind(space)

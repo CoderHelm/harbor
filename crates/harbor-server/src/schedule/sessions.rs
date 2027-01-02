@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::minutes::{self, Stay};
 use super::uncovered::{self, SettleSet};
 use super::{
     By, Said, Site, begin, bookings, changed, changed_id, differences, event, filled, instructors, lock_instructors, lock_schedule, optional, programs, site,
@@ -22,7 +23,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result, Sent};
+use crate::error::{BlockedBy, Error, Problem, Result, Sent};
 use crate::moves::owner;
 
 /// Someone who teaches a session.
@@ -61,6 +62,9 @@ pub struct Session {
     pub starts_local: String,
     pub on_date: NaiveDate,
     pub minutes: i32,
+    /// Minutes the room is kept free before it, to set it up.
+    pub setup_minutes: i32,
+    /// Minutes the room is kept free after it.
     pub turnover_minutes: i32,
     pub capacity: i32,
     pub waitlist_size: i32,
@@ -85,7 +89,7 @@ pub struct Session {
 
 pub const SESSION: &str = "SELECT s.id, s.activity_id, a.group_id, a.kind, coalesce(s.title, o.name, a.name) AS name, s.club_id, s.space_id, sp.name AS space, s.pattern_id,
      s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
-     (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
+     (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.setup_minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
      s.cancel_reason, s.note, s.home_team_id, s.away_team_id, s.home_score, s.away_score, s.version,
      s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
      s.state <> 'cancelled' AND NOT t.led AND s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS uncovered, t.staff
@@ -165,25 +169,66 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uui
     }
 }
 
-/// What already fills a space then, in words.
-pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<String>> {
-    type Taken = (String, String, DateTime<Utc>, DateTime<Utc>, i32);
+/// Something that fills a space, or another that shares a part of its floor.
+pub struct Fills {
+    /// The space that was asked for.
+    asked: String,
+    /// What it was asked for.
+    wants: Stay,
+    it: BlockedBy,
+    stay: Stay,
+}
+
+impl Fills {
+    /// The refusal. Whoever may not read the schedule of the club hears only that the space is not free.
+    pub fn refusal(self, by: &By, site: &Site) -> Error {
+        let Self { asked, wants, it, stay } = self;
+        if !by.reads(site.id) {
+            return Error::conflict(format!("{asked} is not free then. Choose another time or room."));
+        }
+        let when = time::say(site.zone, stay.starts, stay.ends);
+        let after = match (stay.setup, stay.turnover) {
+            (0, 0) => String::new(),
+            (0, after) => format!(", and is kept free for {after} minutes after"),
+            (before, 0) => format!(", and is kept free for {before} minutes before"),
+            (before, after) => format!(", and is kept free for {before} minutes before and {after} after"),
+        };
+        let mut detail = if it.space == asked {
+            format!("{asked} is taken by {}, {when}{after}.", it.name)
+        } else {
+            format!("{asked} is not free. {} is on {}, {when}{after}.", it.name, it.space)
+        };
+        // Said only when it would fit without them. Nobody could see what is wrong otherwise.
+        if wants.ends <= stay.from() || wants.starts >= stay.to() {
+            detail += &format!(" With the minutes around it, this needs {asked} from {}.", time::say(site.zone, wants.from(), wants.to()));
+        }
+        Error::Told(Box::new(Problem { kind: "conflict".into(), status: StatusCode::CONFLICT.as_u16(), detail, field: None, blocked_by: Some(it) }))
+    }
+}
+
+/// What already fills a space then: something in it, in the whole it is part of, or in a part that overlaps it.
+pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, wants: Stay, except: Uuid) -> Result<Option<Fills>> {
+    type Taken = (String, Uuid, String, Option<String>, bool, Uuid, DateTime<Utc>, DateTime<Utc>, i32, i32);
     let row: Option<Taken> = sqlx::query_as(
-        "SELECT sp.name, coalesce(s.title, o.name, a.name, h.title), lower(u.during), coalesce(s.ends_at, upper(u.during)), coalesce(s.turnover_minutes, 0)
+        "SELECT (SELECT name FROM bookings.space WHERE id = $1), sp.id, sp.name, coalesce(s.title, o.name, a.name, h.title), s.id IS NOT NULL, u.source_id, coalesce(s.starts_at, h.starts_at),
+           coalesce(s.ends_at, h.ends_at), coalesce(s.setup_minutes, h.setup_minutes), coalesce(s.turnover_minutes, h.turnover_minutes)
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id
          LEFT JOIN bookings.session s ON s.id = u.source_id LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          LEFT JOIN bookings.space_hold h ON h.id = u.source_id
-         WHERE u.live AND u.space_id = $1 AND u.during && tstzrange($2, $3) AND u.source_id <> $4 ORDER BY lower(u.during) LIMIT 1",
+         WHERE u.live AND u.space_id = ANY (ARRAY(SELECT spaces.touching($1))) AND u.during && tstzrange($2, $3) AND u.source_id <> $4
+         ORDER BY u.space_id <> $1, lower(u.during), u.source_id LIMIT 1",
     )
     .bind(space)
-    .bind(from)
-    .bind(to)
+    .bind(wants.from())
+    .bind(wants.to())
     .bind(except)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(space, what, a, b, turnover)| {
-        let after = if turnover > 0 { format!(", and is kept free for {turnover} minutes after") } else { String::new() };
-        format!("{space} is taken by {what}, {}{after}.", time::say(site.zone, a, b))
+    Ok(row.map(|(asked, space_id, space, name, is_session, id, starts, ends, setup, turnover)| {
+        let kind = if is_session { "session" } else { "hold" };
+        let (starts_local, minutes) = (time::write(site.zone, starts), (ends - starts).num_minutes() as i32);
+        let it = BlockedBy { kind: kind.into(), id, name: name.unwrap_or_default(), space_id, space, starts_local, minutes };
+        Fills { asked, wants, it, stay: Stay { starts, ends, setup, turnover } }
     }))
 }
 
@@ -245,6 +290,7 @@ pub struct Make {
     pub minutes: Option<i32>,
     pub capacity: Option<i32>,
     pub waitlist_size: Option<i32>,
+    pub setup_minutes: Option<i32>,
     pub turnover_minutes: Option<i32>,
     pub staff: Vec<Assign>,
     pub pattern: Option<(Uuid, NaiveDate)>,
@@ -265,6 +311,7 @@ impl Make {
             minutes: None,
             capacity: None,
             waitlist_size: None,
+            setup_minutes: None,
             turnover_minutes: None,
             staff: Vec::new(),
             pattern: None,
@@ -340,15 +387,15 @@ async fn put_on(tx: &mut PgConnection, session: Uuid, activity: Uuid, date: Naiv
 
 /// Makes one session, once nothing is in its way. The caller holds the club's schedule.
 pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> Result<Uuid> {
-    type Usual = (bool, String, i32, i32, i32, i32);
+    type Usual = (bool, String, i32, i32, i32);
     let usual: Option<Usual> =
-        sqlx::query_as("SELECT offered, name, minutes, capacity, waitlist_size, turnover_minutes FROM bookings.activity_at WHERE id = $1 AND club_id = $2")
+        sqlx::query_as("SELECT offered, name, minutes, capacity, waitlist_size FROM bookings.activity_at WHERE id = $1 AND club_id = $2")
             .bind(m.activity_id)
             .bind(site.id)
             .fetch_optional(&mut *tx)
             .await?;
     may_write(tx, actor, site.id, m.activity_id, m.pattern.map(|p| p.0)).await?;
-    let (offered, name, minutes, mut capacity, mut waitlist, turnover) = usual.ok_or_else(|| Error::invalid("activity_id", "There is no such activity."))?;
+    let (offered, name, minutes, mut capacity, mut waitlist) = usual.ok_or_else(|| Error::invalid("activity_id", "There is no such activity."))?;
     if !offered && !actor.quiet {
         return Err(Error::invalid("activity_id", format!("{name} is not offered at {}.", site.name)));
     }
@@ -364,15 +411,17 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
     }
     within("capacity", capacity, 1, 10_000)?;
     within("waitlist_size", waitlist, 0, 10_000)?;
-    let turnover = m.turnover_minutes.unwrap_or(turnover);
-    within("turnover_minutes", turnover, 0, 240)?;
+    minutes::allowed(m.setup_minutes, m.turnover_minutes)?;
+    // What another system sends stands as close together there as it likes.
+    let usual = minutes::usual(tx, site.id, m.activity_id, m.space_id.filter(|_| !actor.quiet)).await?;
+    let (setup, turnover) = (m.setup_minutes.unwrap_or(usual.setup), m.turnover_minutes.unwrap_or(usual.turnover));
     let ends = m.starts_at + Duration::minutes(minutes.into());
     let date = time::local(site.zone, m.starts_at).date();
     let id = Uuid::now_v7();
     if let Some(space) = m.space_id {
         space_here(tx, site, space).await?;
-        if let Some(why) = space_taken(tx, site, space, m.starts_at, ends + Duration::minutes(turnover.into()), id).await? {
-            return Err(Error::conflict(why));
+        if let Some(why) = space_taken(tx, site, space, Stay { starts: m.starts_at, ends, setup, turnover }, id).await? {
+            return Err(why.refusal(actor, site));
         }
     }
     for a in &m.staff {
@@ -380,8 +429,8 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
     }
     sqlx::query(
         "INSERT INTO bookings.session (id, activity_id, club_id, space_id, pattern_id, pattern_date, offering_id, part_id, title, starts_at, ends_at, on_date,
-           turnover_minutes, capacity, waitlist_size, state, published_at, note, home_team_id, away_team_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $16 = 'published' THEN now() END, $17, $18, $19)",
+           turnover_minutes, capacity, waitlist_size, state, published_at, note, home_team_id, away_team_id, setup_minutes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $16 = 'published' THEN now() END, $17, $18, $19, $20)",
     )
     .bind(id)
     .bind(m.activity_id)
@@ -402,6 +451,7 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
     .bind(&m.note)
     .bind(m.teams.map(|t| t.0))
     .bind(m.teams.map(|t| t.1))
+    .bind(setup)
     .execute(&mut *tx)
     .await
     .said()?;
@@ -424,10 +474,14 @@ pub struct NewSession {
     pub space_id: Option<Uuid>,
     /// The start on the club's clock, such as `2030-01-31T18:00`.
     pub starts_local: String,
-    /// The activity's own length, places and turnover when these are left out.
+    /// The activity's own length and places when these are left out.
     pub minutes: Option<i32>,
     pub capacity: Option<i32>,
     pub waitlist_size: Option<i32>,
+    /// Minutes to keep the room free before it. What the room asks for when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_minutes: Option<i32>,
+    /// Minutes to keep the room free after it. When it is left out, what the room or the activity asks for, whichever is longer.
     pub turnover_minutes: Option<i32>,
     #[serde(default)]
     pub staff: Vec<Assign>,
@@ -448,7 +502,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/sessions");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     lock_schedule(tx, body.club_id).await?;
     let site = site(tx, body.club_id).await?;
     lock_instructors(tx, &body.staff.iter().map(|a| a.instructor_id).collect::<Vec<_>>()).await?;
@@ -461,6 +515,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             minutes: body.minutes,
             capacity: body.capacity,
             waitlist_size: body.waitlist_size,
+            setup_minutes: body.setup_minutes,
             turnover_minutes: body.turnover_minutes,
             staff: body.staff.clone(),
             offering_id: body.offering_id,
@@ -488,6 +543,10 @@ pub struct SessionChange {
     pub space_id: Option<String>,
     pub capacity: Option<i32>,
     pub waitlist_size: Option<i32>,
+    /// Minutes to keep the room free before it. In another room it takes what that room asks for when this is left out, unless it had minutes of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_minutes: Option<i32>,
+    /// The same after it.
     pub turnover_minutes: Option<i32>,
     pub title: Option<String>,
     pub note: Option<String>,
@@ -535,8 +594,15 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     within("minutes", minutes, 5, 1440)?;
     let ends = starts + Duration::minutes(minutes.into());
     let space = changed_id("space_id", &c.space_id, before.space_id)?;
-    let turnover = c.turnover_minutes.unwrap_or(before.turnover_minutes);
-    within("turnover_minutes", turnover, 0, 240)?;
+    let new_room = space != before.space_id;
+    minutes::allowed(c.setup_minutes, c.turnover_minutes)?;
+    let mut around = (before.setup_minutes, before.turnover_minutes);
+    if new_room && !actor.quiet {
+        let here = minutes::usual(tx, site.id, before.activity_id, before.space_id).await?;
+        let there = minutes::usual(tx, site.id, before.activity_id, space).await?;
+        around = here.taken_to(&there, around);
+    }
+    let (setup, turnover) = (c.setup_minutes.unwrap_or(around.0), c.turnover_minutes.unwrap_or(around.1));
     let capacity = c.capacity.unwrap_or(before.capacity);
     if before.offering_id.is_some() && capacity != before.capacity {
         return Err(Error::invalid("capacity", "The places belong to the program. Change them there."));
@@ -550,15 +616,14 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         return Err(Error::invalid("waitlist_size", format!("{} people are waiting.", before.waiting)));
     }
     let moved = starts != before.starts_at || ends != before.ends_at;
-    let new_room = space != before.space_id;
     if let Some(space) = space
-        && (moved || new_room || turnover > before.turnover_minutes)
+        && (moved || new_room || setup > before.setup_minutes || turnover > before.turnover_minutes)
     {
         if new_room {
             space_here(tx, site, space).await?;
         }
-        if let Some(why) = space_taken(tx, site, space, starts, ends + Duration::minutes(turnover.into()), id).await? {
-            return Err(Error::conflict(why));
+        if let Some(why) = space_taken(tx, site, space, Stay { starts, ends, setup, turnover }, id).await? {
+            return Err(why.refusal(actor, site));
         }
     }
     let kept: Vec<Assign> =
@@ -591,7 +656,7 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     let date = time::local(site.zone, starts).date();
     sqlx::query(
         "UPDATE bookings.session SET starts_at = $2, ends_at = $3, on_date = $4, space_id = $5, turnover_minutes = $6, capacity = $7, waitlist_size = $8,
-           title = $9, note = $10, by_hand = by_hand OR $11, version = version + 1, updated_at = now() WHERE id = $1",
+           title = $9, note = $10, by_hand = by_hand OR $11, setup_minutes = $12, version = version + 1, updated_at = now() WHERE id = $1",
     )
     .bind(id)
     .bind(starts)
@@ -604,6 +669,7 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     .bind(changed(&c.title, &before.title))
     .bind(changed(&c.note, &before.note))
     .bind(by_hand)
+    .bind(setup)
     .execute(&mut *tx)
     .await
     .said()?;
@@ -768,7 +834,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Json(mut body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let site = lock_for(tx, id, body.staff.as_deref()).await?;
     caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
@@ -841,7 +907,7 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Json(body) = body?;
     let reason = filled("reason", &body.reason)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let site = lock_for(tx, id, None).await?;
     caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
@@ -880,6 +946,9 @@ pub struct Hold {
     pub title: String,
     pub starts_local: String,
     pub minutes: i32,
+    /// Minutes the room is kept free before it, and after it.
+    pub setup_minutes: i32,
+    pub turnover_minutes: i32,
 }
 
 /// Time an instructor cannot be given: away, or teaching at another club.
@@ -927,7 +996,7 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         .await?;
     let holds = sqlx::query_as(
         "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(h.starts_at AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
-           (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes
+           (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes, h.setup_minutes, h.turnover_minutes
          FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind
          WHERE sp.club_id = $1 AND h.removed_at IS NULL AND h.starts_at < $3 AND h.ends_at > $2 ORDER BY h.starts_at, h.id",
     )

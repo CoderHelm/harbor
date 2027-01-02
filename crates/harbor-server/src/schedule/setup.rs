@@ -9,7 +9,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, Said, begin, differences, event, filled, optional, within};
+use super::{By, Said, begin, differences, event, filled, minutes, optional, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -99,6 +99,18 @@ pub struct Space {
     pub state: String,
     #[schema(value_type = Vec<SpotPlace>)]
     pub spots: sqlx::types::Json<Vec<SpotPlace>>,
+    /// Minutes it is kept free before each use, to set it up, and after each use, to clear it.
+    pub setup_minutes: i32,
+    pub clearing_minutes: i32,
+    /// The space this one is a part of.
+    pub floor_id: Option<Uuid>,
+    /// Only for a space that has parts: how many squares its picture has from top to bottom, and across.
+    pub rows: Option<i32>,
+    pub across: Option<i32>,
+    /// Only for a part: the squares it covers, counted from 1, row by row.
+    pub cells: Vec<i32>,
+    /// Every other space that cannot be used while this one is.
+    pub touches: Vec<Uuid>,
     pub version: i32,
 }
 
@@ -158,8 +170,11 @@ const ACTIVITY: &str = "SELECT id, group_id, kind, club_id, name, description, m
      qualification_id, qualification_level, entitlement, document_needed, picks_spot, state, version,
      coalesce((SELECT jsonb_agg(to_jsonb(c) - 'activity_id' - 'version' - 'updated_at' ORDER BY c.club_id) FROM bookings.activity_club c WHERE c.activity_id = a.id), '[]') AS clubs
    FROM bookings.activity a";
-const SPACE: &str = "SELECT id, club_id, kind, name, holds, state, version,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('label', label, 'row_no', row_no, 'col_no', col_no, 'open', open) ORDER BY row_no, col_no) FROM bookings.spot WHERE space_id = s.id), '[]') AS spots
+const SPACE: &str = "SELECT id, club_id, kind, name, holds, state, version, setup_minutes, clearing_minutes,
+     coalesce((SELECT jsonb_agg(jsonb_build_object('label', label, 'row_no', row_no, 'col_no', col_no, 'open', open) ORDER BY row_no, col_no) FROM bookings.spot WHERE space_id = s.id), '[]') AS spots,
+     (SELECT floor_id FROM spaces.part WHERE space_id = s.id) AS floor_id, (SELECT rows::int FROM spaces.floor WHERE space_id = s.id) AS rows,
+     (SELECT across::int FROM spaces.floor WHERE space_id = s.id) AS across, coalesce((SELECT cells::int[] FROM spaces.part WHERE space_id = s.id), '{}') AS cells,
+     ARRAY(SELECT t FROM spaces.touching(s.id) t WHERE t <> s.id ORDER BY t) AS touches
    FROM bookings.space s";
 const RULE: &str = "SELECT id, name, who, opens_days, opens_hours, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor, is_default, version FROM bookings.booking_rule";
 
@@ -196,7 +211,7 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Schedul
 }
 
 /// Everything else about a change to the setup: its audit entry, its event and its answer.
-async fn record(tx: &mut PgConnection, actor: &By, what: &str, id: Uuid, before: Option<Value>, after: &impl Serialize, version: i32) -> Result<()> {
+pub(super) async fn record(tx: &mut PgConnection, actor: &By, what: &str, id: Uuid, before: Option<Value>, after: &impl Serialize, version: i32) -> Result<()> {
     let done = if before.is_some() { "changed" } else { "added" };
     let (old, new) = match &before {
         Some(b) => {
@@ -481,9 +496,16 @@ pub struct SpaceForm {
     pub closed: bool,
     /// Every seat, bike or mat. Left as they are when this is left out.
     pub spots: Option<Vec<SpotPlace>>,
+    /// Minutes to keep it free before each use, to set it up, 240 at most. Left as they are when this is left out.
+    /// What is booked already keeps its own. `GET /v1/spaces/{id}/ahead` tells what that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_minutes: Option<i32>,
+    /// The same after each use, to clear it. When an activity asks for longer, that counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearing_minutes: Option<i32>,
 }
 
-async fn space(db: &mut PgConnection, id: Uuid) -> Result<Space> {
+pub(super) async fn space(db: &mut PgConnection, id: Uuid) -> Result<Space> {
     let sql = crate::db::fixed(format!("{SPACE} WHERE id = $1"));
     sqlx::query_as(sql).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("space"))
 }
@@ -509,6 +531,9 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     if let Some(n) = body.holds {
         within("holds", n, 1, 100_000)?;
     }
+    for (field, minutes) in [("setup_minutes", body.setup_minutes), ("clearing_minutes", body.clearing_minutes)] {
+        within(field, minutes.unwrap_or(0), 0, minutes::MOST)?;
+    }
     if body
         .spots
         .as_ref()
@@ -521,6 +546,8 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => {
+            // What is booked meanwhile would not see new minutes, and would not be seen here.
+            super::lock_schedule(tx, body.club_id).await?;
             sqlx::query("SELECT 1 FROM bookings.space WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
             let was = space(tx, id).await?;
             caller.need_of("schedule.write", was.club_id, "space")?;
@@ -537,9 +564,15 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     super::site(tx, body.club_id).await?;
     known(tx, "kind", "space_kind", "code", &body.kind).await?;
     let id = id.unwrap_or_else(Uuid::now_v7);
+    let was = before.as_ref().map_or((0, 0), |b| (b.setup_minutes, b.clearing_minutes));
+    let around = (body.setup_minutes.unwrap_or(was.0), body.clearing_minutes.unwrap_or(was.1));
+    if before.is_some() && around != was {
+        minutes::keep_weekly(tx, id, was, around).await?;
+    }
     sqlx::query(
-        "INSERT INTO bookings.space (id, club_id, kind, name, holds, state) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name, holds = excluded.holds, state = excluded.state, version = space.version + 1, updated_at = now()",
+        "INSERT INTO bookings.space (id, club_id, kind, name, holds, state, setup_minutes, clearing_minutes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name, holds = excluded.holds, state = excluded.state,
+           setup_minutes = excluded.setup_minutes, clearing_minutes = excluded.clearing_minutes, version = space.version + 1, updated_at = now()",
     )
     .bind(id)
     .bind(body.club_id)
@@ -547,6 +580,8 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     .bind(name)
     .bind(body.holds)
     .bind(if body.closed { "closed" } else { "open" })
+    .bind(around.0)
+    .bind(around.1)
     .execute(&mut **tx)
     .await
     .said()?;

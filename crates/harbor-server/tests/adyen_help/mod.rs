@@ -20,7 +20,7 @@ use harbor_core::check::Folder;
 use hmac::{KeyInit, Mac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 
 use crate::billing_help::{EVERYTHING, month, send};
@@ -72,6 +72,8 @@ pub struct Books {
     pub wait: Option<Arc<(Notify, Notify)>>,
     /// The next thing asked for is done, says so, and its answer waits here.
     pub late: Option<Arc<(Notify, Notify)>>,
+    /// Everything asked for is done, and each answer waits until this is closed.
+    pub all_late: Option<Arc<Semaphore>>,
     /// How often a charge or refund was asked for.
     pub asks: usize,
     /// No charge or refund gets an answer, and none is made.
@@ -131,6 +133,10 @@ async fn answers_late(State(books): State<Arc<Mutex<Books>>>, request: axum::ext
     if let Some(late) = late {
         late.0.notify_one();
         late.1.notified().await;
+    }
+    let all_late = if does { books.lock().unwrap().all_late.clone() } else { None };
+    if let Some(all_late) = all_late {
+        assert!(all_late.acquire().await.is_err(), "it only ever closes");
     }
     said
 }

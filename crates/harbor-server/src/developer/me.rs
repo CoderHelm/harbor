@@ -41,9 +41,12 @@ const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'activ
     AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights)
       AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)))";
 
-/// The member, and every child they hold this right for.
+/// The member, and every child they hold this right for. A sign-in that came over is for nobody else.
 pub async fn acts_for(db: &mut PgConnection, me: &Member, right: &str) -> Result<Vec<Uuid>> {
     let mut all = vec![me.id];
+    if me.handed_over {
+        return Ok(all);
+    }
     all.extend(sqlx::query_scalar::<_, Uuid>(crate::db::fixed(format!("{CHILDREN} ORDER BY c.birth_date, c.id"))).bind(me.id).bind(right).fetch_all(db).await?);
     Ok(all)
 }
@@ -70,6 +73,9 @@ pub struct Me {
     pub version: i32,
     /// What this sign-in was given.
     pub scopes: Vec<String>,
+    /// No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what
+    /// they use today.
+    pub not_yet: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, FromRow, ToSchema)]
@@ -102,9 +108,10 @@ async fn profile(db: &mut PgConnection, me: &Member) -> Result<Me> {
          WHERE person_id = $1 AND kind = 'address' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1",
     )
     .bind(me.id)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?;
-    Ok(Me { id: me.id, first_name, last_name, preferred_name, birth_date, email, phone, address, version, scopes: me.scopes.clone() })
+    let not_yet = mine::not_yet(db, me.id).await?;
+    Ok(Me { not_yet, id: me.id, first_name, last_name, preferred_name, birth_date, email, phone, address, version, scopes: me.scopes.clone() })
 }
 
 /// The member who is signed in.
