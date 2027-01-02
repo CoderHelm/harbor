@@ -248,7 +248,8 @@ async fn what_is_about_a_child_is_decided_by_the_adult_who_reads_it(pool: PgPool
     .await
     .unwrap();
     let found = reads(kai).await;
-    assert_eq!((&found["email"]["person_id"], &found["email"]["name"], &found["sms"]), (&json!(p.ada), &json!("Ada Moss"), &Value::Null));
+    assert!(found["email"]["person_id"] == json!(p.ada), "somebody else is named");
+    assert_eq!((&found["email"]["name"], &found["sms"]), (&json!("Ada Moss"), &Value::Null));
     happens(&p, "person.created", ("person", kai), json!({})).await;
     go(&p).await;
     assert_eq!(log(&p).await.last().unwrap().2.as_deref(), Some("ada@example.com"), "who is named is who gets it");
