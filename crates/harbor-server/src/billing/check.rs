@@ -16,7 +16,7 @@ use super::corrections::{self, Unsettled, first_day};
 use super::elsewhere::{self, OtherPayer, Waiting};
 use super::fees::{self, BookingFee, Which};
 use super::ledger::PAYER;
-use super::owed::{AT_CLUB, billed_once, once_key};
+use super::owed::{self, AT_CLUB, billed_once, once_key};
 use super::runs::Tally;
 use super::settings;
 use crate::app::App;
@@ -24,6 +24,8 @@ use crate::auth::Caller;
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::memberships::known;
+
+const NO_LAST_DAY: &str = "no_last_day";
 
 #[derive(Serialize, ToSchema)]
 pub struct RunCheck {
@@ -59,7 +61,8 @@ pub struct LeftOver {
     pub person_id: Option<Uuid>,
     pub payer: Option<String>,
     pub plan: String,
-    /// `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
+    /// `not_billed`, `no_last_day` when nobody knows until when another system billed the membership, so no run bills it yet,
+    /// `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
     /// `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a
     /// fixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something
     /// else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
@@ -82,14 +85,19 @@ pub struct LeftOver {
 }
 
 impl RunCheck {
+    /// Those without a last billed day are counted by themselves, over all months.
+    fn to_look_at(&self) -> impl Iterator<Item = &LeftOver> {
+        self.listed.iter().filter(|l| l.reason != NO_LAST_DAY)
+    }
+
     /// How many somebody has to look at.
     pub fn left_over(&self) -> usize {
-        self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
+        self.to_look_at().count() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
     }
 
     /// Who they are: payers, memberships and bookings.
     pub fn left_who(&self) -> Vec<Uuid> {
-        let rows = self.listed.iter().chain(&self.credit_left).chain(&self.old_days).flat_map(|l| [l.account_id, l.membership_id]);
+        let rows = self.to_look_at().chain(&self.credit_left).chain(&self.old_days).flat_map(|l| [l.account_id, l.membership_id]);
         rows.chain(self.booking_fees.iter().map(|f| f.booking_id)).collect::<HashSet<_>>().into_iter().collect()
     }
 }
@@ -192,6 +200,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         let unsettled: HashMap<Uuid, Unsettled> = pending.unsettled.into_iter().map(|u| (u.membership_id, u)).collect();
         let first_days = first_day(db, some).await?;
         let above = above_fixed(db, &all, last).await?;
+        let no_last_day: HashSet<Uuid> = owed::nobody_said(db, some).await?.into_iter().collect();
         let changed = changed_since(db, some, first - Months::new(1)).await?;
         let endless: HashSet<Uuid> = sqlx::query_scalar("SELECT membership_id FROM memberships.endless_freeze WHERE membership_id = ANY($1)")
             .bind(some)
@@ -210,6 +219,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
                 life: &k.life,
                 days: &days,
                 billed_through: k.billed_through,
+                no_last_day: no_last_day.contains(&k.membership_id),
                 harbor_from,
                 fees: sum(&paid),
                 open_fees: sum(&open),
@@ -312,7 +322,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         }
     }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
-    // A whole club may wait for its move, and must not hide whoever was really missed.
+    // A whole club may wait for its move or for its last billed days, and must not hide whoever was really missed.
     let planned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move WHERE club_id = $1 AND state IN ('preparing', 'switched'))")
         .bind(club)
         .fetch_one(&mut *db)
@@ -322,7 +332,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             l.note = Some("No move is planned here, so Harbor charges nothing until somebody switches.".into());
         }
     }
-    out.listed.sort_by_key(|l| planned && l.reason == "other_system");
+    out.listed.sort_by_key(|l| l.reason == NO_LAST_DAY || planned && l.reason == "other_system");
     out.billed = listed(billed);
     out.excused = listed(excused);
     Ok(out)
@@ -499,6 +509,8 @@ struct Member<'a> {
     /// The days of the month it runs at this club.
     days: &'a [NaiveDate],
     billed_through: Option<NaiveDate>,
+    /// Nobody knows until when another system billed it, so no run bills its own days.
+    no_last_day: bool,
     /// Extras and what is owed once were the other system's before this day.
     harbor_from: NaiveDate,
     /// What was billed of what is owed once this month, and what was not.
@@ -554,11 +566,13 @@ struct Covered<'a> {
     known: &'a [Stretch],
     /// The first day on record.
     begins: Option<NaiveDate>,
+    /// Looks at extras alone.
+    extras_only: bool,
 }
 
 impl<'a> Covered<'a> {
     fn new(m: &'a Member<'a>, known: &'a [Stretch]) -> Self {
-        Self { m, known, begins: known.iter().filter(|s| s.once_key.is_none() && s.addon_id.is_none()).map(|s| s.first_day).min() }
+        Self { m, known, begins: known.iter().filter(|s| s.once_key.is_none() && s.addon_id.is_none()).map(|s| s.first_day).min(), extras_only: false }
     }
 
     fn on_record(&self, addon: Option<Uuid>, day: NaiveDate) -> bool {
@@ -572,7 +586,7 @@ impl<'a> Covered<'a> {
         let day = if once { m.life.cadence_began(day) } else { day };
         // Days before the first stretch on record are covered only as far as the membership is said to be paid.
         let ahead = m.billed_through.is_some_and(|b| day <= b) && self.begins.is_none_or(|b| day < b);
-        (once && day < m.harbor_from) || self.on_record(None, day) || ahead
+        self.extras_only || (once && day < m.harbor_from) || self.on_record(None, day) || ahead
     }
 
     /// Extras that run on a day and are not on record for it.
@@ -663,7 +677,8 @@ fn still_open(m: &Member, known: &[Stretch], club: Uuid, (first, last): (NaiveDa
 
 /// `off` is how much more the billed days cost now. None when there is nothing to say: it ran on no day here and was billed for none.
 fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (first, last): (NaiveDate, NaiveDate), off: i64) -> Option<Place> {
-    let covered = Covered::new(m, known);
+    // What an extra costs is billed while the days of the membership wait.
+    let covered = Covered { extras_only: m.no_last_day, ..Covered::new(m, known) };
     let missing = m.days.iter().filter(|d| !covered.plan(**d) || !covered.extras(**d).is_empty()).count() as i64;
     if missing > 0 || m.open_fees > 0 {
         return Some(Place::Listed(if m.harbor_from > last { "other_system" } else { "not_billed" }, missing, m.open_fees + covered.open_minor()));
@@ -699,6 +714,12 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     }
     if off != 0 && !m.corrected_next {
         return Some(Place::Listed("cost_changed", 0, off));
+    }
+    let unsaid = Covered::new(m, known);
+    let wait = if m.no_last_day { m.days.iter().filter(|d| !unsaid.plan(**d)).count() as i64 } else { 0 };
+    let unpaid = bills.iter().any(|b| b.open_minor != 0 && !b.later && !b.moving);
+    if wait > 0 && !unpaid {
+        return Some(Place::Listed(NO_LAST_DAY, wait, unsaid.open_minor()));
     }
     // A bill by hand charges nobody, so whoever got one is not among those a run could not charge.
     let by_hand = |s: &Stretch| here.iter().any(|h| h.billed_by == "by_hand" && (h.addon_id, h.first_day) == (s.addon_id, s.first_day));
