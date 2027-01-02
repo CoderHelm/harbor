@@ -13,16 +13,16 @@ const tongue = (code: string) => { const own = new Intl.DisplayNames([code], { t
 
 /** What somebody gets from the club, and what of it they want. */
 export function Choices() {
-  const asked = useQuery({ queryKey: ["my", "choices"], queryFn: () => call<All>("/message-choices") }), all = asked.data;
+  const asked = useQuery({ queryKey: ["my", "choices"], queryFn: () => call<All>("/message-choices") }), all = asked.data, tongues = all && (all.languages.length > 1 || all.language);
   const client = useQueryClient(), keep = (now: All) => { client.setQueryData(["my", "choices"], now); say("Saved."); void renew(client); };
   const speak = useKept((language: string | null, key) => call<All>("/language", { language }, key, "PUT"), keep);
   return (
     <>
       <Back to="/my/messages">Messages</Back>
       <h1 tabIndex={-1}>What we send you</h1>
-      <div className="m-two">
-        <Part title="Messages" asked={asked} rows={3}>{all && <ul>{all.choices.map((c) => <One key={c.channel + c.purpose} choice={c} keep={keep} />)}</ul>}</Part>
-        {all && (all.languages.length > 1 || all.language) && (
+      <div className="m-children">
+        <Part title={tongues ? "Messages" : undefined} asked={asked} rows={3}>{all && <ul>{all.choices.map((c) => <One key={c.channel + c.purpose} choice={c} keep={keep} />)}</ul>}</Part>
+        {tongues && (
           <Part title="Language">
             <div className="m-form">
               <Choose label="Language of messages" value={(speak.isPending ? speak.variables : all.language) ?? ""} onChange={(e) => { if (!speak.isPending) speak.mutate(e.target.value || null); }}>

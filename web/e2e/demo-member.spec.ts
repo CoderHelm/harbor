@@ -686,6 +686,7 @@ test("a member says yes to news, staff read who said it, and a child's messages 
   await page.getByRole("link", { name: "What we send you" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "What we send you" })).toBeVisible();
   // What always comes says so and has nothing to press. News is off until somebody says yes.
+  await expect(page.locator(".m-main").getByRole("heading", { level: 2 })).toHaveCount(0);
   await expect(page.getByText("We always email you about your membership, payments and cancelled classes.")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /^Your membership by email/ })).toHaveCount(0);
   const news = page.getByRole("checkbox", { name: /^News by email/ });
