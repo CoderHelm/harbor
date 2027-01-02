@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::front::{Front, followed_with, nobody_knows_yet};
 use common::{A_NEW_KEY, Client, Reply, actor, folder, program, someone, with_person};
 use harbor::connected::command::due;
@@ -381,4 +383,51 @@ async fn a_membership_that_goes_on_after_all_leaves_the_list(pool: PgPool) {
     let path = format!("/v1/requests/{}/settle", c.waiting().await[0]["id"].as_str().unwrap());
     let kept = c.says(&path, Some(json!({ "done": false, "note": "Ada stays" }))).await;
     assert_eq!((kept.status.as_u16(), c.waiting().await.len(), c.last_day_here().await), (200, 0, None), "{}", kept.body);
+}
+
+/// Until somebody waits for what somebody else holds.
+async fn waits(pool: &PgPool) {
+    for _ in 0..200 {
+        let now: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if now {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nobody waits");
+}
+
+/// The list and a new cancellation hear of the same last day at the same moment, and neither stops the other.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_end_that_is_heard_of_twice_at_once_is_written_down(pool: PgPool) {
+    let c = club(pool).await;
+    may_not_end(&c).await;
+    // The daily look was a moment ago.
+    due(&program(&c.f.app).await).await.unwrap();
+    let old: Uuid = c.waiting().await[0]["id"].as_str().unwrap().parse().unwrap();
+    let mut system = c.f.system().await.other;
+    system.lacks.clear();
+    c.f.faults(system, &[Fault::AnswerLost]).await;
+    let last = common::day() + chrono::Days::new(50);
+    let asked = c.change(json!({ "kind": "cancel", "last_day": last })).await;
+    assert_eq!(c.f.system().await.other.memberships["M1"].ends_on, Some(last), "it was done there, and the answer was lost: {}", asked.body);
+    c.f.pass(60).await;
+
+    // The daily look holds its own request, and is about to write the last day down.
+    let mut looks = c.f.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM platform.command WHERE id = $1 FOR UPDATE").bind(old).execute(&mut *looks).await.unwrap();
+    let works = program(&c.f.app).await;
+    let found = tokio::spawn(async move { due(&works).await });
+    waits(&c.f.pool).await;
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *looks).await.unwrap();
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE id = $1").bind(c.membership).bind(last).execute(&mut *looks).await.unwrap();
+    sqlx::query("UPDATE platform.command SET to_end_there = false, look_at = NULL WHERE id = $1").bind(old).execute(&mut *looks).await.unwrap();
+    looks.commit().await.unwrap();
+    found.await.unwrap().unwrap();
+    let states: Vec<(String, bool)> = sqlx::query_as("SELECT state, to_end_there FROM platform.command ORDER BY asked_at").fetch_all(&c.f.pool).await.unwrap();
+    assert_eq!(states, [("refused".to_string(), false), ("done".to_string(), false)]);
+    assert_eq!((c.waiting().await.len(), c.last_day_here().await), (0, Some(last)));
 }
