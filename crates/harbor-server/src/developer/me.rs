@@ -70,6 +70,9 @@ pub struct Me {
     pub version: i32,
     /// What this sign-in was given.
     pub scopes: Vec<String>,
+    /// No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what
+    /// they use today.
+    pub not_yet: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, FromRow, ToSchema)]
@@ -102,9 +105,10 @@ async fn profile(db: &mut PgConnection, me: &Member) -> Result<Me> {
          WHERE person_id = $1 AND kind = 'address' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1",
     )
     .bind(me.id)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?;
-    Ok(Me { id: me.id, first_name, last_name, preferred_name, birth_date, email, phone, address, version, scopes: me.scopes.clone() })
+    let not_yet = mine::not_yet(db, me.id).await?;
+    Ok(Me { not_yet, id: me.id, first_name, last_name, preferred_name, birth_date, email, phone, address, version, scopes: me.scopes.clone() })
 }
 
 /// The member who is signed in.

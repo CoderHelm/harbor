@@ -1047,6 +1047,14 @@ async fn an_extra_is_billed_while_the_last_billed_day_is_not_known(pool: PgPool)
     assert_eq!(w.get(&format!("/v1/billing/runs/{run}")).await["no_last_day"], 1);
     let days = i64::from(end_of(ago(0)).day());
     assert_eq!(looked_at(&w, run).await, [json!([membership(&w, 0).await, "no_last_day", days, PRICE])], "what the extra cost is paid");
+    // A member who leaves is told of the next bill for the extra, and of none as the last one.
+    let mut db = w.pool.acquire().await.unwrap();
+    let mut known = harbor::memberships::known(&mut db, &[membership(&w, 0).await]).await.unwrap().remove(0);
+    known.life.ends_on = Some(end_of(ago(0) + Months::new(2)));
+    let ahead = harbor::billing::ahead::of(&mut db, &known).await.unwrap();
+    assert_eq!((ahead.no_last_day, ahead.next.map(|p| p.amount_minor)), (true, Some(1_500)));
+    assert_eq!(harbor::billing::ahead::last(&mut db, &known).await.unwrap(), None);
+    drop(db);
     let mut all = costs(&w).await;
     all.sort_by_key(|c| c[0].as_i64());
     assert_eq!(all, [json!([null, "USD"]), json!([PRICE, "USD"])]);

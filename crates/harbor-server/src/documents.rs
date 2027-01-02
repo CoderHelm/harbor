@@ -560,6 +560,42 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
     Ok(out)
 }
 
+/// A class somebody has a booking for, that asks for a paper.
+#[derive(Clone, FromRow)]
+pub(crate) struct ForClass {
+    person_id: Uuid,
+    #[sqlx(rename = "activity")]
+    asks: String,
+    pub name: String,
+    pub starts_at: DateTime<Utc>,
+    pub time_zone: String,
+}
+
+/// What these people still have to sign for the classes they booked at a club, each with the first class that asks for it.
+pub(crate) async fn needed_for_classes(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate) -> Result<Vec<(Needed, ForClass)>> {
+    let mut classes: Vec<ForClass> = sqlx::query_as(
+        "SELECT DISTINCT ON (b.person_id, lower(a.name)) b.person_id, a.name AS activity, coalesce(s.title, a.name) AS name, s.starts_at, c.time_zone
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id
+         WHERE b.person_id = ANY($1) AND s.club_id = $2 AND b.state IN ('booked', 'waiting') AND s.state = 'published' AND s.starts_at > now()
+           AND EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND lower(r.activity) = lower(a.name))
+         ORDER BY b.person_id, lower(a.name), s.starts_at",
+    )
+    .bind(people)
+    .bind(club.id)
+    .fetch_all(&mut *db)
+    .await?;
+    classes.sort_by_key(|c| c.starts_at);
+    let mut out: Vec<(Needed, ForClass)> = Vec::new();
+    for class in classes {
+        for n in needed(&mut *db, club, &[class.person_id], Some(&class.asks), today).await?.remove(&class.person_id).unwrap_or_default() {
+            if !out.iter().any(|(o, _)| o.person_id == n.person_id && o.template_version_id == n.template_version_id) {
+                out.push((n, class.clone()));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// What these people have signed and has to be signed again on `day` or before it, and not yet today.
 pub(crate) async fn running_out(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate, day: NaiveDate) -> Result<HashMap<Uuid, Vec<Needed>>> {
     let now = needed(&mut *db, club, people, None, today).await?;
