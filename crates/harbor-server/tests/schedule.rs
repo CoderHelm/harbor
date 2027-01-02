@@ -188,6 +188,29 @@ async fn a_date_a_pattern_cannot_fill_is_told_and_filled_when_it_can_be(pool: Pg
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_look_at_a_pattern_writes_nothing_and_needs_no_line(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let kept = async || {
+        t.number("SELECT (SELECT count(*) FROM platform.audit_log) + (SELECT count(*) FROM platform.outbox_event) + (SELECT count(*) FROM bookings.pattern) + (SELECT count(*) FROM bookings.session)").await
+    };
+    let new = |dry: bool| json!({ "activity_id": t.class, "club_id": t.club, "weekdays": [weekday(1)], "at_time": "18:00", "starts_on": today() + chrono::Duration::days(1), "weeks_ahead": 2, "dry_run": dry });
+    let before = kept().await;
+    let look = t.post("/v1/schedule/patterns", new(true)).await;
+    assert_eq!((look.status.as_u16(), look.body["made"].as_array().map(Vec::len)), (200, Some(2)), "{}", look.body);
+    assert_eq!(kept().await, before);
+
+    // Saved for real it has its line.
+    let pattern = t.made("/v1/schedule/patterns", new(false)).await["pattern"].clone();
+    assert_eq!(t.number("SELECT count(*) FROM platform.audit_log WHERE action = 'pattern.added'").await, 1);
+    let before = kept().await;
+    let path = format!("/v1/schedule/patterns/{}", id(&pattern));
+    let look = t.change("PATCH", &path, &pattern["version"], json!({ "from": today(), "at_time": "19:00", "dry_run": true })).await;
+    assert_eq!((look.status.as_u16(), &look.body["changed"]), (200, &json!(2)), "{}", look.body);
+    assert_eq!(kept().await, before);
+    assert_eq!(t.number("SELECT count(*) FROM platform.audit_log WHERE action = 'change.unrecorded'").await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_change_to_a_pattern_leaves_alone_what_was_changed_by_hand(pool: PgPool) {
     let t = Town::new(pool).await;
     let body = json!({ "activity_id": t.class, "club_id": t.club, "weekdays": [weekday(1), weekday(2)], "at_time": "18:00", "starts_on": today() + chrono::Duration::days(1), "weeks_ahead": 2, "publishes": true });

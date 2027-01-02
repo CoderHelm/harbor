@@ -143,7 +143,9 @@ async fn many_changes_at_once_are_one_line_that_opens(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_name_of_whoever_made_a_key_stays_in_the_log(pool: PgPool) {
     let h = house(pool).await;
-    let made = h.admin.post("/v1/keys", json!({ "name": "Front door kiosk", "permissions": ["people.write"], "clubs": null })).await;
+    let until = chrono::Utc::now() + chrono::Duration::days(30);
+    let asked = json!({ "name": "Front door kiosk", "permissions": ["people.write"], "clubs": null, "expires_at": until });
+    let made = h.admin.post("/v1/keys", asked).await;
     assert!(made.status.is_success(), "{}", made.body);
     let key = Client::new(&h.app).with("x-api-key", made.body["key"].as_str().unwrap());
     let r = key.send("POST", "/v1/people", Some(json!({ "first_name": "Ada", "last_name": "Moss", "home_club_id": h.north }))).await;

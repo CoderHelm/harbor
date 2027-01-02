@@ -171,8 +171,11 @@ async fn the_log_says_who_did_what_to_a_price_and_why(pool: PgPool) {
         assert_eq!((&after["amount_minor"], &after["currency"], &after["club_id"]), (&json!(amount), &json!("USD"), &json!(c.club)), "{action}");
         assert_eq!(after["part_of"], Value::Null, "{action}");
     }
+    // The list has one line for both, and the two are found behind it.
+    let both = ok(c.ada.get(&format!("/v1/audit-log?part_of={id}")).await);
     for form in [&one, &two] {
-        let after = &last("content.published", form)["after"];
+        let after =
+            &both["entries"].as_array().unwrap().iter().find(|e| e["action"] == "content.published" && e["subject_id"] == json!(form)).unwrap()["after"];
         assert_eq!((&after["part_of"], &after["count"], &after["amount_minor"]), (&json!(id), &json!(2), &Value::Null));
     }
     assert_eq!(last("release.published", id)["after"]["count"], 2);

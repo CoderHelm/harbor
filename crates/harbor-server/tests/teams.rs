@@ -1205,7 +1205,15 @@ async fn support_comes_in_only_when_let_in_and_can_change_nothing(pool: PgPool) 
     assert_eq!(robin.get("/v1/people").await.status, 200);
     // Every change there is, and everything about who comes in, is refused.
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let before = everything(&s.app("tidewater").await.pool).await;
+    // What was refused is written down in the team's own log, and nothing else is.
+    let kept = async || {
+        let pool = s.app("tidewater").await.pool.clone();
+        let mut counts = everything(&pool).await;
+        counts.retain(|(table, _)| !["platform.audit_log", "platform.refusal"].contains(&table.as_str()));
+        let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action <> 'access.refused'").fetch_one(&pool).await.unwrap();
+        (counts, lines)
+    };
+    let before = kept().await;
     robin.extra = vec![("if-match".into(), "\"1\"".into())];
     for (name, asks, body) in routes::all() {
         if asks == Nothing || ["signOut", "endSession", "lockSession"].contains(&name) {
@@ -1226,11 +1234,13 @@ async fn support_comes_in_only_when_let_in_and_can_change_nothing(pool: PgPool) 
             assert_eq!(robin.get(&path).await.status, 403, "{name}");
         }
     }
-    assert_eq!(everything(&s.app("tidewater").await.pool).await, before);
+    assert_eq!(kept().await, before);
 
     // It is in the activity, and among the staff there is nobody to give a role to.
-    let log = a.get("/v1/audit-log").await.body.to_string();
-    assert!(log.contains("help.allowed") && log.contains("help.used") && log.contains("Robin"), "{log}");
+    let allowed = a.get("/v1/audit-log?what=access%20give").await.body.to_string();
+    let used = a.get("/v1/audit-log?what=signin").await.body.to_string();
+    assert!(allowed.contains("help.allowed"), "{allowed}");
+    assert!(used.contains("help.used") && used.contains("Robin"), "{used}");
     assert!(!a.get("/v1/staff").await.body.to_string().contains("Harbor support"));
     let (support,): (Uuid,) = sqlx::query_as("SELECT id FROM platform.staff_user WHERE support").fetch_one(&s.app("tidewater").await.pool).await.unwrap();
     a.extra = vec![("if-match".into(), "\"1\"".into())];

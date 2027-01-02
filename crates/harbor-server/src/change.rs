@@ -230,6 +230,21 @@ pub struct Change {
     key: Option<(String, String)>,
     /// Whether open charges were looked at already for what this changes.
     looked: bool,
+    undone: Undone,
+}
+
+/// What a change that is dropped has told others is undone with it, so it needs no line either.
+#[derive(Default)]
+struct Undone {
+    saved: bool,
+}
+
+impl Drop for Undone {
+    fn drop(&mut self) {
+        if !self.saved {
+            refused::event_undone();
+        }
+    }
 }
 
 pub enum Begin {
@@ -249,7 +264,7 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
 pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
-    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, looked: false })) };
+    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, looked: false, undone: Undone::default() })) };
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -265,7 +280,7 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
     .await?
     .rows_affected();
     if fresh > 0 {
-        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), looked: false }));
+        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), looked: false, undone: Undone::default() }));
     }
     let (hash, status, version, body): (String, i32, Option<i32>, Value) =
         sqlx::query_as("SELECT request_hash, status_code, etag, response FROM platform.request_key WHERE caller = $1 AND key = $2")
@@ -332,6 +347,7 @@ impl Change {
         }
         self.keep(&answer).await?;
         self.tx.commit().await?;
+        self.undone.saved = true;
         app.publish().await;
         Ok(answer)
     }
@@ -440,11 +456,14 @@ pub fn and(line: impl serde::Serialize, more: Value) -> Result<Value> {
     Ok(line)
 }
 
-/// The actor's name stays in the audit log. An event carries ids only.
+/// The names of the actor and of whoever made its key stay in the audit log. An event carries ids only.
 fn nameless(actor: &Value) -> Value {
     let mut actor = actor.clone();
     if let Some(a) = actor.as_object_mut() {
         a.remove("name");
+        if let Some(by) = a.get_mut("made_by").and_then(Value::as_object_mut) {
+            by.remove("name");
+        }
     }
     actor
 }

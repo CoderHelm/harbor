@@ -53,6 +53,11 @@ pub(crate) fn event_written(kind: &str) {
     }
 }
 
+/// Nothing was saved, as when someone only looks at what a change would do.
+pub(crate) fn event_undone() {
+    let _ = MARKS.try_with(|m| m.event.store(false, Ordering::Relaxed));
+}
+
 /// Travels with a request until it is known who sent it.
 #[derive(Clone, Default)]
 pub struct Sender(Arc<OnceLock<(Value, Uuid, &'static str)>>);

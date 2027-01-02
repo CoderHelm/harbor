@@ -48,10 +48,6 @@ pub fn all() -> impl Iterator<Item = &'static Row> {
         .flatten()
 }
 
-fn named(row: &Row) -> &'static str {
-    row.0.split(':').next().unwrap_or(row.0)
-}
-
 /// The sentence of an action, and the one for this state of it when there is one.
 pub fn row(action: &str, state: Option<&str>) -> Option<&'static Row> {
     let own = state.and_then(|s| all().find(|r| r.0.split_once(':').is_some_and(|(a, of)| a == action && of == s)));
