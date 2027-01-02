@@ -67,10 +67,14 @@ async function ownShared(page: Page, fits: (s: Shares) => boolean = () => true) 
   return found!;
 }
 
+/** The bills of these days. Another story can plan a price increase meanwhile, and that adds a bill on a later day. */
+const sameDays = (bills: Shares["bills"], days: Shares["bills"]) => bills.filter((b) => days.some((d) => d.on === b.on));
+
 /** Tax is rounded on each bill, so the parts can come to a cent more or less than one bill. Each bill that is shown says so for itself. */
 async function saysWhatIsRounded(dialog: Locator, before: Shares["bills"]) {
   const bills = dialog.locator(".outcome > .part");
-  await expect(bills).toHaveCount(before.length);
+  // A bill of a price increase that another story planned meanwhile comes after these.
+  await expect.poll(() => bills.count()).toBeGreaterThanOrEqual(before.length);
   const says: boolean[] = [];
   for (const [n, one] of before.entries()) {
     const total = await bills.nth(n).locator(".sum > :last-child").innerText(), other = Math.round(Number(total.replace(/[^0-9.]/g, "")) * 100) !== one.total_minor;
@@ -629,7 +633,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByText(`${other} removed by`).first()).toBeVisible();
     expect(await history()).toEqual(["removed", "changed", "added", ...was]);
     const after = await shares(page, m.id);
-    expect(after.bills).toEqual(before.bills);
+    expect(sameDays(after.bills, before.bills)).toEqual(before.bills);
   });
 }
 
@@ -644,8 +648,10 @@ test("with a new price planned, each of the two bills says what its own parts co
   const change = { kind: "price", price_minor: 14_699, price_reason: "promotion", on: from, reason: "A new price" };
   const { version } = await ask<{ version: number }>(`${path}/preview`, change);
   await ask(path, change, { "If-Match": `"${version}"` });
-  const before = await shares(page, m.id);
-  expect(before.bills).toHaveLength(2);
+  // The bill of before and the first one with the new price. Any later one is of an increase that another story planned.
+  const before = await shares(page, m.id), two = before.bills.slice(0, 2);
+  expect(two).toHaveLength(2);
+  expect(two[0]!.on).toBe(m.shares.bills[0]!.on);
 
   // The percents at which both bills come to another sum, and at which only one of them does.
   const { people } = await get<{ people: { id: string; first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
@@ -654,7 +660,7 @@ test("with a new price planned, each of the two bills says what its own parts co
   for (let percent = 1; percent < 100 && !(both.length && one.length); percent++) {
     const add = { membership_id: m.id, person_id: other.id, starts_on: before.opens_on, share_ppm: percent * 10_000 };
     const shown = await ask<Shares>("/v1/billing/splits/preview", { add });
-    const apart = shown.bills.filter((b, n) => b.total_minor !== before.bills[n]!.total_minor).length;
+    const apart = sameDays(shown.bills, two).filter((b, n) => b.total_minor !== two[n]!.total_minor).length;
     if (apart) (apart === 2 ? both : one).push(percent);
   }
 
@@ -668,7 +674,7 @@ test("with a new price planned, each of the two bills says what its own parts co
     expect(percent, `a percent at which the parts of ${bills} of the bills come to another sum`).toBeDefined();
     await dialog.getByLabel("Percent", { exact: true }).fill(String(percent));
     await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
-    expect((await saysWhatIsRounded(dialog, before.bills)).filter(Boolean)).toHaveLength(bills!);
+    expect((await saysWhatIsRounded(dialog, two)).filter(Boolean)).toHaveLength(bills!);
     await page.screenshot({ path: `shots/billing-share-two-bills-${bills}.png` });
   }
 });
