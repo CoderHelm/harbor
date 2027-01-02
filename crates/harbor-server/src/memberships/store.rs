@@ -422,6 +422,7 @@ pub async fn write_brought(db: &mut PgConnection, r: &Record, life: &Life) -> Re
     // What billed days cost stands beside these prices, and the next file is compared with them.
     let in_files = r.in_files.as_ref().map(Life::trimmed);
     put(db, id, prices(in_files.as_ref().unwrap_or(&life), r.today.max(life.starts_on)), PRICES).await?;
+    super::settle::is_right(db, id).await?;
     let (version,): (i32,) = sqlx::query_as(
         "UPDATE memberships.membership SET state = $2, next_on = coalesce($3, '9999-12-31'::date), updated_at = now() WHERE id = $1 RETURNING version",
     )
@@ -508,6 +509,7 @@ pub async fn write(db: &mut PgConnection, id: Uuid, life: &Life, changes_ahead: 
     for (rows, statements) in [(prices(&life, shown), PRICES), (people, PEOPLE), (freezes, FREEZES), (addons, ADDONS), (shares, SHARES)] {
         put(db, id, rows, statements).await?;
     }
+    super::settle::is_right(db, id).await?;
     Ok(version)
 }
 

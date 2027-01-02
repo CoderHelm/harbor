@@ -6259,6 +6259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memberships/{id}/catch-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tries again to bring a membership up to date that Harbor could not. Only a person can. Nothing happens to one that is up to date. */
+        post: operations["catchUpMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memberships/{id}/changes": {
         parameters: {
             query?: never;
@@ -16349,6 +16366,12 @@ export interface components {
             /** Format: uuid */
             id: string;
             leaving: components["schemas"]["LeavingTerms"];
+            /**
+             * Format: date
+             * @description The day whose changes Harbor could not write, while that is so. Until then its lists may show an older price or state, and
+             *     nobody is billed for it. Harbor tries again every day, and `catchUpMembership` tries at once.
+             */
+            not_updated_since?: string | null;
             /** Format: int32 */
             notice_days: number;
             outlook: components["schemas"]["Outlook"];
@@ -18276,7 +18299,7 @@ export interface components {
             name: string;
             /**
              * @description What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership
-             *     nobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds. A way to pay is only named
+             *     nobody is on, `no_end` for a freeze without a last day, or `up_to_date` for a membership Harbor could not update. Only the first of these that holds. A way to pay is only named
              *     to whoever may read the bills of all the clubs you asked for.
              */
             needs?: string | null;
@@ -49782,6 +49805,62 @@ export interface operations {
             };
         };
     };
+    catchUpMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     changeMembership: {
         parameters: {
             query?: never;
@@ -55674,6 +55753,7 @@ export interface operations {
                 /**
                  * @description `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
                  *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,
+                 *     `not_up_to_date` for a membership Harbor could not update,
                  *     `not_billed_yet` for whose last payment in the previous system is still open.
                  */
                 standing?: string;

@@ -73,7 +73,7 @@ A field in bold can also be used in `sort`.
 | `company_id` | `any`, `none`, `empty` |
 | **`owes`** | `over`, `under`, `empty`: owed at the clubs you look at. It needs the permission `billing.read` |
 | `way_to_pay` | `any`, `none`: `card`, `bank`, `invoice`, `none`. It needs the permission `billing.read` |
-| `needs` | `any`, `none`, `empty`: `guardian`, `nobody_covered`, `no_end`, and with the permission `billing.read` also `way_to_pay` |
+| `needs` | `any`, `none`, `empty`: `guardian`, `nobody_covered`, `no_end`, `up_to_date`, and with the permission `billing.read` also `way_to_pay` |
 | **`joined`** | `from`, `to`, `empty` |
 | **`age`** | `over`, `under`, `empty` |
 

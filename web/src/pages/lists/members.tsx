@@ -12,7 +12,7 @@ import { aboutMoney } from "../people";
 import { club, Contact, first, options, type Person, plan, useColumns, useCurrency, Write } from "./shared";
 
 const statuses: Record<string, string> = { active: "Active", frozen: "Frozen", leaving: "Leaving", starts: "Starts soon", ended: "Ended", none: "No membership" };
-const needs: Record<string, string> = { guardian: "Guardian", way_to_pay: "Payment method", nobody_covered: "People", no_end: "End of freeze" };
+const needs: Record<string, string> = { guardian: "Guardian", way_to_pay: "Payment method", nobody_covered: "People", no_end: "End of freeze", up_to_date: "Membership update" };
 
 /** Nearly everybody is active, so that is said quietly, and the others are seen among them. What somebody owes comes first, since it keeps them at the door. */
 function Standing({ row: r }: { row: Person }) {
@@ -41,11 +41,11 @@ const views: View[] = [
 /** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
 const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));
 /** What is missing, without what is about money. */
-const missing: View = { id: "missing", name: "Something missing", where: ["needs:any:guardian,nobody_covered,no_end"], later: true };
+const missing: View = { id: "missing", name: "Something missing", where: ["needs:any:guardian,nobody_covered,no_end,up_to_date"], later: true };
 /** What the lines of the Overview, and links from before, ask for. */
 const standings: Record<string, string> = {
   owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", not_billed_yet: "own=1&where=billing:any:waits", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
-  endless_freeze: "own=1&where=needs:any:no_end", active: "own=1&where=status:any:active,leaving", pending: "own=1&where=status:any:starts", ended: "own=1&where=status:any:ended", none: "own=1&where=status:any:none",
+  endless_freeze: "own=1&where=needs:any:no_end", not_up_to_date: "own=1&where=needs:any:up_to_date", active: "own=1&where=status:any:active,leaving", pending: "own=1&where=status:any:starts", ended: "own=1&where=status:any:ended", none: "own=1&where=status:any:none",
 };
 
 /** Whether they may see what is owed at the club that is shown, or at one of theirs when all are. */

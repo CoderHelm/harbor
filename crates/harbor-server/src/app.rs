@@ -663,6 +663,7 @@ fn membership_routes() -> OpenApiRouter<App> {
         .routes(routes!(memberships::reading::choices))
         .routes(routes!(memberships::reading::endless))
         .routes(routes!(memberships::reading::one))
+        .routes(routes!(memberships::settle::again))
         .routes(routes!(memberships::freezing::ways))
         .routes(routes!(memberships::exceptions::list))
         .routes(routes!(memberships::exceptions::answer))

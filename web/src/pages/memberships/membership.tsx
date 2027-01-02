@@ -1,11 +1,13 @@
 import { type ComponentType, type ReactNode, useState } from "react";
 import { Link } from "react-router";
+import api, { sure } from "../../api";
 import { useClub } from "../../club";
 import { date, local, many, money } from "../../format";
 import { useMay } from "../../session";
 import { type Action, Button, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
 import { covered, type Entry, type Held, holds, price, nameOf, rightToUndo, useHeld } from "./data";
+import { useSave } from "./saving";
 import { useTakeBack } from "./take-back";
 import { NextPayment, notKnown } from "./effect";
 import { useCan } from "../billing/shared";
@@ -71,9 +73,22 @@ function Membership({ held: m, person, ending }: { held: Held; person: string; e
         {changes && <Menu words="More" label="More changes to this membership" look="button plain small" items={more} />}
       </>
     )}>
+      {m.not_updated_since && <NotUpdated held={m} since={m.not_updated_since} may={changes} />}
       <Facts wide rows={rows(m, person, can("accounts.read"))} />
       {doing && <doing.it held={m} onClose={() => setDoing(undefined)} />}
     </Section>
+  );
+}
+
+/** Harbor tries again every day by itself, and here at once. */
+function NotUpdated({ held: m, since, may }: { held: Held; since: string; may: boolean }) {
+  const again = useSave((key) => sure(() => api.POST("/v1/memberships/{id}/catch-up", { params: { path: { id: m.id } }, headers: key })), undefined, () => "The membership is up to date.");
+  return (
+    <div className="not-updated">
+      <p><Problem>Harbor couldn't update this membership on {date(since)}.</Problem> Lists may show an old price or status, and it isn't billed until this is fixed. Harbor tries again every day.</p>
+      {again.error && <Failed error={again.error} />}
+      {may && <p><Button small busy={again.isPending} onClick={() => again.mutate()}>Try again</Button></p>}
+    </div>
   );
 }
 

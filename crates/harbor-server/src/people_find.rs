@@ -87,7 +87,17 @@ macro_rules! no_end {
         "r.id = ANY (ARRAY(SELECT person_id FROM memberships.endless_freeze))"
     };
 }
+/// One person of each membership that Harbor could not bring up to date. It is worked out once, not for each person.
+macro_rules! late {
+    () => {
+        "r.id = ANY (ARRAY(SELECT coalesce((SELECT o.person_id FROM memberships.membership_person o WHERE o.membership_id = m.id
+             ORDER BY o.role = 'holder' DESC, o.starts_on DESC, o.id LIMIT 1), a.person_id)
+           FROM platform.job_try t JOIN memberships.membership m ON m.id = t.job_id JOIN billing.account a ON a.id = m.account_id WHERE t.kind = 'membership' AND m.state <> 'ended'
+             AND (m.next_on IS NULL OR m.next_on <= platform.today(m.club_id))))"
+    };
+}
 /// As `/v1/people` asks for them.
+pub(crate) const LATE: &str = late!();
 pub(crate) const NO_WAY: &str = "r.lacks_way";
 pub(crate) const NO_END: &str = no_end!();
 pub(crate) const NO_GUARDIAN: &str = no_guardian!("(SELECT platform.today(NULL))");
@@ -104,16 +114,18 @@ pub(crate) fn looked_after(q: &mut QueryBuilder<Postgres>, clubs: &[Uuid]) {
     q.push(")");
 }
 
-const NEEDS: Field = Field::new("needs", Holds::OneOf(&["guardian", "way_to_pay", "nobody_covered", "no_end"]))
+const NEEDS: Field = Field::new("needs", Holds::OneOf(&["guardian", "way_to_pay", "nobody_covered", "no_end", "up_to_date"]))
     .is(concat!(
         "('guardian' = ANY({}) AND ",
         no_guardian!("{today}"),
         ") OR ('way_to_pay' = ANY({}) AND r.lacks_way) OR ('nobody_covered' = ANY({}) AND r.pays_for_nobody) OR ('no_end' = ANY({}) AND ",
         no_end!(),
+        ") OR ('up_to_date' = ANY({}) AND ",
+        late!(),
         ")"
     ))
-    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!()))
-    .some(concat!("r.lacks_way OR r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
+    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!(), " AND NOT ", late!()))
+    .some(concat!("r.lacks_way OR r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!(), " OR ", late!()));
 
 pub(crate) static PEOPLE: List = List {
     name: "people",
@@ -155,16 +167,18 @@ pub(crate) static PEOPLE: List = List {
 };
 
 /// What may be missing, without a way to pay.
-const NEEDS_BUT_A_WAY: Field = Field::new("needs", Holds::OneOf(&["guardian", "nobody_covered", "no_end"]))
+const NEEDS_BUT_A_WAY: Field = Field::new("needs", Holds::OneOf(&["guardian", "nobody_covered", "no_end", "up_to_date"]))
     .is(concat!(
         "('guardian' = ANY({}) AND ",
         no_guardian!("{today}"),
         ") OR ('nobody_covered' = ANY({}) AND r.pays_for_nobody) OR ('no_end' = ANY({}) AND ",
         no_end!(),
+        ") OR ('up_to_date' = ANY({}) AND ",
+        late!(),
         ")"
     ))
-    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.pays_for_nobody AND NOT ", no_end!()))
-    .some(concat!("r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
+    .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.pays_for_nobody AND NOT ", no_end!(), " AND NOT ", late!()))
+    .some(concat!("r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!(), " OR ", late!()));
 
 /// For whoever may not read the bills of all the clubs they ask for.
 pub(crate) static WITHOUT_MONEY: List = List { fields: &[NAME, NUMBER, STATUS, PLAN, CLUB, COMPANY, JOINED, AGE, NEEDS_BUT_A_WAY], ..PEOPLE };
@@ -275,7 +289,7 @@ pub struct MemberRow {
     pub joined: Option<NaiveDate>,
     pub age: Option<i32>,
     /// What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership
-    /// nobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds. A way to pay is only named
+    /// nobody is on, `no_end` for a freeze without a last day, or `up_to_date` for a membership Harbor could not update. Only the first of these that holds. A way to pay is only named
     /// to whoever may read the bills of all the clubs you asked for.
     pub needs: Option<String>,
     pub company: Option<String>,
@@ -323,7 +337,8 @@ fn rows(ways: bool, more: &str, from: &str) -> String {
         "CASE WHEN {} THEN 'guardian' {way}WHEN r.pays_for_nobody THEN 'nobody_covered'
           WHEN EXISTS (SELECT 1 FROM memberships.endless_freeze WHERE person_id = r.id AND membership_id = ANY (ARRAY(
             SELECT membership_id FROM memberships.membership_person WHERE person_id = r.id
-            UNION SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = r.id))) THEN 'no_end' END",
+            UNION SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = r.id))) THEN 'no_end'
+          WHEN {LATE} THEN 'up_to_date' END",
         no_guardian!("$4")
     );
     format!(
@@ -457,6 +472,7 @@ const ATTENTION: &[(&str, &List, &str)] = &[
     ("nobody_covered", &PEOPLE, "needs:any:nobody_covered"),
     ("no_guardian", &PEOPLE, "needs:any:guardian"),
     ("endless_freeze", &PEOPLE, "needs:any:no_end"),
+    ("not_up_to_date", &PEOPLE, "needs:any:up_to_date"),
     ("not_billed_yet", &PEOPLE, "billing:any:waits"),
     ("ending_soon", &PEOPLE, "status:any:leaving"),
 ];

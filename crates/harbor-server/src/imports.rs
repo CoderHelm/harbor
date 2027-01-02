@@ -912,7 +912,7 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "SELECT m.id, m.version FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = m.id",
         ],
         "membership_payers" => &[
-            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)), updated_at = now() FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
             "INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect)
              SELECT gen_random_uuid(), x.* FROM (SELECT DISTINCT r.person_id, r.company_id, m.club_id, a.currency, CASE WHEN r.company_id IS NULL THEN 'charge' ELSE 'invoice' END
                FROM jsonb_to_recordset($1) r(membership_id uuid, person_id uuid, company_id uuid) JOIN memberships.membership m ON m.id = r.membership_id
@@ -947,7 +947,7 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, person_id = excluded.person_id, role = excluded.role, starts_on = excluded.starts_on,
               ends_on = excluded.ends_on, version = t.version + 1, updated_at = now() RETURNING id, version"],
         "freezes" => &[
-            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)), updated_at = now() FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
             "DELETE FROM memberships.membership_freeze f USING jsonb_to_recordset($1) r(membership_id uuid) WHERE f.membership_id = r.membership_id AND f.undated",
             "INSERT INTO memberships.membership_freeze AS t (id, membership_id, starts_on, ends_on, reason)
             SELECT id, membership_id, starts_on, ends_on, reason FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, reason text)
@@ -1000,7 +1000,7 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "price_changes" => &[
-            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)), updated_at = now() FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
             "INSERT INTO memberships.brought_price AS t (id, membership_id, starts_on, ends_on, amount_minor, reason)
             SELECT id, membership_id, starts_on, ends_on, amount, reason
             FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, amount bigint, reason text)

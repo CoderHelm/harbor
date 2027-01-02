@@ -59,6 +59,7 @@ pub struct Find {
     pub club_id: Option<Uuid>,
     /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
     /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,
+    /// `not_up_to_date` for a membership Harbor could not update,
     /// `not_billed_yet` for whose last payment in the previous system is still open.
     pub standing: Option<String>,
     pub after: Option<String>,
@@ -77,6 +78,7 @@ const STANDINGS: &[&str] = &[
     "no_guardian",
     "nobody_covered",
     "endless_freeze",
+    "not_up_to_date",
     "not_billed_yet",
 ];
 
@@ -115,6 +117,7 @@ fn standing(q: &mut QueryBuilder<Postgres>, code: Option<&str>, club: Option<Uui
         "no_payment_method" => people_find::NO_WAY,
         "no_guardian" => people_find::NO_GUARDIAN,
         "endless_freeze" => people_find::NO_END,
+        "not_up_to_date" => people_find::LATE,
         _ => "r.id IN (SELECT o.person_id FROM memberships.membership m JOIN memberships.membership_person o ON o.membership_id = m.id WHERE m.state = ",
     });
     match code {

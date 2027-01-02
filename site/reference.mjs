@@ -62,6 +62,7 @@ export const REFERENCE = [
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. A key can preview one."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
+      ["catchUpMembership", "Try to update a membership again", "Harbor writes what changes on a membership when its day comes. When that fails, `not_updated_since` on the membership says since when, and this tries again at once. Only a person can do this."],
       ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can do this."],
     ] },
     { slug: "membership-exceptions", name: "Membership exceptions", object: "MembershipException", about: "What was done against the rules, and what waits for a second person.", routes: [

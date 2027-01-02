@@ -34139,6 +34139,71 @@
         ]
       }
     },
+    "/v1/memberships/{id}/catch-up": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Tries again to bring a membership up to date that Harbor could not. Only a person can. Nothing happens to one that is up to date.",
+        "operationId": "catchUpMembership",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/memberships/{id}/changes": {
       "post": {
         "tags": [
@@ -43154,7 +43219,7 @@
           {
             "name": "standing",
             "in": "query",
-            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,\n`not_billed_yet` for whose last payment in the previous system is still open.",
+            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,\n`not_up_to_date` for a membership Harbor could not update,\n`not_billed_yet` for whose last payment in the previous system is still open.",
             "required": false,
             "schema": {
               "type": "string"
@@ -75022,6 +75087,14 @@
           "leaving": {
             "$ref": "#/components/schemas/LeavingTerms"
           },
+          "not_updated_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day whose changes Harbor could not write, while that is so. Until then its lists may show an older price or state, and\nnobody is billed for it. Harbor tries again every day, and `catchUpMembership` tries at once."
+          },
           "notice_days": {
             "type": "integer",
             "format": "int32",
@@ -80564,7 +80637,7 @@
               "string",
               "null"
             ],
-            "description": "What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership\nnobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds. A way to pay is only named\nto whoever may read the bills of all the clubs you asked for."
+            "description": "What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership\nnobody is on, `no_end` for a freeze without a last day, or `up_to_date` for a membership Harbor could not update. Only the first of these that holds. A way to pay is only named\nto whoever may read the bills of all the clubs you asked for."
           },
           "number": {
             "type": [

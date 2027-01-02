@@ -131,14 +131,14 @@ pub async fn taken_back(tx: &mut PgConnection, file: &str, source: &str) -> Resu
         let gone: Vec<(Uuid, Uuid)> = sqlx::query_as(fixed(sql)).bind(source).bind(file).fetch_all(&mut *tx).await?;
         let (prices, memberships): (Vec<Uuid>, Vec<Uuid>) = gone.into_iter().unzip();
         crate::imports::prices::give_way(tx, &prices, &memberships).await?;
-        sqlx::query("UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)) WHERE id = ANY($1)")
+        sqlx::query("UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)), updated_at = now() WHERE id = ANY($1)")
             .bind(memberships)
             .execute(&mut *tx)
             .await?;
     }
     let sql = format!(
         "WITH gone AS (DELETE FROM {table} t USING platform.import_record r, memberships.membership m, billing.account a WHERE {which} RETURNING t.membership_id)
-         UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)) WHERE id IN (SELECT membership_id FROM gone)"
+         UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)), updated_at = now() WHERE id IN (SELECT membership_id FROM gone)"
     );
     sqlx::query(fixed(sql)).bind(source).bind(file).execute(tx).await?;
     Ok(())
