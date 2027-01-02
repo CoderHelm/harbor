@@ -792,9 +792,8 @@ test.describe("while another system has not answered", () => {
   });
 
   test("nothing else can be changed while the end of a membership is being checked", async () => {
-    const memberships = page.waitForResponse((r) => r.url().endsWith("/v1/demo/me/memberships"));
+    const its = (await ask<Record<string, string>[]>("/memberships")).find((m) => m.pays && m.state !== "ended")!;
     await page.goto("/my/membership");
-    const its = (await (await memberships).json() as Record<string, string>[]).find((m) => m.pays && m.state !== "ended")!;
     await expect(page.getByRole("heading", { name: "Change" })).toHaveCount(1);
     asked.open.push({ id: "0190a000-0000-7000-8000-0000000000cc", url: "", what: "cancel_membership", state: "checking", person_id: null, class_id: "", name: its.plan!, starts_at: null, time_zone: null, result_id: its.id, asked_at: new Date().toISOString(), detail: CHECKING, booking: null });
     await page.goto("/my/membership");
