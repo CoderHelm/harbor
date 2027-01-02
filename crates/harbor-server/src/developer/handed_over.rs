@@ -381,7 +381,7 @@ impl Asked<'_> {
 /// Since which day a phone that came over is signed in for one of these people, for the email with the code.
 pub async fn since(db: &mut PgConnection, people: &[Uuid]) -> Result<Option<NaiveDate>> {
     Ok(sqlx::query_scalar(
-        "SELECT min((s.created_at AT TIME ZONE k.time_zone)::date) FROM members.handed_over h JOIN members.session s ON s.id = h.session_id JOIN platform.club k ON k.id = h.club_id
+        "SELECT min(platform.local(s.created_at, k.zone_moments, k.zone_offsets)::date) FROM members.handed_over h JOIN members.session s ON s.id = h.session_id JOIN platform.club k ON k.id = h.club_id
          WHERE h.person_id = ANY ($1) AND s.ended_at IS NULL AND least(s.expires_at, s.idle_until) > now()",
     )
     .bind(people)
