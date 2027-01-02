@@ -109,11 +109,19 @@ CREATE VIEW documents.rule AS
   SELECT requirement_id, code, false, template_id, club_ids, plan_ids, activity, age_from, CASE signer WHEN 'guardian' THEN least(age_to, 17) ELSE age_to END,
     renew_months, each_version FROM documents.requirement_draft;
 
+-- The last signature of somebody under a paper that still counts. One that was taken back does not, nor one that a
+-- guardian gave for somebody who is of age by now.
+-- What these call may come with a later step, so it is looked up when they run.
+SET LOCAL check_function_bodies = off;
+CREATE FUNCTION documents.last_that_counts(who uuid, born date, template uuid) RETURNS TABLE (signed_at timestamptz, version_id uuid) LANGUAGE sql STABLE AS $$
+  SELECT d.created_at, d.template_version_id FROM documents.document d
+    WHERE d.person_id = who AND d.template_id = template AND d.signed_name IS NOT NULL AND NOT (d.signed_as = 'guardian' AND coalesce(people.of_age(born), false))
+      AND NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) ORDER BY d.created_at DESC LIMIT 1
+$$;
+
 -- What each of these people is asked to sign on a day, and why it is not signed. This is the only place that says so:
 -- the door, the desk, the messages and the numbers all read it. Whose age cannot be told gets the reason age_unknown
 -- and nothing more: they are asked for their birth date, not for a signature. The day of a signature is that at the club `clock`.
--- What it calls may come with a later step, so it is looked up when it runs.
-SET LOCAL check_function_bodies = off;
 CREATE FUNCTION documents.asked_of(who uuid[], on_day date, clock uuid, with_drafts boolean)
 RETURNS TABLE (person_id uuid, rule_id uuid, code int, version_id uuid, why text, last_day date, again_on date) LANGUAGE sql STABLE AS $$
   WITH holds AS MATERIALIZED (
@@ -123,7 +131,7 @@ RETURNS TABLE (person_id uuid, rule_id uuid, code int, version_id uuid, why text
     CASE WHEN age.fits IS NULL THEN 'age_unknown'
       WHEN last.day IS NULL THEN coalesce(lost.why, 'never')
       WHEN last.day + make_interval(months => r.renew_months) <= on_day THEN 'ran_out'
-      WHEN r.each_version AND last.template_version_id IS DISTINCT FROM v.id THEN 'new_text' END,
+      WHEN r.each_version AND last.version_id IS DISTINCT FROM v.id THEN 'new_text' END,
     coalesce(last.day, lost.day),
     -- the next day on which this can change by itself
     (SELECT min(d) FROM unnest(ARRAY[(last.day + make_interval(months => r.renew_months))::date, people.adult_on(p.birth_date),
@@ -131,9 +139,7 @@ RETURNS TABLE (person_id uuid, rule_id uuid, code int, version_id uuid, why text
   FROM documents.rule r JOIN documents.template_version v ON v.id = documents.live_version(r.template_id, on_day)
   JOIN people.person p ON p.id = ANY (who) JOIN platform.club z ON z.id = clock LEFT JOIN holds h ON h.person_id = p.id
   CROSS JOIN LATERAL (SELECT documents.fits_age(p.birth_date, p.adult_said, r.age_from, r.age_to, on_day) AS fits) age
-  LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, d.template_version_id FROM documents.document d
-    WHERE d.person_id = p.id AND d.template_id = r.template_id AND d.signed_name IS NOT NULL AND NOT (d.signed_as = 'guardian' AND coalesce(people.of_age(p.birth_date), false))
-      AND NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) ORDER BY d.created_at DESC LIMIT 1) last ON true
+  LEFT JOIN LATERAL (SELECT platform.local(l.signed_at, z.zone_moments, z.zone_offsets)::date AS day, l.version_id FROM documents.last_that_counts(p.id, p.birth_date, r.template_id) l) last ON true
   LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
     FROM documents.document d LEFT JOIN documents.withdrawal w ON w.document_id = d.id
     WHERE last.day IS NULL AND d.person_id = p.id AND d.template_id = r.template_id AND d.signed_name IS NOT NULL ORDER BY d.created_at DESC LIMIT 1) lost ON true

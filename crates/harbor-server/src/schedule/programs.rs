@@ -22,6 +22,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
+use crate::documents::ForClass;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
@@ -725,12 +726,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
     for (_, reason) in blocked(db, o.club_id, &[person], "book", today).await? {
         no("blocked", false, format!("{name} may not book: {reason}"));
     }
-    let (document,): (Option<String>,) =
-        sqlx::query_as("SELECT document_needed FROM bookings.activity WHERE id = $1").bind(o.activity_id).fetch_one(&mut *db).await?;
-    if let Some(document) = document
-        && !rules::has_document(db, person, &document, first).await?
-    {
-        no("document", true, format!("{name} still needs to hand in: {document}."));
+    if let Some((code, text)) = rules::papers(db, o.club_id, person, &name, ForClass { activity_id: o.activity_id, day: first }, today).await? {
+        no(code, true, text);
     }
     Ok(refusals)
 }
@@ -803,9 +800,9 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
         return Err(Error::conflict(if state == "waiting" { "They are already on the waitlist." } else { "They are already enrolled." }));
     }
     let refusals = ask(tx, o, &season, n.person_id, &parts, true).await?;
-    let stop: Vec<&str> = refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).map(|r| r.text.as_str()).collect();
+    let stop: Vec<&Refusal> = refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();
     if !stop.is_empty() {
-        return Err(Error::invalid("person_id", stop.join(" ")));
+        return Err(rules::refused(&stop));
     }
     let blocked = no_room(o, &parts);
     if let Some(what) = &blocked {

@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { local } from "../../format";
+import { Failure } from "../../api";
 import { useKeptEach } from "../../kept";
 import { Button, Dialog, Failed } from "../../ui";
 import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, minutes, next, renew, said, say, useBookings, useClubs, useNames, useVisit, weekday } from "./data";
 import { BookingSheet } from "./booking";
+import { SignForClass } from "./papers";
 import { Fact, Nothing, Waits } from "./parts";
 import { usePeople, Who } from "./who";
 
@@ -135,7 +137,7 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
       {own.length > 0 && <ul className="m-own">{own.map((b) => <li key={b.id}><span>{people.find((p) => p.id === b.person_id)?.name}: {b.state === "waiting" ? "on the waitlist" : "booked"}</span><button type="button" className="link" onClick={() => onBooking(b)}>Change</button></li>)}</ul>}
       {bookable && people.length > 1 && rest.length > 0 && <Who legend="Who is coming" people={rest} value={who?.id} onChange={(id) => { setWho(id); setError(undefined); }} />}
       {error !== undefined && <Failed error={error} />}
-      {bookable && who && <div className="m-foot"><Button kind="main" busy={busy} onClick={() => book(who.id)}>{wait ? (people.length > 1 ? `Join waitlist for ${who.name}` : "Join waitlist") : people.length > 1 ? `Book for ${who.name}` : "Book"}</Button></div>}
+      {bookable && who && error instanceof Failure && error.kind === "sign_first" ? <div className="m-foot"><SignForClass person={who.id} of={c.id} /></div> : bookable && who && <div className="m-foot"><Button kind="main" busy={busy} onClick={() => book(who.id)}>{wait ? (people.length > 1 ? `Join waitlist for ${who.name}` : "Join waitlist") : people.length > 1 ? `Book for ${who.name}` : "Book"}</Button></div>}
     </Dialog>
   );
 }

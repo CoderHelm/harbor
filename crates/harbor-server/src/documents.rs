@@ -361,13 +361,15 @@ pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): P
     let had = read_template(tx, id, true).await?;
     let used: (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM documents.requirement WHERE template_id = $1 AND ended_at IS NULL)
-           OR EXISTS (SELECT 1 FROM documents.letter_rule WHERE template_id = $1 AND ended_at IS NULL)",
+           OR EXISTS (SELECT 1 FROM documents.letter_rule WHERE template_id = $1 AND ended_at IS NULL)
+           OR EXISTS (SELECT 1 FROM bookings.activity WHERE lower(document_needed) = lower($2) AND state = 'offered')",
     )
     .bind(id)
+    .bind(&had.name)
     .fetch_one(&mut **tx)
     .await?;
     if used.0 {
-        return Err(Error::conflict("A signature or a letter still uses it. Stop that first."));
+        return Err(Error::conflict("A signature, a letter or a class still uses it. Stop that first."));
     }
     sqlx::query("UPDATE documents.template SET retired_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let actor = caller.actor();
@@ -566,6 +568,66 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
         }
     }
     Ok(out)
+}
+
+/// A class and its day, or a program and its first day.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ForClass {
+    pub activity_id: Uuid,
+    pub day: NaiveDate,
+}
+
+/// A paper to sign before a class is booked.
+#[derive(FromRow)]
+pub(crate) struct BeforeClass {
+    pub template_version_id: Uuid,
+    pub title: String,
+    pub signer: String,
+    pub renew_months: Option<i32>,
+}
+
+/// What somebody has to sign before they book: the paper the class asks for, and what the rules ask for before a booking.
+/// What they signed counts as the rules say, and has to be good on the day of the class too. The second part is a paper
+/// the class asks for that there is no published text of, so that nobody can sign it.
+pub(crate) async fn before_class(
+    db: &mut PgConnection,
+    club: Uuid,
+    person: Uuid,
+    class: ForClass,
+    today: NaiveDate,
+) -> Result<(Vec<BeforeClass>, Option<String>)> {
+    let its: Option<(String, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT a.name, a.document_needed, (SELECT t.id FROM documents.template t WHERE lower(t.name) = lower(a.document_needed) AND t.retired_at IS NULL AND t.kind <> 'letter'
+             AND documents.live_version(t.id, $3) IS NOT NULL ORDER BY t.id LIMIT 1)
+         FROM bookings.activity_at a WHERE a.id = $1 AND a.club_id = $2",
+    )
+    .bind(class.activity_id)
+    .bind(club)
+    .bind(today)
+    .fetch_optional(&mut *db)
+    .await?;
+    let (name, asks, paper) = its.ok_or_else(|| Error::not_found("activity"))?;
+    let unsigned = sqlx::query_as(
+        "WITH missing AS (
+           SELECT rule_id FROM documents.asked_of(ARRAY[$1], $3, $2, false) WHERE why <> 'age_unknown'
+           UNION SELECT rule_id FROM documents.asked_of(ARRAY[$1], $4, $2, false) WHERE why = 'ran_out' AND last_day < $3),
+         papers AS (
+           SELECT r.template_id, r.signer, r.renew_months, 1 AS place FROM missing m JOIN documents.requirement r ON r.id = m.rule_id
+             WHERE (cardinality(r.club_ids) = 0 OR $2 = ANY(r.club_ids)) AND (r.activity IS NULL OR lower(r.activity) = lower($5)) AND (r.asked = 'booking' OR r.template_id = $6)
+           UNION ALL SELECT $6, 'self', NULL, 2 FROM people.person p
+             WHERE p.id = $1 AND $6 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM documents.last_that_counts(p.id, p.birth_date, $6)))
+         SELECT DISTINCT ON (v.title, v.id) v.id AS template_version_id, v.title, p.signer, p.renew_months
+         FROM papers p JOIN documents.template_version v ON v.id = documents.live_version(p.template_id, $3) ORDER BY v.title, v.id, p.place",
+    )
+    .bind(person)
+    .bind(club)
+    .bind(today)
+    .bind(class.day)
+    .bind(name)
+    .bind(paper)
+    .fetch_all(db)
+    .await?;
+    Ok((unsigned, asks.filter(|_| paper.is_none())))
 }
 
 /// What these people have signed and has to be signed again on `day` or before it, and not yet today.

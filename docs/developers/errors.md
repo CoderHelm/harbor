@@ -54,6 +54,8 @@ A `403` that is not JSON comes from the firewall on AWS, because the request loo
 
 `full`: no place is left in the class, or on its waitlist. Offer the waitlist or another class.
 
+`sign_first`: somebody has to sign a document before this class is booked. For a member, ask for the page with `POST /v1/me/sign-links` and the `class_id`, and book again when it is signed. Staff get the same with `422`. They make a link with `POST /v1/people/{id}/sign-links` and `before`.
+
 `in_use`: another request held the same record for ten seconds, as in a rush for one class. Nothing was changed. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
 
 `look_first`: a change of a region gives or takes roles, and that is not what was looked at. [Look again](regions.md#move-clubs-into-a-region).

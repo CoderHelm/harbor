@@ -499,15 +499,11 @@ test("a freeze says what it does before it is saved", async () => {
   await page.keyboard.press("Escape");
 });
 
-test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
-  await go("/my/papers", "Papers");
-  await loaded();
-  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
-  await page.getByRole("button", { name: /^Sign: / }).first().click();
-  await expect(page).toHaveURL("/my/sign");
+/** Signs every paper of the page that is open. */
+async function signsAll(pictures: boolean) {
   const agree = page.getByRole("button", { name: "Agree and continue" });
   await expect(agree.or(page.getByLabel("Your full name"))).toBeVisible();
-  await works("sign");
+  if (pictures) await works("sign");
   if (await agree.isVisible()) await agree.click();
   const done = page.getByRole("heading", { level: 1, name: "Signed. Thank you." }), name = page.getByLabel("Your full name");
   // Which paper it is: its title, whom it is for, and "1 of 2" when there are several.
@@ -515,7 +511,7 @@ test("a paper is signed inside the member's pages, and nothing of its link is le
   for (let n = 0; n < 6; n++) {
     await expect(name.or(done)).toBeVisible();
     if (await done.isVisible()) break;
-    if (n === 0) await works("sign-paper");
+    if (pictures && n === 0) await works("sign-paper");
     const now = await at();
     for (const ways of await page.locator("fieldset.ways").all()) await ways.getByRole("radio").last().check();
     for (const field of await page.locator(".sign form :is(textarea, input:not([type=radio], [type=checkbox], [name=name]))").all()) if (!(await field.inputValue())) await field.fill("None");
@@ -525,10 +521,74 @@ test("a paper is signed inside the member's pages, and nothing of its link is le
     await expect.poll(at).not.toBe(now);
   }
   await expect(done).toBeVisible();
+}
+
+test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
+  await go("/my/papers", "Papers");
+  await loaded();
+  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
+  await page.getByRole("button", { name: /^Sign: / }).first().click();
+  await expect(page).toHaveURL("/my/sign");
+  await signsAll(true);
   await keepsNothing();
   await page.getByRole("link", { name: "Back to papers" }).click();
   await expect(page).toHaveURL("/my/papers");
   await expect.poll(() => signed.count()).toBeGreaterThan(before);
+});
+
+test("a class asks for a paper, and it is booked once that is signed", async () => {
+  // A class the member can book as it is, so that nothing but the paper stands in the way.
+  const its = await page.evaluate(async () => {
+    const plain = { "x-harbor-request": "1", "content-type": "application/json" };
+    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: plain, body: "{}" })).json() as { access_token: string; club: { id: string } };
+    const me = { ...plain, authorization: `Bearer ${visit.access_token}` };
+    const { from, classes } = await (await fetch(`/v1/demo/me/classes?club_id=${visit.club.id}`, { headers: me })).json() as { from: string; classes: { id: string; name: string; date: string; state: string; starts_at: string }[] };
+    for (const c of classes.filter((c) => c.state === "open" && Date.parse(c.starts_at) > Date.now() + 26 * 3_600_000)) {
+      const made = await fetch("/v1/demo/me/bookings", { method: "POST", headers: { ...me, "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ class_id: c.id }) });
+      if (made.status !== 201) continue;
+      await fetch(`/v1/demo/me/bookings/${(await made.json() as { id: string }).id}`, { method: "DELETE", headers: { ...me, "idempotency-key": crypto.randomUUID() } });
+      const { activity_id } = await (await fetch(`/v1/schedule/sessions/${c.id}`, { headers: plain })).json() as { activity_id: string };
+      return { ...c, activity_id, from };
+    }
+  });
+  expect(its, "the member can book something this week").toBeTruthy();
+
+  await side("Run the club").click();
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await page.goto(`/schedule-setup?edit=${its!.activity_id}`);
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Document to sign").selectOption("House rules");
+  await works("class-document");
+  await form.getByRole("button", { name: "Save changes" }).click();
+  await expect(form).toHaveCount(0);
+
+  await side("Member").click();
+  await go("/my/classes", "Classes");
+  await loaded();
+  const opens = async () => {
+    await page.getByRole("group", { name: "Day" }).getByRole("button").nth(Math.round((Date.parse(its!.date) - Date.parse(its!.from)) / 86_400_000)).click();
+    await loaded();
+    const at = new Date(its!.starts_at).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+    await page.getByRole("button", { name: new RegExp(`^Book ${its!.name}, ${at.replace(/\s/g, "\\s")}$`) }).first().click();
+  };
+  await opens();
+  await form.getByRole("button", { name: /^Book/ }).click();
+  await expect(form.getByText("There is a paper to sign before this class.")).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.screenshot({ path: `shots/member-class-sign-${width}-light.png` });
+    expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await form.getByRole("button", { name: "Sign it now" }).click();
+  await expect(page).toHaveURL("/my/sign");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await signsAll(false);
+  await page.getByRole("link", { name: "Back to classes" }).click();
+  await expect(page).toHaveURL("/my/classes");
+  await opens();
+  await form.getByRole("button", { name: /^Book/ }).click();
+  await expect(page.getByText(`${its!.name} is booked.`).first()).toBeVisible();
 });
 
 test("the bar shows the member's side at once to somebody who never chose it", async () => {

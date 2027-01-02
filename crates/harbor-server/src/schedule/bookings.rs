@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::{fixed, not_long};
+use crate::documents::ForClass;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::messages::together;
 use crate::people;
@@ -99,9 +100,9 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     let who: Option<(String, Option<NaiveDate>, String)> =
         sqlx::query_as("SELECT first_name, birth_date, status FROM people.person WHERE id = $1").bind(person).fetch_optional(&mut *db).await?;
     let (name, born, status) = who.ok_or_else(|| Error::not_found("person"))?;
-    type Needs = (Option<i32>, Option<i32>, Option<String>, Option<String>);
-    let (min_age, max_age, entitlement, document): Needs =
-        sqlx::query_as("SELECT min_age, max_age, entitlement, document_needed FROM bookings.activity_at WHERE id = $1 AND club_id = $2")
+    type Needs = (Option<i32>, Option<i32>, Option<String>);
+    let (min_age, max_age, entitlement): Needs =
+        sqlx::query_as("SELECT min_age, max_age, entitlement FROM bookings.activity_at WHERE id = $1 AND club_id = $2")
             .bind(s.activity_id)
             .bind(s.club_id)
             .fetch_one(&mut *db)
@@ -152,10 +153,9 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     for (_, reason) in blocked(db, s.club_id, &[person], "book", date).await? {
         no("blocked", false, format!("{name} may not book: {reason}"));
     }
-    if let Some(document) = document
-        && !rules::has_document(db, person, &document, date).await?
-    {
-        no("document", true, format!("{name} still needs to hand in: {document}."));
+    let (today,): (NaiveDate,) = sqlx::query_as("SELECT platform.today($1)").bind(s.club_id).fetch_one(&mut *db).await?;
+    if let Some((code, text)) = rules::papers(db, s.club_id, person, &name, ForClass { activity_id: s.activity_id, day: date }, today).await? {
+        no(code, true, text);
     }
     let clash: Option<(String, String)> = sqlx::query_as(
         "SELECT coalesce(o.title, a.name), to_char(o.starts_at AT TIME ZONE c.time_zone, 'HH24:MI') FROM bookings.booking b
@@ -339,8 +339,7 @@ async fn may(tx: &mut PgConnection, by: Option<&Caller>, s: &Session, b: &NewBoo
         by.ok_or_else(Error::signed_out)?.person()?;
     }
     if !stop.is_empty() {
-        let text = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
-        return Err(Error::invalid("person_id", text));
+        return Err(rules::refused(&stop));
     }
     if s.taken >= s.capacity {
         let terms = rules::terms(tx, s.activity_id, s.club_id).await?;

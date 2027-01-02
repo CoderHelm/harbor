@@ -17,6 +17,7 @@ use crate::db::{fixed, not_long};
 use crate::developer::door::Member;
 use crate::developer::parts::{Asker, Class, MemberBooking, When};
 use crate::developer::public::club_today;
+use crate::documents::ForClass;
 use crate::error::{Error, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
@@ -293,6 +294,17 @@ pub async fn club_of(db: &mut PgConnection, class: Uuid) -> Result<Option<Uuid>>
     Ok(sqlx::query_scalar(fixed(format!("SELECT s.club_id FROM bookings.session s WHERE s.id = $1 AND {SEEN}"))).bind(class).fetch_optional(db).await?)
 }
 
+/// The club of a class, and what is asked before it is booked.
+pub async fn asks_at(db: &mut PgConnection, class: Uuid) -> Result<(Uuid, ForClass)> {
+    let row: Option<(Uuid, Uuid, NaiveDate)> =
+        sqlx::query_as(fixed(format!("SELECT s.club_id, s.activity_id, s.on_date FROM bookings.session s WHERE s.id = $1 AND {SEEN}")))
+            .bind(class)
+            .fetch_optional(db)
+            .await?;
+    let (club, activity_id, day) = row.ok_or_else(|| Error::not_found("class"))?;
+    Ok((club, ForClass { activity_id, day }))
+}
+
 /// Holds the class. Where else it may be kept is for staff to know.
 async fn hold(tx: &mut PgConnection, by: &By, id: Uuid, otherwise: &str) -> Result<Session> {
     not_long(tx).await?;
@@ -304,6 +316,10 @@ async fn hold(tx: &mut PgConnection, by: &By, id: Uuid, otherwise: &str) -> Resu
 
 /// What stands in the way, for the member to read. Staff read more.
 fn refused(stop: &[Refusal], own: bool) -> Error {
+    // The page offers to sign it, which only helps when nothing else stands in the way.
+    if stop.iter().all(|r| r.code == "document") {
+        return Error::because(409, "sign_first", "There is a paper to sign before this class.");
+    }
     let mut said: Vec<&str> = Vec::new();
     for r in stop {
         let text = match r.code.as_str() {
@@ -316,7 +332,7 @@ fn refused(stop: &[Refusal], own: bool) -> Error {
             "busy" => "They already have a booking at that time.",
             "not_covered" | "members_only" | "plan_closed" if own => "Your membership does not cover this class.",
             "not_covered" | "members_only" | "plan_closed" => "Their membership does not cover this class.",
-            "document" => "There is a paper to sign first. You can find it under Papers.",
+            "document" => "There is a paper to sign first.",
             _ => ASK_THE_CLUB,
         };
         if !said.contains(&text) {

@@ -37,7 +37,8 @@ If the desk can make an exception, you see the field **Let them in anyway becaus
 | Booking opens on Dec 28 at 6:00 AM | The class is too far ahead for its booking rule |
 | Booking for this class has closed. | It is about to start |
 | This class is for ages 5 to 9. | The person is too old or too young that day |
-| Still needs to provide a document | The class requires a document that is not in Harbor |
+| Still needs to sign: Pool rules | The class asks for a document that they have not signed, or that runs out before the class. Press **Sign here** |
+| This class asks for "Pool rules", and there is no published document with that name. | Choose another document for the class under [Set up](set-up.md) |
 | Is already booked into another class that day | The two classes are at the same time |
 
 You can't make an exception for a class that is cancelled, over or still planned, or one that is part of a program. For a program, [enroll the person](programs.md) instead.

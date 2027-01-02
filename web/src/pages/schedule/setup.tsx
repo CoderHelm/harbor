@@ -101,7 +101,9 @@ function ActivityForm({ s, a, club, onClose }: { s: Lists; a?: Activity; club: s
     const body: Schemas["ActivityForm"] = { group_id, kind: f.kind, club_id: f.only ? club : null, name: f.name, description: f.description || null, min_age: number(f.min), max_age: number(f.max), minutes: Number(f.minutes), capacity: Number(f.capacity), waitlist_size: Number(f.wait), turnover_minutes: Number(f.turn), rule_id: f.rule || null, qualification_id: f.needs || null, qualification_level: a?.qualification_level, entitlement: f.covered || null, document_needed: f.document || null, picks_spot: f.spots, retired: f.retired };
     return a ? ask(api.PUT("/v1/activities/{id}", { params: { path: { id: a.id }, header: match(a.version) }, headers: key, body })) : ask(api.POST("/v1/activities", { headers: key, body }));
   }, () => { onClose(); return a ? "Class saved. What is already on the schedule stays as it is." : `${f.name} can be put on the schedule.`; });
-  const own = ["name", "group_id", "minutes", "capacity", "waitlist_size", "turnover_minutes", "min_age", "max_age"];
+  // The server of before knows no list of them yet.
+  const texts = s.documents ?? [];
+  const own = ["name", "group_id", "minutes", "capacity", "waitlist_size", "turnover_minutes", "min_age", "max_age", "document_needed"];
   const n = (field: "minutes" | "capacity" | "wait" | "turn" | "min" | "max") => ({ inputMode: "numeric" as const, value: f[field], onChange: (e: { target: { value: string } }) => set({ [field]: digits(e.target.value) }) });
   if (differs && a) return <Differs a={a} club={clubs.find((c) => c.id === club)!} onClose={onClose} />;
   return (
@@ -125,7 +127,9 @@ function ActivityForm({ s, a, club, onClose }: { s: Lists; a?: Activity; club: s
         <Group title="Who may come">
           <div className="two">
             <Choose label="Covered by" hint="What a membership has to include. Without it, everybody whom the booking rule allows may come." value={f.covered} onChange={(e) => set({ covered: e.target.value })}><option value="">Nothing needed</option>{s.entitlements.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
-            <Field label="Document to hand in" optional hint="Such as a note from a doctor." value={f.document} onChange={(e) => set({ document: e.target.value })} />
+            <Choose label="Document to sign" hint="Whoever has not signed it is asked to before they book." value={texts.find((d) => d.toLowerCase() === f.document.toLowerCase()) ?? f.document} error={wrong(save.error, "document_needed")} onChange={(e) => set({ document: e.target.value })}>
+              <option value="">None</option>{f.document && !texts.some((d) => d.toLowerCase() === f.document.toLowerCase()) && <option value={f.document}>{f.document} (not published)</option>}{texts.map((d) => <option key={d} value={d}>{d}</option>)}
+            </Choose>
             <Field label="Youngest" optional {...n("min")} error={wrong(save.error, "min_age")} /><Field label="Oldest" optional {...n("max")} error={wrong(save.error, "max_age")} />
           </div>
         </Group>

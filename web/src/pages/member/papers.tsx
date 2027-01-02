@@ -1,29 +1,37 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 import type { Schemas } from "../../api";
 import { date } from "../../format";
 import { useKept } from "../../kept";
-import { LinkButton } from "../../ui";
+import { Button, Failed, LinkButton } from "../../ui";
 import { Sign } from "../desk/sign";
 import { call, renew, said, save, type Signed, useNames, usePapers, useSigned } from "./data";
 import { Goes, Nothing, Part, Row } from "./parts";
 
 type Page = Schemas["Page"];
 /** The code of the papers that are being signed. In memory only, so nothing of it is left in the browser. */
-let handed: string | undefined;
+let handed: { code?: string; back: ReactNode } | undefined;
+const toPapers = <LinkButton to="/my/papers">Back to papers</LinkButton>;
 
 export function SignButton({ paper }: { paper: Schemas["Paper"] }) {
   const go = useNavigate();
-  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; void go("/my/sign"); });
+  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = { code: page.url.split("#")[1], back: toPapers }; void go("/my/sign"); });
   return <Goes busy={link.isPending} error={link.error} go={() => link.mutate()} label={`Sign: ${paper.title}`}>Sign</Goes>;
+}
+
+/** What a class asks to be signed before it is booked. */
+export function SignForClass({ person, of }: { person: string; of: string }) {
+  const go = useNavigate();
+  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: person, class_id: of }, key), (page) => { handed = { code: page.url.split("#")[1], back: <LinkButton kind="main" to="/my/classes">Back to classes</LinkButton> }; void go("/my/sign"); });
+  return <>{link.error && <Failed error={link.error} />}<Button kind="main" busy={link.isPending} onClick={() => link.mutate()}>Sign it now</Button></>;
 }
 
 /** The same page for signing that a link in an email opens, inside the member's own pages. */
 export function Signing() {
-  const client = useQueryClient(), [code] = useState(() => handed);
+  const client = useQueryClient(), [its] = useState(() => handed);
   useEffect(() => () => { void renew(client); }, [client]);
-  return code ? <Sign handed={code} back={<LinkButton to="/my/papers">Back to papers</LinkButton>} /> : <Navigate to="/my/papers" replace />;
+  return its?.code ? <Sign handed={its.code} back={its.back} /> : <Navigate to="/my/papers" replace />;
 }
 
 function ReadButton({ paper }: { paper: Signed }) {

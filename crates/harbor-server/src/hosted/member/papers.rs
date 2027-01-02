@@ -19,7 +19,9 @@ use crate::db::fixed;
 use crate::developer::door::Member;
 use crate::developer::me::acts_for;
 use crate::developer::parts::{Asker, Page, Paper};
+use crate::documents::ForClass;
 use crate::error::{Error, Result};
+use crate::hosted::member::classes;
 use crate::{auth, documents, signing};
 
 /// Long enough to read and sign. A new one is one press away.
@@ -38,10 +40,14 @@ async fn clubs_of(db: &mut PgConnection, people: &[Uuid]) -> Result<Vec<(Uuid, U
 }
 
 /// What this member can sign now. Not a paper that waits for the club to write down who may sign for a child: staff do that.
-async fn at_club(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -> Result<Vec<signing::Covered>> {
+async fn at_club(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club, class: Option<ForClass>) -> Result<Vec<signing::Covered>> {
     let needs_proof = signing::rule(&mut *db, club.id).await?.needs_proof;
+    let all = match class {
+        Some(class) => signing::covers_class(&mut *db, signer, first, club, class).await?,
+        None => signing::covers(&mut *db, signer, first, club).await?,
+    };
     let mut out = Vec::new();
-    for p in signing::covers(&mut *db, signer, first, club).await? {
+    for p in all {
         if !signing::proof_missing(&mut *db, needs_proof, p.signed_as, signer, p.person, club.today()).await? {
             out.push(p);
         }
@@ -56,7 +62,7 @@ pub async fn open(db: &mut PgConnection, signer: Uuid, people: &[Uuid]) -> Resul
     for (person, club) in clubs_of(&mut *db, people).await? {
         if !at.contains_key(&club) {
             let club = Club::read(&mut *db, club).await?;
-            let papers = at_club(&mut *db, signer, signer, &club).await?;
+            let papers = at_club(&mut *db, signer, signer, &club, None).await?;
             at.insert(club.id, papers);
         }
         let theirs = at[&club].iter().filter(|p| p.person == person);
@@ -65,12 +71,22 @@ pub async fn open(db: &mut PgConnection, signer: Uuid, people: &[Uuid]) -> Resul
     Ok(out)
 }
 
-/// A link to the page for signing, for whoever is signed in. It is shown once, to them.
-pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid) -> Result<Page> {
+/// A link to the page for signing, for whoever is signed in. It is shown once, to them. With a class it also has what is
+/// asked before that is booked.
+pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid, class: Option<Uuid>) -> Result<Page> {
     let nothing = || Error::conflict("There is nothing to sign.");
-    let (_, club) = clubs_of(tx, &[person]).await?.pop().ok_or_else(nothing)?;
+    let (club, before) = match class {
+        Some(class) => classes::asks_at(tx, class).await.map(|(club, asks)| (club, Some(asks)))?,
+        None => (clubs_of(tx, &[person]).await?.pop().ok_or_else(nothing)?.1, None),
+    };
     let club = Club::read(tx, club).await?;
-    let papers = at_club(tx, by.person, person, &club).await?;
+    let papers = at_club(tx, by.person, person, &club, before).await?;
+    if let Some(class) = before {
+        let asked = documents::before_class(tx, club.id, person, class, club.today()).await?.0;
+        if asked.iter().any(|a| !papers.iter().any(|p| p.person == person && p.version == a.template_version_id)) {
+            return Err(Error::conflict("You can't sign this paper here. Please talk to the front desk."));
+        }
+    }
     if !papers.iter().any(|p| p.person == person) {
         return Err(nothing());
     }
