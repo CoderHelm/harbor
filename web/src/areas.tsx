@@ -50,6 +50,10 @@ import { Classes } from "./pages/schedule/classes";
 import { MembersLook } from "./pages/screens/members-look";
 import { CheckInScreens } from "./pages/screens/screens";
 import { Closures } from "./pages/schedule/closures";
+import { RentalPage } from "./pages/schedule/rental";
+import { NewRental } from "./pages/schedule/rental-form";
+import { Requests } from "./pages/schedule/requests";
+import { Rentals } from "./pages/lists/rentals";
 import { Coach } from "./pages/schedule/coach";
 import { CoachCard, MyCard } from "./pages/schedule/coach-card";
 import { CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
@@ -122,7 +126,8 @@ export const places: Place[] = [
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], menu: ["schedule.write"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
   { area: "Calendar", name: "Coaches", to: "/coaches", page: CoachList, needs: ["schedule.read"], menu: ["schedule.write"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach, ":id/members": CoachCard }, also: "instructors teachers cover payroll hours" },
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
-  { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
+  { area: "Calendar", name: "Rentals", to: "/rentals", page: Rentals, needs: ["schedule.read"], menu: ["schedule.write"], inner: { requests: Requests, new: NewRental, ":id": RentalPage }, also: "rent hire room bookings school hold requests" },
+  { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], also: "holds closed rooms", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
   { area: "Members", name: "Exceptions", to: "/exceptions", page: Exceptions, needs: ["memberships.write", "memberships.except", "billing.read"], also: "approve against rules waived second person" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },

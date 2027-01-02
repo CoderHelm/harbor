@@ -296,7 +296,9 @@ async fn only_who_may_read_the_schedule_hears_what_is_in_the_way(pool: PgPool) {
         assert!(!no.to_string().contains("June") && no.get("blocked_by").is_none(), "{no}");
         assert!(no["detail"].as_str().unwrap().ends_with("is not free then. Choose another time or room."), "{no}");
     }
-    assert_eq!(ask(&f.t.staff, &f.halves[0]).await["blocked_by"]["name"], "Birthday, June Harrow");
+    let no = ask(&f.t.staff, &f.halves[0]).await;
+    assert_eq!(no["blocked_by"]["name"], "a rental", "{no}");
+    assert!(!no.to_string().contains("June"), "{no}");
     // Reading the schedule of another club is not enough.
     // Whoever comes first is the administrator, and may see everything.
     common::Browser::staff(&f.t.app, "first@example.com", &[]).await;

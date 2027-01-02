@@ -44,3 +44,6 @@ GRANT DELETE ON platform.clock_mended TO harbor_app;
 GRANT USAGE ON SCHEMA spaces TO harbor_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA spaces TO harbor_app;
 GRANT EXECUTE ON FUNCTION spaces.divide, spaces.touching TO harbor_app;
+-- Rentals and their dates are never removed, only ended.
+GRANT USAGE ON SCHEMA rentals TO harbor_app;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA rentals TO harbor_app;
