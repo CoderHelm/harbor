@@ -89,7 +89,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
 /** One line of a list. With `onOpen` or `to` the whole line opens it. */
 export function Row({ title, text, end, to, onOpen, on }: { title: ReactNode; text?: ReactNode; /** The one fact or action at the right. */ end?: ReactNode; to?: string; onOpen?: () => void; /** What it opens is shown beside the list. */ on?: boolean }) {
   const inner = <><span className="m-what m-all"><b>{title}</b>{text && <small>{text}</small>}</span>{end && <><Aloud /><span className="m-end">{end}</span></>}{(onOpen || to) && <Drawn name="next" size={18} />}</>;
-  return <li>{to ? <Link className="m-row" to={to}>{inner}</Link> : onOpen ? <button type="button" className="m-row" aria-current={on || undefined} onClick={onOpen}>{inner}</button> : <div className="m-row">{inner}</div>}</li>;
+  return <li>{to ? <Link className="m-row" aria-current={on || undefined} to={to}>{inner}</Link> : onOpen ? <button type="button" className="m-row" aria-current={on || undefined} onClick={onOpen}>{inner}</button> : <div className="m-row">{inner}</div>}</li>;
 }
 
 export const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;

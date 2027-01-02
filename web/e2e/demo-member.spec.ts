@@ -857,6 +857,126 @@ test.describe("while another system has not answered", () => {
   });
 });
 
+/** Courts and fields, on a page of its own in the same copy. They come before the freeze, because nobody can book while the membership is frozen. */
+test.describe("courts and fields", () => {
+  let shared: Page, day = "", room = "";
+  test.beforeAll(async () => {
+    shared = page;
+    page = await context.newPage();
+    page.on("pageerror", (e) => trouble.push(e.message));
+    page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/my");
+  });
+  test.afterAll(async () => { await page.close(); page = shared; });
+
+  /** One court or field in the list, and what stands beside the list once it is opened. */
+  const row = (name: string) => page.getByRole("main").getByRole("link", { name: new RegExp(`^${name}`) });
+  const panel = () => page.getByRole("complementary", { name: "Court or field" });
+  const times = () => panel().getByRole("group", { name: /Morning|Afternoon|Evening/ }).getByRole("button");
+  const ahead = () => page.getByRole("complementary", { name: "Your bookings" }).getByRole("listitem");
+  const sheet = () => page.getByRole("dialog");
+  const courts = async () => { await page.goto("/my/classes"); await page.getByRole("group", { name: "What to book" }).getByRole("button", { name: "Courts and fields" }).click(); await expect(page).toHaveURL(/\/my\/spaces/); await loaded(); };
+
+  test("a member finds a free court and books it", async () => {
+    await courts();
+    await expect(row("Squash Court 1")).toBeVisible();
+    // Neither who has the other times nor what a hall is divided into is said.
+    await expect(page.getByRole("main")).not.toContainText(/Part of|Booked by|Badminton/);
+    await page.getByRole("group", { name: "Day" }).getByRole("button").nth(2).click();
+    await loaded();
+    await works("courts-day");
+    room = "Sports Hall North";
+    await row(room).click();
+    await loaded();
+    await expect(panel()).toContainText("Nothing to pay");
+    await panel().getByRole("button", { name: "60 minutes" }).click();
+    await times().first().click();
+    await expect(panel()).toContainText(/Free to cancel until|too late to cancel/);
+    await works("courts-book");
+    // On a narrow window the court was a page of its own for a moment, which begins anew.
+    await times().first().click();
+    await panel().getByRole("button", { name: /^Book / }).click();
+    await expect(page.getByText(/^Booked.* to .*\.$/).first()).toBeVisible();
+    await expect(panel().getByRole("button", { name: /^Cancel the booking/ })).toHaveCount(1);
+    // The choice is closed until somebody asks for it again.
+    await expect(times()).toHaveCount(0);
+    await works("courts-has-one");
+    await panel().getByRole("button", { name: "Book another time" }).click();
+    await expect(times().first()).toBeVisible();
+    await panel().getByRole("link", { name: "Close" }).click();
+    await expect(ahead().filter({ hasText: room })).toHaveCount(1);
+    day = (await ask<{ starts_local: string }[]>("/space-bookings"))[0]!.starts_local.slice(0, 10);
+  });
+
+  test("staff see who booked it, and cancel it with a reason the member reads", async () => {
+    await side("Run the club").click();
+    await page.goto(`/schedule?view=day&by=room&day=${day}`);
+    await loaded();
+    const its = page.getByRole("region", { name: room, exact: true }).getByRole("button", { name: /Booked by a member/ }).first();
+    await its.scrollIntoViewIfNeeded();
+    await works("courts-staff-day");
+    await its.click();
+    await expect(sheet()).toContainText("Booked by");
+    await sheet().getByRole("link").click();
+    await page.goto(`${new URL(page.url()).pathname}/bookings`);
+    const list = page.getByRole("table", { name: "Coming up" }).getByRole("row").filter({ hasText: "Court or field" }).filter({ hasText: room });
+    await expect(list).toContainText("Booked");
+    await works("courts-staff-person");
+    await list.getByRole("button", { name: /^Cancel / }).click();
+    await sheet().getByRole("button", { name: "Cancel booking" }).click();
+    await sheet().getByLabel("Reason").fill("The floor is being repaired");
+    await works("courts-staff-cancel");
+    await sheet().getByRole("button", { name: "Cancel booking" }).click();
+    await expect(page.getByText(/^Booking cancelled/).first()).toBeVisible();
+    await page.goto("/closures/members");
+    await loaded();
+    await works("courts-staff-list");
+
+    await side("Member").click();
+    await expect(page).toHaveURL("/my");
+    await courts();
+    await ahead().filter({ hasText: room }).getByRole("button").click();
+    await expect(sheet()).toContainText("The floor is being repaired");
+    await works("courts-cancelled");
+  });
+
+  test("a member cancels in time", async () => {
+    await courts();
+    await page.getByRole("group", { name: "Day" }).getByRole("button").nth(4).click();
+    await loaded();
+    await row("Squash Court 1").click();
+    await loaded();
+    await times().last().click();
+    await panel().getByRole("button", { name: /^Book / }).click();
+    await panel().getByRole("button", { name: /^Cancel the booking/ }).click();
+    const mine = ahead().filter({ hasText: "Squash Court 1" });
+    await works("courts-cancel");
+    await sheet().getByRole("button", { name: "Cancel booking" }).click();
+    await expect(sheet()).toHaveCount(0);
+    await panel().getByRole("link", { name: "Close" }).click();
+    await expect(mine).toHaveCount(0);
+  });
+
+  test("a club says how members book, and sees how many bookings stay", async () => {
+    await side("Run the club").click();
+    await page.goto("/schedule-setup/rooms");
+    await loaded();
+    await page.getByRole("link", { name: "Squash Court 1" }).first().click();
+    await expect(sheet()).toContainText("Members can book it from");
+    await sheet().getByRole("button", { name: "Change how members book it" }).click();
+    await expect(sheet()).toContainText(/bookings? by members (is|are) ahead/);
+    await works("courts-settings");
+    await sheet().getByRole("checkbox", { name: "Members can book it in their account" }).uncheck();
+    await sheet().getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Members can no longer book Squash Court 1.").first()).toBeVisible();
+    await side("Member").click();
+    await expect(page).toHaveURL("/my");
+    await courts();
+    await expect(row("Squash Court 1")).toHaveCount(0);
+  });
+});
+
 test("a freeze says what it does before it is saved", async () => {
   await go("/my/membership", "Membership");
   await page.getByRole("button", { name: /^Freeze/ }).click();

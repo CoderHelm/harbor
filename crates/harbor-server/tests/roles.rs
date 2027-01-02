@@ -161,7 +161,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// Opened without a sign in, by a password, a link or the secret in the request. So they read it first.
-const OPEN: [&str; 10] = [
+const OPEN: &[&str] = &[
     "signInWithLink",
     "beginSignIn",
     "finishSignIn",
@@ -251,12 +251,12 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
         }
     }
     assert!(wrong.is_empty(), "take body: Sent<T> and read it after the permission, as docs/routes.md says:\n{}", wrong.join("\n"));
-    assert_eq!(open, OPEN.into(), "these read a request before they know who sent it");
+    assert_eq!(open, OPEN.iter().copied().collect(), "these read a request before they know who sent it");
 }
 
 /// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
 /// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
-const MONEY_FOR_A_KEY: [&str; 25] = [
+const MONEY_FOR_A_KEY: &[&str] = &[
     // It works something out. A person starts it.
     "previewBillingRun",
     "compareBillingRun",
@@ -306,7 +306,11 @@ fn what_a_key_can_do_with_money_is_named() {
     let changes = |route: &routes::Route| spec.iter().any(|r| r.2 == route.0 && r.0 != "GET");
     let money = ["billing.write", "billing.refund", "memberships.sell", "memberships.write"];
     let open: BTreeSet<&str> = table.iter().filter(|r| changes(r) && !for_people(r) && money.iter().any(|p| asks(r, p))).map(|r| r.0).collect();
-    assert_eq!(open, MONEY_FOR_A_KEY.into(), "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may");
+    assert_eq!(
+        open,
+        MONEY_FOR_A_KEY.iter().copied().collect(),
+        "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may"
+    );
     // A permission that only opens what a person has to do is worth nothing to a key, so none can have it.
     // `memberships.except` is asked for beside another one, so no line names it. Where one of several is enough, it counts only
     // if none of the others can be given to a key.
@@ -320,7 +324,7 @@ fn what_a_key_can_do_with_money_is_named() {
 }
 
 /// What a key can change at the desk and at the doors. Who comes in, what is sold and paid, the drawer and prices are for a person.
-const DESK_FOR_A_KEY: [&str; 10] = [
+const DESK_FOR_A_KEY: &[&str] = &[
     "addGuest",
     "cancelGuest",
     "finishDeskNote",
@@ -339,11 +343,15 @@ fn what_a_key_can_do_at_the_desk_is_named() {
     let (table, spec) = (routes::all(), spec());
     let changes = |name: &str| spec.iter().any(|r| r.2 == name && r.0 != "GET");
     let open: BTreeSet<&str> = table.iter().filter(|r| changes(r.0) && matches!(r.1, May("desk.use" | "access.manage", _))).map(|r| r.0).collect();
-    assert_eq!(open, DESK_FOR_A_KEY.into(), "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may");
+    assert_eq!(
+        open,
+        DESK_FOR_A_KEY.iter().copied().collect(),
+        "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may"
+    );
 }
 
 /// Harmless for a program: it reads what the desk sees, or changes what a member can undo.
-const HARMLESS: [&str; 11] = [
+const HARMLESS: &[&str] = &[
     "people.read",
     "content.read",
     "content.write",
@@ -369,7 +377,7 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
         }
         assert!(!(auth::SENSITIVE.contains(p) && auth::WITHOUT_A_LAST_DAY.contains(p)), "{p} is sensitive, so it is not for good");
     }
-    for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(auth::WITHOUT_A_LAST_DAY).chain(&HARMLESS) {
+    for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(auth::WITHOUT_A_LAST_DAY).chain(HARMLESS) {
         assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
     }
     let app = common::app(pool);
@@ -432,7 +440,7 @@ async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool)
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 67] = [
+const BESIDE: &[&str] = &[
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -467,6 +475,9 @@ const BESIDE: [&str; 67] = [
     "/v1/demo/me/requests",
     "/v1/demo/me/requests/{id}",
     "/v1/demo/me/sign-links",
+    "/v1/demo/me/space-bookings",
+    "/v1/demo/me/space-bookings/{id}",
+    "/v1/demo/me/spaces",
     "/v1/demo/me/usual-classes",
     "/v1/demo/me/{*rest}",
     "/v1/demo/member",
@@ -532,7 +543,11 @@ fn no_route_is_served_beside_the_description() {
             }
         }
     }
-    assert_eq!(found, BESIDE.map(String::from).into(), "add a route with routes!, so that it is described and checked. docs/routes.md says how");
+    assert_eq!(
+        found,
+        BESIDE.iter().copied().map(String::from).collect(),
+        "add a route with routes!, so that it is described and checked. docs/routes.md says how"
+    );
 }
 
 struct Clubs {

@@ -19,7 +19,7 @@ export const asDate = (b: Pick<Booking, "id" | "name" | "starts_at" | "ends_at">
     `SUMMARY:${words(b.name)}`, ...(place ? [`LOCATION:${words(place)}`] : []), "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
 
 /** Hands the class to the calendar of the phone or the computer. */
-export function keepDate(b: Booking, place: string) {
+export function keepDate(b: Pick<Booking, "id" | "name" | "starts_at" | "ends_at">, place: string) {
   const href = URL.createObjectURL(new Blob([asDate(b, place)], { type: "text/calendar;charset=utf-8" }));
   Object.assign(document.createElement("a"), { href, download: `${b.name.replace(/[^\p{L}\p{N}]+/gu, "-")}.ics` }).click();
   setTimeout(() => URL.revokeObjectURL(href), 60_000);

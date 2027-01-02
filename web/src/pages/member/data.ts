@@ -123,7 +123,7 @@ export const useUsual = () => useQuery({ queryKey: ["my", "usual"], queryFn: () 
 export const useCover = (id: string, ask: boolean) => useQuery({ queryKey: ["my", "cover", id], enabled: ask, queryFn: () => call<Cover[]>(`/classes/${id}/cover`) });
 /** The classes of a span that somebody can go to by age and by what they have. Whether there is still a place is said by the class. */
 export const useFits = (person: string | undefined, club: string | undefined, from: string, to: string) => useQuery({ queryKey: ["my", "fits", person, club, from], enabled: Boolean(person && club), queryFn: () => call<Schemas["FittingClasses"]>(`/classes/fits?person_id=${person}&club_id=${club}&from=${from}&to=${to}`) });
-export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
+export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<(Club & { /** Members can book a court or a field there. */ spaces: boolean })[]>("/clubs"), staleTime: 300_000 });
 
 type Due = Schemas["Balance"] & { owes_minor: number };
 /** The balances with a sum. One that another system keeps has none. */
