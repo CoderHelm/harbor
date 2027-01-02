@@ -21936,15 +21936,6 @@ export interface components {
              */
             waitlist_told_at?: string | null;
         };
-        PlaceThere: {
-            /** @description The id it has in the current system. Null when nobody has given it. */
-            id_there?: string | null;
-            /** @description `desk` or `door`. */
-            kind: string;
-            name: string;
-            /** Format: uuid */
-            point_id: string;
-        };
         /** @description What a place comes to for one person and one payer, before anything is billed. */
         PlaceQuote: {
             /** @description What the payer has to agree to. Empty when nothing is charged to them automatically. */
@@ -21982,6 +21973,15 @@ export interface components {
             total_minor: number;
             /** @description Why Harbor cannot bill this payer. Empty when it can. */
             why_not?: string | null;
+        };
+        PlaceThere: {
+            /** @description The id it has in the current system. Null when nobody has given it. */
+            id_there?: string | null;
+            /** @description `desk` or `door`. */
+            kind: string;
+            name: string;
+            /** Format: uuid */
+            point_id: string;
         };
         Plan: {
             /** @description Other terms at some clubs. What is missing in one is as above. */
