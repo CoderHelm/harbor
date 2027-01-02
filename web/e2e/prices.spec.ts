@@ -145,7 +145,17 @@ test("a program gets a price, and whoever is enrolled gets one bill", async ({ p
   await dialog(page).getByRole("button", { name: "End enrollment" }).click();
   await expect(dialog(page)).toHaveCount(0);
 
-  // Whoever waited gets the place when staff give it, with a bill of their own.
+  // The place is kept for whoever waits. The page says so, and staff can give it on with a reason.
+  await expect(page.getByText(/1 kept for the waitlist, 0 places left/)).toBeVisible();
+  await expect(page.getByText(/^Kept/).filter({ visible: true }).first()).toBeVisible();
+  await look(page, "kept");
+  await page.getByRole("button", { name: "Give to the next person" }).click();
+  await expect(dialog(page)).toContainText("goes off the waitlist");
+  await expect(dialog(page).getByRole("button", { name: "Give to the next person" })).toBeDisabled();
+  await look(page, "give-on");
+  await dialog(page).getByRole("button", { name: "Keep it" }).click();
+
+  // They get it when staff enroll them, with a bill of their own.
   await page.getByRole("button", { name: "Enroll", exact: true }).click();
   await dialog(page).getByRole("checkbox", { name: /^The payer agrees to pay/ }).check();
   await look(page, "from-the-waitlist");

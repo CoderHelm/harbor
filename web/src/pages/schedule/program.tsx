@@ -18,7 +18,7 @@ import "../schedule.css";
 
 type Detail = Schemas["OfferingDetail"];
 type Enrolment = Schemas["Enrolment"];
-type Doing = { what: "enrol"; who?: Enrolment } | { what: "edit" | "price" | "part" | "when" | "cancel" | "team" | "game" } | { what: "leave" | "level"; who: Enrolment } | { what: "invite"; team: Schemas["Team"] } | { what: "score"; game: Schemas["ClassSession"] };
+type Doing = { what: "enrol"; who?: Enrolment } | { what: "edit" | "price" | "part" | "when" | "cancel" | "team" | "game" } | { what: "leave" | "level" | "give-on"; who: Enrolment } | { what: "invite"; team: Schemas["Team"] } | { what: "score"; game: Schemas["ClassSession"] };
 
 /** One program: who is in it, who waits, and when it meets. */
 export function Program() {
@@ -36,7 +36,7 @@ export function Program() {
   const parts = (e: Enrolment) => o.parts.filter((p) => e.part_ids.includes(p.id)).map((p) => p.name).join(", ");
   const old = (e: Enrolment) => (e.birth_date ? `${age(e.birth_date)} years old` : undefined);
   return (
-    <Page title={o.name} about={`${o.season.name}. ${live ? `${many(o.taken, "person", "people")} enrolled, ${many(Math.max(0, o.capacity - o.taken), "place")} left.` : "Cancelled."}`} actions={live && <>
+    <Page title={o.name} about={`${o.season.name}. ${live ? `${many(o.taken, "person", "people")} enrolled, ${o.kept > 0 ? `${o.kept} kept for the waitlist, ` : ""}${many(Math.max(0, o.capacity - o.taken - o.kept), "place")} left.` : "Cancelled."}`} actions={live && <>
       {writes && <Menu label={`More for ${o.name}`} words="More" items={[{ name: "Edit program", do: () => setDoing({ what: "edit" }) }, ...(can("billing.write") ? [{ name: "Change price", do: () => setDoing({ what: "price" as const }) }] : []), { name: "Add a weekly time", do: () => setDoing({ what: "when" }) }, { name: "Add a part or a choice", do: () => setDoing({ what: "part" }) }, { name: "Cancel program", line: true, do: () => setDoing({ what: "cancel" }) }]} />}
       {books && <Button kind="main" onClick={() => setDoing({ what: "enrol" })}>Enroll someone</Button>}
     </>}>
@@ -44,7 +44,7 @@ export function Program() {
         <Aside title="When">{o.meets.length ? <ul>{o.meets.map((m) => <li key={m.at_time + m.weekdays + m.part_id}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}<small>{[o.parts.find((p) => p.id === m.part_id)?.name, m.space, m.instructor].filter(Boolean).join(", ")}</small></li>)}</ul> : <p className="quiet">{league ? "By game" : "No dates yet"}</p>}</Aside>
         <Aside title="Price"><p>{priceOf(o)}</p></Aside>
         <Aside title="For"><p>{ages(o) || "Everyone"}</p></Aside>
-        {o.parts.length > 0 && <Aside title="Parts"><ul>{o.parts.map((p) => <li key={p.id}>{p.name}<small>{[p.choice && `One choice for ${p.choice}`, p.starts_on && `${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ""}`, p.capacity != null ? `${p.taken} of ${p.capacity}` : `${p.taken} enrolled`].filter(Boolean).join(", ")}</small></li>)}</ul></Aside>}
+        {o.parts.length > 0 && <Aside title="Parts"><ul>{o.parts.map((p) => <li key={p.id}>{p.name}<small>{[p.choice && `One choice for ${p.choice}`, p.starts_on && `${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ""}`, p.capacity != null ? `${p.taken} of ${p.capacity}` : `${p.taken} enrolled`, p.kept > 0 && `${p.kept} kept`].filter(Boolean).join(", ")}</small></li>)}</ul></Aside>}
         {o.description && <Aside title="About it"><p>{o.description}</p></Aside>}
       </>}>
         {league && <Teams o={o} act={setDoing} />}
@@ -57,10 +57,11 @@ export function Program() {
             { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
           ]} /> : <p className="quiet">Nobody yet.</p>}
         </Section>
-        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{old(e)}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span></>} columns={[
+        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{old(e)}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span>{e.offer && <span className="on-phone"><Kept offer={e.offer} /></span>}</>} columns={[
           ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
-          { name: "Number", cell: (e) => `Number ${o.waitlist.indexOf(e) + 1}` },
-          { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <>{priced && o.taken < o.capacity && <Button small onClick={() => setDoing({ what: "enrol", who: e })}>Enroll</Button>} <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button></> },
+          { name: "Number", cell: (e) => `Number\u00a0${o.waitlist.indexOf(e) + 1}` },
+          ...(o.waitlist.some((e) => e.offer) ? [{ name: "Place", cell: (e: Enrolment): ReactNode => e.offer && <Kept offer={e.offer} /> }] : []),
+          { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <>{priced && (e.offer || o.taken + o.kept < o.capacity) && <Button small onClick={() => setDoing({ what: "enrol", who: e })}>Enroll</Button>} {e.offer ? <span className="if-phone-under"><Button small onClick={() => setDoing({ what: "give-on", who: e })}>Give to the next person</Button></span> : <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button>}</> },
         ]} /></Section>}
         {!league && <Section title="Next dates">{o.next_sessions.length ? <List label="Next dates" first="Date" rows={o.next_sessions} id={(s) => s.id} name={(s) => longDay(dayOf(s.starts_local))} sub={(s) => span(s)} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[
           { name: "Coach", cell: (s) => (s.staff.length ? s.staff.map((x) => x.name).join(", ") : s.needs_coach && <Problem>No coach</Problem>) }, { name: "Room", phone: true, cell: (s) => s.space ?? "No room" },
@@ -72,6 +73,7 @@ export function Program() {
       {doing?.what === "part" && <PartForm o={o} onClose={close} />}
       {doing?.what === "when" && <ClassForm club={o.club_id} weekly offering={o} start={{ local: `${o.season.starts_on}T17:00` }} onClose={close} />}
       {doing?.what === "leave" && <Leave e={doing.who} o={o} onClose={close} />}
+      {doing?.what === "give-on" && <GiveOn e={doing.who} o={o} onClose={close} />}
       {doing?.what === "level" && <LevelForm e={doing.who} o={o} onClose={close} />}
       {doing?.what === "cancel" && <CancelProgram o={o} onClose={close} />}
       {doing?.what === "team" && <TeamForm o={o} onClose={close} />}
@@ -115,6 +117,28 @@ function Leave({ e, o, onClose }: { e: Enrolment; o: Detail; onClose: () => void
         {!waiting && <BillStays place={e.place} only={o.money === "here" && !can("billing.read")} />}
         <Field label="Reason" optional value={reason} onChange={(x) => setReason(x.target.value)} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>{waiting ? "Take off" : "End enrollment"}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Until when a free place is kept for somebody, and whether they know. */
+function Kept({ offer }: { offer: Schemas["Offer"] }) {
+  const until = offer.kept_until_local && `Kept until ${clockOf(offer.kept_until_local)}, ${longDay(dayOf(offer.kept_until_local))}`;
+  return <>{until || "Kept, message is going out"}{offer.not_told && <span className="line"><Problem>Could not be told, please call</Problem></span>}</>;
+}
+
+/** The place that is kept for somebody goes to the next person who waits. */
+function GiveOn({ e, o, onClose }: { e: Enrolment; o: Detail; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const save = useChange((_: void, key) => ask(api.POST("/v1/enrolments/{id}/offer/end", { params: { path: { id: e.id } }, headers: key, body: { reason } })), () => { onClose(); return `${e.first_name} is off the waitlist.`; });
+  return (
+    <Dialog title={`Give the place kept for ${e.first_name} to the next person?`} onClose={onClose}>
+      <form onSubmit={(x) => { x.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+        {loose(save.error, "reason") && <Failed error={save.error} />}
+        <p>{e.first_name} goes off the waitlist of {o.name} and is told. The place is offered to the next person who can still join.</p>
+        <Field label="Reason" hint="Only staff can read it." value={reason} error={wrong(save.error, "reason")} onChange={(x) => setReason(x.target.value)} />
+        <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!reason.trim()}>Give to the next person</Button></footer>
       </form>
     </Dialog>
   );

@@ -36,7 +36,7 @@ In a program with a price, the payer has to agree first. Harbor offers the place
 
 Someone who does not take the place goes off the waitlist and is told, and the place goes to the next person. They can join the waitlist again, at the end.
 
-If they tell you that they don't want it, press **Give it on** and write down why. The next person gets the place offered at once.
+If they tell you that they don't want it, press **Give to the next person** and write down why. The next person gets the place offered at once.
 
 With less than two hours to the start, Harbor offers nothing. Call the people on the waitlist, and press **Enroll** beside the one who comes.
 
@@ -76,6 +76,6 @@ To run last season again, make the new season from it. Harbor copies the program
 | They are already enrolled. | Look at the list of the program. |
 | This is for certain ages, and no birth date is recorded. | [Add the birth date](../using/add-or-correct.md). |
 | This program is not published yet. | Publish it first. |
-| The free place is kept for someone. | Wait until the time beside their name, or give the place on. |
+| The free place is kept for someone. | Wait until the time beside their name, or press **Give to the next person**. |
 | The price or the payer's account has changed since you looked. | Nobody was enrolled. Look at the price again, and ask the payer again. |
 | Harbor does not charge this payer yet, because another system still does. | Take the payment there, and tick **Paid outside Harbor**. |
