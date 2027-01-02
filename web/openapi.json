@@ -80897,7 +80897,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note."
+            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `refund_owed` for money that was given back and is to be paid again, `dispute` for a payment\nthe bank took back, `to_credit`, `write_off`, or `taken_off` for a credit note."
           },
           "label": {
             "type": [
