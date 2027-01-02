@@ -9,13 +9,13 @@ const changes = { plan: ["Change the plan", ChangePlan], end: ["End the membersh
 export type What = keyof typeof changes;
 
 /** The forms of the member's page, over the desk. Whoever has several memberships says which one is meant. */
-export function ChangeNow({ what, person, club, onClose }: { what: What; person: { id: string; first_name: string }; club: string; onClose: () => void }) {
+export function ChangeNow({ what, person, club, onClose, onDone }: { what: What; person: { id: string; first_name: string }; club: string; onClose: () => void; onDone: () => void }) {
   const held = useHeld(person.id), can = useCan(club);
   const [picked, setPicked] = useState<Held>();
   const [title, Form] = changes[what];
   const theirs = held.data?.filter((m) => m.state !== "ended" && !m.void && m.club_id === club && (m.payer_id === person.id || covered(m).some((p) => p.person_id === person.id))) ?? [];
   const m = picked ?? (theirs.length === 1 ? theirs[0] : undefined);
-  if (m && can("memberships.write")) return <ByTheRules><Form held={m} onClose={onClose} /></ByTheRules>;
+  if (m && can("memberships.write")) return <ByTheRules onDone={onDone}><Form held={m} onClose={onClose} /></ByTheRules>;
   return (
     <Dialog title={`${title} for ${person.first_name}`} onClose={onClose}>
       {held.error ? <Failed error={held.error} again={() => held.refetch()} /> : !held.data ? <Loading rows={3} />

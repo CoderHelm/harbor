@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
 import { useOnly } from "../../club";
 import { age, date, many } from "../../format";
+import { useGoAfter } from "../../kept";
 import { useMay } from "../../session";
 import { useCan } from "../billing/shared";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
@@ -24,7 +25,7 @@ type Doing = { what: "enrol"; who?: Enrolment } | { what: "edit" | "price" | "pa
 export function Program() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["schedule", "program", id], queryFn: () => ask(api.GET("/v1/programs/{id}", { params: { path: { id } } })) });
-  const go = useNavigate();
+  const go = useGoAfter();
   useOnly(q.data?.season.club_id ?? "", () => go("/programs"));
   const [doing, setDoing] = useState<Doing>();
   const writes = useMay("schedule.write"), books = useMay("bookings.write"), can = useCan(q.data?.club_id ?? "");

@@ -1,9 +1,9 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { dayAt, useClub } from "../../club";
 import { date, local, many, money } from "../../format";
+import { useOpen, useSearch } from "../../kept";
 import { Button, Empty, Failed, Field, Filters, List, Loading, Page, TextButton } from "../../ui";
 import { Ask, useSave, wrongIn } from "./saving";
 
@@ -14,10 +14,10 @@ const states: Record<string, string> = { waiting: "Waiting for approval", made: 
 const over = (e: Exception) => [e.gives_up_minor > 0 && `${money(e.gives_up_minor, e.currency)} not paid`, e.over_days > 0 && `${many(e.over_days, "day")} over`].filter(Boolean).join(", ");
 
 function Answering({ exception: e, approved, onClose }: Answer & { onClose: () => void }) {
-  const [note, setNote] = useState("");
+  const open = useOpen(), [note, setNote] = useState("");
   const save = useSave(
     (key) => sure(() => api.POST("/v1/membership-exceptions/{id}/answer", { params: { path: { id: e.id } }, headers: key, body: { approved, note: note || null } })),
-    onClose, () => (approved ? `${e.title} for ${e.person ?? "nobody"} is approved.` : `${e.title} for ${e.person ?? "nobody"} is refused.`),
+    () => { if (open()) onClose(); }, () => (approved ? `${e.title} for ${e.person ?? "nobody"} is approved.` : `${e.title} for ${e.person ?? "nobody"} is refused.`),
   );
   const wrong = wrongIn(save);
   return (
@@ -33,7 +33,7 @@ function Answering({ exception: e, approved, onClose }: Answer & { onClose: () =
 /** What was done against the rules, and what waits for a second person. */
 export function Exceptions() {
   const { clubs, id: club } = useClub();
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const [answering, setAnswering] = useState<Answer>();
   const state = query.get("state") ?? "";
   const q = useInfiniteQuery({

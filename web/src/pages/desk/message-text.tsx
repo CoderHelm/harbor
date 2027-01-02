@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub, useDay } from "../../club";
 import { date } from "../../format";
+import { useGoAfter, useSearch } from "../../kept";
 import { useEverywhere } from "../../session";
 import { Area, Button, Choose, DateField, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { eventWords, Sure, useChange } from "./common";
@@ -23,7 +24,7 @@ function useWrites(scope: Scope) {
 
 /** One message: whom it is for, its words beside how they look, and every version there was. */
 export function MessageEditor({ kind }: { kind: string }) {
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const { clubs } = useClub();
   const setup = useQuery({ queryKey: ["message-setup"], queryFn: () => ask(api.GET("/v1/message-setup")) });
   const language = query.get("language") ?? setup.data?.language ?? "", club = query.get("club") ?? "";
@@ -79,7 +80,7 @@ function How({ kind: k }: { kind: Schemas["MessageKind"] }) {
 }
 
 function Actions({ kind: k, scope }: { kind: Schemas["MessageKind"]; scope: Scope }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const [ending, setEnding] = useState(false);
   const everywhere = useEverywhere("messages.send");
   const end = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/end", { params: { path: { kind: k.kind } }, headers: key })), { fresh: ["message-kinds"], done: () => { toast(`${k.name} is deleted.`); go("/messages/texts"); } });

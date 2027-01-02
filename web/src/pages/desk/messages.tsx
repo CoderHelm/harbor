@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { HOSTED } from "../../hosting";
+import { useGoAfter } from "../../kept";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Page, Problem, Section, SidePanel, TextButton, toast, Views } from "../../ui";
 import { Sure, useChange, when } from "./common";
@@ -62,10 +63,10 @@ export function Messages() {
   );
 }
 function Log({ state }: { state?: string }) {
-  const go = useNavigate(), query = useMessages({ state });
+  const go = useGoAfter(), query = useMessages({ state });
   return (
     <>
-      {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, { replace: true })}><option value="came_back">Bounced</option><option value="failed">Could not be sent</option><option value="unsure">May not have been delivered</option><option value="not_sent">Not sent</option></select></div>}
+      {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, undefined, { replace: true })}><option value="came_back">Bounced</option><option value="failed">Could not be sent</option><option value="unsure">May not have been delivered</option><option value="not_sent">Not sent</option></select></div>}
       {!state && <OldPrices />}
       <MessageList query={query} />
     </>

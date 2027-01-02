@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { useClock, useZone } from "../../club";
 import { date, dayIn, local, money } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -327,8 +328,8 @@ export function Stored() {
 /** The page of the pretend provider. It asks how the card should behave, never for a number. */
 export function PretendPage() {
   const { id = "" } = useParams();
-  const go = useNavigate(), q = useSetup(id);
-  const store = useDo((behaves: string, key) => ask(api.POST("/v1/billing/setups/{id}/pretend", { params: { path: { id } }, headers: key, body: { behaves } })), () => go(`/billing/stored/${id}`));
+  const go = useGoAfter(), q = useSetup(id);
+  const store = useDo((behaves: string, key) => ask(api.POST("/v1/billing/setups/{id}/pretend", { params: { path: { id } }, headers: key, body: { behaves } })), () => go(`/billing/stored/${id}`, "The card is stored."));
   if (q.error) return <Page title="Pretend provider"><Failed error={q.error instanceof Failure ? q.error : new Error()} /></Page>;
   const cards: [string, string, ReactNode][] = [["good", "A good card", "Every charge is paid"], ["declined", "A card without money", "Every charge is refused, and may work later"], ["stolen", "A stolen card", "Refused, and never tried again"], ["timeout", "A slow bank", "It is charged, and the answer gets lost"]];
   return (

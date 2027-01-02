@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { useGone, useKept, useKeptInTurn, useKeptEach } from "../../kept";
+import { useGoAfter, useGone, useKept, useKeptInTurn, useKeptEach } from "../../kept";
 import { firstOf, placeOf } from "../../areas";
 import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
@@ -120,7 +120,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const sale = useRef(false);
   sale.current = basket.length > 0;
   const [dark, setDark] = useState(() => theme() === "dark" || (theme() === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches));
-  const adds = useMay("people.write"), away = useAway(), navigate = useNavigate();
+  const adds = useMay("people.write"), away = useAway(), navigate = useGoAfter();
   const [loud, setLoud] = useState(soundOn), [checking, setChecking] = useState(false);
   const asked = useRef(0), answers = useRef(0), late = useRef<number>(undefined);
   useSpeaker();
@@ -394,9 +394,9 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       )}
       {panel === "return" && <ReturnFrom club={club} person={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : undefined} onClose={close} onDone={reread} />}
       {panel === "drawer" && <DrawerDialog club={club} point={point} onClose={close} />}
-      {panel === "freeze" && whole && <FreezeNow person={whole} club={club.id} onClose={close} onDone={again} />}
-      {panel === "unfreeze" && whole && <EndFreeze person={whole} onClose={again} />}
-      {(panel === "plan" || panel === "end" || panel === "free") && whole && <ChangeNow what={panel} person={whole} club={club.id} onClose={again} />}
+      {panel === "freeze" && whole && <FreezeNow person={whole} club={club.id} onClose={close} onDone={reread} />}
+      {panel === "unfreeze" && whole && <EndFreeze person={whole} onClose={close} onDone={reread} />}
+      {(panel === "plan" || panel === "end" || panel === "free") && whole && <ChangeNow what={panel} person={whole} club={club.id} onClose={close} onDone={reread} />}
       {panel === "photo" && whole && <TakePhoto person={whole} onClose={close} onDone={() => { if (card?.decision.reason === "photo" && !now?.entry?.let_in) { close(); void admit(whole.id); } else again(); }} />}
     </div>
   );

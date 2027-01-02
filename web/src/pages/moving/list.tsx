@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { dayAt, todayAt, useClub } from "../../club";
 import { date, local } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Button, Choose, DateField, Dialog, Failed, Field, List, Loading, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { failure, match, type Move, other, stateWords, useDo, useMoves } from "./use";
@@ -37,7 +37,7 @@ export function Moves() {
 
 /** Starts a move, or changes one. */
 export function MoveForm({ move, onClose }: { move?: Move; onClose: () => void }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const { clubs } = useClub();
   const [day, setDay] = useState<string | null>(move?.switch_on ?? addDays(todayAt(clubs), 21));
   const [size, setSize] = useState<string>(move?.size ?? "small");
@@ -45,7 +45,7 @@ export function MoveForm({ move, onClose }: { move?: Move; onClose: () => void }
     (body: Schemas["MoveChoice"], key) => (move
       ? ask(api.PUT("/v1/moves/{id}", { params: { path: { id: move.id } }, headers: { ...key, ...match(move.version) }, body }))
       : ask(api.POST("/v1/moves", { headers: key, body }))),
-    (made) => { onClose(); if (!move) go(`/move/club/${made.id}`); },
+    (made) => { onClose(); if (!move) go(`/move/club/${made.id}`, "The move is started."); },
   );
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

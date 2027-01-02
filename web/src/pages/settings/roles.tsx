@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import api, { Failure, sure } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept, useSearch } from "../../kept";
 import { useClub } from "../../club";
 import { count, many } from "../../format";
 import { among, find } from "../../lists";
@@ -69,7 +69,7 @@ const by = { name: (r: Role) => r.name, people: (r: Role) => r.people, groups: (
 
 /** Two to four roles side by side, first with what one can do and another cannot. */
 export function Compare() {
-  const [query, setQuery] = useSearchParams(), roles = useRoles(), [whole, setWhole] = useState(false);
+  const [query, setQuery] = useSearch(), roles = useRoles(), [whole, setWhole] = useState(false);
   const all = roles.data?.roles ?? [], find = useMemo(() => among("roles", (roles.data?.roles ?? []).map((r) => ({ id: r.id, name: r.name }))), [roles.data]);
   // Until somebody chooses, the first three stand there, so that one sees what the page is for.
   const asked = query.get("roles"), chosen = asked === null ? all.slice(0, 3) : asked.split(",").flatMap((id) => all.find((r) => r.id === id) ?? []);
@@ -148,7 +148,7 @@ function Fixed({ role, every, seen, session }: { role: Role; every: string[]; se
 }
 
 function Edit({ role, from, every, seen, session, answered }: { role?: Role; from?: Role; every: string[]; seen: SeenWith[]; session?: Session; answered: () => void }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const client = useQueryClient();
   const clubs = useClubs();
   const had = role?.permissions ?? [];
@@ -230,7 +230,7 @@ const anyStaff = find("staff"), anyClub = find("clubs");
 
 /** What one person can do, and which role is the reason. */
 export function Check() {
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const working = useClub();
   const [person, club] = [query.get("person") ?? "", query.get("club") ?? working.id];
   const [staff, roles, clubs] = [useStaff(person), useRoles(), useClubs()];

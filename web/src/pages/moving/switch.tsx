@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, date, hour, local, many, weekdayDate } from "../../format";
+import { useSearch } from "../../kept";
 import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, PersonField, Problem, Section, type Someone, TextButton, Tick } from "../../ui";
 import { price } from "../memberships/data";
 import { WhoPays } from "./apart";
@@ -145,7 +146,7 @@ function Staff({ move: m }: { move: Move }) {
 }
 
 function Sheet({ move: m }: { move: Move }) {
-  const [at, setAt] = useSearchParams();
+  const [at, setAt] = useSearch();
   const rehearsal = at.get("sheet") === "rehearsal";
   const q = useQuery({ queryKey: ["move", m.id, "sheet", rehearsal], queryFn: () => ask(api.GET("/v1/moves/{id}/sheet", { params: { path: { id: m.id }, query: { rehearsal } } })) });
   const [open, setOpen] = useState<Line | "new">();

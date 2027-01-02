@@ -1,8 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
+import { useSearch } from "../../kept";
 import { useEverywhere, useMay, useSession } from "../../session";
 import { Button, Choose, Either, Failed, Form, FormWait, Group, Labelled, Line, Page, TextButton, Tick, toast } from "../../ui";
 import { useCan } from "../billing/shared";
@@ -24,7 +24,7 @@ const whole = (color: string) => /^#[0-9a-f]{6}$/i.test(color.trim());
 
 /** What members see of a club: its color, its logo and a picture of its rooms. */
 export function MembersLook() {
-  const [query, setQuery] = useSearchParams(), { clubs: all, id } = useClub(), held = useSession().data?.permissions, everywhere = useEverywhere("settings.manage");
+  const [query, setQuery] = useSearch(), { clubs: all, id } = useClub(), held = useSession().data?.permissions, everywhere = useEverywhere("settings.manage");
   const clubs = all.filter((c) => held?.["settings.manage"] === null || Boolean(held?.["settings.manage"]?.includes(c.id)));
   const club = query.get("club") ?? (everywhere ? "" : (clubs.find((c) => c.id === id) ?? clubs[0])?.id ?? "");
   const q = useQuery({ queryKey: ["members-look", club], refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/members/look", { params: { query: { club_id: club || undefined } } })) });

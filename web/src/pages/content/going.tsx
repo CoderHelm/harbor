@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept, useSearch } from "../../kept";
 import { useClub, useToday } from "../../club";
 import { ago, count, date, local, many, month, moment, weekdayDate } from "../../format";
 import { useMay } from "../../session";
@@ -56,13 +56,14 @@ export function Reviews() {
 
 /** The name and the day of a release, new or not. */
 function Named({ release, onClose, onDone }: { release?: Release; onClose: () => void; onDone: (release: Release) => void }) {
+  const go = useGoAfter();
   const [name, setName] = useState(release?.name ?? "");
   const [on, setOn] = useState<string | null>(release?.starts_on ?? null);
   const save = useKept(
     (_: void, key) => release
       ? ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id: release.id }, header: { "If-Match": `"${release.version}"` } }, body: { name, starts_on: on ?? "" } }))
       : ask(api.POST("/v1/content/releases", { headers: key, body: { name, starts_on: on ?? undefined } })),
-    (r) => { onDone(r); onClose(); },
+    (r) => { onDone(r); onClose(); if (!release) go(`/changes/releases/${r.id}`, `${r.name} is added.`); },
   );
   const now = useToday();
   return (
@@ -87,7 +88,7 @@ const byRelease = { name: (r: Row) => r.name, goes: (r: Row) => r.starts_on ?? r
 
 export function Releases() {
   const [adding, setAdding] = useState(false);
-  const go = useNavigate(), client = useQueryClient();
+  const client = useQueryClient();
   const q = useQuery({ queryKey: ["content", "releases"], queryFn: () => ask(api.GET("/v1/content/releases")) });
   const add = useMay("content.write") && <Button kind="main" onClick={() => setAdding(true)}>Add a release</Button>;
   return (
@@ -98,7 +99,7 @@ export function Releases() {
           to={(r) => `/changes/releases/${r.id}`} empty={<State title="No releases yet" action={add}>Put changes that belong together in a release, and they go out at the same moment.</State>}
         />
       )}
-      {adding && <Named onClose={() => setAdding(false)} onDone={(r) => { void client.invalidateQueries({ queryKey: ["content", "releases"] }); void go(`/changes/releases/${r.id}`); }} />}
+      {adding && <Named onClose={() => setAdding(false)} onDone={() => client.invalidateQueries({ queryKey: ["content", "releases"] })} />}
     </Frame>
   );
 }
@@ -165,7 +166,7 @@ export function OneRelease() {
 const whats: { [what: string]: string } = { starts: "starts", goes: "is taken away", ends: "last day", planned: "Release, not published yet" };
 
 export function Calendar() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const address = useAddress(), kindName = useKindName();
   const { clubs, id: club } = useClub();
   const now = useToday(club), asked = params.get("month") ?? "";

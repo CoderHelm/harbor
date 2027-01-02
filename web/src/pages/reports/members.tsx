@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, date, many } from "../../format";
+import { useSearch } from "../../kept";
 import type { List } from "../../lists";
 import { useByRegion, useScope } from "../../scope";
 import { useMay } from "../../session";
@@ -27,7 +27,7 @@ const flow = (its: Day[]) => ({ now: its.reduce((n, d) => n + d.joined, 0), befo
 
 /** What there is to know about memberships: how many there are, who came and went, and how long they stay. */
 export function Members() {
-  const scope = useScope(), [params, setParams] = useSearchParams(), at = params.get("by");
+  const scope = useScope(), [params, setParams] = useSearch(), at = params.get("by");
   useByRegion();
   const views: [key: string, name: string][] = [["plan", "By plan"], ...(scope.kind === "club" ? [] : [["club", "By club"] as [string, string]]), ["stay", "How long they stay"]], on = views.some(([k]) => k === at) ? at : "plan";
   // The days stay when somebody goes from one to another and back.
@@ -38,7 +38,7 @@ export function Members() {
 /** How many memberships there are, and which came and went in a span, by plan or club. */
 function Counts({ views }: { views: ReactNode }) {
   const scope = useScope(), today = useToday(), people = useMay("people.read");
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const by: By = params.get("by") === "club" && scope.kind !== "club" ? "club" : "plan", when = askedOf(params), sort = params.get("sort") ?? "-members", search = params.get("search") ?? "";
   const [typed, setTyped] = useState(search);

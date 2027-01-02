@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { useParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, length, many } from "../../format";
+import { useSearch } from "../../kept";
 import { Area, Button, Choose, type Col, Dialog, Effect, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, dayName, loose, match, type Setup as Lists, shortDay, useChange, useOneClub, useSetup, wrong } from "./data";
 import { PartsForm, PartsLine } from "./parts";
@@ -24,7 +25,7 @@ export function ScheduleSetup() {
   const { "*": view = "" } = useParams();
   const { club, id } = useOneClub();
   const q = useSetup();
-  const [query, setQuery] = useSearchParams(), asked = query.get("edit"), [adds, setAdds] = useState(false);
+  const [query, setQuery] = useSearch(), asked = query.get("edit"), [adds, setAdds] = useState(false);
   const open = asked ? { what: view, id: asked === "new" ? undefined : asked } : adds ? { what: "qualification", id: undefined } : undefined;
   const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
   const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); return q; }, { replace: true }); };

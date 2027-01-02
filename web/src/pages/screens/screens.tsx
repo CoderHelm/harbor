@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
+import { useSearch } from "../../kept";
 import { useEverywhere, useMay, useSession } from "../../session";
 import { Button, Choose, Either, Failed, Field, Form, FormWait, Group, Line, Page, Segments, TextButton, Tick, toast } from "../../ui";
 import { type Can, useCan } from "../billing/shared";
@@ -27,7 +27,7 @@ const mayBe = (can: Can) => can("settings.manage") || can("access.manage");
 
 /** What the front desk and the scan screens say and show, for all clubs or for one. */
 export function CheckInScreens() {
-  const [query, setQuery] = useSearchParams(), { clubs: all, id } = useClub(), held = useSession().data?.permissions, everywhere = useEverywhere("settings.manage");
+  const [query, setQuery] = useSearch(), { clubs: all, id } = useClub(), held = useSession().data?.permissions, everywhere = useEverywhere("settings.manage");
   const clubs = all.filter((c) => mayBe((p) => held?.[p] === null || Boolean(held?.[p]?.includes(c.id))));
   const club = query.get("club") ?? (everywhere ? "" : (clubs.find((c) => c.id === id) ?? clubs[0])?.id ?? "");
   const q = useQuery({ queryKey: ["check-in-screens", club], refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/access/screens", { params: { query: { club_id: club || undefined } } })) });

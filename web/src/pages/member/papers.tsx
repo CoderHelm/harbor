@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Navigate, useNavigate } from "react-router";
+import { Navigate } from "react-router";
 import type { Schemas } from "../../api";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept } from "../../kept";
 import { LinkButton } from "../../ui";
 import { Sign } from "../desk/sign";
 import { call, date, dayAt, type Paper, renew, said, save, shortDay, type Signed, useMe, useNames, usePapers, useSigned } from "./data";
@@ -13,8 +13,8 @@ type Page = Schemas["Page"];
 let handed: string | undefined;
 
 export function SignButton({ paper, }: { paper: Schemas["Paper"] }) {
-  const go = useNavigate();
-  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; void go("/my/sign"); });
+  const go = useGoAfter();
+  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; go("/my/sign"); });
   return <Goes busy={link.isPending} error={link.error} go={() => link.mutate()} label={`Sign: ${paper.title}`}>Sign</Goes>;
 }
 

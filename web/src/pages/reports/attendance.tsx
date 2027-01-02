@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, date, many } from "../../format";
+import { useSearch } from "../../kept";
 import type { List } from "../../lists";
 import { useByRegion, useScope } from "../../scope";
 import { useMay } from "../../session";
@@ -39,7 +39,7 @@ function cameOf(compared: boolean) {
 export function Attendance() {
   const scope = useScope(), today = useToday(), leads = useMay("schedule.write");
   useByRegion();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const known = (params.get("by") ?? "class") as By, by: By = known in ways && (known !== "coach" || leads) ? known : "class";
   const when = askedOf(params), { against, days, from } = when;

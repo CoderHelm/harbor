@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, date, many, money } from "../../format";
+import { useSearch } from "../../kept";
 import type { List } from "../../lists";
 import { useByRegion, useScope } from "../../scope";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
@@ -29,7 +30,7 @@ const pay = (s: Sums) => s.pay.map((p) => money(p.amount_minor, p.currency)).joi
 
 /** What coaches taught: their hours in class, what these come to, and how often they asked for cover. */
 export function CoachesReport() {
-  const scope = useScope(), today = useToday(), [params, setParams] = useSearchParams();
+  const scope = useScope(), today = useToday(), [params, setParams] = useSearch();
   useByRegion();
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const by: By = params.get("by") === "club" && scope.kind !== "club" ? "club" : "coach", asked = askedOf(params), chosen = params.has("days") || asked.from !== undefined;

@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useToday } from "../../club";
 import { count, date, many } from "../../format";
+import { useGoAfter } from "../../kept";
 import { everywhere, useSession } from "../../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Failed, Field, List, Loading, Page, PersonField, Section, type Someone, TextButton, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
@@ -14,12 +15,13 @@ type Company = Schemas["Company"];
 type Agreement = Schemas["Agreement"];
 const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "No plan" : "Not in Harbor yet"}</span>;
 
-export function Details({ company: c, onClose, onDone }: { company?: Company; onClose: () => void; onDone?: (c: Company) => void }) {
+export function Details({ company: c, onClose }: { company?: Company; onClose: () => void }) {
+  const go = useGoAfter();
   const [name, setName] = useState(c?.name ?? "");
   const [contact, setContact] = useState(c?.contact_name ?? "");
   const [email, setEmail] = useState(c?.contact_email ?? "");
   const body = { name, contact_name: contact || null, contact_email: email || null };
-  const save = useSave((key) => (c ? ask(api.PATCH("/v1/companies/{id}", { params: seen(c.id, c.version), headers: key, body })) : ask(api.POST("/v1/companies", { headers: key, body }))), (made) => { onClose(); onDone?.(made); }, () => (c ? "Company changed." : `${name} added.`));
+  const save = useSave((key) => (c ? ask(api.PATCH("/v1/companies/{id}", { params: seen(c.id, c.version), headers: key, body })) : ask(api.POST("/v1/companies", { headers: key, body }))), (made) => { onClose(); if (!c) go(`/companies/${made.id}`); }, () => (c ? "Company changed." : `${name} added.`));
   const wrong = wrongIn(save);
   return (
     <Ask title={c ? "Change the company" : "Add a company"} button={c ? "Save" : "Add company"} save={save} onClose={onClose} fields={["name", "contact_name", "contact_email"]}>

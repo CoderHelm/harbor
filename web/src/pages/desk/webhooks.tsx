@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { ago, count, many, moment } from "../../format";
+import { useGoAfter, useOpen, useSearch } from "../../kept";
 import { Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { eventWords, Sure, useChange, useEvents, when } from "./common";
 import { SecretDialog } from "./messages";
@@ -30,7 +31,7 @@ export function Webhooks() {
 }
 
 function EndpointDialog({ endpoint: e, onClose }: { endpoint?: Endpoint; onClose: () => void }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const events = useEvents().data ?? [];
   const [all, setAll] = useState(!e || e.events.length === 0);
   const [made, setMade] = useState<Schemas["WithSecret"]>();
@@ -59,7 +60,7 @@ function EndpointDialog({ endpoint: e, onClose }: { endpoint?: Endpoint; onClose
 
 export function Webhook() {
   const { id = "" } = useParams();
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const [open, setOpen] = useState<"edit" | "secret">();
   const [secret, setSecret] = useState<Schemas["WithSecret"]>();
   const show = query.get("show") ?? "", one = query.get("delivery") ?? undefined;
@@ -102,8 +103,9 @@ export function Webhook() {
 }
 
 function DeliveryPanel({ id, off, onAgain, onClose }: { id: string; off: boolean; onAgain: (id: string) => void; onClose: () => void }) {
+  const open = useOpen();
   const q = useQuery({ queryKey: ["webhooks", "delivery", id], refetchInterval: (s) => (["waiting", "sending"].includes(s.state.data?.delivery.state ?? "") ? 2_000 : false), queryFn: () => ask(api.GET("/v1/webhook-deliveries/{id}", { params: { path: { id } } })) });
-  const again = useChange((_: null, key) => ask(api.POST("/v1/webhook-deliveries/{id}/resend", { params: { path: { id } }, headers: key })), { fresh: ["webhooks"], done: (d) => { toast("Sent again."); onAgain(d.id); } });
+  const again = useChange((_: null, key) => ask(api.POST("/v1/webhook-deliveries/{id}/resend", { params: { path: { id } }, headers: key })), { fresh: ["webhooks"], done: (d) => { toast("Sent again."); if (open()) onAgain(d.id); } });
   const d = q.data;
   const body = (text: string) => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
   return (

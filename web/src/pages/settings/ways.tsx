@@ -143,7 +143,7 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
         ? sure(() => api.PATCH("/v1/sign-in/providers/{id}", { params: { path: { id: saved.id }, header: { "If-Match": `"${saved.version}"` } }, headers: key, body: emergency ? { client_secret: form.client_secret } : { ...common, ...(issuer !== saved.issuer ? { issuer } : {}), ...(form.client_secret ? { client_secret: form.client_secret } : {}) } }))
         : sure(() => api.POST("/v1/sign-in/providers", { headers: key, body: { ...common, kind, issuer, client_secret: form.client_secret, address: window.location.origin, groups_claim: k.groups && "groups" } }));
     },
-    (p) => { settle(); setForm((f) => ({ ...f, client_secret: "" })); setEditing(false); if (!saved) go(`/settings/sign-in/${p.id}`, { replace: true }); },
+    (p) => { settle(); setForm((f) => ({ ...f, client_secret: "" })); setEditing(false); if (!saved) go(`/settings/sign-in/${p.id}`, `${p.name} is added.`, { replace: true }); },
   );
   const turn = useKept(
     (on: boolean, key) => { const params = { path: { id: saved!.id } }; return sure(() => (on ? api.POST("/v1/sign-in/providers/{id}/on", { params, headers: key }) : api.POST("/v1/sign-in/providers/{id}/off", { params, headers: key }))); },

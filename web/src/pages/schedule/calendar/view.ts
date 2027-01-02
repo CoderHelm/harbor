@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { useSearchParams } from "react-router";
+import { useSearch } from "../../../kept";
 import { type Session, startOf } from "../plan";
 
 export const views = ["day", "week", "month", "list"] as const;
@@ -35,7 +35,7 @@ const one = <T extends string, O extends T | undefined>(all: readonly T[], text:
 
 /** Everything about the calendar that is chosen stands in the address. How somebody likes to look at it is also kept on this device. */
 export function useView(today: string) {
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const before = useMemo(() => new URLSearchParams(localStorage.getItem(KEPT) ?? ""), []);
   const read = (name: string) => query.get(name) ?? before.get(name);
   const text = query.toString();

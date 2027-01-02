@@ -1,22 +1,21 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent } from "react";
-import { useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
-import { useKept } from "../kept";
+import { useGoAfter, useKept } from "../kept";
 import { Button, Choose, DateField, Dialog, Failed, Field } from "../ui";
 import { wrongIn } from "./memberships/saving";
 
 /** `onAdded` takes the person somewhere else than to their page, and `typed` is the name looked for before. */
 export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClose: () => void; clubs: { id: string; name: string }[]; club: string; typed?: string; onAdded?: (person: { id: string; name: string }) => void }) {
   const [first = "", ...last] = typed.split(/\s+/);
-  const go = useNavigate();
+  const go = useGoAfter();
   const client = useQueryClient();
   const add = useKept(
     (form: FormData, key) => {
       const get = (name: string) => String(form.get(name) ?? "").trim() || null;
       return ask(api.POST("/v1/people", { headers: key, body: { first_name: get("first_name") ?? "", last_name: get("last_name") ?? "", birth_date: get("birth_date"), email: get("email"), phone: get("phone"), home_club_id: get("home_club_id") } }));
     },
-    (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["list"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
+    (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["list"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`, `${p.first_name} ${p.last_name} is added.`); },
   );
   const wrong = wrongIn(add, ["first_name", "last_name"]);
   const placed = add.error instanceof Failure && ["first_name", "last_name", "birth_date", "email", "phone"].includes(add.error.field ?? "");

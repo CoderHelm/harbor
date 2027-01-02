@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, many } from "../../format";
+import { useOpen } from "../../kept";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
@@ -174,6 +175,7 @@ export function CancelBooking({ p, s, late, onClose }: { p: { id: string; first_
 
 /** Finds a person, says at once whether they may come, and books them. */
 export function BookForm({ s, whom, first, onClose, onBooked }: { s: Detail; /** Known already, so nobody is looked for. */ whom?: Someone; first?: string; onClose: () => void; onBooked?: () => void }) {
+  const open = useOpen();
   const [who, setWho] = useState<Someone | null>(whom ?? null);
   const [reason, setReason] = useState("");
   const [spot, setSpot] = useState<string>();
@@ -181,7 +183,7 @@ export function BookForm({ s, whom, first, onClose, onBooked }: { s: Detail; /**
   const c = who ? check.data : undefined;
   const hard = c?.refusals.some((r) => !r.staff_may) || Boolean(c?.already);
   const wait = c !== undefined && c.places_left <= 0, full = wait && c.waitlist_left <= 0;
-  const book = useChange((_: void, key) => ask(api.POST("/v1/bookings", { headers: key, body: { session_id: s.id, person_id: who!.id, spot_id: spot ?? null, or_wait: wait, reason: c?.refusals.length ? reason : null } })), (b) => { onClose(); onBooked?.(); return b.state === "waiting" ? `${b.first_name} is on the waitlist.` : `${b.first_name} is booked${b.spot ? `, spot ${b.spot}` : ""}.`; });
+  const book = useChange((_: void, key) => ask(api.POST("/v1/bookings", { headers: key, body: { session_id: s.id, person_id: who!.id, spot_id: spot ?? null, or_wait: wait, reason: c?.refusals.length ? reason : null } })), (b) => { onClose(); if (open()) onBooked?.(); return b.state === "waiting" ? `${b.first_name} is on the waitlist.` : `${b.first_name} is booked${b.spot ? `, spot ${b.spot}` : ""}.`; });
   const free = s.spots.filter((x) => x.open && !s.roster.some((r) => r.spot_id === x.id));
   return (
     <Dialog title={first ? `Book ${s.name} for ${first}` : `Book ${s.name}`} onClose={onClose}>

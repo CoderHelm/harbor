@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { useFile } from "../../file";
 import { count, many, money } from "../../format";
+import { useSearch } from "../../kept";
 import { useMay, useSession, useToMembers } from "../../session";
 import { Button, Choose, type Col, DateField, Empty, Failed, LinkButton, List, Loading, Page, Panel, Problem, Rows, Section, Segments, State, TextButton, ViewLine } from "../../ui";
 import { Facts } from "../lists/shared";
@@ -70,7 +71,7 @@ const shows = [{ value: "open", name: "Needs cover" }, { value: "settled", name:
 
 /** Classes that need someone else, and who could take them. The row opens the choice. */
 export function CoverBoard() {
-  const q = useCovers(), [params, setParams] = useSearchParams(), show = params.get("show") === "settled" ? "settled" : "open";
+  const q = useCovers(), [params, setParams] = useSearch(), show = params.get("show") === "settled" ? "settled" : "open";
   const { rows, columns } = useMemo(() => {
     const lead = leadOf(q.data?.map((c) => c.club) ?? []);
     return { rows: q.data?.filter((c) => (c.state === "open") === (show === "open")), columns: show === "open" ? needs(lead) : settled(lead) };

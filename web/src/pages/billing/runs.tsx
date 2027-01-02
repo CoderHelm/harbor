@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, date, dayIn, many, money, month, monthName, soonIn } from "../../format";
+import { useGoAfter } from "../../kept";
 import { type Action, Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
 import { hasNext, LateMonths, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
@@ -42,9 +42,9 @@ const newest = {
 export const Runs = () => <OneClub title="Billing runs" every={newest}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
-  const go = useNavigate(), can = useCan(club.id);
+  const go = useGoAfter(), can = useCan(club.id);
   const q = useQuery({ queryKey: ["billing", "overview", club.id], queryFn: () => ask(api.GET("/v1/billing", { params: { query: { club_id: club.id } } })), refetchInterval: (it) => (it.state.data?.runs.some((r) => ["running", "previewing"].includes(r.state)) ? 3000 : false) });
-  const look = useDo((next: { month: string; compare: boolean }, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: next.month, compare: next.compare, needs_approval: false } })), (run) => go(`/billing/${run.id}`));
+  const look = useDo((next: { month: string; compare: boolean }, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: next.month, compare: next.compare, needs_approval: false } })), (run) => go(`/billing/${run.id}`, "The billing run is being worked out."));
   if (q.error) return <Page title="Billing runs"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Billing runs"><Loading rows={8} /></Page>;
   const b = q.data, live = b.runs.find((r) => r.kind === "bill" && alive(r.state)), newest = b.runs.find((r) => r.kind === "bill" && r.started_at && !r.rest_of), below = newest?.far_below ? newest : undefined;

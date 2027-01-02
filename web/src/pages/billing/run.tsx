@@ -1,9 +1,10 @@
 import { keepPreviousData, useIsFetching, useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useDay, useOnly, useZone } from "../../club";
 import { clockIn, count, date, local, many, momentIn, money, month, sameClock, soonIn, zoneName } from "../../format";
+import { useGoAfter, useSearch } from "../../kept";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { Credit, feeWords, SettleFee, settles } from "./account";
 import { billsItself, NotByItself, PriceQuestion, PriceQuestions, Reasons } from "./by-itself";
@@ -47,7 +48,7 @@ export function RunPage() {
     queryKey: ["billing", "run", id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id } } })),
     refetchInterval: (it) => (["previewing", "running"].includes(it.state.data?.state ?? "") ? 1500 : false),
   });
-  const go = useNavigate();
+  const go = useGoAfter();
   useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/billing"); });
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such run" action={<LinkButton to="/billing">Go to billing runs</LinkButton>} /></Page>;
   if (q.error) return <Page title="Billing run"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -61,7 +62,7 @@ export function RunPage() {
 const said = (r: Run, day: (moment: string) => string, hour?: string, zone?: string) => (hour ? `Billed automatically${zone ? ` on ${soonIn(hour, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date(day(r.finished_at ?? r.created_at))}.${r.payers || r.not_billed_payers ? "" : " Nobody had anything to pay, so nobody was billed."}` : r.state === "dropped" && r.stopped ? r.stopped : `${runWord[r.state]}.`);
 
 function Worked({ run: r, named }: { run: Run; named: string }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
   const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), day = useDay(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
@@ -125,7 +126,7 @@ function Actions({ run: r, named, plan: p, known }: { run: Run; named: string; p
     (now) => { setAsking(undefined); toast({ running: r.state === "running" ? "Trying again now." : "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
-  const [, setParams] = useSearchParams();
+  const [, setParams] = useSearch();
   const toQuestions = () => {
     setAsking(undefined);
     setParams({ waits: "1" }, { replace: true, preventScrollReset: true });
@@ -245,8 +246,8 @@ function Check({ run: r }: { run: Run }) {
 
 /** The same month once more. Only what is on no bill yet is in it. */
 function BillTheRest({ run: r }: { run: Run }) {
-  const go = useNavigate(), can = useCan(r.club_id)("billing.write");
-  const look = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: r.club_id, month: r.period_start, compare: false, needs_approval: false } })), (run) => go(`/billing/${run.id}`));
+  const go = useGoAfter(), can = useCan(r.club_id)("billing.write");
+  const look = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: r.club_id, month: r.period_start, compare: false, needs_approval: false } })), (run) => go(`/billing/${run.id}`, "The billing run is being worked out."));
   if (!can) return <WhoCan to="bill what is left" needs={["billing.write"]} club={r.club_id} />;
   return (
     <div className="part">
@@ -294,7 +295,7 @@ function WhatFor({ row: l, currency, onClose }: { row: Schemas["LeftOver"]; curr
 
 const PAGE = 50;
 function Payers({ run: r }: { run: Run }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const [shown, setShown] = useState(PAGE);
   const [open, setOpen] = useState<string>();
   const [search, setSearch] = useState("");

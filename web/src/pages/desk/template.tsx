@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useDay } from "../../club";
+import { useGoAfter } from "../../kept";
 import { useEverywhere } from "../../session";
 import { Area, Button, Choose, Failed, Field, Finish, IconButton, Loading, Menu, Page, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
@@ -37,7 +37,7 @@ function Read({ template: t }: { template: Schemas["Template"] }) {
 }
 
 function Write({ template: t }: { template: Schemas["Template"] }) {
-  const go = useNavigate(), day = useDay("");
+  const go = useGoAfter(), day = useDay("");
   const draft = draftOf(t), from = draft ?? t.versions.find((v) => v.state !== "called_off"), ready = approved(t), waiting = waits(t);
   const start: Text = { title: from?.title ?? "", body: from?.body ?? "", questions: from?.questions ?? [] };
   const [text, setText] = useState(start);
