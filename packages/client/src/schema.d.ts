@@ -9817,6 +9817,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sending-domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The domains for email, the records each needs and what is still missing. It is looked at again while this is asked for. */
+        get: operations["listSendingDomains"];
+        put?: never;
+        /** Set up a domain for email in Amazon SES. One that is there already is only read. Only a person can do this. */
+        post: operations["addSendingDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sending-domains/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look at a domain again now. Only a person can do this. */
+        post: operations["checkSendingDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sending-domains/{id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add the records of a domain to the Route 53 zone of this Harbor. A record that is there already stays as it is. Only a person can do this. */
+        post: operations["addSendingDomainRecords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/session": {
         parameters: {
             query?: never;
@@ -15006,6 +15058,12 @@ export interface components {
             title: string;
             witnessed_by?: string | null;
         };
+        DomainRecord: {
+            name: string;
+            /** @description `there`, `missing`, `twice` when the domain was added to the name once more, or `unknown`. */
+            seen?: string | null;
+            value: string;
+        };
         DraftLookedAt: {
             /** Format: uuid */
             id: string;
@@ -20077,6 +20135,10 @@ export interface components {
             /** Format: uuid */
             point_id?: string | null;
         };
+        NewSendingDomain: {
+            /** @description Such as `example.com`. */
+            domain: string;
+        };
         NewSession: {
             /** Format: uuid */
             activity_id: string;
@@ -24523,6 +24585,43 @@ export interface components {
             says: string;
             /** @description `good`, `weak`, `missing`, or `unknown` when it could not be read. */
             state: string;
+        };
+        /** @description What may be sent from the AWS account. */
+        SendingAccount: {
+            /**
+             * Format: int64
+             * @description How many emails AWS lets it send in 24 hours.
+             */
+            a_day: number;
+            /** @description It can write to anybody. Until AWS allows that, only to addresses that are verified in Amazon SES. */
+            everyone: boolean;
+            region: string;
+            /** @description How the last request to write to anybody went: `PENDING`, `DENIED`, `GRANTED` or `FAILED`. */
+            review?: string | null;
+            /** @description AWS lets it send. It stops an account with too many complaints. */
+            sending: boolean;
+        };
+        SendingDomain: {
+            account?: components["schemas"]["SendingAccount"] | null;
+            /** @description A question is on its way. */
+            busy: boolean;
+            /** Format: date-time */
+            checked_at?: string | null;
+            domain: string;
+            /** Format: uuid */
+            id: string;
+            /** @description What went wrong the last time. */
+            problem?: string | null;
+            records: components["schemas"]["DomainRecord"][];
+            /** @description `asking` before the first answer, `waiting` for the records, `verified`, `stopped` when Amazon SES no longer looks for them, or `unknown`. */
+            state: string;
+            /** @description The Route 53 zone of this Harbor, when Harbor can add the records there itself. */
+            zone?: string | null;
+        };
+        SendingDomains: {
+            /** @description Whether this Harbor can set up a domain. Only one that runs on AWS for one organization can. */
+            can: boolean;
+            domains: components["schemas"]["SendingDomain"][];
         };
         /** @description Somebody a screen sent to the desk who is no member that Harbor knows. */
         SentHere: {
@@ -62491,6 +62590,220 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSendingDomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendingDomains"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addSendingDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSendingDomain"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendingDomain"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkSendingDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendingDomain"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addSendingDomainRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendingDomain"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
