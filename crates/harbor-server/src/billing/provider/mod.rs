@@ -1011,14 +1011,14 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
             Box::pin(demo::Demo { files, key }.ask(&ask.what)).await
         }
         "adyen" => match (keys_of(keys, ask), adyen::Place::read(&ask.settings)) {
-            (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
+            (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(&ask.what), place }.ask(&ask.what)).await,
             (None, _) => no_keys(&ask.key_name),
             (_, None) => Answer::refused_club("The merchant account is missing, or the prefix of the live address is not right."),
         },
         "stripe" => match keys_of(keys, ask) {
             Some(keys) => {
                 let host = pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into());
-                Box::pin(stripe::Stripe { keys, http: http(), host, files, came_at: came_at(ask) }.ask(&ask.what)).await
+                Box::pin(stripe::Stripe { keys, http: http(&ask.what), host, files, came_at: came_at(ask) }.ask(&ask.what)).await
             }
             None => no_keys(&ask.key_name),
         },
@@ -1113,18 +1113,24 @@ pub fn local_keys() -> HashMap<String, Keys> {
     }
 }
 
-fn http() -> reqwest::Client {
+/// A provider closes a connection that was quiet for a while. Money asked for over it at that moment gets no answer, and is
+/// not asked for again before it was looked up. So each request has a connection of its own. Long lists are read page after
+/// page over one, which ends with the question.
+fn http(what: &What) -> reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(40))
-                .connect_timeout(Duration::from_secs(10))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap_or_default()
-        })
-        .clone()
+    let made = |idle: usize| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(40))
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .pool_max_idle_per_host(idle)
+            .build()
+            .unwrap_or_default()
+    };
+    match what {
+        What::Payouts { .. } | What::Look(_) | What::Missed(_) => made(1),
+        _ => CLIENT.get_or_init(|| made(0)).clone(),
+    }
 }
 
 /// A provider's reply: its status and its JSON.
@@ -1240,6 +1246,41 @@ mod tests {
         let desk = |hours| What::DeskCharge(AtDesk { device: "S1".into(), charge: charge(hours) });
         assert!(matches!(in_time(&desk(0)), What::DeskCharge(_)));
         assert!(matches!(in_time(&desk(1)), What::DeskState(_)));
+    }
+
+    #[tokio::test]
+    async fn a_charge_is_answered_when_the_provider_closes_the_connection_from_before() {
+        let (host, sent) =
+            crate::directory::tests::answers_once(r#"{ "pspReference": "PSP1", "resultCode": "Authorised", "amount": { "value": 12900, "currency": "USD" } }"#)
+                .await;
+        let settings = serde_json::json!({ "merchant_account": "Tidewater", "environment": "test", "test_host": host, "test_keys": { "api_key": "k" } });
+        let files = Files::Folder("x".into());
+        for reference in [Uuid::from_u128(1), Uuid::from_u128(2)] {
+            let charge = Charge {
+                reference,
+                token: "tok".into(),
+                payer: Some("payer".into()),
+                amount_minor: 12_900,
+                currency: "USD".into(),
+                kind: "card".into(),
+                asked_at: Utc::now(),
+                scheduled: true,
+            };
+            let ask = Ask {
+                id: Uuid::now_v7(),
+                provider_account: Uuid::nil(),
+                provider: "adyen".into(),
+                key_name: "pretend".into(),
+                settings: settings.clone(),
+                what: What::Charge(charge),
+            };
+            let said = once(&files, &HashMap::new(), &ask).await;
+            assert!(matches!(said, Answer::Charge(Outcome::Paid { .. })), "{}", serde_json::to_string(&said).unwrap());
+            let sent = sent.lock().unwrap().iter().filter(|r| r.contains(&format!("idempotency-key: {reference}"))).count();
+            assert_eq!(sent, 1, "{reference}");
+            // Long enough for the connection to be kept, if it is.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     #[test]

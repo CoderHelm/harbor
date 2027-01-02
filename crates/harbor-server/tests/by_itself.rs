@@ -65,6 +65,8 @@ async fn work(w: &World) {
         if open.is_empty() {
             return;
         }
+        // The time of the next try has come.
+        sqlx::query("UPDATE billing.run_work SET next_at = now() WHERE next_at > now()").execute(&w.pool).await.unwrap();
         for (id, state) in open {
             app.run(if state == "running" { Job::Bill(id) } else { Job::Preview(id) }, None).await.unwrap();
         }
@@ -1198,9 +1200,20 @@ async fn a_copy_from_before_a_person_started_the_run_does_not_bill_the_month_aga
 
     // Whoever worked it out is not looking at it any more.
     sqlx::query("UPDATE billing.run SET created_at = created_at - interval '2 days'").execute(&copy.pool).await.unwrap();
+    // Harbor was to bill this month by itself.
+    sqlx::query("UPDATE billing.by_itself_time SET from_month = $1").bind(month().0).execute(&copy.pool).await.unwrap();
     due(&copy, Duration::minutes(1)).await;
     stands_still(&copy, PRICE * 2).await;
     nobody_billed(&copy).await;
+    // The restore is said. That the month passed meanwhile is said a day later, when nobody has let it go on.
+    let said = "SELECT count(*) FROM billing.by_itself WHERE club_id = $1 AND said_late IS NOT NULL";
+    assert_eq!(copy.number(said).await, 0);
+    sql(&copy, "UPDATE billing.by_itself SET paused_at = now() - interval '23 hours'").await;
+    work(&copy).await;
+    assert_eq!(copy.number(said).await, 0);
+    sql(&copy, "UPDATE billing.by_itself SET paused_at = now() - interval '25 hours'").await;
+    work(&copy).await;
+    assert_eq!(copy.number(said).await, 1);
     gone(copy).await;
 }
 
