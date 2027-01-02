@@ -21,7 +21,9 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
   const day = shortDay(dayAt(b.starts_at, zone), zone), word = waiting ? "Leave waitlist" : "Cancel booking";
   // The sum alone goes into the button. Where it is no sum, such as a visit of a pack, the sentence says it.
   const sum = late ? local(b.late_cost!).match(/costs (.*)\.$/)?.[1] : undefined;
-  const rule = !late && b.state === "booked" && b.late_cost && b.free_until && `Free to cancel until ${until(b.free_until!, zone)}. ${local(b.late_cost)}`;
+  // "Cancelling late costs" says by itself when it holds. The other sentences are about now, and here it is not late yet.
+  const then = b.late_cost && (b.late_cost.startsWith("Cancelling late") ? local(b.late_cost) : `After that, ${b.late_cost.charAt(0).toLowerCase()}${b.late_cost.slice(1)}`);
+  const rule = !late && b.state === "booked" && then && b.free_until && `Free to cancel until ${until(b.free_until, zone)}. ${then}`;
   return (
     <Sheet title={sure ? `${word}?` : b.name} onClose={onClose}>
       <p className="m-lead">{sure && <>{b.name}<br /></>}{day}, {span(b, zone)}</p>

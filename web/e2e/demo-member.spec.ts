@@ -610,13 +610,13 @@ test("a member changes how to reach them, and the staff's page beside it has it 
   await page.setViewportSize({ width: 1440, height: 900 });
   await go("/my/account", (await member()).last_name);
   await side("Side by side").click();
-  await page.goto(`/people/${(await member()).id}`);
+  await page.goto(`/members/${(await member()).id}`);
   const contact = page.locator("#main .aside").filter({ has: page.getByRole("heading", { name: "Contact" }) });
   await expect(contact).toBeVisible();
   await page.evaluate(() => { (window as { same?: boolean }).same = true; });
   await phone.getByRole("link", { name: /Your details/ }).click();
   const field = (name: string) => phone.getByLabel(name, { exact: true }), save = phone.getByRole("button", { name: "Save" });
-  await expect(phone.getByText("Ask the front desk to change this.")).toBeVisible();
+  await expect(phone.getByText("To change these, please see the front desk.")).toBeVisible();
   await expect(save).toBeDisabled();
   await field("Phone").fill("call me");
   await field("Street").fill("9 Mole Street");
