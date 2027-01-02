@@ -34,6 +34,7 @@ use crate::hosted::teams::operator::Ask;
 use crate::hosted::teams::pools::Pools;
 use crate::hosted::teams::{self, FilesOf, Login, OtherServer, Parts, Teams};
 use crate::hosted::{Limits, keeper};
+use crate::messages::domains;
 use crate::messages::setup::{MessageWord, look_up};
 use crate::outside::{End, Outcome, Parcel, Way};
 use crate::reader::outside::Outside;
@@ -409,7 +410,7 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
         Directory::new(keep, Accounts::Each(Arc::new(pools)), None, false)?
     } else {
         let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
-        Directory::new(keep, Accounts::Cognito { client, pool: var("HARBOR_POOL")? }, Some(password), false)?
+        Directory::new(keep, Accounts::Cognito { client, pool: var("HARBOR_POOL")?, mail: Some(aws_sdk_sesv2::Client::new(&config)) }, Some(password), false)?
     };
     let (files, directory) = (&files, &directory);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -560,8 +561,11 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
             }
             if name.starts_with("look-") {
                 let l: Lookup = serde_json::from_slice(&file)?;
-                let found = look_up(l.domain, l.dkim, l.ses).await;
-                tell(its, &Word::Looked { adapter: l.adapter, found }).await?;
+                let word = match l.names {
+                    Some(names) => Word::Seen { domain: l.adapter, seen: domains::look_up(l.domain, names).await },
+                    None => Word::Looked { adapter: l.adapter, found: look_up(l.domain, l.dkim, l.ses, l.signs).await },
+                };
+                tell(its, &word).await?;
                 files.remove(&key).await?;
                 continue;
             }
@@ -668,7 +672,7 @@ fn address_in(from: &str) -> &str {
 
 /// Who an email comes from: the name in `from`, and its address or that of `shared`. SES takes only plain
 /// letters here, so any other name is written the way mail does that.
-fn sender(from: &str, shared: Option<&str>) -> String {
+pub(crate) fn sender(from: &str, shared: Option<&str>) -> String {
     let address = address_in(shared.unwrap_or(from));
     let name: String =
         from.rsplit_once('<').map_or("", |(n, _)| n).chars().filter(|c| !c.is_control() && !['"', '\\', '<', '>'].contains(c)).take(100).collect();

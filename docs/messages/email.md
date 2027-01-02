@@ -14,20 +14,22 @@ Harbor sends email to your members through Amazon SES in your own AWS account, f
 > [!NOTE]
 > If Harbor runs on our servers, skip this page and [start sending messages](begin.md).
 
-## 1. Connect your domain
+## 1. Add your domain
 
-1. Open [Amazon SES](https://console.aws.amazon.com/ses/). At the top of the page choose the region Harbor is in. SES keeps each region apart, and Harbor only uses its own.
-2. Open **Identities** and press **Create identity**. Choose **Domain**, enter your domain, such as `example.com`, and keep **Easy DKIM**.
-3. If the domain is in Route 53 in the same account, leave **Publish DNS records to Route53** on. If not, copy the [three CNAME records](https://docs.aws.amazon.com/ses/latest/dg/creating-identities.html#just-verify-domain-proc) that SES shows, and add them where your domain is managed.
-4. Wait until the identity says **Verified**. SES looks for the records by itself.
+1. In Harbor open **Members**, **Messages**, **Setup**. Under **Your domain** press **Add your domain**.
+2. Enter your domain, such as `example.com`, and press **Add**. Harbor sets it up in Amazon SES, in its own AWS account and region. If the domain is there already, Harbor uses it and changes nothing.
+3. Harbor shows three records. If the domain is in the Route 53 zone you chose when you installed Harbor, press **Add the records**. Harbor shows their names and the zone first. If not, copy each name and value, and add them as CNAME records where your domain is managed.
+4. Wait until it says **Verified**. Harbor checks by itself, and says for each record whether it is found. Press **Check again** to ask at once.
 
 The three records let SES sign your email. The signature is called DKIM, and it shows that an email really comes from your domain.
 
+Only someone who can change settings at every club can add a domain, after signing in within the last ten minutes. An API key can't.
+
 ## 2. Ask AWS to let you write to everyone
 
-AWS starts every new SES account with [limits against spam](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html): 200 emails in 24 hours, one a second, and only to addresses and domains you have verified.
+AWS starts every new SES account with [limits against spam](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html): 200 emails in 24 hours, one a second, and only to addresses and domains you have verified. Under **Your domain** Harbor shows whether your account still has them, with a link to the right page at AWS. AWS wants to hear from you, so Harbor doesn't ask for you.
 
-1. In SES, in the same region, open **Account dashboard** and choose **Request production access**.
+1. Press the link **Amazon SES console** and sign in to the AWS account. Choose **Request production access**.
 2. Choose **Transactional**. Enter your club's website and an email address where AWS can reach you.
 3. Confirm that you write only to people who asked for it, and that you handle bounces and complaints. Harbor blocks an address after a bounce or a complaint.
 4. Press **Submit request**.
@@ -46,12 +48,13 @@ A DMARC record tells other mail systems what to do with email that only pretends
 
 You don't need an SPF record for SES. AWS sends under [a name of its own that already has one](https://docs.aws.amazon.com/ses/latest/dg/send-email-authentication-spf.html), and DKIM is enough to pass DMARC.
 
-## 4. Add the address in Harbor
+## 4. Add the sender
 
-1. Open **Members**, **Messages**, **Setup**. Under **Ways to send** press **Add one**.
-2. Keep **Amazon SES, for email** and enter a name. In **From** enter the sender, such as `Tidewater <hello@example.com>`. Press **Add**.
-3. Press **Check** beside it. In **Name of the key** enter the part before `._domainkey` in any of the three records. Harbor then reads DKIM and DMARC at your domain. It reads SPF too, and may call it missing or weak. With SES you can leave that as it is.
-4. Open **What is sent**, choose a message and press **Send me a test**.
+1. Under **Your domain** press **Add a sender**. In **From** enter the club's name and an address, such as `Tidewater <hello@example.com>`. Press **Add**.
+2. Press **Send me a test**. It goes to the address you sign in with.
+3. Under **Ways to send** press **Check** beside the sender. Harbor reads DKIM, DMARC and SPF at your domain. It may call SPF missing. With SES you can leave that as it is.
+
+Once AWS lets you write to everyone, the first invitation to each new colleague comes from this sender too.
 
 Then [start sending at each club](begin.md).
 
@@ -59,7 +62,9 @@ Then [start sending at each club](begin.md).
 
 | What you see | What to do |
 | --- | --- |
-| The domain is not verified | Compare the three records letter by letter. Some providers add your domain to the name by themselves, and then it is there twice. |
+| **Not found yet** | Compare the record letter by letter. New records can take a few hours to show. |
+| **The domain is in the name twice** | Your provider adds the domain to every name. Enter only the part Harbor shows. |
+| **Not verified** | SES looked for the records for three days and stopped. Add them, then open the domain under **Identities** in the Amazon SES console and start the check again. |
 | A test arrives at your own domain, but not elsewhere | AWS has not approved production access yet. |
 | **Email address is not verified** | AWS names the address it means. If it is the sender, **From** is at another domain, or the domain is verified in another region. If it is the member, AWS has not approved production access yet. |
 

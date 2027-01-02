@@ -1379,7 +1379,7 @@ async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
     };
     let message = mail().await;
     let adapter: Uuid = sqlx::query_scalar("SELECT id FROM messages.adapter").fetch_one(&of_a.pool).await.unwrap();
-    for work in [Job::Route, Job::Send, Job::Remind, Job::Sender(adapter), Job::Word(Uuid::now_v7())] {
+    for work in [Job::Route, Job::Send, Job::Remind, Job::Sender(adapter), Job::Domain(adapter), Job::Word(Uuid::now_v7())] {
         job(&demo, &of_a, work).await;
     }
     let told: (String, String) = sqlx::query_as("SELECT state, why FROM messages.message WHERE id = $1").bind(message).fetch_one(&of_a.pool).await.unwrap();

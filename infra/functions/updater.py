@@ -6,6 +6,7 @@ back by itself if it goes off.
 
 It also looks at what only AWS and the internet can say about the install, for the setup
 guide in Harbor: whether the address answers, whether alarms reach anybody, and the backups.
+And it sets up the domain that email to members comes from, when an administrator asks.
 """
 import base64
 import datetime
@@ -655,12 +656,98 @@ def look():
     s3.put_object(Bucket=os.environ["FILES"], Key=INSTALL, Body=json.dumps(found).encode(), ContentType="application/json")
 
 
+# A domain as it can stand in the name of a file, and as SES takes it.
+DOMAIN = re.compile(r"(?=.{4,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])\Z")
+
+
+def code(error):
+    return getattr(error, "response", {}).get("Error", {}).get("Code", "")
+
+
+def identity(ses, domain):
+    """What SES knows of a domain, or nothing when it has never heard of it."""
+    try:
+        it = ses.get_email_identity(EmailIdentity=domain)
+    except Exception as error:
+        if code(error) == "NotFoundException":
+            return None
+        raise
+    signs = it.get("DkimAttributes") or {}
+    # Somebody who brought a key of their own in SES has no records to add for it. The names there are not ours to explain.
+    ours = signs.get("SigningAttributesOrigin", "AWS_SES") != "EXTERNAL"
+    where = signs.get("SigningHostedZone") or "dkim.amazonses.com"
+    records = [{"name": f"{token}._domainkey.{domain}", "value": f"{token}.{where}"} for token in signs.get("Tokens", [])] if ours else []
+    return {"verified": bool(it.get("VerifiedForSendingStatus")), "status": signs.get("Status", "NOT_STARTED"), "records": records}
+
+
+def sending(ses):
+    it = ses.get_account()
+    return {"everyone": bool(it.get("ProductionAccessEnabled")), "sending": bool(it.get("SendingEnabled")), "a_day": int((it.get("SendQuota") or {}).get("Max24HourSend", 0)),
+            "review": ((it.get("Details") or {}).get("ReviewDetails") or {}).get("Status"), "region": os.environ["AWS_REGION"]}
+
+
+def zone_of(domain):
+    """The name of this install's own zone, when the records of this domain belong in it."""
+    if not os.environ.get("ZONE"):
+        return None
+    zone = boto3.client("route53").get_hosted_zone(Id=os.environ["ZONE"])["HostedZone"]
+    name = zone["Name"].rstrip(".").lower()
+    return name if not (zone.get("Config") or {}).get("PrivateZone") and (domain == name or domain.endswith(f".{name}")) else None
+
+
+def add_records(records):
+    """Only new ones. A record that is there already stays as it is, whoever made it."""
+    dns = boto3.client("route53")
+    for record in records:
+        change = {"Action": "CREATE", "ResourceRecordSet": {"Name": record["name"], "Type": "CNAME", "TTL": 1800, "ResourceRecords": [{"Value": record["value"]}]}}
+        try:
+            dns.change_resource_record_sets(HostedZoneId=os.environ["ZONE"], ChangeBatch={"Changes": [change]})
+        except Exception as error:
+            if code(error) != "InvalidChangeBatch" or "already exists" not in str(error):
+                raise
+
+
+def email(ask):
+    """Sets a domain up in SES, or says how far it is. What is written down names no person."""
+    domain, act = ask.get("domain"), ask.get("act")
+    if not isinstance(domain, str) or not DOMAIN.match(domain) or act not in ("make", "look", "records"):
+        raise ValueError("That is not a domain.")
+    found = {"asked": ask.get("id"), "checked_at": now().isoformat(timespec="seconds"), "problem": None, "identity": None, "account": None, "zone": None}
+    try:
+        ses = boto3.client("sesv2")
+        found["account"] = sending(ses)
+        it = identity(ses, domain)
+        if it is None and act == "make":
+            try:
+                ses.create_email_identity(EmailIdentity=domain, Tags=[{"Key": "harbor:install", "Value": os.environ["NAME"]}])
+            except Exception as error:
+                if code(error) != "AlreadyExistsException":
+                    raise
+            it = identity(ses, domain)
+        found["identity"] = it
+        found["zone"] = zone_of(domain)
+        if act == "records":
+            if not it or not found["zone"]:
+                raise ValueError("The records of this domain are not in the Route 53 zone of this Harbor, so add them where the domain is managed.")
+            add_records(it["records"])
+    except Exception as error:
+        print(json.dumps({"failed": "email", "why": str(error)}))
+        found["problem"] = str(error)[:500]
+    s3.put_object(Bucket=os.environ["FILES"], Key=f"updates/email/{domain}.json", Body=json.dumps(found).encode(), ContentType="application/json")
+
+
 def handler(event, _context):
     asked = []
     for message in event.get("Records", []):
         for record in json.loads(message["body"]).get("Records", []):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
             asked.append({**json.loads(body), "request": message.get("messageId")})
+    emails, asked = [a["email"] for a in asked if "email" in a], [a for a in asked if "email" not in a]
+    for ask in emails:
+        email(ask)
+    if emails and not asked:
+        # Somebody waits for this answer, and it is no reason to look for a release.
+        return
     addresses = [a["reader_address"] for a in asked if "reader_address" in a]
     asked = [a for a in asked if "reader_address" not in a]
     try:

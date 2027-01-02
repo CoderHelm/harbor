@@ -104,7 +104,7 @@ fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
     !method.is_safe()
         && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "help" | "updates" | "setup")
-            || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "document-keeping" | "document-rules")
+            || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "sending-domains" | "document-keeping" | "document-rules")
             || area == "people" && (path.contains("/hold") || path.contains("/papers/forget"))
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)

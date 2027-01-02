@@ -28,7 +28,7 @@ const OWNER_ONLY: [(&str, &str, &str); 10] = [
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 24] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 25] = [
     ("copy.rs", "{}", &["every table"]),
     ("billing/demo/past.rs", "{table}", &["every table with days"]),
     (
@@ -78,6 +78,7 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 24] = [
     ),
     ("documents.rs", "FOR UPDATE", &["documents.template"]),
     ("keeping.rs", "{RULES} WHERE kind = $1 FOR UPDATE", &["documents.keep_rule"]),
+    ("messages/domains.rs", "FOR UPDATE", &["messages.sending_domain"]),
     ("messages/mod.rs", "{ADAPTER} WHERE id = $1 FOR UPDATE", &["messages.adapter"]),
     ("messages/setup.rs", "{SETUP} FOR UPDATE", &["messages.setup"]),
     ("keys.rs", "{ROW} WHERE id = $1 FOR UPDATE", &["platform.api_key"]),

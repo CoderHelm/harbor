@@ -1,5 +1,6 @@
 //! What a domain says about who may send mail in its name: SPF, DKIM and DMARC.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
@@ -131,8 +132,26 @@ pub struct SenderRecord {
     pub says: String,
 }
 
-/// Looks the three of them up. It takes some seconds and talks to nobody but the name server.
-pub fn look(domain: &str, selector: Option<&str>, ses: bool) -> Vec<SenderRecord> {
+/// Which of these names have a key: `there`, `missing`, `twice` or `unknown`. A record that leads to Amazon SES answers with the key behind it.
+pub fn seen(domain: &str, names: &[String]) -> BTreeMap<String, String> {
+    let all = names.iter().map(|name| (name.clone(), found(domain, name, |n| server().and_then(|s| texts(s, n))).to_string()));
+    all.collect()
+}
+
+fn found(domain: &str, name: &str, ask: impl Fn(&str) -> Option<Vec<String>>) -> &'static str {
+    let key = |all: &[String]| all.iter().any(|t| part(t, "p").is_some());
+    match ask(name) {
+        None => "unknown",
+        Some(all) if key(&all) => "there",
+        // Many pages for domains put the domain behind every name by themselves.
+        Some(_) if ask(&format!("{name}.{domain}")).is_some_and(|all| key(&all)) => "twice",
+        Some(_) => "missing",
+    }
+}
+
+/// Looks the three of them up. It takes some seconds and talks to nobody but the name server. `signs` is whether Amazon SES found
+/// its key there, where it was asked.
+pub fn look(domain: &str, selector: Option<&str>, ses: bool, signs: Option<bool>) -> Vec<SenderRecord> {
     let ask = |name: &str| server().and_then(|s| texts(s, name));
     let parent = domain.split_once('.').map(|d| d.1).filter(|p| p.contains('.'));
     let mut rules = ask(&format!("_dmarc.{domain}"));
@@ -143,7 +162,7 @@ pub fn look(domain: &str, selector: Option<&str>, ses: bool) -> Vec<SenderRecord
         rules = ask(&format!("_dmarc.{parent}"));
     }
     let key = selector.map(|s| ask(&format!("{s}._domainkey.{domain}")));
-    judge(ask(domain).as_deref(), rules.as_deref(), key.as_ref().map(|k| k.as_deref()), ses)
+    judge(ask(domain).as_deref(), rules.as_deref(), key.as_ref().map(|k| k.as_deref()), ses, signs)
 }
 
 fn is_dmarc(text: &str) -> bool {
@@ -154,7 +173,7 @@ fn part(text: &str, name: &str) -> Option<String> {
     text.split(';').filter_map(|p| p.split_once('=')).find(|(n, _)| n.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_ascii_lowercase())
 }
 
-fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&[String]>>, ses: bool) -> Vec<SenderRecord> {
+fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&[String]>>, ses: bool, signs: Option<bool>) -> Vec<SenderRecord> {
     let say = |name: &str, state: &str, says: &str| SenderRecord { name: name.into(), state: state.into(), says: says.into() };
     let unread = |name: &str| say(name, "unknown", "It could not be read just now. Check again later.");
     let spf = match spf.map(|all| all.iter().map(|t| t.to_ascii_lowercase()).filter(|t| t == "v=spf1" || t.starts_with("v=spf1 ")).collect::<Vec<_>>()) {
@@ -171,6 +190,11 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
         },
     };
     let dkim = match dkim {
+        _ if ses && signs == Some(true) => say("DKIM", "good", "Amazon SES found the key that signs your mail."),
+        _ if ses && signs == Some(false) => {
+            say("DKIM", "missing", "Amazon SES has not found the records of this domain yet. They are listed under Your domain.")
+        }
+        None if ses => say("DKIM", "unknown", "Add this domain under Your domain, and Harbor asks Amazon SES for its key."),
         None => say("DKIM", "unknown", "Enter the name of the key your sender gave you, and Harbor will look for it."),
         Some(None) => unread("DKIM"),
         Some(Some(all)) => match all.iter().find_map(|t| part(t, "p")) {
@@ -234,18 +258,39 @@ mod tests {
     fn each_record_is_judged() {
         let t = |s: &[&str]| s.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
         let states = |spf: &[&str], dmarc: &[&str], dkim: &[&str]| {
-            judge(Some(&t(spf)), Some(&t(dmarc)), Some(Some(&t(dkim))), true).into_iter().map(|r| r.state).collect::<Vec<_>>()
+            judge(Some(&t(spf)), Some(&t(dmarc)), Some(Some(&t(dkim))), true, None).into_iter().map(|r| r.state).collect::<Vec<_>>()
         };
         assert_eq!(states(&["v=spf1 include:amazonses.com -all"], &["v=DMARC1; p=reject"], &["v=DKIM1; p=MIGf"]), ["good", "good", "good"]);
         assert_eq!(states(&["v=spf1 +all"], &["v=DMARC1; p=none"], &["p="]), ["weak", "missing", "weak"]);
         assert_eq!(states(&["v=spf1 a", "v=spf1 b"], &["hello"], &[]), ["weak", "missing", "missing"]);
         // With SES the record at the club's own domain says nothing about its mail, so nobody is asked to change it. One that is wrong for everybody still is.
         for spf in [&[][..], &["v=spf1 -all"], &["v=spf1 include:office.example.com ~all"]] {
-            let found = judge(Some(&t(spf)), Some(&[]), None, true);
+            let found = judge(Some(&t(spf)), Some(&[]), None, true, None);
             assert_eq!(found[0].state, "good", "{spf:?}");
             assert!(!found[0].says.contains("amazonses"), "{}", found[0].says);
         }
-        assert_eq!(judge(Some(&[]), Some(&[]), None, false)[0].state, "missing");
-        assert!(judge(None, None, None, false).iter().all(|r| r.state == "unknown"));
+        assert_eq!(judge(Some(&[]), Some(&[]), None, false, None)[0].state, "missing");
+        assert!(judge(None, None, None, false, None).iter().all(|r| r.state == "unknown"));
+    }
+
+    #[test]
+    fn the_key_of_a_domain_in_ses_is_known_without_its_name() {
+        let of = |ses, signs| judge(Some(&[]), Some(&[]), None, ses, signs).remove(1);
+        assert_eq!((of(true, Some(true)).state.as_str(), of(true, Some(false)).state.as_str(), of(true, None).state.as_str()), ("good", "missing", "unknown"));
+        // What SES knows says nothing about mail of another program.
+        assert!(of(false, Some(true)).says.contains("name of the key"));
+        for signs in [Some(true), Some(false), None] {
+            assert!(!of(true, signs).says.contains("name of the key"));
+        }
+    }
+
+    #[test]
+    fn a_record_is_there_missing_or_written_with_the_domain_twice() {
+        let (name, key) = ("a1._domainkey.tidewater.example", || Some(vec!["p=MIGf".to_string()]));
+        let say = |there: Option<&str>| found("tidewater.example", name, |n| if Some(n) == there { key() } else { Some(vec![]) });
+        assert_eq!(say(Some(name)), "there");
+        assert_eq!(say(Some("a1._domainkey.tidewater.example.tidewater.example")), "twice");
+        assert_eq!(say(None), "missing");
+        assert_eq!(found("tidewater.example", name, |_| None), "unknown");
     }
 }

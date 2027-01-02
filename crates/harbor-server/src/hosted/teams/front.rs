@@ -127,6 +127,7 @@ pub const OPEN: &[&str] = &[
     "run-by",
     "schedule",
     "seasons",
+    "sending-domains",
     "session",
     "setup",
     "sign",
