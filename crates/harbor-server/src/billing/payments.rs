@@ -37,6 +37,7 @@ use crate::app::{App, Job, Work};
 use crate::asking;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
+use crate::connected::{command::SentRequest, pay, reply};
 use crate::db::{at_most, fixed, lock_key};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::moving_payments::{history, proving};
@@ -124,7 +125,7 @@ pub const PART_NOT_OURS: &str = "Harbor may not charge somebody else who pays a 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT platform.may_charge(club_id, person_id) AND NOT platform.credit_waits(club_id, person_id, company_id) FROM billing.account WHERE id = $1",
+        "SELECT platform.may_charge(club_id, person_id) AND NOT platform.last_charge_open(id) AND NOT platform.credit_waits(club_id, person_id, company_id) FROM billing.account WHERE id = $1",
     )
     .bind(account)
     .fetch_one(db)
@@ -3725,8 +3726,9 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
 
 /// What a bill still has open. Refuses one that has nothing open, and says how that came.
 async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<i64> {
-    let found: Option<(i64, bool, bool)> = sqlx::query_as(
-        "SELECT s.open_minor, i.written_off_minor > 0, EXISTS (SELECT 1 FROM billing.settlement t WHERE t.invoice_id = i.id AND t.kind IN ('payment', 'balance', 'gift_card'))
+    let found: Option<(i64, bool, bool, bool)> = sqlx::query_as(
+        "SELECT s.open_minor, i.written_off_minor > 0, EXISTS (SELECT 1 FROM billing.settlement t WHERE t.invoice_id = i.id AND t.kind IN ('payment', 'balance', 'gift_card')),
+           platform.takes_at_most(s.account_id) IS NULL
          FROM billing.invoice_standing s JOIN billing.invoice i ON i.id = s.id WHERE s.id = $1 AND s.account_id = $2",
     )
         .bind(bill)
@@ -3736,8 +3738,13 @@ async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<
     match found {
         None => Err(Error::invalid("invoice_id", "This invoice belongs to somebody else.")),
         Some((open, ..)) if open > 0 => Ok(open),
-        Some((_, true, _)) => Err(Error::conflict("Nothing was taken. This bill was written off, so nothing is open on it. Take the money for their account.")),
-        Some((_, _, true)) => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
+        Some((_, true, _, true)) => {
+            Err(Error::conflict("Nothing was taken. This bill was written off, so nothing is open on it. Take the money for their account."))
+        }
+        Some((_, true, ..)) => {
+            Err(Error::conflict("Nothing was taken. This bill was written off, so nothing is open on it. Your current system takes what this person owes."))
+        }
+        Some((_, _, true, _)) => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
         Some(_) => Err(Error::conflict("Nothing was taken. All of this bill was taken off, so nothing is open on it.")),
     }
 }
@@ -3967,7 +3974,7 @@ pub(crate) async fn none_open_at_desk(tx: &mut PgConnection, payer: &Payer) -> R
 /// Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
 /// what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
-    responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Payment), (status = 202, body = SentRequest, description = "The club's current system takes it"), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPayment>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     let Json(body) = body?;
@@ -3992,13 +3999,28 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
     };
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, route).await? {
         crate::change::Begin::New(change) => change,
+        crate::change::Begin::Repeat(answer) if answer.status == StatusCode::ACCEPTED => return reply::again(&app, answer).await,
         crate::change::Begin::Repeat(answer) => return fresh_for(&app, answer, |p| sight.payment(p)).await,
     };
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of(right, payer.club_id, "account")?;
+    // Money in the hand cannot be passed on. The database refuses it for a debt that the other system bills.
+    if body.how == "stored"
+        && let Some(link) = pay::passed_on(tx, &payer).await?
+    {
+        let asked = pay::ask(tx, &link, &payer, &body, &caller.actor()).await?;
+        return reply::finish(&app, change, &[asked]).await;
+    }
     let club = settings::club(tx, payer.club_id).await?;
     let actor = caller.actor();
+    if body.how != "stored" {
+        // A bill of Harbor's with nothing open gets its own words. Only then does it matter who bills this payer.
+        if let Some(bill) = body.invoice_id {
+            still_open(tx, &payer, bill).await?;
+        }
+        pay::in_hand(tx, &payer, &body).await?;
+    }
     let open = match &beside {
         Some(beside) => none_open(tx, &payer, beside).await?,
         None => Vec::new(),

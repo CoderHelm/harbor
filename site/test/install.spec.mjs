@@ -26,7 +26,7 @@ test("answers become a link that opens AWS with everything filled in, and nothin
   await page.getByText("By itself", { exact: true }).click();
   await page.getByLabel("Day", { exact: true }).selectOption("mon");
   // The firewall has a new price from February 2027.
-  await expect(page.locator("#total")).toHaveText(/^\$(103\.50|99\.80)$/);
+  await expect(page.locator("#total")).toHaveText(/^\$(103\.90|100\.20)$/);
   const link = await launch.getAttribute("href");
   for (const part of ["v1.2.3%2Fharbor.json", "stackName=harbor-prod", "param_Hostname=harbor.example.com", "param_HostedZone=Z0EXAMPLE", "param_Standby=on", "param_AutoUpdate=on", "param_UpdateDay=mon"]) expect(link).toContain(part);
   expect(asked.filter((url) => /example|Z0/i.test(url))).toEqual([]);

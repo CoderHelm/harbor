@@ -389,15 +389,69 @@ fn week(body: &Values) -> Vec<WeekHours> {
     lines(body, "hours").filter_map(|l| Some(WeekHours { days: days(l), hours: open_for(l)?, area: text(l, "area") })).collect()
 }
 
+fn weekday(on: NaiveDate) -> &'static str {
+    ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][on.weekday().num_days_from_monday() as usize]
+}
+
 /// When the whole club is open on a day. Hours of a part of it, such as the pool, are left out.
 fn open_on(body: &Values, on: NaiveDate) -> Vec<OpenFor> {
     if let Some(other) = other_days(body).find(|o| o.on == on) {
         return other.hours.into_iter().collect();
     }
-    let day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][on.weekday().num_days_from_monday() as usize];
+    let day = weekday(on);
     let mut all: Vec<OpenFor> = week(body).into_iter().filter(|w| w.area.is_none() && w.days.iter().any(|d| d == day)).map(|w| w.hours).collect();
     all.sort_by(|a, b| a.opens.cmp(&b.opens));
     all
+}
+
+/// What a club wrote about itself that counts on one day.
+#[derive(Serialize, ToSchema, Debug, Default, PartialEq, Eq)]
+pub struct ClubDay {
+    /// Null when the club never wrote it.
+    pub address: Option<String>,
+    pub phone: Option<String>,
+    /// The whole club is closed all day.
+    pub closed: bool,
+    /// Why it is closed, or has other hours than usual.
+    pub why: Option<String>,
+    /// Earliest first, by the club's own clock. Empty when the club never wrote its hours.
+    pub hours: Vec<AreaHours>,
+}
+
+#[derive(Serialize, ToSchema, Debug, PartialEq, Eq)]
+pub struct AreaHours {
+    /// The part of the club they are for. Null for the whole club.
+    pub area: Option<String>,
+    #[serde(flatten)]
+    pub hours: OpenFor,
+}
+
+/// On a day with hours of its own those of a part, such as the pool, are not known, and are left out.
+fn day_of(body: &Values, on: NaiveDate) -> ClubDay {
+    let mut hours: Vec<AreaHours> = open_on(body, on).into_iter().map(|hours| AreaHours { area: None, hours }).collect();
+    let other = other_days(body).find(|o| o.on == on);
+    let all = week(body);
+    let closed = hours.is_empty() && (other.is_some() || all.iter().any(|w| w.area.is_none()));
+    if other.is_none() && !closed {
+        let day = weekday(on);
+        let parts = all.into_iter().filter(|w| w.area.is_some() && w.days.iter().any(|d| d == day));
+        hours.extend(parts.map(|w| AreaHours { area: w.area, hours: w.hours }));
+    }
+    ClubDay { address: text(body, "address"), phone: text(body, "phone"), closed, why: other.and_then(|o| o.why), hours }
+}
+
+/// What a club says of itself on a day. Only what was published counts, and never a draft.
+pub(crate) async fn club_day(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<ClubDay> {
+    let body: Option<sqlx::types::Json<Values>> = sqlx::query_scalar(
+        "SELECT v.body FROM (SELECT DISTINCT ON (item_id) * FROM catalog.standing_version WHERE kind = 'club_details' AND (starts_on IS NULL OR starts_on <= $2)
+           ORDER BY item_id, starts_on DESC NULLS LAST, number DESC) v
+         WHERE NOT v.retires AND (cardinality(v.clubs) = 0 OR $1 = ANY (v.clubs)) ORDER BY v.item_id LIMIT 1",
+    )
+    .bind(club)
+    .bind(on)
+    .fetch_optional(db)
+    .await?;
+    Ok(body.map(|b| day_of(&b.0, on)).unwrap_or_default())
 }
 
 /// These clubs with their hours, in this order.
@@ -478,5 +532,25 @@ mod tests {
             [("2030-01-07".into(), false, Some("Holiday")), ("2030-01-08".into(), true, None)]
         );
         assert_eq!((week(body).len(), week(body)[2].area.as_deref()), (3, Some("Pool")));
+    }
+
+    #[test]
+    fn a_member_reads_the_hours_of_one_day() {
+        let whole = json!({ "address": "12 Quay Road", "phone": "", "hours": [{ "days": ["mon", "fri"], "opens": "06:00", "closes": "21:00" },
+            { "days": ["fri", "sun"], "opens": "07:00", "closes": "20:00", "area": "Pool" }], "other_days": [{ "on": "2030-01-07", "closed": true, "why": "Holiday" }, { "on": "2030-01-11", "opens": "08:00", "closes": "12:00", "why": "Race day" }] });
+        let on = |body: &Value, day: &str| {
+            let d = day_of(body.as_object().unwrap(), day.parse().unwrap());
+            let hours: Vec<_> = d.hours.iter().map(|h| format!("{} {} {}", h.area.as_deref().unwrap_or("all"), h.hours.opens, h.hours.closes)).collect();
+            (d.closed, hours.join(", "), d.why.unwrap_or_default())
+        };
+        // A Friday, a Monday off, a Friday with hours of its own, and a Sunday, when the club is closed and so is its pool.
+        assert_eq!(on(&whole, "2030-01-04"), (false, "all 06:00 21:00, Pool 07:00 20:00".into(), String::new()));
+        assert_eq!(on(&whole, "2030-01-07"), (true, String::new(), "Holiday".into()));
+        assert_eq!(on(&whole, "2030-01-11"), (false, "all 08:00 12:00".into(), "Race day".into()));
+        assert_eq!(on(&whole, "2030-01-06"), (true, String::new(), String::new()));
+        // A club that wrote no hours is not closed.
+        assert_eq!(on(&json!({ "address": "12 Quay Road" }), "2030-01-04"), (false, String::new(), String::new()));
+        let d = day_of(whole.as_object().unwrap(), "2030-01-04".parse().unwrap());
+        assert_eq!((d.address.as_deref(), d.phone), (Some("12 Quay Road"), None));
     }
 }

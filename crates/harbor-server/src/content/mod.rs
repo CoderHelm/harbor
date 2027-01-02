@@ -10,7 +10,7 @@ mod differences;
 mod draft;
 pub(crate) mod find;
 mod history;
-mod image;
+pub(crate) mod image;
 mod new_members;
 pub mod one_day;
 pub(crate) mod photos;

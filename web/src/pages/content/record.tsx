@@ -8,7 +8,7 @@ import { ago, date, local, many } from "../../format";
 import { useGoAfter } from "../../kept";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
-import { type Change, clubNames, currencyOf, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
+import { type Change, clubNames, currencyOf, draftWord, inside, type Item, type Kind, listed, type Money, otherCurrency, pageOf, price, shown, useAddress, useKinds, useTop, type Version, words } from "./data";
 import { Counted, IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
@@ -113,7 +113,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   ];
   const said = d.saving === "failed" ? <Problem>Not saved. {d.failure?.message}</Problem> : d.clashes.length ? "Choose which words to keep." : d.saving === "saved" ? `Saved ${draft ? ago(draft.updated_at) : "as you write"}.` : "Saving.";
   const currency = currencyOf(clubs, d.values.clubs);
-  const wrong = (path: string) => (tried || touched.has(path.split(".")[0]!) ? draft?.problems.find((p) => p.field === path)?.message : undefined);
+  const wrong = (path: string) => (tried || touched.has(path.split(".")[0]!) ? draft?.problems.find((p) => p.field === path)?.message : undefined) ?? (kind.fields.some((f) => f.name === path.split(".")[0] && shown(f, d.values)) ? otherCurrency(clubs, d.values, path) : undefined);
   const preview = <Preview item={item} kind={kind} values={d.values} typed={d.typed} />;
   const other = draft?.writers.at(-1)?.name;
   return (

@@ -182,7 +182,7 @@ impl Move {
     async fn confirms(&self, turn: &str, last: Uuid) -> Reply {
         let made_at: DateTime<Utc> =
             sqlx::query_scalar("SELECT created_at FROM platform.import_batch WHERE id = $1").bind(last).fetch_one(&self.lead.app.pool).await.unwrap();
-        let body = json!({ "payers": self.payers(turn).await, "made_at": made_at });
+        let body = json!({ "payers": self.payers(turn).await, "made_at": made_at, "settled": "Report 13" });
         self.lead.send("POST", &format!("{}/turns/{turn}/confirm", self.path), Some(body)).await
     }
 

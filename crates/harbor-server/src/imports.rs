@@ -282,6 +282,8 @@ struct Here {
     gone: bool,
     /// Harbor holds more about it now than a file can say, so a file never replaces it.
     settled: bool,
+    /// Harbor had it changed in the other system after these files were taken from it, so they are older.
+    older: bool,
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -311,8 +313,14 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here =
-                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
+            let here = Here {
+                target: r.get("id"),
+                fingerprint: r.get("fingerprint"),
+                edited: loaded != Some(r.get("version")),
+                gone: r.get("gone"),
+                settled: false,
+                older: false,
+            };
             (r.get("key"), here)
         })
         .collect();
@@ -329,7 +337,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .fetch_all(db)
         .await?;
         for (key, target, fingerprint) in away {
-            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, older: false });
         }
     }
     Ok(found)
@@ -345,10 +353,11 @@ enum Fate {
 }
 
 fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwrite: bool) -> Fate {
-    let class = source != HARBOR_SOURCE && classes::kind(file).is_some();
+    let class = source != HARBOR_SOURCE && (classes::kind(file).is_some() || file == "old_ids");
     match here {
         None => Fate::New,
         Some(_) if classes::once(file) => Fate::Same,
+        Some(h) if h.older => Fate::Same,
         // It was taken back when it went missing, and here it is again.
         Some(h) if class && h.gone => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
@@ -414,6 +423,36 @@ async fn charged_here(db: &mut PgConnection, ids: Vec<Uuid>) -> Result<HashSet<U
     Ok(found.into_iter().collect())
 }
 
+/// What Harbor had changed in the other system after these files were taken from it.
+async fn mark_older(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>, taken: DateTime<Utc>) -> Result<()> {
+    let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
+    let later: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.target_id FROM platform.import_record r JOIN platform.command c ON c.id = r.command_id WHERE r.file = $1 AND r.target_id = ANY($2) AND c.decided_at > $3",
+    )
+    .bind(file)
+    .bind(ids)
+    .bind(taken)
+    .fetch_all(db)
+    .await?;
+    let later: HashSet<Uuid> = later.into_iter().collect();
+    here.values_mut().for_each(|h| h.older = later.contains(&h.target));
+    Ok(())
+}
+
+/// Notes what a change that Harbor passed on became here, so that the next import knows it again and an older one
+/// leaves it alone.
+pub(crate) async fn made_there(db: &mut PgConnection, source: &str, file: &str, key: &str, id: Uuid, command: Uuid) -> Result<()> {
+    let sql = format!(
+        "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, command_id)
+         SELECT $1, $2, $3, '', t.id, t.version, $5 FROM {} t WHERE t.id = $4
+         ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = '', target_id = excluded.target_id, target_version = excluded.target_version,
+           command_id = excluded.command_id, gone_at = NULL, updated_at = now()",
+        table(file)
+    );
+    sqlx::query(fixed(sql)).bind(source).bind(file).bind(key).bind(id).bind(command).execute(db).await?;
+    Ok(())
+}
+
 /// People who were made one from two records, ways to pay that were removed, and memberships with
 /// changes of their own. For the people, freezes and prices of a membership, that membership counts.
 async fn mark_settled(db: &mut PgConnection, source: &str, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
@@ -455,6 +494,8 @@ struct Around {
     stands: Stands,
     open: Open,
     whole: bool,
+    /// When these files were taken from the other system.
+    taken: DateTime<Utc>,
     listed: Listed,
     parts: NewParts,
 }
@@ -629,6 +670,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, &checked.source, file.spec.name, &mut here).await?;
+            mark_older(db, file.spec.name, &mut here, around.taken).await?;
             let mut written = Vec::new();
             let mut touched = Vec::new();
             let mut kept = Vec::new();
@@ -689,7 +731,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             }
         }
         if around.whole {
-            counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+            counts.missing = missing(db, checked, file.spec.name, &file.rows, around.taken).await?;
             program::gone(db, checked, file.spec.name).await?.count(&mut counts);
             if ["freezes", "price_changes"].contains(&file.spec.name) {
                 let (_, mut found) = around.listed.look_at_gone(db, checked, None, links, file.spec.name).await?;
@@ -706,24 +748,26 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
 }
 
 /// Rows loaded before that this file no longer has. A refused row still counts as gone from what was accepted.
-async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<i64> {
+async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], taken: DateTime<Utc>) -> Result<i64> {
     let refused: Vec<&str> =
         checked.problems.iter().filter(|p| p.file == file && p.severity == Severity::Refused).filter_map(|p| p.old_id.as_deref()).collect();
     let keys: Vec<&str> = rows.iter().map(|r| r.id.as_str()).chain(refused).collect();
     let (n,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM platform.import_record r WHERE source = $1 AND file = $2
-         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)",
+         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)
+         AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
     )
     .bind(&checked.source)
     .bind(file)
     .bind(keys)
+    .bind(taken)
     .fetch_one(db)
     .await?;
     Ok(n)
 }
 
 /// Marks what a complete export no longer has, and what is in it again. The records stay as they are.
-async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], stay: &BTreeSet<String>) -> Result<()> {
+async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], taken: DateTime<Utc>, stay: &BTreeSet<String>) -> Result<()> {
     let keys: Vec<&str> = rows
         .iter()
         .map(|r| r.id.as_str())
@@ -733,14 +777,43 @@ async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &
     sqlx::query(
         "UPDATE platform.import_record r SET gone_at = CASE WHEN k.key IS NULL THEN now() END
          FROM platform.import_record x LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS key) k ON k.key = x.source_key
-         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)",
+         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
     )
     .bind(&checked.source)
     .bind(file)
     .bind(keys)
+    .bind(taken)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Marks the bookings that are missing from classes of which an update has every booking. A refused row is still a booking.
+async fn gone_from_classes(db: &mut PgConnection, checked: &Checked, taken: DateTime<Utc>) -> Result<bool> {
+    let read: Vec<&str> =
+        rows_of(checked, "class_sessions").iter().filter(|r| r.values.get("all_bookings") == Some(&json!(true))).map(|r| r.id.as_str()).collect();
+    let refused: Vec<Option<&str>> =
+        checked.problems.iter().filter(|p| p.file == "class_bookings" && p.severity == Severity::Refused).map(|p| p.old_id.as_deref()).collect();
+    // A booking that came without its number can be any of them.
+    if read.is_empty() || refused.contains(&None) {
+        return Ok(false);
+    }
+    let there: Vec<&str> = rows_of(checked, "class_bookings").iter().map(|r| r.id.as_str()).chain(refused.into_iter().flatten()).collect();
+    let gone = sqlx::query(
+        "UPDATE platform.import_record r SET gone_at = now() FROM bookings.booking b JOIN platform.import_record s ON s.target_id = b.session_id AND s.file = 'class_sessions'
+         WHERE r.source = $1 AND r.file = 'class_bookings' AND r.target_id = b.id AND r.gone_at IS NULL AND s.source = $1 AND s.source_key = ANY($2)
+           AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)
+           AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
+    )
+    .bind(&checked.source)
+    .bind(read)
+    .bind(there)
+    .bind(taken)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(gone > 0)
 }
 
 // -------------------------------------------------------------------- writing
@@ -1029,7 +1102,9 @@ impl Writing<'_> {
             "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
              SELECT $1, $2, k, f, t, v, $3 FROM unnest($4::text[], $5::text[], $6::uuid[], $7::int[]) x(k, f, t, v)
              ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = excluded.fingerprint, target_id = excluded.target_id,
-               target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now()",
+               target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now(),
+               -- a card that is there again is good again, and a booking that is there again can be cancelled again
+               gone_at = CASE WHEN excluded.file NOT IN ('old_ids', 'class_bookings') THEN import_record.gone_at END",
         )
         .bind(self.source)
         .bind(self.spec.name)
@@ -1114,6 +1189,7 @@ async fn load_chunk(
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.source, w.spec.name, &mut here).await?;
+    mark_older(db, w.spec.name, &mut here, around.taken).await?;
     // A part that was taken away to be written anew is still known by what it was.
     let before = if w.spec.name == "membership_payers" { remembered(db, w.source, w.spec.name, &keys).await? } else { HashMap::new() };
     let mut refused = Vec::new();
@@ -1860,7 +1936,21 @@ impl Origin {
 
 async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
-    let mut folder = stored_folder(app, batch).await?;
+    crate::connected::clubs::take_over(&app.pool, batch).await?;
+    let folder = stored_folder(app, batch).await?;
+    let (mut folder, bank) = tokio::task::spawn_blocking(move || {
+        let bank = bring::bank_numbers(&folder);
+        (folder, bank)
+    })
+    .await
+    .map_err(|e| Error::Broken(e.into()))?;
+    if let Some(why) = bank {
+        let keys: Vec<String> = sqlx::query_scalar("SELECT object_key FROM platform.import_file WHERE batch_id = $1").bind(batch).fetch_all(&app.pool).await?;
+        for key in keys {
+            app.files.remove(&key).await?;
+        }
+        return Err(Error::invalid("files", why));
+    }
     let mut origin = Origin::default();
     let mut sum = program::sum(&folder, None);
     if !folder.contains_key(format::MANIFEST) {
@@ -1969,17 +2059,20 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
 }
 
 async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &mut Links) -> Result<Around> {
-    let (whole, last_for, chosen, overwrite): (bool, Option<Uuid>, Option<Value>, bool) =
-        sqlx::query_as("SELECT whole, last_for, chosen, overwrite FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
+    let (whole, last_for, chosen, overwrite, taken): (bool, Option<Uuid>, Option<Value>, bool, DateTime<Utc>) =
+        sqlx::query_as("SELECT whole, last_for, chosen, overwrite, coalesce(taken_at, created_at) FROM platform.import_batch WHERE id = $1")
+            .bind(batch)
+            .fetch_one(&mut *db)
+            .await?;
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
-    let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
+    let whole = whole && chosen.as_ref().is_none_or(|c| c.is_empty() || c.is_by_club());
     let mut stands = Stands::read(db, checked, Some(batch), last_for, chosen.as_ref()).await?;
     let mut listed = Listed::read(db, checked).await?;
     listed.whole = whole;
     listed.leave_out(checked, &mut stands.reach, links);
     who_shares(db, &mut listed, checked, &stands, links, whole, overwrite).await?;
-    Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, listed, parts: NewParts::read(checked, whole) })
+    Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, taken, listed, parts: NewParts::read(checked, whole) })
 }
 
 /// Every load takes this to write, and a preview of the month waits for it.
@@ -2152,6 +2245,15 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             tx.commit().await?;
         }
         start = end;
+        // Before the bookings, so that whoever moved up finds the place free. A turn that goes on does it once more, which changes nothing.
+        if file.spec.name == "class_sessions" {
+            let mut tx = app.pool.begin().await?;
+            follow(&mut tx).await?;
+            if gone_from_classes(&mut tx, &checked, around.taken).await? {
+                classes::gone(&mut tx, &classes::quiet(&actor), "class_bookings", source).await?;
+            }
+            tx.commit().await?;
+        }
     }
     if !crate::moving_payments::settling::settle(app, source, deadline, lock).await? || !lock.still().await {
         return Ok(false);
@@ -2179,7 +2281,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             if !clubs.is_empty() {
                 return Err(program::needs_person(&clubs));
             }
-            let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            let n = missing(&mut tx, &checked, file.spec.name, &file.rows, around.taken).await?;
             let mut stay = BTreeSet::new();
             if ["freezes", "price_changes"].contains(&file.spec.name) {
                 let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links, file.spec.name).await?;
@@ -2192,7 +2294,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                     c.waiting.append(&mut found.waiting);
                 }
             }
-            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, &stay).await?;
+            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, around.taken, &stay).await?;
             // An empty file says nothing about what is still on.
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
@@ -2241,6 +2343,8 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees, "prices_to_look_at": prices,
     });
     moves::loaded(&mut tx, batch, source).await?;
+    let brought: Vec<&str> = checked.files.iter().map(|f| f.spec.name).collect();
+    crate::connected::apply::arrived(&mut tx, source, &brought, around.taken).await?;
     let mut said = told.clone();
     said["part_of"] = json!(batch);
     said["count"] = json!(prices);
@@ -2928,7 +3032,8 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     listed.whole = true;
     listed.leave_out(&checked, &mut stands.reach, &mut links);
     who_shares(&mut db, &mut listed, &checked, &stands, &links, true, overwrite).await?;
-    let around = Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, listed, parts: NewParts::read(&checked, true) };
+    let around =
+        Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, taken: Utc::now(), listed, parts: NewParts::read(&checked, true) };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
     Ok((checked, counts))
 }

@@ -64,6 +64,10 @@ const STATUS: Field = Field::new("status", Holds::OneOf(STATUSES))
     .is("(r.state = ANY({}) AND NOT (r.state = 'active' AND coalesce(r.ends_on <= {today} + 30, false)))
       OR ('leaving' = ANY({}) AND r.state = 'active' AND r.ends_on <= {today} + 30)");
 const WAY: Field = Field::new("way_to_pay", Holds::OneOf(&["card", "bank", "invoice", "none"])).is("r.way_to_pay = ANY({})");
+/// Harbor bills nothing yet to somebody whose last payment in the previous system is still open.
+const BILLING: Field = Field::new("billing", Holds::OneOf(&["waits"]))
+    .is("'waits' = ANY({}) AND r.id IN (SELECT a.person_id FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id
+      WHERE l.open AND ({at}::uuid[] IS NULL OR a.club_id = ANY({at})))");
 /// A child nobody may sign for. Without a birth date `people.adult_now` says who is one, and that is worked out once, not for each person.
 macro_rules! no_guardian {
     ($today:literal) => {
@@ -143,6 +147,7 @@ pub(crate) static PEOPLE: List = List {
         JOINED,
         AGE,
         WAY,
+        BILLING,
         NEEDS,
     ],
     usual: "name",
@@ -408,7 +413,7 @@ fn about_money(ask: &Ask) -> bool {
         || ask.filters.iter().any(|w| {
             let mut parts = w.splitn(3, ':');
             match parts.next() {
-                Some("owes" | "way_to_pay" | "currency") => true,
+                Some("owes" | "way_to_pay" | "billing" | "currency") => true,
                 Some("needs") => parts.nth(1).is_some_and(|v| v.contains("way_to_pay")),
                 _ => false,
             }
@@ -452,6 +457,7 @@ const ATTENTION: &[(&str, &List, &str)] = &[
     ("nobody_covered", &PEOPLE, "needs:any:nobody_covered"),
     ("no_guardian", &PEOPLE, "needs:any:guardian"),
     ("endless_freeze", &PEOPLE, "needs:any:no_end"),
+    ("not_billed_yet", &PEOPLE, "billing:any:waits"),
     ("ending_soon", &PEOPLE, "status:any:leaving"),
 ];
 

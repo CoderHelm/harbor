@@ -91,7 +91,7 @@ A member acts for themselves, and for a person when **all** of these are true to
 
 Living in the same household is not enough, and no right reaches an adult, a partner included. Anybody else is answered with "not found", which is also the answer for an id that does not exist. The rule is one function, `may` in `developer/me.rs`, and every route goes through it.
 
-What a member sees of a membership depends on who pays. The payer sees the price and the bills. Somebody who is only covered sees the plan and its dates.
+What a member sees of a membership depends on who pays. The payer sees the price, the bills and the next payment, which is the first day it is for. A card can be charged on another day. Somebody who is only covered sees the plan and its dates.
 
 ## What is never sent
 
@@ -121,7 +121,7 @@ The [rules for every route](04-api-and-events.md) hold here too: problem details
 
 ## Where the parts come from
 
-The routes here hold the rules about who may do what. What a class, a price or a bill is belongs to other modules. The join is one trait, `Parts` in `developer/parts.rs`:
+The routes here hold the rules about who may do what. What a class, a price or a bill is belongs to other modules. The join is one trait, `Parts` in `developer/parts.rs`. `Mine` in `developer/mine.rs` answers it, for the demo and for an install alike:
 
 | Function | Answered by |
 | --- | --- |
