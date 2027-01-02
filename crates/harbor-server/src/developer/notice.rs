@@ -60,7 +60,7 @@ fn gone() -> Response {
 
 /// The page behind the link. Opening it changes nothing, since mail programs open links by themselves.
 pub async fn ask(State(app): State<App>, from: Address, q: Result<Query<Token>, QueryRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Query(q)) = q else { return Ok(gone()) };
@@ -72,7 +72,7 @@ pub async fn ask(State(app): State<App>, from: Address, q: Result<Query<Token>, 
 }
 
 pub async fn object(State(app): State<App>, from: Address, form: Result<Form<Token>, FormRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Form(form)) = form else { return Ok(gone()) };

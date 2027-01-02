@@ -127,7 +127,7 @@ pub async fn swap(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     if scopes.is_empty() || !plain(name, 200) || name.contains(':') || !plain(token, 4000) {
         return Err(refuse(400, "invalid_request", "Send subject_name and subject_token as the other system gave them to the app."));
     }
-    count(&app.pool, None, &limits::HAND_OVER_HERE, &from.0).await?;
+    count(&app.pool, None, &limits::HAND_OVER_HERE, &from.network()).await?;
     let it = Asked { app, site, proof, scopes, device: oauth::device(headers) };
     let on: Vec<(Uuid, String, bool)> =
         sqlx::query_as("SELECT connection_id, address, coalesce(paused_until > now(), false) FROM platform.hand_over WHERE on_since IS NOT NULL AND ($1::uuid IS NULL OR connection_id = $1)")

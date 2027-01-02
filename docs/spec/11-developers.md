@@ -137,7 +137,7 @@ Notes by staff, health notes, categories, blocks and their reasons, old ids, oth
 | One member | 120 a minute |
 | Signing in, from one address | 60 a minute, and 30 new codes an hour |
 
-Every answer says where the caller stands with `RateLimit` and `RateLimit-Policy`. One over the limit gets `429` with `Retry-After`. Counts are kept in the database, since there may be many copies of the API function. The caller's network address is kept only as a hash and is cleared within a day.
+Every answer says where the caller stands with `RateLimit` and `RateLimit-Policy`. One over the limit gets `429` with `Retry-After`. Counts are kept in the database, since there may be many copies of the API function. The caller's network address is kept only as a hash and is cleared within a day. With IPv6, a whole `/64` network counts as one address, since a home or a building gets all of it.
 
 ## Shape of the API
 

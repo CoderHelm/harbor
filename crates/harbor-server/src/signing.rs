@@ -47,7 +47,7 @@ pub struct SignLink {
 impl FromRequestParts<App> for SignLink {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
-        let Address(from) = Address::of(parts);
+        let from = Address::of(parts).network();
         let read = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(auth::hash);
         Ok(Self { token: read("x-harbor-link").ok_or_else(no_link)?, pass: read("x-harbor-pass"), from })
     }
@@ -991,7 +991,7 @@ fn read_answer(q: &Question, value: &Value) -> Option<String> {
 /// Where the signature came from. The device is what the browser says of itself, and kept short.
 fn came_from(address: &Address, headers: &HeaderMap) -> Value {
     let device = headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
-    json!({ "address": address.known(), "device": device })
+    json!({ "address": address.written_down(), "device": device })
 }
 
 /// Until when the storage itself refuses to give a signed file up: as long as the kind is kept, from today.

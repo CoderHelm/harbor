@@ -165,7 +165,7 @@ async fn mine(db: &mut PgConnection, v: &Visit) -> Result<Mine> {
 
 /// The page, or the way to it.
 pub async fn show(State(app): State<App>, from: Address, headers: HeaderMap) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let mut db = app.pool.acquire().await?;
@@ -180,7 +180,7 @@ pub async fn show(State(app): State<App>, from: Address, headers: HeaderMap) -> 
 
 /// What the page's script has to ask the browser for, to make a new passkey.
 pub async fn ask(State(app): State<App>, from: Address, headers: HeaderMap) -> Result<Response> {
-    count(&app.pool, None, &limits::SIGN_IN, &from.0).await?;
+    count(&app.pool, None, &limits::SIGN_IN, &from.network()).await?;
     let mut tx = app.pool.begin().await?;
     let own = Own::read_with(&mut tx).await?;
     let gone = || refuse(403, "gone", "This page has run out.");
@@ -210,7 +210,7 @@ pub struct Act {
 type Done = (&'static str, Option<(&'static str, Option<Value>)>, Option<&'static str>);
 
 pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<Act>, FormRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Form(form)) = form else { return Ok(oauth::over()) };

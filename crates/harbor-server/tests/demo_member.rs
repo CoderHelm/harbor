@@ -57,7 +57,7 @@ impl Visitor {
             r = r.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
         let mut r = r.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap();
-        r.extensions_mut().insert(Address("192.0.2.1".into()));
+        r.extensions_mut().insert(Address::at([192, 0, 2, 1].into()));
         let (parts, body) = front::router(self.demo.clone()).oneshot(r).await.unwrap().into_parts();
         for cookie in parts.headers.get_all(header::SET_COOKIE) {
             let (name, value) = cookie.to_str().unwrap().split(';').next().unwrap().split_once('=').unwrap();

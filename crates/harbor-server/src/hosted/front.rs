@@ -3,7 +3,6 @@
 //!
 //! None of this is in the program's path on an install that is not a demo.
 
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -199,7 +198,7 @@ async fn start(State(demo): State<Arc<Demo>>, Query(be): Query<Be>, address: Add
         return enter(&demo, &headers, place, role, None).await;
     }
 
-    let from = from(&address.0);
+    let from = from(&address);
     let secret = auth::secret();
     let ends_at = Utc::now() + demo.limits.lasts;
     let mut tx = main.pool.begin().await?;
@@ -323,25 +322,6 @@ async fn old_system() -> Result<Response> {
 }
 
 /// An address as it is kept: hashed, and for the long kind only the part one home or office shares.
-pub(super) fn from(address: &str) -> String {
-    let shared = match address.parse::<IpAddr>().map(|a| a.to_canonical()) {
-        Ok(IpAddr::V6(a)) => format!("{:x?}", &a.segments()[..4]),
-        Ok(IpAddr::V4(a)) => a.to_string(),
-        Err(_) => "unknown".into(),
-    };
-    auth::hash(&format!("demo visitor {shared}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::from;
-
-    #[test]
-    fn an_address_counts_as_one_home() {
-        assert_eq!(from("2001:db8:1:2::9"), from("2001:db8:1:2:ffff::1"));
-        assert_ne!(from("2001:db8:1:2::9"), from("2001:db8:1:3::9"));
-        assert_eq!(from("::ffff:192.0.2.7"), from("192.0.2.7"));
-        assert_ne!(from("192.0.2.7"), from("192.0.2.8"));
-        assert_eq!(from("nonsense"), from(""));
-    }
+pub(super) fn from(address: &Address) -> String {
+    auth::hash(&format!("demo visitor {}", address.network()))
 }

@@ -57,7 +57,7 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
     .bind(given.how)
     .bind(given.version)
     .bind(agree::words(kind, &club))
-    .bind(given.from.known())
+    .bind(given.from.written_down())
     .bind(browser)
     .bind(given.by)
     .execute(tx)

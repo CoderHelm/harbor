@@ -107,7 +107,7 @@ fn go(address: &str) -> Result<Response> {
     responses((status = 200, description = "The sign-in page"), (status = 303, description = "Back to the app, with `error` and `state`"),
       (status = 400, description = "A page that says the app or its address is not known. Nobody is sent anywhere")))]
 pub async fn authorize(State(app): State<App>, from: Address, headers: HeaderMap, Query(q): Query<Authorize>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let site = match &q.client_id {
@@ -292,8 +292,9 @@ pub async fn email(State(app): State<App>, from: Address, headers: HeaderMap, fo
         return Ok(page::email(&shown, &ways, Some("Write your whole email address, like name@example.com."), typed));
     };
     let by_code = form.by == "code" || !ways.takes_passwords() || a.found.is_some();
-    let here = format!("{email} {}", from.0);
-    for (limit, who) in [(&limits::CODES, &from.0), (&limits::CODES_HERE, &here), (&limits::CODES_EMAIL, &email)] {
+    let from = from.network();
+    let here = format!("{email} {from}");
+    for (limit, who) in [(&limits::CODES, &from), (&limits::CODES_HERE, &here), (&limits::CODES_EMAIL, &email)] {
         if by_code && count(&app.pool, None, limit, who).await.is_err() {
             return Ok(page::email(&shown, &ways, Some("Too many codes were asked for. Wait 15 minutes, then try again."), typed));
         }
@@ -340,8 +341,9 @@ pub async fn password(
     let ways = Ways::read(&mut *app.pool.acquire().await?).await?;
     let Some(email) = a.email.clone().filter(|_| !a.answered && ways.takes_passwords()) else { return Ok(over()) };
     let shown = a.shown(site.as_ref());
-    let here = format!("{email} {}", from.0);
-    for (limit, who) in [(&limits::PASSWORDS, &from.0), (&limits::PASSWORDS_HERE, &here), (&limits::PASSWORDS_EMAIL, &email)] {
+    let from = from.network();
+    let here = format!("{email} {from}");
+    for (limit, who) in [(&limits::PASSWORDS, &from), (&limits::PASSWORDS_HERE, &here), (&limits::PASSWORDS_EMAIL, &email)] {
         if count(&app.pool, None, limit, who).await.is_err() {
             return Ok(page::password(&shown, &email, Some("Too many tries. Wait 15 minutes, or have a code sent to your email.")));
         }
@@ -455,7 +457,7 @@ pub struct PasskeyForm {
 /// What the page's script has to ask the browser for: a passkey to sign in with, or a new one once it is
 /// known who this is.
 pub async fn passkey_ask(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<PasskeyForm>, FormRejection>) -> Result<Response> {
-    count(&app.pool, None, &limits::SIGN_IN, &from.0).await?;
+    count(&app.pool, None, &limits::SIGN_IN, &from.network()).await?;
     let Ok(Form(form)) = form else { return Err(refuse(400, "invalid", "This page has run out.")) };
     let gone = || refuse(400, "gone", "This page has run out.");
     let (a, _) = attempt(&app, &headers, form.attempt).await?.ok_or_else(gone)?;
@@ -489,7 +491,7 @@ async fn asked(tx: &mut PgConnection, id: Uuid) -> Result<Option<Value>> {
 /// Signs in with a passkey, or keeps a new one for somebody who has just proven who they are.
 pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<PasskeyForm>, FormRejection>) -> Result<Response> {
     let Ok(Form(form)) = form else { return Ok(over()) };
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Some((a, site)) = attempt(&app, &headers, form.attempt).await? else { return Ok(over()) };
@@ -822,7 +824,7 @@ pub struct CodeForm {
 
 pub async fn code(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<CodeForm>, FormRejection>) -> Result<Response> {
     let Ok(Form(form)) = form else { return Ok(over()) };
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.network()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Some((a, site)) = attempt(&app, &headers, form.attempt).await? else { return Ok(over()) };
@@ -1210,7 +1212,7 @@ async fn asking(app: &App, headers: &HeaderMap, id: Option<&str>, secret: Option
     responses((status = 200, body = Tokens), (status = 400, body = TokenProblem), (status = 401, body = TokenProblem)))]
 pub async fn token(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<TokenAsk>, FormRejection>) -> Result<Response> {
     let Ok(Form(ask)) = form else { return Ok(no(400, "invalid_request", "Send the fields as application/x-www-form-urlencoded.")) };
-    count(&app.pool, None, &limits::SIGN_IN, &from.0).await?;
+    count(&app.pool, None, &limits::SIGN_IN, &from.network()).await?;
     let site = match asking(&app, &headers, ask.client_id.as_deref(), ask.client_secret.as_deref()).await? {
         Ok(site) => site,
         Err(response) => return Ok(response),
@@ -1510,7 +1512,7 @@ pub struct RevokeAsk {
     request_body(content = RevokeAsk, content_type = "application/x-www-form-urlencoded"), responses((status = 200, description = "Signed out"), (status = 401, body = TokenProblem)))]
 pub async fn revoke(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<RevokeAsk>, FormRejection>) -> Result<Response> {
     let Ok(Form(ask)) = form else { return Err(refuse(400, "invalid_request", "Send the fields as application/x-www-form-urlencoded.")) };
-    count(&app.pool, None, &limits::SIGN_IN, &from.0).await?;
+    count(&app.pool, None, &limits::SIGN_IN, &from.network()).await?;
     let site = match asking(&app, &headers, ask.client_id.as_deref(), ask.client_secret.as_deref()).await? {
         Ok(site) => site,
         Err(response) => return Ok(response),

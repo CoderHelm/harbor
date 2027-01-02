@@ -514,6 +514,43 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     }
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_home_with_very_many_addresses_counts_as_one(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ask = async |from: &str, method: &str, path: &str, headers: &[(&str, &str)], form: &str| {
+        let mut r = Request::builder().method(method).uri(path).header("content-type", "application/x-www-form-urlencoded");
+        for (name, value) in headers {
+            r = r.header(*name, *value);
+        }
+        let mut r = r.body(Body::from(form.to_string())).unwrap();
+        r.extensions_mut().insert(Address::at(from.parse().unwrap()));
+        let r = behind(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap();
+        (r.status().as_u16(), String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).into_owned())
+    };
+    let (key, link) = ([("x-harbor-key", w.key.as_str())], [("x-harbor-link", "a guess")]);
+    for (name, seconds, most, method, path, headers, answer) in [
+        ("site", 60, 120, "GET", "/v1/public/clubs", &key[..], 200),
+        ("sign-in", 60, 60, "POST", "/v1/oauth/token", &[], 400),
+        ("sign-guess", 900, 20, "GET", "/v1/sign", &link[..], 401),
+    ] {
+        assert_eq!(ask("2001:db8:1:2::1", method, path, headers, "").await.0, answer, "{name}");
+        fill(&w.app.pool, name, seconds, most).await;
+        assert_eq!(ask("2001:db8:1:2:a:b:c:d", method, path, headers, "").await.0, 429, "{name}");
+        assert_eq!(ask("2001:db8:1:3::1", method, path, headers, "").await.0, answer, "{name}");
+    }
+    // For codes it is said on the page.
+    let page = w.call("GET", &w.address(&[]), &[], None).await;
+    let cookie = page.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let attempt = page.text.split("name=\"attempt\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let code = async |from: &str, email: &str| {
+        ask(from, "POST", "/v1/oauth/email", &[("cookie", &cookie)], &format!("attempt={attempt}&email={email}&by=code")).await.1.contains("Too many codes")
+    };
+    assert!(!code("2001:db8:1:4::1", "ada@example.com").await);
+    fill(&w.app.pool, "codes", 3600, 30).await;
+    assert!(code("2001:db8:1:4:a:b:c:d", "eve@example.com").await);
+    assert!(!code("2001:db8:1:5::1", "eve@example.com").await);
+}
+
 #[test]
 fn an_address_counts_only_when_the_edge_wrote_it() {
     let read = |sent: &[(&'static str, &str)], key: &str| {
@@ -521,7 +558,7 @@ fn an_address_counts_only_when_the_edge_wrote_it() {
         for (name, value) in sent {
             headers.append(HeaderName::from_static(name), HeaderValue::from_str(value).unwrap());
         }
-        Address::from_the_edge(&headers, key).0
+        Address::from_the_edge(&headers, key).written_down().unwrap_or("unknown").to_string()
     };
     let ran = (EDGE_RAN, "the key");
     // An address has one form, however it is written.
@@ -550,20 +587,20 @@ fn an_address_counts_only_when_the_edge_wrote_it() {
     ] {
         assert_eq!(read(sent, key), "unknown", "{sent:?}");
     }
-    assert_eq!(Address("unknown".into()).known(), None);
-    assert_eq!(Address("203.0.113.9".into()).known(), Some("203.0.113.9"));
+    assert_eq!(Address::unknown().written_down(), None);
+    assert_eq!(Address::at([203, 0, 113, 9].into()).written_down(), Some("203.0.113.9"));
 }
 
 #[test]
 fn a_caller_learns_only_whether_a_named_address_is_theirs() {
     let ask = |named: &str| {
-        Address("203.0.113.9".into()).is_it(&HeaderMap::from_iter([(HeaderName::from_static(COUNTED_AS), HeaderValue::from_str(named).unwrap())]))
+        Address::at([203, 0, 113, 9].into()).is_it(&HeaderMap::from_iter([(HeaderName::from_static(COUNTED_AS), HeaderValue::from_str(named).unwrap())]))
     };
     assert_eq!(ask("203.0.113.9").unwrap(), "yes");
     assert_eq!(ask("::ffff:203.0.113.9").unwrap(), "yes");
     assert_eq!(ask("192.0.2.1").unwrap(), "no");
     assert_eq!(ask("").unwrap(), "no");
-    assert!(Address("203.0.113.9".into()).is_it(&HeaderMap::new()).is_none());
+    assert!(Address::at([203, 0, 113, 9].into()).is_it(&HeaderMap::new()).is_none());
 }
 
 // -------------------------------------------------------------------- signing in

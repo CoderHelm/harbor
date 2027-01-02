@@ -58,7 +58,7 @@ impl Visitor {
             r = r.header(n, v);
         }
         let mut r = r.body(Body::from(body)).unwrap();
-        r.extensions_mut().insert(Address(self.address.clone()));
+        r.extensions_mut().insert(Address::at(self.address.parse().unwrap()));
         let (parts, body) = front::router(self.demo.clone()).oneshot(r).await.unwrap().into_parts();
         for cookie in parts.headers.get_all(header::SET_COOKIE) {
             let (name, value) = cookie.to_str().unwrap().split(';').next().unwrap().split_once('=').unwrap();

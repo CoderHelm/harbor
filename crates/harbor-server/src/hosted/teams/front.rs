@@ -347,7 +347,7 @@ async fn prove(
         return Err(Error::invalid("email", "That does not look like an email address."));
     }
     let main = &front.teams.parts.main;
-    let caller = from(address.map_or("", |a| &a.0));
+    let caller = from(address.unwrap_or(&Address::unknown()));
     let mut tx = main.pool.begin().await?;
     // One at a time, so the counts hold.
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key("front links")).execute(&mut *tx).await?;
@@ -550,7 +550,7 @@ async fn make(State(front): Shared, address: Option<Extension<Address>>, headers
     if terms.is_some() && !body.agreed {
         return Err(Error::invalid("agreed", "Read the terms and agree to them first."));
     }
-    let made_from = from(address.as_ref().map_or("", |a| &a.0.0));
+    let made_from = from(address.as_deref().unwrap_or(&Address::unknown()));
     let new = New {
         name: &body.name,
         country: &body.country,

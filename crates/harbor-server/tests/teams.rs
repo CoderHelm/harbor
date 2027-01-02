@@ -165,7 +165,7 @@ impl Visitor {
         }
         let mut r = r.body(Body::from(body)).unwrap();
         r.extensions_mut().insert(Hostname(self.host.clone()));
-        r.extensions_mut().insert(Address(self.from.clone()));
+        r.extensions_mut().insert(Address::at(self.from.parse().unwrap()));
         let (parts, body) = self.routes.clone().oneshot(r).await.unwrap().into_parts();
         for cookie in parts.headers.get_all(header::SET_COOKIE) {
             let text = cookie.to_str().unwrap();

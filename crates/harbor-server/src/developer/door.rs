@@ -199,7 +199,7 @@ impl FromRequestParts<App> for Site {
         site.check_origin(&parts.headers)?;
         let slot = parts.extensions.get::<Slot>();
         limits::count(&app.pool, slot, &limits::KEY, &site.key).await?;
-        limits::count(&app.pool, slot, &limits::SITE, &format!("{} {}", site.key, Address::of(parts).0)).await?;
+        limits::count(&app.pool, slot, &limits::SITE, &format!("{} {}", site.key, Address::of(parts).network())).await?;
         Ok(site)
     }
 }
