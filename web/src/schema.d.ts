@@ -5793,6 +5793,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the language the club writes to the member in. A message without a text in it comes in that of the club. */
+        put: operations["changeMyLanguage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/look": {
         parameters: {
             query?: never;
@@ -5895,6 +5912,24 @@ export interface paths {
         /** What the member may change about a membership by themselves. The plan decides. */
         get: operations["readMembershipOptions"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/message-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which messages the member gets, and what they can choose. */
+        get: operations["readMyMessageChoices"];
+        /** Turn one kind of message on or off. Email about the membership stays on, and an address that is stopped is not opened by this. */
+        put: operations["changeMyMessageChoice"];
         post?: never;
         delete?: never;
         options?: never;
@@ -8329,7 +8364,7 @@ export interface paths {
         /** What a person agreed to be sent. Asked for each way and purpose, with what counts when nobody asked them. */
         get: operations["listConsents"];
         put?: never;
-        /** Write down a yes or a no. The ones before stay in the record. */
+        /** Write down a yes or a no. The ones before stay in the record. None is taken for a child, because the adult who reads the messages decides. */
         post: operations["addConsent"];
         delete?: never;
         options?: never;
@@ -8434,7 +8469,7 @@ export interface paths {
         };
         /** The language somebody is written to in. */
         get: operations["readLanguage"];
-        /** Choose the language somebody is written to in. */
+        /** Choose the language somebody is written to in. For a child it is kept and not used while an adult gets the messages about them, who is written to in their own. */
         put: operations["changeLanguage"];
         post?: never;
         delete?: never;
@@ -8489,6 +8524,23 @@ export interface paths {
         };
         /** Two records side by side, before they are made one. */
         get: operations["comparePeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/message-reader": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who gets the messages about somebody. What is about a child goes to one adult who may sign for them, and that adult's choices count. */
+        get: operations["readMessageReader"];
         put?: never;
         post?: never;
         delete?: never;
@@ -18833,6 +18885,33 @@ export interface components {
             /** @enum {string} */
             type: "address";
         };
+        /** @description One kind of message by one way. */
+        MessageChoice: {
+            /** @description The email or phone it goes to. Null when the club has none. */
+            address?: string | null;
+            /** @description Whether these are sent. News and every text need a yes first. */
+            agreed: boolean;
+            /** @description `email` or `sms`. */
+            channel: string;
+            /** @description False for email about the membership while it is on, because a member cannot turn it off. */
+            may_change: boolean;
+            /** @description `service` for what is about the membership, or `news`. */
+            purpose: string;
+            /** @description Who said so last: `you` here, `link` in a message, or `club` for what staff wrote down. Null when nobody was asked. */
+            said?: string | null;
+            /** Format: date-time */
+            said_at?: string | null;
+            /** @description Why nothing goes to this address: `came_back`, `complained`, or `asked` for a text that said STOP. A choice does not undo it. */
+            stopped?: string | null;
+        };
+        MessageChoices: {
+            /** @description Texts are in it only where the club sends any. */
+            choices: components["schemas"]["MessageChoice"][];
+            /** @description Empty is the language of the club. */
+            language?: string | null;
+            /** @description The languages there are messages in. */
+            languages: string[];
+        };
         MessageDetail: {
             label: string;
             value: string;
@@ -18910,6 +18989,13 @@ export interface components {
             /** @description In how many parts a text message is sent and paid. */
             sms_parts: number;
             wrongs: components["schemas"]["MessageTextProblem"][];
+        };
+        /** @description Who reads what is about a person, and so whose yes or no counts. */
+        MessageReader: {
+            email?: components["schemas"]["ReaderOf"] | null;
+            sms?: components["schemas"]["ReaderOf"] | null;
+            /** @description True for an adult, who reads and decides for themselves. */
+            themselves: boolean;
         };
         MessageRow: {
             /** @description Who it is about, when that is someone else. */
@@ -20083,6 +20169,13 @@ export interface components {
              * @description Leave out for today.
              */
             starts_on?: string | null;
+        };
+        NewMessageChoice: {
+            agreed: boolean;
+            /** @description `email` or `sms`. */
+            channel: string;
+            /** @description `service` or `news`. */
+            purpose: string;
         };
         NewMessageKind: {
             /** @description What sets it off, from the list of events. */
@@ -22969,6 +23062,14 @@ export interface components {
             /** @description AWS is still making it or taking it away. */
             changing: boolean;
             problem?: string | null;
+        };
+        ReaderOf: {
+            name?: string | null;
+            /**
+             * Format: uuid
+             * @description Null for somebody of a club you do not see. So is the name.
+             */
+            person_id?: string | null;
         };
         Reading: {
             club: string;
@@ -48493,6 +48594,66 @@ export interface operations {
             };
         };
     };
+    changeMyLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonLanguage"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageChoices"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readMyLook: {
         parameters: {
             query: {
@@ -48954,6 +49115,122 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyMessageChoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageChoices"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMyMessageChoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMessageChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageChoices"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -57509,6 +57786,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
@@ -58041,6 +58327,46 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMessageReader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageReader"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
