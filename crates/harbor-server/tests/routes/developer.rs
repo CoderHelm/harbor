@@ -62,6 +62,7 @@ pub fn routes() -> Vec<Route> {
         ("previewMyChange", ItsOwnKey, none()),
         ("changeMyMembership", ItsOwnKey, none()),
         ("downloadMyDocument", ItsOwnKey, none()),
+        ("downloadMyReceipt", ItsOwnKey, none()),
         ("listMyClasses", ItsOwnKey, none()),
         ("listMyClubs", ItsOwnKey, none()),
         ("listMyMessages", ItsOwnKey, none()),

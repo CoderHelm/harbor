@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { problems } from "./readable";
 
@@ -171,6 +172,11 @@ test("every page of the member can be read on every screen", async () => {
     await go(path, name);
     await works(path.slice(4));
   }
+  // Everybody the membership covers is on the page of the family, also an adult nobody else can book for.
+  const me = await member(), covered = (await ask<{ covers: string[]; pays: boolean; state: string }[]>("/memberships")).filter((m) => m.pays && m.state !== "ended").flatMap((m) => m.covers).filter((n) => n !== me.first_name);
+  expect(covered.length).toBeGreaterThan(0);
+  await go("/my/family", "Family");
+  for (const name of covered) await expect(page.locator(".m-main").getByText(name).first()).toBeVisible();
   await go("/my/nowhere", "Page not found");
   await keepsNothing();
 });
@@ -606,6 +612,9 @@ test("a bill is paid with an invented card", async () => {
   await expect(page.getByText("Nothing to pay")).toHaveCount(0);
   await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
   await works("receipt");
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as PDF" }).click()]);
+  expect(file.suggestedFilename()).toBe(`Receipt-${(await page.getByRole("heading", { level: 1 }).innerText()).replace("Bill ", "")}.pdf`);
+  expect((await readFile((await file.path())!)).subarray(0, 4).toString()).toBe("%PDF");
 });
 
 test("a member changes how to reach them, and the staff's page beside it has it at once", async () => {

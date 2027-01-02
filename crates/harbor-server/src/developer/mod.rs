@@ -91,6 +91,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::balance))
         .routes(routes!(me::receipts))
         .routes(routes!(bills::bill))
+        .routes(routes!(bills::file))
         .routes(routes!(me::payment_page))
         .routes(routes!(memberships::list, memberships::join))
         .routes(routes!(memberships::quote))

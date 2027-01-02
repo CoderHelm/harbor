@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Schemas } from "../../api";
 import { every, many, money, phone } from "../../format";
 import { Failed } from "../../ui";
-import { date, dayAt, due, longDay, type Membership, said, useBalance, useChildren, useMe, useMemberships, usePapers, useVisit } from "./data";
+import { date, dayAt, due, longDay, type Membership, said, useAlsoCovered, useBalance, useChildren, useMe, useMemberships, usePapers, useVisit } from "./data";
 import { both, Fact, Part, Row, Waits } from "./parts";
 import { everything, PayButton } from "./pay";
 import { Due, Receipts, useReceipts } from "./receipts";
@@ -49,7 +49,7 @@ export function Plan({ m, more }: { m: Membership; more?: ReactNode }) {
 
 /** Everything about the member that is no class: what is to pay, and the way to the rest with the one fact that matters. */
 export function You() {
-  const me = useMe().data, children = useChildren().data, papers = usePapers().data, balance = useBalance(), plans = useMemberships();
+  const me = useMe().data, children = useChildren().data, papers = usePapers().data, others = useAlsoCovered(), balance = useBalance(), plans = useMemberships();
   const now = plans.data?.filter((m) => m.state !== "ended") ?? [], owes = due(balance.data);
   return (
     <>
@@ -58,7 +58,7 @@ export function You() {
         <div>
           <div className="m-sums"><ToPay /><Ahead all={now} balance={balance.data ?? []} /></div>
           <ul>
-            <Row title="Family" end={children && (children.length ? many(children.length, "person", "people") : "Nobody yet")} to="/my/family" />
+            <Row title="Family" end={children && others && (children.length + others.length ? many(children.length + others.length, "person", "people") : "Nobody yet")} to="/my/family" />
             <Row title="Membership" end={plans.data && (now.map((m) => m.plan).join(", ") || "None")} to="/my/membership" />
             <Row title="Bills" end={owes.length ? undefined : balance.data?.find((b) => b.pays_with)?.pays_with} to="/my/bills" />
             <Row title="Papers" end={papers && (papers.length ? <span className="m-ink">{papers.length} to sign</span> : "All signed")} to="/my/papers" />

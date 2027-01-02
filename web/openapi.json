@@ -32756,6 +32756,81 @@
         ]
       }
     },
+    "/v1/me/receipts/{id}/file": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "A bill to save: a receipt once it is paid, and the invoice before.",
+        "operationId": "downloadMyReceipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "billing"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/requests": {
       "get": {
         "tags": [
@@ -81373,7 +81448,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note."
+            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `refund_owed` for money that was given back and is to be paid again, `dispute` for a payment\nthe bank took back, `to_credit`, `write_off`, or `taken_off` for a credit note."
           },
           "label": {
             "type": [
@@ -81390,9 +81465,15 @@
         "required": [
           "name",
           "rate_ppm",
+          "base_minor",
           "tax_minor"
         ],
         "properties": {
+          "base_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it was worked out from."
+          },
           "name": {
             "type": "string"
           },
