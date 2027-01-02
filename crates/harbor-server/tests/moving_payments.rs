@@ -833,7 +833,7 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(sums, list(&[("bank", 38_730), ("fees", 970), ("opening", -12_900), ("unmatched", -1_000)]));
-    // A report from anywhere else is not fetched.
+    // A report from anywhere else is not fetched. The notice is a real one all the same, so it is not thrown away as a fake.
     let away = item(
         "REPORT_AVAILABLE",
         "settlement_detail_report_batch_8.csv",
@@ -843,7 +843,9 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
         true,
         json!({ "reason": "https://example.com/settlement_detail_report_batch_8.csv" }),
     );
-    assert_eq!(m.notice(&[away]).await, StatusCode::BAD_REQUEST);
+    assert_eq!(m.notice(&[away]).await, StatusCode::SERVICE_UNAVAILABLE);
+    let matching = m.get(&format!("/v1/billing/matching?club_id={}", m.club)).await;
+    assert_eq!(matching["payouts"].as_array().unwrap().len(), 1, "{matching}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

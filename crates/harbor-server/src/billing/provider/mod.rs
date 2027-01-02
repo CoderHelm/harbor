@@ -1446,11 +1446,11 @@ mod tests {
         };
         assert!(may(&item(&payment.to_string()), None) && may(&item(""), None) && may(&item(&other), Some("P1")));
         assert!(!may(&item(&other), None) && !may(&item("old-system-9"), Some("P2")));
-        let event = |kind: &str, object: Value| json!({ "type": kind, "data": { "object": object } }).to_string();
-        let paid = |reference: &str| event("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": { "harbor_payment": reference } }));
+        let stripe = |kind: &str, object: Value| json!({ "type": kind, "data": { "object": object } }).to_string();
+        let paid = |reference: &str| stripe("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": { "harbor_payment": reference } }));
         assert!(may(&paid(&payment.to_string()), None) && !may(&paid(&other), None));
-        assert!(!may(&event("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": {} })), None), "Harbor names every payment of its own");
-        let dispute = event("charge.dispute.created", json!({ "id": "du_1", "payment_intent": "pi_1" }));
+        assert!(!may(&stripe("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": {} })), None), "Harbor names every payment of its own");
+        let dispute = stripe("charge.dispute.created", json!({ "id": "du_1", "payment_intent": "pi_1" }));
         assert!(may(&dispute, None) && may(&dispute, Some("pi_1")) && !may(&dispute, Some("pi_2")));
         for made_up in ["", "{}", "[1]", "not a notice", r#"{"type":"recurring.token.updated","data":{"storedPaymentMethodId":"T1"}}"#] {
             assert!(!may(made_up, None), "{made_up}");
