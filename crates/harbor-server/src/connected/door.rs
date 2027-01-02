@@ -19,6 +19,7 @@ use super::{About, Link, Way, their_id, way, way_now, wire};
 use crate::access::{Club, Found, blocked, who};
 use crate::app::App;
 use crate::change::audit;
+use crate::documents::home_club;
 use crate::error::{Error, Result};
 use crate::stock;
 
@@ -480,10 +481,10 @@ async fn harbor_decides(db: &mut PgConnection, club: &Club, person: Uuid) -> Res
     Ok(moved || visits)
 }
 
-/// Whether a code from Harbor can let this person in at their own club. Where another system decides who comes in, it has to know them.
+/// Whether a code from Harbor can let this person in at their own club, or at the one their membership is at. Where another system
+/// decides who comes in, it has to know them.
 pub async fn takes_codes_for(db: &mut PgConnection, person: Uuid) -> Result<bool> {
-    let home: Option<Uuid> = sqlx::query_scalar("SELECT home_club_id FROM people.person WHERE id = $1").bind(person).fetch_optional(&mut *db).await?.flatten();
-    let Some(home) = home else { return Ok(true) };
+    let Some(home) = home_club(&mut *db, person).await? else { return Ok(true) };
     let Some(link) = door_link(db, home).await? else { return Ok(true) };
     let club = Club::read(&mut *db, home).await?;
     Ok(harbor_decides(&mut *db, &club, person).await? || their_id(db, &link.source, "people", person).await?.is_some())
