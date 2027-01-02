@@ -371,10 +371,7 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
     }
     sqlx::query("UPDATE platform.import_batch SET finished_at = now()").execute(&f.pool).await.unwrap();
     // Longer ago, or a scan now would be the same visit.
-    sqlx::raw_sql("ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '1 day'; ALTER TABLE access.entry ENABLE TRIGGER USER")
-        .execute(&f.pool)
-        .await
-        .unwrap();
+    common::past_the_rules(&f.pool, "UPDATE access.entry SET happened_at = happened_at - interval '1 day'").await;
     for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
         sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
         f.next(&[fault; 6]).await;

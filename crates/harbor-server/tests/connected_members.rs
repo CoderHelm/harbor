@@ -411,8 +411,8 @@ async fn a_code_the_phone_makes_opens_harbors_reader_before_and_after_the_switch
         let got = p.f.boss.send("POST", "/v1/desk/scan", Some(json!({ "club_id": p.f.club, "text": text }))).await;
         assert_eq!(got.status, 200, "{}", got.body);
         // The next scan is a visit of its own, long after this one.
-        let later = "DELETE FROM access.asked; ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '1 day'; ALTER TABLE access.entry ENABLE TRIGGER USER";
-        sqlx::raw_sql(later).execute(&p.f.pool).await.unwrap();
+        let later = "DELETE FROM access.asked; UPDATE access.entry SET happened_at = happened_at - interval '1 day'";
+        common::past_the_rules(&p.f.pool, later).await;
         assert_eq!(got.body["again"], json!(false), "{}", got.body);
         (got.body["entry"]["let_in"].clone(), got.body["said"]["by"].clone())
     };
