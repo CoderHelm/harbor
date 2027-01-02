@@ -13,7 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{self, Assign, Heard, Make, SessionChange};
-use super::{By, Said, Site, begin, bookings, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
+use super::{By, Said, Site, begin, bookings, changed_id, event, filled, instructors, lock_instructors, lock_schedule, minutes, programs, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -40,6 +40,9 @@ pub struct Pattern {
     pub starts_on: NaiveDate,
     pub ends_on: Option<NaiveDate>,
     pub weeks_ahead: i32,
+    /// Minutes the room is kept free before and after each of them, when they were chosen for this pattern. Empty when it takes what the room and the activity ask for.
+    pub setup_minutes: Option<i32>,
+    pub turnover_minutes: Option<i32>,
     /// Its sessions are seen at once, without a review.
     pub publishes: bool,
     /// Harbor makes its sessions. False while it is still kept in another system.
@@ -62,7 +65,7 @@ pub struct Gap {
 }
 
 const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, a.name) AS name, p.club_id, p.space_id, sp.name AS space, p.offering_id, p.part_id, p.weekdays,
-     to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.publishes, p.makes, p.made_through, p.version,
+     to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.setup_minutes, p.turnover_minutes, p.publishes, p.makes, p.made_through, p.version,
      (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
      coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason, 'away', false) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
@@ -120,6 +123,12 @@ pub struct NewPattern {
     pub ends_on: Option<NaiveDate>,
     /// How many weeks ahead sessions are made. Eight when it is left out.
     pub weeks_ahead: Option<i32>,
+    /// Minutes to keep the room free before each of them. What the room asks for when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_minutes: Option<i32>,
+    /// Minutes to keep the room free after each of them. When it is left out, what the room or the activity asks for, whichever is longer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turnover_minutes: Option<i32>,
     #[serde(default)]
     pub publishes: bool,
     #[serde(default)]
@@ -182,10 +191,12 @@ pub async fn save(tx: &mut PgConnection, site: &Site, n: &NewPattern) -> Result<
     let minutes = n.minutes.unwrap_or(minutes);
     within("minutes", minutes, 5, 1440)?;
     within("capacity", capacity, 1, 10_000)?;
+    minutes::allowed(n.setup_minutes, n.turnover_minutes)?;
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO bookings.pattern (id, activity_id, club_id, space_id, offering_id, part_id, weekdays, at_time, minutes, capacity, starts_on, ends_on, weeks_ahead, publishes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+        "INSERT INTO bookings.pattern (id, activity_id, club_id, space_id, offering_id, part_id, weekdays, at_time, minutes, capacity, starts_on, ends_on, weeks_ahead, publishes,
+           setup_minutes, turnover_minutes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
     )
     .bind(id)
     .bind(n.activity_id)
@@ -201,6 +212,8 @@ pub async fn save(tx: &mut PgConnection, site: &Site, n: &NewPattern) -> Result<
     .bind(n.ends_on)
     .bind(weeks)
     .bind(n.publishes)
+    .bind(n.setup_minutes)
+    .bind(n.turnover_minutes)
     .execute(&mut *tx)
     .await
     .said()?;
@@ -251,6 +264,8 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
             space_id: p.space_id,
             minutes: Some(p.minutes),
             capacity: Some(p.capacity),
+            setup_minutes: p.setup_minutes,
+            turnover_minutes: p.turnover_minutes,
             staff: Vec::new(),
             pattern: Some((id, date)),
             offering_id: p.offering_id,
@@ -366,6 +381,12 @@ pub struct PatternChange {
     pub minutes: Option<i32>,
     pub capacity: Option<i32>,
     pub weeks_ahead: Option<i32>,
+    /// Minutes to keep the room free before each of them. In another room they take what that room asks for when this is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_minutes: Option<i32>,
+    /// The same after each of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turnover_minutes: Option<i32>,
     pub publishes: Option<bool>,
     pub staff: Option<Vec<Assign>>,
     /// Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message
@@ -419,8 +440,15 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let weeks = body.weeks_ahead.unwrap_or(before.weeks_ahead);
     within("weeks_ahead", weeks, 1, 52)?;
     let space = changed_id("space_id", &body.space_id, before.space_id)?;
+    minutes::allowed(body.setup_minutes, body.turnover_minutes)?;
+    let usual = minutes::usual(tx, site.id, before.activity_id, space).await?;
+    // What is the same as usual follows the room from now on.
+    let chosen = |sent: Option<i32>, usual: i32, had: Option<i32>| match sent {
+        Some(n) => (n != usual).then_some(n),
+        None => had.filter(|_| space == before.space_id),
+    };
     sqlx::query(
-        "UPDATE bookings.pattern SET space_id = $2, weekdays = $3, at_time = $4, minutes = $5, capacity = $6, weeks_ahead = $7, publishes = $8,
+        "UPDATE bookings.pattern SET space_id = $2, weekdays = $3, at_time = $4, minutes = $5, capacity = $6, weeks_ahead = $7, publishes = $8, setup_minutes = $9, turnover_minutes = $10,
            version = version + 1, updated_at = now() WHERE id = $1",
     )
     .bind(id)
@@ -431,6 +459,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(capacity)
     .bind(weeks)
     .bind(body.publishes.unwrap_or(before.publishes))
+    .bind(chosen(body.setup_minutes, usual.setup, before.setup_minutes))
+    .bind(chosen(body.turnover_minutes, usual.turnover, before.turnover_minutes))
     .execute(&mut **tx)
     .await
     .said()?;
@@ -455,6 +485,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             minutes: Some(minutes),
             space_id: body.space_id.clone(),
             capacity: body.capacity.is_some().then_some(capacity),
+            setup_minutes: body.setup_minutes,
+            turnover_minutes: body.turnover_minutes,
             staff: body.staff.clone(),
             tell_coaches: body.tell_coaches,
             part_of,

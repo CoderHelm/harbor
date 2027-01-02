@@ -36,6 +36,8 @@
 /* What is over steps back, and is still read */
 :is(.cal-block, .cal-entry, .cal-bar).past { --fill: light-dark(hsl(var(--k) 97%), color-mix(in srgb, hsl(var(--k) 34%) 12%, var(--page))); --rim: light-dark(hsl(var(--k) 86%), color-mix(in srgb, hsl(var(--k) 55%) 28%, var(--page))); color: var(--mute); } :is(.cal-block, .cal-entry, .cal-bar, .cal-item).past b { color: var(--mute); }
 .cal-hold { position: absolute; padding: 2px 6px; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: repeating-linear-gradient(135deg, var(--soft) 0 6px, var(--page) 6px 12px); font-size: .75rem; line-height: 1rem; color: var(--mute); } .cal-hold :is(b, span) { display: block; } .cal-hold > div { overflow: hidden; } button.cal-hold { display: block; text-align: left; } button.cal-hold > div { height: 100%; } button.cal-hold:hover { border-color: var(--ink); z-index: 2; }
+/* The time a room is set up and cleared. Nothing is booked then, so it is no block */
+.cal-around { position: absolute; background: repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 5px); }
 .cal-rest { position: absolute; z-index: 1; border: 1px solid var(--edge); border-radius: 4px; background: var(--soft); font-size: .75rem; font-weight: 600; } .cal-rest:hover { border-color: var(--ink); }
 
 /* A week of rooms or coaches */
