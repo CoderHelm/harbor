@@ -42,7 +42,7 @@ export function Programs() {
               { name: "When", cell: (o) => when(o) },
               { name: "Coach", cell: coaches },
               { name: "Price", right: true, cell: (o) => priceOf(o) },
-              { name: "Enrolled", phone: true, right: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
+              { name: "Enrolled", phone: true, right: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.kept > 0 && <small>{o.kept} kept</small>}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
             ]} /> : <p className="quiet">No programs in this season yet.</p>}
           </Section>
         ))}</div>

@@ -424,11 +424,16 @@ fn nameless(actor: &Value) -> Value {
 }
 
 pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
+    event_as(tx, Uuid::now_v7(), actor, kind, subject, sequence, data).await
+}
+
+/// The same under an id that whoever makes it writes down too.
+pub async fn event_as(tx: &mut PgConnection, id: Uuid, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
     sqlx::query(
         "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
-    .bind(Uuid::now_v7())
+    .bind(id)
     .bind(kind)
     .bind(subject.0)
     .bind(subject.1)

@@ -131,6 +131,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `pay_rate`, `cover_request` | A dated rate, and a session offered to those who can take it | built |
 | `season_kind`, `season`, `offering`, `offering_part` | A term, camp or league season, what people enroll in, and a week or a choice inside it | built |
 | `enrolment`, `enrolment_part` | One person in one offering, and the parts chosen | built |
+| `offer` | A free place that is kept for somebody on the waitlist, when they were told, and how it ended | built |
 | `level`, `person_level` | A level in a group, and who passed it, when and with which coach | built |
 | `external_ref` | The id a pattern, session, booking, room, coach or blocked time has in another system | built |
 | `team`, `team_member` | A team, and a player who is invited, plays or left | built |
@@ -139,7 +140,7 @@ A weekly pattern makes dated sessions a set number of weeks ahead and keeps doin
 
 A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`.
 
-A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A program with a price in `billing.price` gives no place without a row in `billing.place`, which holds what was sold, to whom, and the bill. When a billed place ends, `billing.place_end` waits for a decision, and until then the database takes no automatic charge for that bill. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
+A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A program with a price in `billing.price` gives no place without a row in `billing.place`, which holds what was sold, to whom, and the bill. When a billed place ends, `billing.place_end` waits for a decision, and until then the database takes no automatic charge for that bill. Nobody moves up from the waitlist of such a program by itself. A free place is an `offer` to the next in line who may still join, counts as taken for everybody else, and is kept for 24 hours from the moment the message about it was handed on, or until the program starts. With less than two hours to the start nothing is offered, and the desk decides. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
 
 ### Access
 

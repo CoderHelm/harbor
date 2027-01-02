@@ -1066,6 +1066,7 @@ async fn two_of_a_family_want_the_last_place(pool: PgPool) {
     assert!(line >= 1 && waits.body["free"] == json!(false));
     // The others in the line are passed over by nobody. Once they are gone and a place is free, it is taken with a yes like any other.
     sqlx::query("UPDATE bookings.offering SET capacity = taken + 1 WHERE id = $1").bind(s.program.parse::<Uuid>().unwrap()).execute(&s.pool).await.unwrap();
+    s.a.place(&s.main).await.publish().await;
     let id = waits.body["id"].clone();
     let free = |all: &Value| all.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["free"].clone();
     assert_eq!(free(&s.a.get("/places").await), json!(line == 1));
@@ -1079,7 +1080,12 @@ async fn two_of_a_family_want_the_last_place(pool: PgPool) {
         assert_eq!(s.a.mine("DELETE", &format!("/places/{other}"), Value::Null).await.status, 404, "somebody else's place in the line");
         assert_eq!(s.a.staff("POST", &format!("/v1/enrolments/{other}/cancel"), json!({ "reason": null })).await.status, 200);
     }
-    assert_eq!(free(&s.a.get("/places").await), json!(true));
+    let places = s.a.get("/places").await;
+    assert_eq!(free(&places), json!(true));
+    let until =
+        places.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["kept_until"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    let left = until - chrono::Utc::now();
+    assert!(left > chrono::Duration::hours(23) && left <= chrono::Duration::hours(24), "{until}");
     let taken = s.take(late).await;
     assert_eq!((&taken["id"], &taken["state"]), (&id, &json!("held")));
     assert_eq!(s.sold().await, (2, 2));
@@ -1095,10 +1101,11 @@ async fn a_member_joins_behind_whoever_waits_longer_and_leaves_again(pool: PgPoo
     assert_eq!(first.status, 201, "{:?}", first.body);
     // A place comes free. It is for who waits longest, so nobody else can buy it, and nobody is billed by itself.
     sqlx::query("UPDATE bookings.offering SET capacity = taken + 1 WHERE id = $1").bind(s.program.parse::<Uuid>().unwrap()).execute(&s.pool).await.unwrap();
+    s.a.place(&s.main).await.publish().await;
     let program = s.program.clone();
     assert_eq!(s.a.get(&format!("/programs/{program}")).await["state"], "waitlist");
     let yes = s.yes(me).await;
-    assert_eq!(s.a.mine("POST", &path, yes).await.status, 422);
+    assert_eq!(s.a.mine("POST", &path, yes).await.body["type"], "full");
     let second = s.a.mine("POST", &path, wait(me)).await;
     assert_eq!((second.status.as_u16(), &second.body["state"]), (201, &json!("waiting")), "{:?}", second.body);
     assert_eq!(s.sold().await, (0, 0));

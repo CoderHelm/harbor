@@ -262,10 +262,26 @@ pub static KINDS: &[Kind] = &[
     kind("course_joined", COURSES, "Course enrollment", "When someone is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
     kind("course_waiting", COURSES, "Course waitlist", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
     kind("course_place", COURSES, "Off the waitlist", "When a spot opens up", "enrolment.promoted", About::Course).needs(&["course", "starts_on"]),
+    kind("course_offer", COURSES, "A place is free", "When a place opens in a course with a price", "enrolment.offered", About::Course)
+        .needs(&["course"])
+        .urgent(),
+    kind(
+        "course_offer_over",
+        COURSES,
+        "A free place was not taken",
+        "When a place that was kept for them goes to the next person",
+        "enrolment.cancelled",
+        About::Course,
+    )
+    .only(|d| d["went_on"] == true)
+    .needs(&["course"])
+    .urgent(),
     kind("course_starts_soon", COURSES, "Starts soon, and what to bring", "A few days before the first day", "enrolment.starts_soon", About::Course)
         .needs(&["course", "starts_on"])
         .ahead(4),
-    kind("course_cancelled", COURSES, "Enrollment cancelled", "When it is cancelled", "enrolment.cancelled", About::Course).needs(&["course"]),
+    kind("course_cancelled", COURSES, "Enrollment cancelled", "When it is cancelled", "enrolment.cancelled", About::Course)
+        .only(|d| d["went_on"] != true)
+        .needs(&["course"]),
     kind("course_balance", COURSES, "Remaining balance", "Before it is due", "enrolment.balance_due", About::Payment)
         .needs(&["amount", "pays_on"])
         .ahead(7)
@@ -376,6 +392,7 @@ const COURSE: &[Word] = &[
     w("part", "Weeks or choices", "Week 2, Sailing"),
     w("starts_on", "First day", "July 5, 2027"),
     w("ends_on", "Last day", "July 9, 2027"),
+    w("kept_at_most", "When a free place can no longer be taken", "Monday, July 5 at 9:00 AM"),
     w("about_course", "Its description", "Bring a hat, a towel and lunch"),
     w("reason", "Why the club cancelled it", "Too few signed up"),
 ];

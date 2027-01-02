@@ -14,6 +14,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::bookings::{self, Refusal};
+use super::offers::{self, Offer, Waits};
 use super::patterns::{self, Gap, NewPattern, Pattern};
 use super::sessions::{self, Assign, Heard, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
@@ -67,6 +68,8 @@ pub struct ProgramPart {
     pub ends_on: Option<NaiveDate>,
     pub capacity: Option<i32>,
     pub taken: i32,
+    /// Places in it that are kept for people on the waitlist.
+    pub kept: i32,
 }
 
 #[derive(Serialize, FromRow, ToSchema, Clone)]
@@ -89,6 +92,8 @@ pub struct Offering {
     pub capacity: i32,
     pub waitlist_size: i32,
     pub taken: i32,
+    /// Free places that are kept for people on the waitlist, until they take them or their time is up. Nobody else gets them.
+    pub kept: i32,
     pub waiting: i32,
     /// `fixed` or `rolling`.
     pub timing: String,
@@ -116,8 +121,10 @@ const SEASON: &str = "SELECT n.id, n.club_id, n.kind, k.name AS kind_name, n.nam
      n.everyone_opens_at, n.state, n.version
    FROM bookings.season n JOIN bookings.season_kind k ON k.code = n.kind LEFT JOIN bookings.season f ON f.id = n.follows_id";
 const OFFERING: &str = "SELECT o.id, o.season_id, n.club_id, o.activity_id, a.name AS activity, a.group_id, a.kind, o.name, o.description, o.level_taught_id, lt.name AS level_taught,
-     o.level_needed_id, ln.name AS level_needed, o.min_age, o.max_age, o.capacity, o.waitlist_size, o.taken, o.waiting, o.timing, o.team_size, o.win_points, o.draw_points, o.state, o.version,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'choice', p.choice, 'starts_on', p.starts_on, 'ends_on', p.ends_on, 'capacity', p.capacity, 'taken', p.taken)
+     o.level_needed_id, ln.name AS level_needed, o.min_age, o.max_age, o.capacity, o.waitlist_size, o.taken,
+     (SELECT count(*)::int FROM bookings.offer f WHERE f.offering_id = o.id AND f.ended_at IS NULL) AS kept, o.waiting, o.timing, o.team_size, o.win_points, o.draw_points, o.state, o.version,
+     coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'choice', p.choice, 'starts_on', p.starts_on, 'ends_on', p.ends_on, 'capacity', p.capacity, 'taken', p.taken,
+         'kept', (SELECT count(*) FROM bookings.offer f JOIN bookings.enrolment_part x ON x.enrolment_id = f.enrolment_id WHERE f.offering_id = o.id AND f.ended_at IS NULL AND x.part_id = p.id))
        ORDER BY p.choice NULLS FIRST, p.starts_on, p.id) FROM bookings.offering_part p WHERE p.offering_id = o.id), '[]') AS parts,
      coalesce((SELECT jsonb_agg(jsonb_build_object('weekdays', t.weekdays, 'at_time', to_char(t.at_time, 'HH24:MI'), 'minutes', t.minutes, 'space', sp.name, 'part_id', t.part_id,
          'instructor', (SELECT i.name FROM bookings.pattern_staff ps JOIN bookings.instructor i ON i.id = ps.instructor_id WHERE ps.pattern_id = t.id AND ps.live ORDER BY ps.role = 'assistant' LIMIT 1))
@@ -432,6 +439,9 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
         if body.capacity < b.taken {
             return Err(Error::invalid("capacity", format!("{} people are enrolled.", b.taken)));
         }
+        if body.capacity < b.taken + b.kept {
+            return Err(Error::invalid("capacity", format!("{} people are enrolled, and {} more places are kept for the waitlist.", b.taken, b.kept)));
+        }
         if body.waitlist_size < b.waiting {
             return Err(Error::invalid("waitlist_size", format!("{} people are waiting.", b.waiting)));
         }
@@ -685,13 +695,16 @@ pub struct Enrolment {
     /// What was agreed about the money. Only for whoever may read the billing of the club, and empty when Harbor asked for none.
     #[schema(value_type = Option<SoldPlace>)]
     pub place: Option<sqlx::types::Json<SoldPlace>>,
+    /// The place that is kept for them while they are on the waitlist. Only in the list of a program.
+    #[sqlx(skip)]
+    pub offer: Option<Offer>,
     pub created_at: DateTime<Utc>,
     pub version: i32,
 }
 
 impl Enrolment {
     /// Without the money, for whoever may not see it.
-    fn seen_by(mut self, caller: &Caller, club: Uuid) -> Self {
+    pub(super) fn seen_by(mut self, caller: &Caller, club: Uuid) -> Self {
         if caller.need_at("billing.read", club).is_err() {
             self.place = None;
         }
@@ -728,12 +741,12 @@ fn dated<'a>(o: &'a Offering, parts: &'a [Uuid]) -> impl Iterator<Item = &'a Pro
 }
 
 /// The first day someone with these parts takes part.
-fn first_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
+pub(super) fn first_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
     spans(o, season, parts).iter().map(|s| s.0).min().unwrap_or(season.starts_on)
 }
 
 /// The last day someone with these parts takes part.
-fn last_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
+pub(super) fn last_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
     spans(o, season, parts).iter().map(|s| s.1).max().unwrap_or(season.ends_on)
 }
 
@@ -861,12 +874,18 @@ fn picked(o: &Offering, parts: &[Uuid]) -> Result<()> {
     Ok(())
 }
 
-/// What has no place left for these parts, if anything.
-pub fn no_room(o: &Offering, parts: &[Uuid]) -> Option<String> {
-    if o.taken >= o.capacity {
+/// What has no place left for these parts, if anything. A place that is kept counts as taken, except for whoever it is kept for: `own`.
+pub fn no_room(o: &Offering, parts: &[Uuid], own: bool) -> Option<String> {
+    let own = i32::from(own);
+    if o.taken + o.kept - own >= o.capacity {
         return Some(o.name.clone());
     }
-    o.parts.iter().find(|p| parts.contains(&p.id) && p.capacity.is_some_and(|c| p.taken >= c)).map(|p| p.name.clone())
+    o.parts.iter().find(|p| parts.contains(&p.id) && p.capacity.is_some_and(|c| p.taken + p.kept - own >= c)).map(|p| p.name.clone())
+}
+
+/// Whether somebody on the waitlist could take a place now. What staff let them in for with a reason no longer counts.
+pub(super) async fn may_join(db: &mut PgConnection, o: &Offering, season: &Season, w: &Waits) -> Result<bool> {
+    Ok(ask(db, o, season, w.person_id, &w.part_ids, true).await?.iter().all(|r| r.staff_may && w.reason.is_some()))
 }
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Default)]
@@ -903,15 +922,23 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
     place_in(tx, actor, o, n, None).await
 }
 
-/// Whether somebody waits longer than this person for a place that is free now.
+/// Whether somebody waits longer than this person for a place that is free now, and may still join. Whoever has a place kept waits for no other.
 pub async fn passed_over(tx: &mut PgConnection, o: &Offering, own: Option<Uuid>) -> Result<bool> {
-    let waiting: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
-        "SELECT e.id, ARRAY(SELECT part_id FROM bookings.enrolment_part WHERE enrolment_id = e.id) FROM bookings.enrolment e WHERE e.offering_id = $1 AND e.state = 'waiting' ORDER BY e.waiting_since, e.id",
-    )
-    .bind(o.id)
-    .fetch_all(tx)
-    .await?;
-    Ok(waiting.iter().take_while(|w| Some(w.0) != own).any(|w| no_room(o, &w.1).is_none()))
+    if o.waiting <= o.kept || o.taken + o.kept >= o.capacity {
+        return Ok(false);
+    }
+    let season = season(tx, o.season_id).await?;
+    for w in offers::line(tx, o.id).await?.iter().take_while(|w| Some(w.id) != own) {
+        if !w.offered && no_room(o, &w.part_ids, false).is_none() && may_join(tx, o, &season, w).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether only places that are kept for the waitlist stand in the way.
+fn has_room_but_kept(o: &Offering, parts: &[Uuid]) -> bool {
+    o.taken < o.capacity && !o.parts.iter().any(|p| parts.contains(&p.id) && p.capacity.is_some_and(|c| p.taken >= c))
 }
 
 /// The same, with the sale of the place for a program with a price. Whoever waits there already gets the place they wait for.
@@ -930,39 +957,59 @@ async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolm
     parts.dedup();
     picked(o, &parts)?;
     let season = season(tx, o.season_id).await?;
-    let already: Option<(Uuid, String, i32)> =
-        sqlx::query_as("SELECT id, state, version FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state <> 'cancelled'")
+    let already: Option<(Uuid, String, i32, Option<String>)> =
+        sqlx::query_as("SELECT id, state, version, reason FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state <> 'cancelled'")
             .bind(o.id)
             .bind(n.person_id)
             .fetch_optional(&mut *tx)
             .await?;
     let waited = match already {
-        Some((id, state, version)) if state == "waiting" && sale.is_some() && !n.or_wait => {
+        Some((id, state, version, let_in)) if state == "waiting" && sale.is_some() && !n.or_wait => {
             parts =
                 sqlx::query_scalar("SELECT part_id FROM bookings.enrolment_part WHERE enrolment_id = $1 ORDER BY part_id").bind(id).fetch_all(&mut *tx).await?;
-            Some((id, version))
+            Some((id, version, let_in))
         }
-        Some((_, state, _)) => {
+        Some((_, state, ..)) => {
             return Err(Error::conflict(if state == "waiting" { "They are already on the waitlist." } else { "They are already enrolled." }));
         }
         None => None,
     };
+    let member = sale.is_some_and(|s| s.0.is_member());
+    let kept = match &waited {
+        Some((id, ..)) => offers::of(tx, o, *id).await?,
+        None => None,
+    };
     let mut refusals = ask(tx, o, &season, n.person_id, &parts, true).await?;
-    let mut blocked = no_room(o, &parts);
+    // Staff said why they may join when they were put on the waitlist, and that is why the place was offered to them.
+    if kept.is_some() && waited.as_ref().is_some_and(|w| w.2.is_some()) {
+        refusals.retain(|r| !r.staff_may);
+    }
+    let mut blocked = no_room(o, &parts, kept.is_some());
     // Nobody moves up by itself where a place is sold, so staff say why they pass somebody over. Whoever would wait joins the line.
-    if sale.is_some() && blocked.is_none() && passed_over(tx, o, waited.map(|w| w.0)).await? {
+    if sale.is_some() && blocked.is_none() && kept.is_none() && passed_over(tx, o, waited.as_ref().map(|w| w.0)).await? {
         if n.or_wait && reason.is_none() {
             blocked = Some(o.name.clone());
         } else {
             refusals.push(Refusal { code: "others_wait".into(), text: "Somebody else has been waiting longer for this place.".into(), staff_may: true });
         }
     }
-    let member = sale.is_some_and(|s| s.0.is_member());
+    // A member takes a place from the waitlist when it was offered to them. Shortly before the start that is for the desk to decide.
+    if member && waited.is_some() && kept.is_none() && blocked.is_none() && refusals.is_empty() {
+        refusals.push(Refusal { code: "desk".into(), text: "The front desk decides about this place now. Please call or come by.".into(), staff_may: true });
+    }
     let stop: Vec<String> = refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).map(|r| if member { told(r, o) } else { r.text.clone() }).collect();
     if !stop.is_empty() {
         return Err(Error::invalid("person_id", stop.join(" ")));
     }
     if let Some(what) = &blocked {
+        // It would be free, and staff read for whom it is kept.
+        if !n.or_wait
+            && !member
+            && has_room_but_kept(o, &parts)
+            && let Some(f) = offers::open(tx, o).await?.iter().find(|f| o.taken + o.kept >= o.capacity || f.part_ids.iter().any(|p| parts.contains(p)))
+        {
+            return Err(full(&format!("The free place in {what} is kept for {}{}. Give it to the next person from the waitlist first.", f.name, f.until())));
+        }
         if !n.or_wait || o.waitlist_size == 0 {
             return Err(full(&format!("{what} is full.")));
         }
@@ -972,7 +1019,7 @@ async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolm
     }
     let state = if blocked.is_some() { "waiting" } else { "enrolled" };
     let today = time::today(site(tx, o.club_id).await?.zone);
-    if let Some((id, version)) = waited {
+    if let Some((id, version, _)) = waited {
         sqlx::query("UPDATE bookings.enrolment SET state = 'enrolled', starts_on = greatest(starts_on, $2), reason = coalesce($3, reason), version = version + 1, updated_at = now() WHERE id = $1")
             .bind(id)
             .bind(today)
@@ -1068,10 +1115,14 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 
 /// Gives places that came free to the people waiting, in order. Someone waiting for a week that is
 /// still full does not hold up the next person, who wants another. The caller holds the offering.
-/// In a program with a price nobody moves up by itself, since nobody agreed to pay yet. Staff see who waits.
+/// In a program with a price nobody moves up by itself, since nobody agreed to pay yet. There the place is offered to them and kept for a day.
 pub async fn promote(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<()> {
-    if offering(tx, id).await?.money == "here" {
-        return Ok(());
+    let o = offering(tx, id).await?;
+    if o.money == "here" {
+        return offers::make(tx, actor, id).await;
+    }
+    if o.kept > 0 {
+        offers::none_kept(tx, id).await?;
     }
     let waiting: Vec<Enrolment> =
         sqlx::query_as(fixed(format!("{} WHERE e.offering_id = $1 AND e.state = 'waiting' ORDER BY e.waiting_since, e.id", enrolment_sql())))
@@ -1084,7 +1135,7 @@ pub async fn promote(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<()> 
         let today = time::today(site(tx, o.club_id).await?.zone);
         // Once a fixed program has begun, staff decide who still joins.
         let begun = o.timing == "fixed" && first_day(&o, &season, &w.part_ids) < today;
-        if begun || no_room(&o, &w.part_ids).is_some() {
+        if begun || no_room(&o, &w.part_ids, false).is_some() {
             continue;
         }
         let refusals = ask(tx, &o, &season, w.person_id, &w.part_ids, false).await?;
@@ -1127,7 +1178,7 @@ pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): 
     if before.state == "cancelled" {
         return Err(Error::conflict("This enrollment has already ended."));
     }
-    let after = end(tx, &actor, &o, &before, &payers, optional(&body.reason)).await?;
+    let after = end(tx, &actor, &o, &before, &payers, Ends::Cancelled(optional(&body.reason))).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after.seen_by(&caller, o.club_id))?;
     change.finish(&app, answer).await
 }
@@ -1138,15 +1189,27 @@ pub async fn leave_waitlist(tx: &mut PgConnection, actor: &By, id: Uuid) -> Resu
     let o = held(tx, of).await?;
     let before = enrolment(tx, id).await?;
     match before.state.as_str() {
-        "waiting" => end(tx, actor, &o, &before, &[], None).await.map(|_| ()),
+        "waiting" => end(tx, actor, &o, &before, &[], Ends::Cancelled(None)).await.map(|_| ()),
         "enrolled" => Err(Error::conflict("To give up the place, please see the front desk.")),
         _ => Err(Error::conflict("This place has already ended.")),
     }
 }
 
+/// Why an enrollment ends.
+pub(super) enum Ends {
+    /// Somebody ended it or left the waitlist, for this reason.
+    Cancelled(Option<String>),
+    /// The place that was kept for them went on to the next: their time was up, or staff gave it on for this reason, which only staff read.
+    WentOn(Option<String>),
+}
+
 /// Ends an enrollment. The payers and the program are held.
-async fn end(tx: &mut PgConnection, actor: &By, o: &Offering, before: &Enrolment, payers: &[Uuid], reason: Option<String>) -> Result<Enrolment> {
+pub(super) async fn end(tx: &mut PgConnection, actor: &By, o: &Offering, before: &Enrolment, payers: &[Uuid], why: Ends) -> Result<Enrolment> {
     let id = before.id;
+    let (reason, noted, word, went_on) = match why {
+        Ends::Cancelled(reason) => (reason.clone(), reason, "enrolment.cancelled", false),
+        Ends::WentOn(noted) => (None, noted, "enrolment.went_on", true),
+    };
     unseat(tx, id, None).await?;
     sqlx::query("UPDATE bookings.team_member SET state = 'left', updated_at = now() WHERE offering_id = $1 AND person_id = $2 AND state = 'playing'")
         .bind(o.id)
@@ -1159,8 +1222,12 @@ async fn end(tx: &mut PgConnection, actor: &By, o: &Offering, before: &Enrolment
         .execute(&mut *tx)
         .await?;
     let after = enrolment(tx, id).await?;
-    event(tx, actor, "enrolment.cancelled", ("enrolment", id), after.version, json!({ "offering_id": o.id, "person_id": after.person_id })).await?;
-    audit(tx, actor, "enrolment.cancelled", ("enrolment", id), Some(after.person_id), None, Some(json!({ "name": o.name, "reason": reason }))).await?;
+    let mut data = json!({ "offering_id": o.id, "person_id": after.person_id });
+    if went_on {
+        data["went_on"] = json!(true);
+    }
+    event(tx, actor, "enrolment.cancelled", ("enrolment", id), after.version, data).await?;
+    audit(tx, actor, word, ("enrolment", id), Some(after.person_id), None, Some(json!({ "name": o.name, "reason": noted }))).await?;
     places::look_again(tx, o.club_id, payers).await?;
     promote(tx, actor, o.id).await?;
     Ok(after)
@@ -1255,7 +1322,12 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     let enrolled: Vec<Enrolment> =
         sqlx::query_as(sql("e.state = 'enrolled' ORDER BY lower(p.last_name), lower(p.first_name), e.id")).bind(id).fetch_all(&mut *db).await?;
     let enrolments = enrolled.into_iter().map(|e| e.seen_by(&caller, o.club_id)).collect();
-    let waitlist = sqlx::query_as(sql("e.state = 'waiting' ORDER BY e.waiting_since, e.id")).bind(id).fetch_all(&mut *db).await?;
+    let mut waitlist: Vec<Enrolment> = sqlx::query_as(sql("e.state = 'waiting' ORDER BY e.waiting_since, e.id")).bind(id).fetch_all(&mut *db).await?;
+    for f in offers::for_staff(&mut db, &caller, &o, &season).await? {
+        if let Some(w) = waitlist.iter_mut().find(|w| w.id == f.enrolment_id) {
+            w.offer = Some(f.offer);
+        }
+    }
     let next = format!(
         "{SESSION} WHERE s.offering_id = $1 AND s.home_team_id IS NULL AND s.state <> 'cancelled' AND s.ends_at > now() ORDER BY s.starts_at, s.id LIMIT 12"
     );

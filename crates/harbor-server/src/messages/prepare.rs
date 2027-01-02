@@ -261,8 +261,11 @@ struct Reader {
 
 async fn readers(db: &mut PgConnection, facts: &Facts, channel: &str, club: Option<&Club>) -> Result<Vec<Reader>> {
     match &facts.to {
-        To::Person(id) => {
-            let (person, address) = reader(&mut *db, *id, channel, club).await?;
+        To::Person(id) | To::Booker(id) => {
+            let (person, address) = match facts.to {
+                To::Booker(_) => super::booker(&mut *db, *id, channel, club).await?,
+                _ => reader(&mut *db, *id, channel, club).await?,
+            };
             let more: (String, Option<String>) = sqlx::query_as(
                 "SELECT coalesce(p.preferred_name, p.first_name), l.language FROM people.person p LEFT JOIN messages.person_language l ON l.person_id = p.id WHERE p.id = $1",
             )
@@ -352,6 +355,26 @@ pub async fn way(db: &mut PgConnection, channel: &str, has_link: bool) -> Result
         ))),
         row => Ok(row.map(|r| r.0)),
     }
+}
+
+/// Who would get a message of this kind about a person's booking now, if it can go to anybody. What `one_message` refuses is refused here.
+pub async fn heard(db: &mut PgConnection, key: &str, person: Uuid, club: Uuid) -> Result<Option<Uuid>> {
+    let kind = one(db, key).await?;
+    if !kind.on || !club_rule(&mut *db, club).await?.sends_from.is_some_and(|from| from <= Utc::now()) {
+        return Ok(None);
+    }
+    let club = Club::read(&mut *db, club).await?;
+    for channel in [kind.email.then_some("email"), kind.sms.then_some("sms")].into_iter().flatten() {
+        let (who, address) = super::booker(&mut *db, person, channel, Some(&club)).await?;
+        let Some(address) = address else { continue };
+        if way(&mut *db, channel, false).await?.is_some()
+            && stopped(&mut *db, channel, &address).await?.is_none()
+            && agreed(&mut *db, who, channel, "service").await?
+        {
+            return Ok(Some(who));
+        }
+    }
+    Ok(None)
 }
 
 /// Writes down what one kind of message says to each of its readers, by each way that is on.
@@ -666,6 +689,10 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
             .bind(enrolment)
             .fetch_one(db)
             .await?);
+    }
+    // The place has been taken or has gone to the next in the meantime.
+    if let Some(offer) = id("offer") {
+        return Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bookings.offer WHERE id = $1 AND ended_at IS NULL)").bind(offer).fetch_one(db).await?);
     }
     // The run was dropped or has begun.
     if let Some(item) = id("run_item") {

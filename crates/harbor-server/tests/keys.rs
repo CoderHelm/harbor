@@ -45,6 +45,7 @@ const FREE: &[&str] = &[
     "POST /v1/bookings/{id}/promote",
     "POST /v1/bookings/{id}/spot",
     "POST /v1/enrolments/{id}/cancel",
+    "POST /v1/enrolments/{id}/offer/end",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
     // The version stands in If-Match, and a request ends once.

@@ -11,6 +11,7 @@ pub mod holds;
 pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
+pub mod offers;
 pub mod outside;
 pub mod patterns;
 pub mod programs;
@@ -139,6 +140,7 @@ fn program_routes() -> OpenApiRouter<App> {
         .routes(routes!(programs::add_part))
         .routes(routes!(programs::enrol))
         .routes(routes!(programs::cancel_enrolment))
+        .routes(routes!(offers::give_on))
         .routes(routes!(programs::pass_level))
         .routes(routes!(teams::add_team))
         .routes(routes!(teams::invite))

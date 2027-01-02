@@ -22153,6 +22153,96 @@
         ]
       }
     },
+    "/v1/enrolments/{id}/offer/end": {
+      "post": {
+        "tags": [
+          "Programs"
+        ],
+        "summary": "Give a place that is kept for somebody to the next in line at once. Whoever it was kept for goes off the waitlist and is told. Nobody is billed.",
+        "operationId": "giveOfferOn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiveOn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrolment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No place is kept for them",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/event-types": {
       "get": {
         "tags": [
@@ -62791,6 +62881,8 @@
           "club_id",
           "club",
           "kept_elsewhere",
+          "owes_minor",
+          "undecided_minor",
           "currency"
         ],
         "properties": {
@@ -62814,7 +62906,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Below zero when the club owes the member."
+            "description": "Below zero when the club owes the member. Without what is in `undecided_minor`."
           },
           "pays_with": {
             "type": [
@@ -62830,6 +62922,11 @@
               "null"
             ],
             "format": "date"
+          },
+          "undecided_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open on bills for places that ended, while the club decides what is owed for them. Nothing of it is to be paid until then."
           }
         }
       },
@@ -72554,6 +72651,17 @@
             "type": "integer",
             "format": "int64"
           },
+          "offer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Offer",
+                "description": "The place that is kept for them while they are on the waitlist. Only in the list of a program."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "offering_id": {
             "type": "string",
             "format": "uuid"
@@ -74702,6 +74810,18 @@
           "note": {
             "type": "string",
             "description": "How you know that it belongs there."
+          }
+        }
+      },
+      "GiveOn": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Such as what they said on the phone. Staff only."
           }
         }
       },
@@ -86800,6 +86920,64 @@
           }
         }
       },
+      "Offer": {
+        "type": "object",
+        "description": "A place that is kept for somebody on the waitlist.",
+        "required": [
+          "made_at",
+          "not_told"
+        ],
+        "properties": {
+          "call": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToCall",
+                "description": "Whom to call when they could not be told. Only for whoever may see the phone numbers of that person."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kept_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it is kept. Empty while the message about it waits to go out, because the day they have begins when it does."
+          },
+          "kept_until_local": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same on the clock of the club, such as `2030-01-31T18:00`."
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What happens to the place then: `offered` to the next person, `desk` when somebody waits who could join and it is too close to the\nstart to offer it, or `free` for everybody when nobody else waits who can join. Only in the list of a program."
+          },
+          "not_told": {
+            "type": "boolean",
+            "description": "The message about it could not be sent or came back, so somebody should call them."
+          },
+          "tells": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who hears about it when the place goes to the next person: `them`, `other` for whoever books for them, or `nobody` when no message\ncan go. Only in the list of a program."
+          }
+        }
+      },
       "OfferedAgreement": {
         "type": "object",
         "required": [
@@ -86865,6 +87043,7 @@
           "capacity",
           "waitlist_size",
           "taken",
+          "kept",
           "waiting",
           "timing",
           "win_points",
@@ -86910,6 +87089,11 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "kept": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Free places that are kept for people on the waitlist, until they take them or their time is up. Nobody else gets them."
           },
           "kind": {
             "type": "string"
@@ -92115,7 +92299,8 @@
         "required": [
           "id",
           "name",
-          "taken"
+          "taken",
+          "kept"
         ],
         "properties": {
           "capacity": {
@@ -92142,6 +92327,11 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "kept": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Places in it that are kept for people on the waitlist."
           },
           "name": {
             "type": "string"
@@ -103573,6 +103763,30 @@
             "type": "integer",
             "format": "int64",
             "description": "Sessions in this span that begin later than now and have nobody to teach them."
+          }
+        }
+      },
+      "ToCall": {
+        "type": "object",
+        "description": "Somebody to call about a place.",
+        "required": [
+          "person_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty when there is no number on file, neither theirs nor of anybody who books for them."
           }
         }
       },

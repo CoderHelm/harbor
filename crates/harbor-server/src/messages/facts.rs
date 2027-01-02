@@ -39,6 +39,8 @@ impl Happened {
 pub enum To {
     /// The person, or for a child whoever may sign for them.
     Person(Uuid),
+    /// The person, or for a child whoever may book for them.
+    Booker(Uuid),
     /// Someone Harbor knows only by an address.
     Address(String),
     Staff,
@@ -273,15 +275,16 @@ async fn course(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         season: String,
         description: Option<String>,
         reason: Option<String>,
+        country: String,
         starts_on: NaiveDate,
         ends_on: NaiveDate,
         parts: Vec<String>,
     }
     let Some(id) = e.subject("enrolment", "enrolment_id") else { return Ok(None) };
     let row: Option<Row> = sqlx::query_as(
-        "SELECT e.person_id, n.club_id, o.name AS course, n.name AS season, o.description, e.reason, coalesce(greatest(e.starts_on, p.first), p.first, n.starts_on) AS starts_on, coalesce(p.last, n.ends_on) AS ends_on,
+        "SELECT e.person_id, n.club_id, o.name AS course, n.name AS season, o.description, e.reason, c.country::text AS country, coalesce(greatest(e.starts_on, p.first), p.first, n.starts_on) AS starts_on, coalesce(p.last, n.ends_on) AS ends_on,
            coalesce(p.names, '{}') AS parts
-         FROM bookings.enrolment e JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.season n ON n.id = o.season_id
+         FROM bookings.enrolment e JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.season n ON n.id = o.season_id JOIN platform.club c ON c.id = n.club_id
          LEFT JOIN LATERAL (SELECT array_agg(op.name ORDER BY op.starts_on NULLS LAST, op.id) AS names, min(op.starts_on) AS first, max(op.ends_on) AS last FROM bookings.enrolment_part ep
            JOIN bookings.offering_part op ON op.id = ep.part_id WHERE ep.enrolment_id = e.id) p ON true WHERE e.id = $1",
     )
@@ -293,7 +296,10 @@ async fn course(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     if r.ends_on < club.today() {
         return Ok(None);
     }
-    let mut f = Facts::new(Some(r.club_id), To::Person(r.person_id), Some(r.person_id));
+    let offered = e.id_in("offer_id").filter(|_| e.kind == "enrolment.offered");
+    // A place that is kept can only be taken by whoever may book, so they hear of it, and of its end.
+    let to = if offered.is_some() || e.data["went_on"] == true { To::Booker(r.person_id) } else { To::Person(r.person_id) };
+    let mut f = Facts::new(Some(r.club_id), to, Some(r.person_id));
     f.say("for_whom", first_name(db, r.person_id).await?);
     f.say("course", tame(&r.course));
     f.say("season", tame(&r.season));
@@ -303,6 +309,12 @@ async fn course(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("about_course", r.description.map(|d| tame(&d)));
     f.say("reason", r.reason.filter(|_| e.data["by_club"] == true).map(|d| tame(&d)));
     f.holds = Some(json!({ "enrolment": id, "reminder": e.kind == "enrolment.starts_soon" }));
+    if let Some(offer) = offered {
+        // Only when it can come before the day they have is over. A message can take two days to go out.
+        let closes = crate::schedule::offers::closes(db, id).await?.filter(|at| *at < Utc::now() + chrono::Duration::days(3));
+        f.say("kept_at_most", closes.map(|at| moment(&club, &r.country, at)));
+        f.holds = Some(json!({ "offer": offer }));
+    }
     Ok(Some(f))
 }
 

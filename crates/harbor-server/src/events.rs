@@ -101,6 +101,7 @@ pub const MADE: &[&str] = &[
     "drawer.opened",
     "enrolment.cancelled",
     "enrolment.made",
+    "enrolment.offered",
     "enrolment.promoted",
     "enrolment.starts_soon",
     "enrolment.waiting",
