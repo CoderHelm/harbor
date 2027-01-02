@@ -234,7 +234,13 @@ mod tests {
         assert_eq!(states(&["v=spf1 include:amazonses.com -all"], &["v=DMARC1; p=reject"], &["v=DKIM1; p=MIGf"]), ["good", "good", "good"]);
         assert_eq!(states(&["v=spf1 +all"], &["v=DMARC1; p=none"], &["p="]), ["weak", "missing", "weak"]);
         assert_eq!(states(&["v=spf1 a", "v=spf1 b"], &["hello"], &[]), ["weak", "missing", "missing"]);
-        assert_eq!(states(&["v=spf1 -all"], &[], &[])[0], "weak");
+        // With SES the record at the club's own domain says nothing about its mail, so nobody is asked to change it. One that is wrong for everybody still is.
+        for spf in [&[][..], &["v=spf1 -all"], &["v=spf1 include:office.example.com ~all"]] {
+            let found = judge(Some(&t(spf)), Some(&[]), None, true);
+            assert_eq!(found[0].state, "good", "{spf:?}");
+            assert!(!found[0].says.contains("amazonses"), "{}", found[0].says);
+        }
+        assert_eq!(judge(Some(&[]), Some(&[]), None, false)[0].state, "missing");
         assert!(judge(None, None, None, false).iter().all(|r| r.state == "unknown"));
     }
 }
