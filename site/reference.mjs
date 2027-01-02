@@ -856,6 +856,7 @@ export const REFERENCE = [
       ["findStaff", "Find staff to choose", "Returns the few staff members who match what was typed, for a field where one is chosen."],
       ["inviteStaff", "Invite a staff member", "Invites a person to sign in."],
       ["changeStaff", "Update a staff member", "Changes the roles of a staff member, or takes their access away."],
+      ["inviteStaffAgain", "Send an invitation again", "Sends a new first password to someone who has not signed in yet. The one before it stops working. At most three times in an hour for one person."],
       ["resetSecondStep", "Reset the second step", "For a person who lost their phone: the next sign in with their password sets up a new second step."],
       ["endStaffSessions", "Sign a staff member out", "Signs a staff member out everywhere."],
       ["listStaffPasskeys", "List a staff member's passkeys", "Lists the passkeys of a staff member, and from when each one counts."],

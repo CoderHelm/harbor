@@ -284,6 +284,7 @@ const FREE: &[&str] = &[
     "DELETE /v1/staff/{id}/passkeys/{passkey}",
     "POST /v1/staff/{id}/passkeys/{passkey}/allow",
     "POST /v1/staff/{id}/second-step",
+    "POST /v1/staff/{id}/invitation",
     "DELETE /v1/staff/{id}/sessions",
     "POST /v1/team-members/{id}/answer",
     "POST /v1/teams/{id}/invites",

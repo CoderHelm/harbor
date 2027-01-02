@@ -273,10 +273,11 @@ fn not_known(what: &str) -> Seen {
 }
 
 async fn administrators(db: &mut PgConnection) -> Result<Seen> {
-    let all: Vec<(String, bool, Option<String>, DateTime<Utc>, Option<String>)> = sqlx::query_as(
-        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem, u.created_at, p.name FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id
+    let all: Vec<(String, bool, Option<String>, DateTime<Utc>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem, COALESCE(u.invitation_sent_at, u.created_at), p.name, COALESCE(u.invitation_sent_at < now() - $1, false) FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id
          LEFT JOIN platform.sign_in_provider p ON p.id::text = u.invited_to WHERE NOT u.support ORDER BY u.created_at",
     )
+    .bind(crate::staff::FIRST_PASSWORD_LASTS)
     .fetch_all(db)
     .await?;
     let names: Vec<&str> = all.iter().filter(|a| a.1).map(|a| a.0.as_str()).collect();
@@ -287,10 +288,16 @@ async fn administrators(db: &mut PgConnection) -> Result<Seen> {
     let lost = "Invite one more. If you lose your password and your phone, somebody else has to let you back in.";
     Ok(match all.iter().find(|a| !a.1) {
         Some((name, _, Some(problem), ..)) => {
-            seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Staff and send the invitation again.").part("users")
+            seen("wrong", format!("{name} has not signed in yet. {problem}"), "Under Staff, open their name and send the invitation again.").part("users")
         }
+        Some((name, _, None, _, None, true)) => seen(
+            "wrong",
+            format!("{name} did not sign in within seven days, so the first password no longer works."),
+            "Under Staff, open their name and send the invitation again.",
+        )
+        .part("users"),
         // Harbor sends no email to somebody who is invited to the company directory.
-        Some((name, _, None, invited, Some(directory))) => seen(
+        Some((name, _, None, invited, Some(directory), _)) => seen(
             "waiting",
             format!("{name} has not signed in yet."),
             format!("Send them the address of this Harbor and ask them to sign in with {directory}. No email goes out for this."),
@@ -298,11 +305,11 @@ async fn administrators(db: &mut PgConnection) -> Result<Seen> {
         .part("users")
         .since(Some(*invited), TimeDelta::days(1))
         .otherwise("Look under Staff whether the email address is the one they have in the directory."),
-        Some((name, _, None, invited, None)) => {
+        Some((name, _, None, invited, None, false)) => {
             seen("waiting", format!("{name} has not signed in yet."), "Ask for the invitation to be opened. It went out by email.")
                 .part("users")
                 .since(Some(*invited), TimeDelta::days(1))
-                .otherwise("Look in the spam folder together, then send it again under Staff.")
+                .otherwise("Look in the spam folder together. If it is not there, open their name under Staff and send it again.")
         }
         None => seen("todo", "You are the only administrator.", lost),
     })
@@ -882,6 +889,8 @@ async fn look(app: &App, by: Option<(&Caller, Uuid)>) -> Result<Setup> {
 #[utoipa::path(get, path = "/v1/setup", operation_id = "readSetupSteps", tag = "Setup", responses((status = 200, body = Setup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>> {
     let me = staff_only(&caller)?;
+    // The step about administrators says what became of their invitations.
+    crate::staff::settle(&app, None).await?;
     Ok(Json(look(&app, Some((&caller, me))).await?))
 }
 

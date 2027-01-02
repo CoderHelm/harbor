@@ -842,7 +842,7 @@ pub(crate) async fn start(
     device: &str,
 ) -> Result<(String, i64)> {
     let token = secret();
-    let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now() WHERE id = $1 AND disabled_at IS NULL RETURNING name")
+    let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now(), problem = CASE WHEN last_sign_in_at IS NOT NULL THEN problem END WHERE id = $1 AND disabled_at IS NULL RETURNING name")
         .bind(staff)
         .fetch_optional(&mut *db)
         .await?;
