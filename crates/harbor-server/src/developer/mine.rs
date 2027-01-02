@@ -192,7 +192,8 @@ pub async fn entry_code(State(app): State<App>, me: Member, Query(q): Query<Whos
     let mut tx = app.pool.begin().await?;
     let mut people = Vec::new();
     for person in acts_for(&mut tx, &me, "book_for").await? {
-        if person == me.id || door::takes_codes_for(&mut tx, person).await? {
+        let _ = door::takes_codes_for(&mut tx, person).await?;
+        {
             people.push(person);
         }
     }
