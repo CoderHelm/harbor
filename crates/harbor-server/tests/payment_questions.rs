@@ -3197,6 +3197,13 @@ async fn notices_that_take_all_the_room_hold_the_first_press(pool: PgPool) {
     let no = press(false).await;
     assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("despite_unread")), "{}", no.body);
     assert_eq!(press(true).await.status, StatusCode::OK);
+
+    // A link that is made now cannot say what came after it, because nothing is kept any more.
+    let link = format!("/v1/billing/accounts/{}/pay-link", b.w.accounts[0]);
+    let made = b.w.done("POST", &link, json!({ "kind": "card", "despite_unread": true })).await;
+    let secret = json!({ "secret": made["url"].as_str().unwrap().split_once('#').unwrap().1 });
+    let no = common::Client::new(&b.w.app).send("POST", "/v1/method-links/open", Some(secret)).await;
+    assert_eq!((no.status, no.body["detail"].as_str()), (StatusCode::CONFLICT, Some(payments::CLUB_CHECKS)));
 }
 
 /// How a dispute ended is told by the provider's clock, not by what is read last.
