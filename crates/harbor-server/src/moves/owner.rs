@@ -47,6 +47,23 @@ pub async fn may_write(db: &mut PgConnection, club: Uuid, area: &str, person: Op
     if runner.as_deref() == Some("there") { Err(there(area)) } else { Ok(()) }
 }
 
+/// Refuses a switch while something about money of this payer has no certain end.
+pub fn money_open(payer: &str) -> Error {
+    Error::conflict(format!(
+        "A payment or membership request for {payer} has no confirmed result in the current system, or a membership still has to be ended there. Nothing was switched. Check it there and record the result."
+    ))
+}
+
+/// Refuses money in the hand for what the current system bills. `open` when nobody knows how its last charge ended.
+pub fn taken_there(open: bool) -> Error {
+    let words = if open {
+        "Their last payment in the previous system has no confirmed result, so this could be paid twice. Record the result under Move data first."
+    } else {
+        "Take this payment in your current system. It bills this person, and would charge the same amount again."
+    };
+    Error::because(409, "not_possible_there", words)
+}
+
 /// The words for what the database refused, when it was about who runs it.
 pub fn refused(e: &sqlx::Error) -> Option<Error> {
     let e = e.as_database_error()?;
@@ -55,6 +72,13 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
         "HB012" => Some(there(&area)),
         "HB013" => Some(Error::conflict(format!("{} at this club are run by Harbor now, so an import cannot change them.", area_name(&area)))),
         "HB014" => Some(Error::conflict("Your current system may still bill this payer. Confirm first, under Move data, that it no longer does.")),
+        "HB020" => Some(taken_there(area == "open")),
+        "HB016" => {
+            let some = if area == "1" { "One request has" } else { "Some requests have" };
+            Some(Error::conflict(format!("{some} no confirmed result in the current system yet. Nothing was switched. Try again when no request is open.")))
+        }
+        "HB019" => Some(money_open(&area)),
+        "HB018" => Some(there(&area)),
         "HB027" => Some(Error::conflict(
             "An import could not bring a credit of this payer, and nobody has decided about it yet. Open the last import under Move data.",
         )),
@@ -496,4 +520,21 @@ pub async fn keep_incoming(db: &mut PgConnection, source: &str, file: &str, batc
     .execute(db)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_left_out_is_not_written_and_says_nothing_about_who_charges() {
+        let mut reach =
+            Reach { rows: HashMap::from([("memberships", HashMap::from([("m1".to_string(), Stand::Here)]))]), ways: HashSet::from(["w1".to_string()]) };
+        reach.leave_out("memberships", "m1".into());
+        reach.leave_out("membership_people", "m2".into());
+        assert_eq!([reach.of("memberships", "m1"), reach.of("membership_people", "m2")], [Stand::NotChosen; 2]);
+        // The same number in another file, and other rows of the same one, are written as before.
+        assert_eq!([reach.of("memberships", "m2"), reach.of("payment_methods", "m1")], [Stand::Take; 2]);
+        assert_eq!((reach.always_ours("w1"), reach.always_ours("m1")), (true, false));
+    }
 }

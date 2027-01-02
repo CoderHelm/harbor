@@ -8,11 +8,11 @@ import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 /** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
-export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done }: { fresh?: string[]; done?: (answer: O, input: I) => void } = {}) {
+export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fresh = [], done, failed }: { fresh?: string[]; done?: (answer: O, input: I) => void; failed?: (e: Error) => void } = {}) {
   const client = useQueryClient();
   // Two presses can come before the page has drawn the first.
   const sending = useRef(false);
-  const change = useKept(send, (answer, input) => { sending.current = false; for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); }, () => { sending.current = false; });
+  const change = useKept(send, (answer, input) => { sending.current = false; for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); }, (e) => { sending.current = false; failed?.(e); });
   const wrong = (field: string) => (change.error instanceof Failure && change.error.field === field ? change.error.message : undefined);
   const go = (input: I) => { if (sending.current) return; sending.current = true; change.mutate(input); };
   return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };
@@ -35,8 +35,9 @@ export const desksOf = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p
 
 /** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
 export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
-  const look = large ? "face large" : "face";
-  return photo ? <img className={look} src={`/v1/people/${id}/photo?v=${photo}`} alt="" /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
+  const look = large ? "face large" : "face", src = photo ? `/v1/people/${id}/photo?v=${photo}` : undefined, [lost, setLost] = useState<string>();
+  // One that can't be loaded leaves the letters at its place, in the same size.
+  return src && src !== lost ? <img className={look} src={src} alt="" onError={() => setLost(src)} /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
 }
 
 const inZone = (zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) => new Intl.DateTimeFormat(language, { ...how, timeZone: zone });

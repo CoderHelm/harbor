@@ -12,7 +12,7 @@ import { inColumn, shortWhy } from "./why";
 type Entry = Schemas["ListedEntry"];
 const ways: Record<string, string> = { code: "Code on a phone", card: "Card", no_card: "Without a card", guest: "Guest" };
 const answers: Record<string, string> = { in: "Checked in", anyway: "Checked in anyway", refused: "Not checked in", not_read: "Not read", undone: "Undone" };
-const reasons = ["booked", "owes", "unsigned", "frozen", "ended", "no_membership", "other_club", "not_started", "outside_hours", "blocked", "card_ended", "code_old", "not_on_list", "turned_away", "unknown", "closed"];
+const reasons = ["booked", "owes", "unsigned", "frozen", "ended", "no_membership", "other_club", "not_started", "outside_hours", "blocked", "card_ended", "code_old", "not_on_list", "turned_away", "unknown", "closed", "without_answer", "ask_desk", "refused_there", "copy_old", "not_here_yet", "two_people"];
 const whose = (e: Pick<Entry, "name" | "answer">) => e.name ?? (e.answer === "not_read" ? "Card not read" : "Unknown card");
 const why = (e: Entry) => (e.reason === "ok" || e.answer === "not_read" ? null : shortWhy(e.reason));
 const Answer = ({ of: e }: { of: Entry }) => <span className={["in", "undone"].includes(e.answer) ? "quiet" : "stands"}>{answers[e.answer]}</span>;

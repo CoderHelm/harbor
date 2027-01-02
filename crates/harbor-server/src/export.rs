@@ -83,7 +83,7 @@ pub(crate) fn query(file: &str) -> &'static str {
         "class_sessions" => "SELECT s.id::text, s.activity_id::text AS class_type_id, s.club_id::text, s.pattern_id::text AS series_id, s.pattern_date::text AS series_date,
             to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS starts_at, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int::text AS minutes, s.capacity::text, s.space_id::text AS room_id,
             (SELECT instructor_id::text FROM bookings.session_staff WHERE session_id = s.id AND removed_at IS NULL ORDER BY role = 'assistant', created_at, id LIMIT 1) AS coach_id,
-            CASE WHEN s.state = 'cancelled' THEN 'cancelled' ELSE 'open' END AS state, s.cancel_reason
+            CASE WHEN s.state = 'cancelled' THEN 'cancelled' ELSE 'open' END AS state, s.cancel_reason, NULL::text AS all_bookings
             FROM bookings.session s WHERE s.offering_id IS NULL AND s.state <> 'planned' AND s.activity_id IN (SELECT a.id FROM bookings.activity a JOIN bookings.activity_kind k ON k.code = a.kind WHERE k.books = 'place') ORDER BY s.id",
         "class_bookings" => "SELECT b.id::text, b.session_id::text, b.person_id::text, b.state, b.late::text, to_char(coalesce(b.waiting_since, b.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS booked_at
             FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE s.offering_id IS NULL AND s.state <> 'planned' AND s.activity_id IN (SELECT a.id FROM bookings.activity a JOIN bookings.activity_kind k ON k.code = a.kind WHERE k.books = 'place') ORDER BY b.id",

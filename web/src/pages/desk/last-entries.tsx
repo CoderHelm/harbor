@@ -4,12 +4,12 @@ import { pastIn } from "../../format";
 import { Failed, Loading } from "../../ui";
 import { clockThere, dayThere, todayThere, when } from "./common";
 import { useFloor } from "./line";
-import { inColumn, isForManager, shortWhy } from "./why";
+import { inColumn, isForManager, isUnanswered, shortWhy } from "./why";
 
 const unread = (reason: string) => reason === "not_read";
 /** The time of a visit of today, and the day with any other. */
 const visited = (text: string, zone: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere : pastIn)(text, zone);
-const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : e.reason === "owes" || isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
+const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => ((e.let_in && !isUnanswered(e.reason)) || unread(e.reason) ? undefined : e.reason === "owes" || isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
 
 /** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry the answer above speaks of. */
 export function LastEntries({ id, last }: { id: string; last?: string }) {

@@ -25,6 +25,8 @@ pub struct Problem {
 
 /// Said when somebody else held a row for too long.
 pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+const NO_ROOM: &str = "Many people are using Harbor right now. Wait a moment, see whether it was done, and then try again.";
+const BROKEN: &str = "Something went wrong in Harbor. See whether it was done before you try again.";
 
 /// Its type. Unlike any other `409` it is worth another try.
 const IN_USE: &str = "in_use";
@@ -50,9 +52,10 @@ impl Error {
     pub fn because(status: u16, kind: &str, detail: impl Into<String>) -> Self {
         Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
     }
-    /// Every connection is taken, or the database takes no more.
+    /// Every connection is taken, or the database takes no more. This question never got there. One before it may have,
+    /// so nobody is told that nothing was done.
     fn busy() -> Self {
-        Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment.")
+        Error::because(503, "busy", NO_ROOM)
     }
     /// Harbor got no connection to the database, so nothing was done yet. A database that starts again or moves turns some away.
     pub(crate) fn no_connection(e: sqlx::Error) -> Self {
@@ -118,6 +121,10 @@ impl Error {
 /// Marks the answer to a request that another connection may do.
 #[derive(Clone, Copy)]
 pub(crate) struct OldPlan;
+
+/// Marks an answer of 500 or more whose cause is the current system of a club, not Harbor.
+#[derive(Clone, Copy)]
+pub(crate) struct NotHere;
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -200,14 +207,18 @@ impl IntoResponse for Error {
             Error::Told(p) => *p,
             Error::Broken(e) => {
                 tracing::error!(error = %format!("{e:#}"), "a request failed");
-                Problem { kind: "broken".into(), status: 500, detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(), field: None }
+                Problem { kind: "broken".into(), status: 500, detail: BROKEN.into(), field: None }
             }
         };
+        let not_here = matches!(problem.kind.as_str(), "not_reachable" | "still_checking");
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let come_back = status == StatusCode::SERVICE_UNAVAILABLE || problem.kind == IN_USE;
         let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
         if come_back {
             answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
+        }
+        if not_here {
+            answer.extensions_mut().insert(NotHere);
         }
         if old {
             answer.extensions_mut().insert(OldPlan);
@@ -221,6 +232,17 @@ mod tests {
     use anyhow::Context;
 
     use super::*;
+
+    /// Whoever repeats a request may have sent it to somebody before. Harbor cannot say then that nothing was done.
+    #[test]
+    fn no_failure_claims_that_nothing_was_done() {
+        let busy = Error::from(sqlx::Error::PoolTimedOut);
+        assert_eq!(busy.into_response().status(), StatusCode::SERVICE_UNAVAILABLE);
+        for words in [NO_ROOM, BROKEN] {
+            assert!(words.contains("see whether it was done") || words.contains("See whether it was done"), "{words}");
+            assert!(!words.to_lowercase().contains("nothing was"), "{words}");
+        }
+    }
 
     #[test]
     fn a_full_database_says_when_to_come_back() {

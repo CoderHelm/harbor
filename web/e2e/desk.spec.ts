@@ -1907,8 +1907,10 @@ test("what opens beside a list reads well", async () => {
 });
 
 test("messages about prices planned before a club began to send wait for a person", async () => {
-  const write = async (method: "post" | "put", path: string, data: object, more = {}) => {
-    const reply = await page.request[method](path, { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), ...more }, data });
+  test.setTimeout(150_000);
+  const sent = (method: "post" | "put", path: string, data: object, more = {}) => page.request[method](path, { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), ...more }, data });
+  const write = async (...what: Parameters<typeof sent>) => {
+    const reply = await sent(...what), path = what[1];
     expect(reply.ok(), `${path}: ${await reply.text()}`).toBeTruthy();
     return (await reply.json()) as { version: number };
   };
@@ -1928,7 +1930,15 @@ test("messages about prices planned before a club began to send wait for a perso
   expect(planned).toBeGreaterThan(1);
   const rules = `/v1/message-rules?club_id=${club}`;
   await write("put", "/v1/message-rules", { ...(await get<object>(rules)), sends_from: undefined });
-  await write("put", "/v1/message-rules", { ...(await get<object>(rules)), sends_from: new Date().toISOString() });
+  // Another story may be moving records into this Harbor, and nobody can start while that lasts.
+  const until = Date.now() + 60_000;
+  for (;;) {
+    const reply = await sent("put", "/v1/message-rules", { ...(await get<object>(rules)), sends_from: new Date().toISOString() });
+    if (reply.ok()) break;
+    const why = await reply.text(), moving = reply.status() === 409 && JSON.parse(why).detail === "Records are being moved in right now. Start once that has finished.";
+    if (!moving || Date.now() > until) throw new Error(`The start of the messages: ${reply.status()} ${why}`);
+    await page.waitForTimeout(1_000);
+  }
 
   await page.goto("/messages");
   const box = page.getByRole("region", { name: "Coming prices at Tidewater Foundry" });

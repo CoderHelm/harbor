@@ -32,7 +32,7 @@ async function open(page: Page, role: Parameters<typeof desk>[4] = "front-desk")
     const decision = { allowed: ["ok", "booked"].includes(reason), reason, words, plan: ["ended", "booked"].includes(reason) ? null : "One Club", until: null };
     const entry = { id: `scan-${text}`, happened_at: `${NOW}T22:${again ? "49" : "52"}:00Z`, person_id: kind === "person" ? p.id : null, name: p.name, photo: null, point: "Front desk", let_in: decision.allowed, how: "card", reason, words, overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" };
     const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, photo: null, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], restricted: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
-    return route.fulfill({ json: { kind, again, words, card: kind === "person" ? whole : null, guest: null, item: null, entry } });
+    return route.fulfill({ json: { kind, again, words, card: kind === "person" ? whole : null, guest: null, item: null, entry, may_give: reason === "unknown" } });
   });
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
 }
@@ -292,9 +292,9 @@ test("the way out of the desk is the first thing in its bar, with somebody there
 
 test("the photo stands beside the answer, and its place asks for one that is missing or old", async ({ page }) => {
   const at = async (number: string, card: object) => { cards[number] = { card }; await scan(page, number); await expect(said(page)).toHaveText("Checked in"); await still(page); };
-  await page.route("**/v1/people/*/photo*", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#789"/></svg>' }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
+  await page.route("**/v1/people/*/photo*", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#789"/></svg>' }));
   const tile = band(page).getByRole("group", { name: "No photo yet" }), old = band(page).getByText(/^Photo added/);
   await at("30000001", {});
   for (const [width, height, least] of [[1440, 900, 160], [820, 1180, 160], [390, 844, 120], [2560, 1300, 160]] as const) {

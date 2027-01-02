@@ -7,7 +7,7 @@
 .chosen li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); } .plans-asked { border: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0 20px; margin-top: 20px; } .along { margin: 28px 0 12px; } .plans-asked legend { padding: 0 0 8px; font-weight: 600; }
 .aside .links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; } .aside .links a { color: var(--blue); font-weight: 600; }
 textarea.recipe { font-family: ui-monospace, monospace; font-size: 14px; line-height: 1.5; }
-.list th .tick { min-height: 24px; }
+.list th .tick { min-height: 24px; } .one-line, .list .phone .one-line small { white-space: nowrap; } .one-line small { display: block; color: var(--mute); }
 .facts code, .command { overflow-wrap: anywhere; } .letter.command { font: 14px/1.5 ui-monospace, monospace; }
 .section > :not(header) + .actions, .dialog-body > p + :is(p, pre, .actions), .dialog-body > .failed + .actions { margin-top: 16px; }
 @media (max-width: 820px) { .on-phone { display: block; margin-top: 6px; } }

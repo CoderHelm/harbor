@@ -30,8 +30,8 @@ use crate::reader::outside::{self, Outside};
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    access, check_in_screens, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, scan_screen, seal, signing, stock,
-    stock_find, texts, webhooks,
+    access, check_in_screens, connected, connectors, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, scan_screen,
+    seal, signing, stock, stock_find, texts, webhooks,
 };
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
@@ -65,6 +65,27 @@ pub struct App {
     pub team: Option<Arc<Team>>,
 }
 
+impl App {
+    /// With nothing around it. Whoever has more to give sets it: `App { reader, ..App::new(pool, files, work) }`.
+    pub fn new(pool: PgPool, files: Files, work: Work) -> Self {
+        Self {
+            pool,
+            files,
+            work,
+            secure_cookie: false,
+            sign_in: Arc::default(),
+            directory: None,
+            reader: None,
+            reads_from: None,
+            may_call: Arc::default(),
+            address: None,
+            asking: Asking::default(),
+            place: None,
+            team: None,
+        }
+    }
+}
+
 /// The name of the lock that whoever does the hourly work of a database holds.
 pub const HOURLY: &str = "hourly work";
 
@@ -86,6 +107,8 @@ pub enum Job {
     Export(Uuid),
     /// Sends the code of a member's visit to the sign-in page.
     MemberCode(Uuid),
+    /// Writes down that the sign-in page refused somebody.
+    MemberRefused(Uuid, developer::oauth::Refused),
     /// A switch, or the way back.
     Turn(Uuid),
     /// Billing runs nobody is at, new deliveries from the systems that are followed, and pages payers have open.
@@ -107,6 +130,8 @@ pub enum Job {
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
+    /// A reply of a club's current system that came after whoever asked had gone.
+    Carried(Uuid),
     /// Looks for what comes up, and reminds of it.
     Remind,
     /// Reads what the domain of a sender says about it.
@@ -146,6 +171,9 @@ impl App {
             }
             Err(e) => tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet"),
         }
+        if let Err(e) = Box::pin(developer::notice::tell(self)).await {
+            tracing::error!(error = %e, "somebody could not be told that their email was changed");
+        }
     }
 
     async fn pass_on(&self) -> Result<()> {
@@ -174,7 +202,8 @@ impl App {
     /// Asks the reader something. The answer is found under this id.
     pub async fn read(&self, id: Uuid, question: outside::Question) -> Result<()> {
         if self.place.is_some() {
-            return Err(Error::conflict("The demo reads no other system."));
+            let read = outside::act_in_the_demo(&self.files, id, question).await?;
+            return if read { Ok(()) } else { Err(Error::conflict("The demo reads no other system.")) };
         }
         let Some(reader) = self.reader.clone() else { return Ok(outside::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
@@ -229,6 +258,9 @@ impl App {
             every.tick().await;
             if let Err(e) = routing::route(&self).await {
                 tracing::error!(error = %e, "something could not be sent");
+            }
+            if let Err(e) = connected::command::due(&self).await {
+                tracing::error!(error = %e, "requests to another system could not go on");
             }
         }
     }
@@ -303,11 +335,15 @@ impl App {
             Job::Turn(id) => Box::pin(turn::run(self, id)),
             Job::Follow => Box::pin(self.follow()),
             Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)),
+            Job::MemberRefused(id, what) => Box::pin(developer::oauth::note_refused(self, id, what)),
             Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
             Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, jobs::increase(self, id, deadline).await?).await }),
             Job::Tidy => Box::pin(self.hourly(deadline)),
             Job::Route => Box::pin(routing::route(self)),
-            Job::Send => Box::pin(routing::send(self)),
+            Job::Send => Box::pin(async move {
+                routing::send(self).await?;
+                connected::command::due(self).await
+            }),
             Job::Word(id) => Box::pin(routing::take_word(self, id)),
             Job::Remind => Box::pin(messages::remind::run(self)),
             Job::Sender(id) => Box::pin(routing::check_sender(self, id)),
@@ -323,6 +359,7 @@ impl App {
                 self.or_later(job, through).await
             }),
             Job::Heard(id) => Box::pin(async move { self.or_later(job, billing::payments::heard_file(self, id, deadline).await?).await }),
+            Job::Carried(id) => Box::pin(connected::command::answered(self, id)),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
@@ -348,7 +385,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 12] = [
+        let steps: [Step<'_>; 13] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -361,6 +398,7 @@ impl App {
                 self.work_on(Job::Remind, deadline).await?;
                 self.work_on(Job::Route, deadline).await
             }),
+            Box::pin(connected::command::due(self)),
             Box::pin(developer::tidy(&self.pool)),
             Box::pin(async {
                 watch::look(self).await;
@@ -668,9 +706,21 @@ fn moving_routes() -> OpenApiRouter<App> {
         .routes(routes!(feeds::deliveries))
         .routes(routes!(feeds::next))
         .routes(routes!(feeds::new_key))
+        .routes(routes!(connected::clubs::read, connected::clubs::save))
+        .routes(routes!(connected::clubs::connect))
+        .routes(routes!(connected::setting::read, connected::setting::save))
+        .routes(routes!(connected::command::list))
+        .routes(routes!(connected::command::one))
+        .routes(routes!(connected::command::told))
+        .routes(routes!(connected::command::settle))
+        .routes(routes!(connected::rehearsal::list))
+        .routes(routes!(connected::rehearsal::look))
         .routes(routes!(connections::list))
         .routes(routes!(connections::save, connections::act, connections::remove))
         .routes(routes!(connections::address, connections::fix_address))
+        .routes(routes!(connectors::list))
+        .routes(routes!(connectors::connected))
+        .routes(routes!(connectors::get, connectors::save, connectors::act, connectors::remove))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))
@@ -704,6 +754,7 @@ fn turn_routes() -> OpenApiRouter<App> {
         .routes(routes!(turn::off))
         .routes(routes!(turn::confirm))
         .routes(routes!(turn::unbilled_now, turn::who_billed))
+        .routes(routes!(turn::last_charge))
         .routes(routes!(shares::list))
         .routes(routes!(payers::list, payers::harbor_is_right))
         .routes(routes!(shares::file))
@@ -1065,7 +1116,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 
 /// The routes and their description, which says where a key is needed.
 fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
-    let (routes, mut spec) = api().split_for_parts();
+    let (routes, spec) = api().split_for_parts();
+    let mut spec = developer::describe::finish(spec);
     for (method, path) in change::NEEDS_KEY {
         let Some(item) = spec.paths.paths.get_mut(*path) else { continue };
         let of = match *method {
@@ -1093,7 +1145,7 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
-    router_with(app, Arc::new(developer::shelf::Shown))
+    router_with(app, Arc::new(developer::mine::Mine))
 }
 
 /// The same, with what answers for classes, prices and bills on a club's own site.

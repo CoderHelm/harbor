@@ -98,14 +98,21 @@ pub struct MemberBooking {
     /// `booked`, `waiting`, `attended`, `missed` or `cancelled`.
     #[schema(example = "booked")]
     pub state: String,
-    /// Their place in line, while they wait.
+    /// Their place in line, while they wait. Null when another system keeps the line and did not say it in the last day.
     pub in_line: Option<i32>,
+    /// When another system said that place. Null when Harbor keeps the line.
+    pub in_line_at: Option<DateTime<Utc>>,
     /// Until when it can be cancelled at no cost.
     pub free_until: Option<DateTime<Utc>>,
     /// What cancelling after that costs, in words. Null when it costs nothing.
     #[schema(example = "You lose the session.")]
     pub late_cost: Option<String>,
     pub can_cancel: bool,
+    /// The start they booked, when the club has moved the class since.
+    pub moved_from: Option<DateTime<Utc>>,
+    /// The club cancelled the class. It stays among the upcoming ones until its day is over.
+    #[serde(default)]
+    pub cancelled_by_club: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -287,6 +294,10 @@ pub trait Parts: Send + Sync {
         not_ready("bookings")
     }
     fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, MemberBooking> {
+        not_ready("bookings")
+    }
+    /// One booking, as its member sees it.
+    fn booking<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, MemberBooking> {
         not_ready("bookings")
     }
     /// Whose booking it is. None when there is none.

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago, date, local, many, weekdayDate } from "../../format";
+import { ago, date, hour, local, many, weekdayDate } from "../../format";
 import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, PersonField, Problem, Section, type Someone, TextButton, Tick } from "../../ui";
 import { price } from "../memberships/data";
 import { WhoPays } from "./apart";
@@ -95,7 +95,7 @@ function Gates({ move: m }: { move: Move }) {
       <List
         label="Readiness checks" first="Check" rows={m.gates} id={(g) => g.key} name={(g) => g.title} sub={(g) => local(g.evidence)}
         columns={[
-          { name: "Status", phone: true, cell: (g) => (g.passed ? "Passed" : g.passed_over ? <>Skipped<small>{g.passed_over}, {g.passed_over_by}</small></> : "Open") },
+          { name: "Status", phone: true, cell: (g) => (g.passed ? "Passed" : g.passed_over ? <>Skipped<small>{g.passed_over.replace(/\.$/, "")}, {g.passed_over_by}</small></> : "Open") },
           { name: "Skip", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Restore<span className="hidden"> {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Skip<span className="hidden"> {g.title}</span></TextButton>) },
         ]}
       />
@@ -172,7 +172,7 @@ function Sheet({ move: m }: { move: Move }) {
       </>}>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={10} /> : (
           <List headed label="Run sheet" first="What" rows={q.data} id={(l) => l.id} name={(l) => l.title} sub={(l) => l.detail} open={(l) => setOpen(l)} columns={[
-            { name: "When", phone: true, cell: (l) => <>{l.starts_at.slice(0, 5)}<small>{l.day === m.switch_on && !rehearsal ? `${l.minutes} min` : `${date(l.day)}, ${l.minutes} min`}</small></> },
+            { name: "When", phone: true, cell: (l) => <span className="one-line">{hour(l.starts_at)}{(l.day !== m.switch_on || rehearsal) && <small>{date(l.day)}</small>}<small>{l.minutes} min</small></span> },
             { name: "Who", cell: (l) => l.owner || "Nobody" },
             { name: "Done", right: true, cell: (l) => (l.measured ? (l.done_at ? <>Yes<small>Confirmed by Harbor</small></> : <span className="quiet">Checked automatically</span>) : <SavedTick label={<span className="hidden">{l.title} is done</span>} checked={Boolean(l.done_at)} busy={save.isPending} save={(done, failed) => save.mutate({ line: l, body: { ...choice(l), done } }, { onError: failed })} />) },
           ]} />

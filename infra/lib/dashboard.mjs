@@ -8,6 +8,8 @@
 import { FUNCTIONS, QUEUES } from "./alarms.mjs";
 import { NAME, sub, when } from "./names.mjs";
 
+/** Two have a chart of their own. The other two only run in an install or an update, which says itself what went wrong. */
+const ELSEWHERE = ["worker", "payments", "helper", "migrate"];
 const WIDTH = 12, HEIGHT = 6;
 
 /** Every install has one but a public demo, whose clubs are invented. */
@@ -51,7 +53,7 @@ function drawn(there) {
     lambda("Invocations", "worker", "Pieces of work begun"), lambda("Errors", "worker", "Pieces that stopped halfway"), lambda("Errors", "payments", "Charges and refunds that did not reach the provider"),
     own("billing_work", "Billing work that failed three times"), own("alarms", "Things that need a person"),
   ], { period: 300 });
-  chart("Functions that fail", functions.filter((name) => !["worker", "payments"].includes(name)).map((name) => lambda("Errors", name, name)), { period: 300 });
+  chart("Functions that fail", functions.filter((name) => !ELSEWHERE.includes(name)).map((name) => lambda("Errors", name, name)), { period: 300 });
 
   // The two sizes are numbers in there, and a number in quotes would be refused.
   return JSON.stringify({ start: "-PT12H", widgets }).replace(/"<(\w+)>"/g, "${$1}");

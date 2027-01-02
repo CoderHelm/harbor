@@ -99,6 +99,7 @@ struct Base {
     blocked_since: Option<NaiveDate>,
     version: i32,
     provider: Option<String>,
+    takes_at_most_minor: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -118,6 +119,8 @@ pub struct BillingAccount {
     /// What they owe. Below zero when they have paid ahead.
     pub owes_minor: i64,
     pub credit_minor: i64,
+    /// The most cash, checks or wires that can be written down here, because another system bills the rest. Empty is any amount.
+    pub takes_at_most_minor: Option<i64>,
     /// What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself.
     pub still_owed_minor: i64,
     pub methods: Vec<Method>,
@@ -141,7 +144,7 @@ const SAME: &str = "billing.account me JOIN billing.account other ON other.id = 
 
 pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     let sql = format!(
-        "SELECT a.id, a.club_id, c.name AS club, a.person_id, a.company_id, {PAYER} AS payer, a.currency::text AS currency, a.collect, a.terms_days, a.po_number, a.blocked_since, a.version,
+        "SELECT a.id, a.club_id, c.name AS club, a.person_id, a.company_id, {PAYER} AS payer, a.currency::text AS currency, a.collect, a.terms_days, a.po_number, a.blocked_since, a.version, platform.takes_at_most(a.id) AS takes_at_most_minor,
            (SELECT provider FROM billing.provider_account WHERE club_id = a.club_id AND state = 'on' ORDER BY provider = 'demo', updated_at DESC LIMIT 1) AS provider
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1"
     );
@@ -207,6 +210,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         blocked_since: b.blocked_since,
         owes_minor,
         credit_minor: ledger::credit(db, id).await?,
+        takes_at_most_minor: b.takes_at_most_minor,
         still_owed_minor: (owes_minor - ledger::free_credit(db, id).await?.max(0)).max(0),
         way_to_pay: way_to_pay.into(),
         methods,
@@ -1050,9 +1054,10 @@ pub(crate) async fn move_card(tx: &mut PgConnection, card: Uuid, amount: i64, ki
     Ok(id)
 }
 
-/// Puts what a card paid against what they owe. `source` is what went off the card.
-pub(crate) async fn card_paid(tx: &mut PgConnection, club: &settings::Club, payer: &Payer, source: Uuid, amount: i64, actor: &Value) -> Result<()> {
-    let left = put(tx, payer.id, amount, "gift_card", source, None).await?;
+/// Puts what a card paid against what they owe, and against this bill first. `paid` is what went off the card, and how much.
+pub(crate) async fn card_paid(tx: &mut PgConnection, club: &settings::Club, payer: &Payer, paid: (Uuid, i64), bill: Option<Uuid>, actor: &Value) -> Result<()> {
+    let (source, amount) = paid;
+    let left = put(tx, payer.id, amount, "gift_card", source, bill).await?;
     let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor };
     post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(payer.id), left - amount), ("credit", Some(payer.id), -left)]).await?;
     debts::look(tx, club, payer.id).await
@@ -1124,8 +1129,10 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     if amount > owes.owed && !body.more_than_owed {
         return Err(owes.less(&payer));
     }
+    // What another system bills is still charged there, so a card pays only what is owed here.
+    let bill = crate::sales::bill_here(tx, id, amount, &payer.currency).await?;
     let source = move_card(tx, card, -amount, "used", Some(id), &actor).await?;
-    card_paid(tx, &club, &payer, source, amount, &actor).await?;
+    card_paid(tx, &club, &payer, (source, amount), bill, &actor).await?;
     payments::go_on(tx, &payer, &beside, open, ("account", id, amount), &actor).await?;
     audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;

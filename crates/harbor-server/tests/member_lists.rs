@@ -428,9 +428,15 @@ async fn somebody_with_one_club_sees_its_members_and_what_they_owe_there(pool: P
     assert_eq!(all(&greeter, "people", "").await, theirs);
     let rows = page(&greeter, "people", "limit=200").await["rows"].clone();
     assert!(rows.as_array().unwrap().iter().all(|r| r["owes_minor"].is_null() && r["needs"] != "way_to_pay"), "{rows}");
-    for asks in
-        ["sort=-owes", "sort=name,owes", "where=owes:empty:no", "where=way_to_pay:any:none", "where=needs:any:guardian,way_to_pay", "where=currency:any:USD"]
-    {
+    for asks in [
+        "sort=-owes",
+        "sort=name,owes",
+        "where=owes:empty:no",
+        "where=way_to_pay:any:none",
+        "where=billing:any:waits",
+        "where=needs:any:guardian,way_to_pay",
+        "where=currency:any:USD",
+    ] {
         for part in ["page", "marks"] {
             assert_eq!(greeter.get(&format!("/v1/people/{part}?{asks}")).await.status, 403, "{part} {asks}");
         }

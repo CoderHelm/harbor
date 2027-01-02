@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import api, { ask, onceFor, type Schemas } from "../../api";
+import api, { ask, Failure, onceFor, type Schemas } from "../../api";
 import { many, money, month, past, phone } from "../../format";
 import { useOpen } from "../../kept";
 import { useMay } from "../../session";
@@ -21,11 +21,11 @@ import { say, type Screens } from "../screens/look";
 import { useScreens } from "../screens/use";
 import { OldPhoto, Portrait } from "./portrait";
 import { Reasons } from "./reasons";
-import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
+import { isAskedLater, isForManager, isOver, isSettled, isUnanswered, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
-type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
-export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean; /** Whose check-in by the same card was taken back for this one. */ instead?: { id: string; name: string }; /** When a screen sent somebody here whose card is nobody's. */ sent?: string };
+type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note"> & Partial<Pick<Schemas["EntryRow"], "reason" | "words">>;
+export type Answer = Omit<Schemas["ScanAnswer"], "entry" | "may_give"> & { may_give?: boolean; entry?: Visit | null; /** Which scan of this desk it answers, and what was scanned. */ scan?: number; code?: string; /** It is about the code and not about the person. */ ofCode?: boolean; /** Whose check-in by the same card was taken back for this one. */ instead?: { id: string; name: string }; /** When a screen sent somebody here whose card is nobody's. */ sent?: string; why?: string };
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
@@ -35,6 +35,7 @@ type Its = { answer: Answer; club: Club; /** The desk this is done at. */ atDesk
 const letIn: Record<string, string[]> = {
   owes: ["Will pay today", "Their bank is looking into it", "Agreed with a manager"], unsigned: ["A parent is on the way", "Signs after the class"],
   outside_hours: ["Early for a class", "Agreed with a manager"],
+  ask_desk: ["Checked in the current system", "Agreed with a manager"], copy_old: ["Checked in the current system", "Agreed with a manager"],
 };
 /** A visit is taken back for so long. The server has the last word. */
 const UNDO = 9 * 60_000;
@@ -62,9 +63,12 @@ function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zo
   const place = reason === "booked" ? inWords(words) : soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
   if (entry?.let_in) {
     const at = clockThere(entry.happened_at, zone);
+    // That nobody answered is said each time, also when they are read again.
+    if (isUnanswered(entry.reason) && !entry.overruled) return [say(own, "checked_in"), line(again ? `Already checked in at ${at}` : at, inWords(entry.words ?? words)), "yes"];
     return [say(own, "checked_in"), line(again ? `Already checked in at ${at}` : at, today && `Earlier today at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place), "yes"];
   }
   if (allowed) return ["Ready to check in", [today && `Last check-in at ${today}.`, words !== plan && inWords(words)].filter(Boolean).join(" "), "yes"];
+  if (isAskedLater(reason)) return ["Not asked yet", longWhy(card, currency), "wait"];
   if (reason === "photo") return ["Photo needed", alone ? "Ask a parent for a photo next time." : "Take a photo to finish checking in.", "yet"];
   if (bringsOthers(card)) return ["Not a member", "Tick who is here to check them in.", "no"];
   if (isForManager(reason)) return [say(own, "cannot"), <ForManager why={inWords(words)} />, "no"];
@@ -82,7 +86,7 @@ function ForManager({ why }: { why: string }) {
 function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAgain: reread, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
   const { screens } = useScreens(club.id);
-  const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
+  const entry = answer.entry, inside = Boolean(entry?.let_in), later = isAskedLater(reason) && !inside, refused = !allowed && !inside && !later;
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend" | "photo">();
   const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write"), changes = can("memberships.write") && !isOver(reason);
@@ -95,16 +99,26 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
       onDone({ ...answer, entry: made, again: false });
       toast(made.let_in ? `${name} is checked in.` : `${name} was not checked in.`, () => undo(made));
     },
+    // Another system may have said yes only now, and a photo is asked for after its yes. The card then says so.
+    failed: (e) => { if (e instanceof Failure && e.field === "photo") reread(); },
   });
   const [pictures, setPictures] = useState<{ ids: string[]; of: { id: string; first_name: string; about?: string }[] }>();
   const together = useChange(async ({ ids, skip }: { ids: string[]; skip: string[] }, key) => ask(api.POST("/v1/desk/entries/family", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, people: ids.map((p) => ({ person_id: p, photo: skip.includes(p) ? "skipped" as const : undefined })) } })), {
     fresh: ["floor", "entries"], done: (made) => {
-      const named = (p: string) => card.household.find((k) => k.person_id === p)?.name.split(" ")[0] ?? "", out = made.filter((m) => !m.entry?.let_in), names = made.filter((m) => m.entry?.let_in).map((m) => named(m.person_id));
+      const named = (p: string) => p === id ? card.first_name : card.household.find((k) => k.person_id === p)?.name.split(" ")[0] ?? "";
+      const names = made.filter((m) => m.entry?.let_in).map((m) => named(m.person_id)), missing = made.filter((m) => m.decision.reason === "photo").map((m) => m.person_id);
       if (names.length) toast(`${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are` : `${names[0]} is`} checked in.`);
-      for (const m of out) toast(`${named(m.person_id)} was not checked in: ${shortWhy(m.decision.reason).toLowerCase()}.`);
+      for (const m of made) if (!m.entry?.let_in && !missing.includes(m.person_id)) toast(`${named(m.person_id)} was not checked in: ${shortWhy(m.decision.reason).toLowerCase()}.`);
+      // Another system may have said yes only now, and a photo is asked for after its yes.
+      if (missing.length && grownUp(made.map((m) => m.person_id))) photograph(missing, missing);
+      else if (missing.length) together.go({ ids: missing, skip: missing });
       reread();
     },
   });
+  const ages = (p: string) => p === id ? { name: card.first_name, child: card.child, age: card.age } : card.household.find((k) => k.person_id === p);
+  /** Whether somebody is there who can decide about the photo of a child. */
+  const grownUp = (ids: string[]) => ids.some((p) => ages(p)?.child === false) || card.household.some((k) => k.inside && !k.child);
+  const photograph = (ids: string[], faces: string[]) => setPictures({ ids, of: faces.map((p) => ({ id: p, first_name: ages(p)?.name.split(" ")[0] ?? "", about: ages(p)?.child && ages(p)?.age != null ? `${ages(p)!.age} years old` : undefined })) });
   const takeBack = useChange((e: Visit) => undo(e));
   const assign = useChange((value: string, key) => ask(api.POST("/v1/people/{id}/cards", { params: { path: { id } }, headers: key, body: { value, kind: "card" } })), { fresh: ["cards"], done: () => { toast(`The card is ${card.first_name}'s now.`); onAssigned(); } });
   const loan = useChange((item: string, key) => ask(api.POST("/v1/desk/loans", { headers: key, body: { club_id: club.id, person_id: id, item } })), { done: (l) => { setAsking(undefined); toast(`${l.item} is lent to ${card.first_name}.`); reread(); } });
@@ -118,7 +132,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
   const [withParent, setWithParent] = useState(false), [here, setHere] = useState<string[]>([]), others = here.length > 0;
   const alone = card.child && !withParent && !card.household.some((h) => (h.inside || here.includes(h.person_id)) && !h.child);
   // Whoever stands here comes in together with the others who are ticked.
-  const self = { person_id: id, name, age: card.age, child: card.child, born: card.born, photo: card.photo, allowed, reason, inside }, me = !inside && canCome(self) ? self : undefined, joined = Boolean(me) && others;
+  const self = { person_id: id, name, age: card.age, child: card.child, born: card.born, photo: card.photo, allowed, reason, inside }, me = !inside && (later || canCome(self)) ? self : undefined, joined = Boolean(me) && others;
   const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency, alone, screens);
   const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
   const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
@@ -127,7 +141,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
   const pays = debt && !debt.hold && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>Take {sum}</Key>;
   const buys = !card.restricted.includes("buy");
   const joins = buys && <Key k="R" kind={refused && isOver(reason) && !brings ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
-  const failed = write.error && !asking ? write.error : together.error ?? takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;
+  const failed = write.error && !asking && !write.wrong("photo") ? write.error : together.error ?? takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;
   const about = [card.goes_by && `Goes by ${card.goes_by}`, plan ?? (isOver(reason) && !brings && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club, !brings && card.joined_on && `member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ").replace(/^m/, "M");
   return (
     <article className="desk-person" aria-label={name}>
@@ -138,8 +152,8 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
         face={<Portrait of={card} name={name} onTake={faceless || screens.no_photo === "off" ? undefined : () => onOpen("photo")} />}
         who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} screens={screens} onTake={() => onOpen("photo")} /></>}
       >
-        {!joined && (refused || (allowed && !entry) || (inside && first && books)) && <>
-          {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
+        {!joined && (refused || later || (allowed && !entry) || (inside && first && books)) && <>
+          {((allowed && !entry) || later) && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
           {faceless && (alone ? <><Key k="K" kind="main" busy={write.busy} onClick={skip}>Check in without a photo</Key><Button onClick={() => setWithParent(true)}>A parent is here</Button></>
             : <><Key k="T" kind="main" onClick={() => onOpen("photo")}>Take a photo</Key><Key k="K" busy={write.busy} onClick={skip}>Skip for today</Key><Button onClick={() => setAsking("photo")}>{declines}</Button></>)}
           {papers && settle.sign(true)}
@@ -157,7 +171,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
       {failed && <Failed error={failed} />}
       {settle.dialogs}
       {answer.instead && <Instead was={answer.instead.name} busy={together.busy} onBoth={() => together.go({ ids: [answer.instead!.id], skip: [] })} />}
-      {card.household.length > 0 && <Family card={card} me={me} here={here} onHere={setHere} zone={club.time_zone} currency={club.currency} busy={together.busy} onOpen={(kin) => onKin(kin, entry)} onCheckIn={(ids, skip) => together.go({ ids, skip })} onPhotos={(who) => setPictures({ ids: who.map((k) => k.person_id), of: who.filter((k) => k.reason === "photo").map((k) => ({ id: k.person_id, first_name: k.name.split(" ")[0]!, about: k.child && k.age != null ? `${k.age} years old` : undefined })) })} />}
+      {card.household.length > 0 && <Family card={card} me={me} here={here} onHere={setHere} zone={club.time_zone} currency={club.currency} busy={together.busy} onOpen={(kin) => onKin(kin, entry)} onCheckIn={(ids, skip) => together.go({ ids, skip })} onPhotos={(who) => photograph(who.map((k) => k.person_id), who.filter((k) => k.reason === "photo").map((k) => k.person_id))} />}
       {pictures && <TakePhotos people={pictures.of} onClose={() => { setPictures(undefined); reread(); }} onDone={(skip) => { setPictures(undefined); together.go({ ids: pictures.ids, skip }); }} />}
       <Facts rows={[
         ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
@@ -173,7 +187,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
       <NextClasses club={club} card={card} most={4} onFresh={reread} />
       <LastEntries key={entry?.id} id={id} last={entry?.id} />
       <footer className="desk-more">
-        <Key k={selling || others || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) && !others ? "main" : undefined} onClick={onNext}>Next in line</Key>
+        <Key k={selling || others || later || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) && !others ? "main" : undefined} onClick={onNext}>Next in line</Key>
         {debt && !owing && pays}
         {sells && !(refused && reason === "frozen") && !isOver(reason) && <Key k="F" onClick={() => onOpen("freeze")}>Freeze</Key>}
         {sells && !(refused && isOver(reason)) && joins}

@@ -13,18 +13,20 @@ const cards: Record<string, Case> = {
   "10000005": { ...needed, card: { age: 9, child: true } },
   "10000006": { card: { photo_declined: true, age: 9, child: true, born: "2017-03-02" } },
   "10000007": { card: { photo_declined: true, age: null, child: true } },
+  "10000011": { reason: "refused_there", words: "Harbour Cloud says: Membership ended." },
+  "10000010": { reason: "not_asked", words: "Harbour Cloud is asked when they check in." },
   "10000009": {},
 };
 /** The desk with these cards. `sent` is what was asked of Harbor to check somebody in. */
 async function open(page: Page) {
-  const sent: { person_id: string; let_in: boolean; photo?: string }[] = [], state = { photo: 0 };
+  const sent: { person_id: string; let_in: boolean; photo?: string }[] = [], state = { photo: 0, yes: false };
   await desk(page, 3);
   await page.route("**/v1/people/*/photo*", (r) => {
     if (r.request().method() === "PUT") { state.photo = 1; return r.fulfill({ status: 204 }); }
     return r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#8fa3ad"/></svg>' });
   });
   const answer = (text: string) => {
-    const { reason = "ok", words = "One Club", card } = cards[text]!, p = who(Number(text.slice(-1))), [first, ...last] = p.name.split(" ");
+    const { reason = "ok", words = "One Club", card } = cards[text]!, p = who(Number(text.slice(-2))), [first, ...last] = p.name.split(" ");
     const decision = { allowed: reason === "ok", reason, words, plan: "One Club", until: null };
     const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, child: false, born: null, photo: null, photo_declined: false, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], restricted: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
     const entry = { id: `scan-${text}`, happened_at: `${NOW}T22:52:00Z`, person_id: p.id, name: p.name, photo: null, point: "Front desk", let_in: decision.allowed, how: "card", reason, words, overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" };
@@ -36,13 +38,15 @@ async function open(page: Page) {
   });
   await page.route("**/v1/desk/entries", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
-    const body = route.request().postDataJSON() as (typeof sent)[number], text = Object.keys(cards).find((t) => who(Number(t.slice(-1))).id === body.person_id)!;
+    const body = route.request().postDataJSON() as (typeof sent)[number], text = Object.keys(cards).find((t) => who(Number(t.slice(-2))).id === body.person_id)!;
+    // The system that decides says yes at this moment, and then only the photo is missing.
+    if (text === "10000010" && !body.photo && !state.photo) { state.yes = true; return route.fulfill({ status: 422, json: { type: "invalid", title: "Check this", status: 422, detail: "Take a photo first, or skip it for today.", field: "photo" } }); }
     sent.push(body);
     return route.fulfill({ status: 201, json: { ...answer(text).entry, id: "checked-in", let_in: true, how: "by_hand", reason: "ok", words: "One Club" } });
   });
   await page.route("**/v1/desk/people/*", (route) => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-1)!, text = Object.keys(cards).find((t) => who(Number(t.slice(-1))).id === id)!, { whole } = answer(text), last = sent.at(-1);
-    return route.fulfill({ json: { ...whole, photo: state.photo || null, photo_declined: whole.photo_declined || last?.photo === "declined", decision: last || state.photo ? { ...whole.decision, allowed: true, reason: "ok", words: "One Club" } : whole.decision } });
+    const id = new URL(route.request().url()).pathname.split("/").at(-1)!, text = Object.keys(cards).find((t) => who(Number(t.slice(-2))).id === id)!, { whole } = answer(text), last = sent.at(-1);
+    return route.fulfill({ json: { ...whole, photo: state.photo || null, photo_declined: whole.photo_declined || last?.photo === "declined", decision: last || state.photo ? { ...whole.decision, allowed: true, reason: "ok", words: "One Club" } : state.yes ? { ...whole.decision, ...needed } : whole.decision } });
   });
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
   return { sent };
@@ -100,6 +104,32 @@ test("a bill comes before the photo", async ({ page }) => {
   await expect(said(page)).toContainText("Not checked in yet");
   await expect(said(page)).not.toContainText("Photo");
   await expect(press(page, /^Skip for today/)).toHaveCount(0);
+});
+
+test("where another system says no, nobody is asked for a photo and none can be skipped", async ({ page }) => {
+  const { sent } = await open(page);
+  await scan(page, "10000011");
+  await expect(said(page)).toContainText("Can’t check in");
+  await expect(said(page)).toContainText("Membership ended");
+  await expect(said(page)).not.toContainText("Photo");
+  await expect(page.locator(".answer").getByRole("button", { name: /^Skip for today|want a photo|^Check in without/ })).toHaveCount(0);
+  await page.keyboard.press("k");
+  expect(sent).toEqual([]);
+});
+
+test("where another system is asked at the check in, the photo comes after its yes", async ({ page }) => {
+  const { sent } = await open(page);
+  await scan(page, "10000010");
+  await expect(said(page)).toContainText("Not asked yet");
+  await expect(press(page, /^Skip for today/)).toHaveCount(0);
+  await page.locator(".answer").getByRole("button", { name: /^Check in/ }).click();
+  await expect(said(page)).toContainText("Photo needed");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(sent).toEqual([]);
+  expect(await problems(page)).toEqual([]);
+  await press(page, /^Skip for today/).click();
+  await expect(said(page)).toContainText("Checked in");
+  expect(sent.map((s) => s.photo)).toEqual(["skipped"]);
 });
 
 test("a parent decides for a child, and a child who comes alone is not photographed", async ({ page }) => {

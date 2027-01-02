@@ -9,7 +9,7 @@ import { call, renew, say, useBalance } from "./data";
 /** What is paid: everything that is open at a club, or one bill by its id. `amount_minor` is what the member sees. The server takes nothing when it is another sum by now. */
 export type ToPay = { club_id: string; currency: string; amount_minor: number; invoice_id?: string };
 /** All that is open at a club. */
-export const everything = (b: Schemas["Balance"]): ToPay => ({ club_id: b.club_id, currency: b.currency, amount_minor: b.owes_minor });
+export const everything = (b: Schemas["Balance"]): ToPay => ({ club_id: b.club_id, currency: b.currency, amount_minor: b.owes_minor ?? 0 });
 /** The server has the same cards under the same words. No number is asked for. */
 const cards = [["visa", "Visa ending 4242"], ["mastercard", "Mastercard ending 4444"]] as const;
 

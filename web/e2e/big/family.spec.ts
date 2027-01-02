@@ -138,6 +138,25 @@ test("three without a photo: the second is skipped, and each picture is of the r
   expect(sent[0]!.body.people).toEqual([{ person_id: "emil" }, { person_id: "ada", photo: "skipped" }, { person_id: "otto" }]);
 });
 
+test("where another system decides, a photo is asked for after its yes", async ({ page }) => {
+  const { sent } = await open(page);
+  let asked = false;
+  await page.route("**/v1/desk/entries/family", (route) => {
+    if (asked) return route.fallback();
+    asked = true;
+    return route.fulfill({ json: [{ person_id: "june", decision: { allowed: false, reason: "refused_there", words: "No membership there.", plan: null, until: null }, entry: null }, { person_id: "ada", decision: { allowed: false, reason: "photo", words: "Photo needed.", plan: null, until: null }, entry: null }] });
+  });
+  await scan(page, "10000002");
+  for (const name of ["June", "Ada"]) await here(page, name).check();
+  await family(page).getByRole("button", { name: "Check in 2" }).click();
+  await expect(page.getByText("June was not checked in: refused in the current system.")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Ada8 years old");
+  await dialog.getByRole("button", { name: "Skip Ada" }).click();
+  await expect(page.getByText("Ada is checked in.")).toBeVisible();
+  expect(sent.map((s) => s.body.people)).toEqual([[{ person_id: "ada", photo: "skipped" }]]);
+});
+
 test("no photo of a child who comes alone, and with a parent one press takes it", async ({ page }) => {
   const { sent } = await open(page);
   await scan(page, "10000004");

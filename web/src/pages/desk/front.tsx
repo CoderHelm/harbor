@@ -29,7 +29,7 @@ import { ReturnFrom } from "./return";
 import { type Line as Taken, oneMore, Sell } from "./sell";
 import { play, setSound, soundOn, useSpeaker } from "./sound";
 import { NotLetIn } from "./last-entries";
-import { isOfCode, shortWhy } from "./why";
+import { isOfCode, ofStranger, shortWhy } from "./why";
 import { DESK_WINDOW } from "./window";
 import { AllWorks, NotWorking } from "./working";
 import "../desk.css";
@@ -99,6 +99,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const choices = points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }));
   // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
   const atDesk = async () => (point ?? chosen(desksOf(await Promise.race([client.ensureQueryData(pointsOf(club.id)).catch(() => undefined), gone]))))?.id;
+  const deskNow = useRef<string>(undefined);
+  deskNow.current = point?.id;
   const [text, setText] = useState("");
   const [now, setNow] = useState<Answer>();
   /** Whose card is on its way. Nobody else's stands there meanwhile, so no key reaches the wrong person. */
@@ -143,12 +145,15 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const read = useCallback(async (id: string, name = "", came?: Schemas["CameIn"]) => {
     const same = person === id, mine = same ? turn.current : (show(undefined, !person), ++turn.current);
     if (!same) { coming.current = id; setOpening(name || "Opening"); }
+    const at = deskNow.current, look = (point_id?: string) => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id, point_id } } }));
     try {
-      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } }));
+      const fresh = await look(at);
       if (mine !== turn.current) return;
       setOpening(undefined);
       // A refusal is settled by what is read now. That somebody came in stays said.
       setNow((was) => (same && was?.entry?.let_in ? { ...was, card: fresh } : { kind: "person", card: fresh, again: false, entry: came && { id: came.entry_id, happened_at: came.happened_at, let_in: true, overruled: Boolean(came.note), note: came.note } }));
+      // Nobody waits for the desks. What another system says can depend on the desk, so it is read once more with it.
+      if (!at) atDesk().then((desk) => (desk ? look(desk) : undefined)).then((card) => { if (card && mine === turn.current) setNow((was) => was && { ...was, card }); }, () => undefined);
     } catch (e) {
       if (mine === turn.current) { coming.current = undefined; setOpening(undefined); setError(e); }
     }
@@ -193,7 +198,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const came = floor.data?.sent ?? [], sent = came.filter((s) => !opened.includes(s.entry_id));
   const openSent = (s: Sent) => {
     if (s.guest) { guest(s.guest); return; }
-    safely(() => { show({ kind: "unknown", again: false, sent: s.happened_at }); setStray(undefined); setOpened((all) => [...all, s.entry_id]); });
+    safely(() => { show({ kind: "unknown", again: false, sent: s.happened_at, why: s.reason }); setStray(undefined); setOpened((all) => [...all, s.entry_id]); });
   };
   // Whoever is refused at a door or at a screen nobody stands at is heard here. One that another desk has already is heard there.
   const standing = useRef<Set<string>>(undefined), refused = useRef(new Set<string>());
@@ -232,7 +237,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       toast(answer.item ? `${answer.item.name} was not added. Finish what's on the screen first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
     // Whatever was typed since is a name or the next scan, and keeps its letters.
-    else { show({ ...answer, scan: ++answers.current, ofCode: cut }, true, true); setStray(!cut && answer.kind === "unknown" ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
+    else { show({ ...answer, scan: ++answers.current, ofCode: cut, code: value }, true, true); setStray(answer.may_give ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
   }, (e, { value }) => {
     answered();
     play("no");
@@ -327,11 +332,11 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const centre = () => {
     if (checking && !busy()) return <div className="desk-person" aria-busy="true"><AnswerBand look="wait" word="Checking" why="One moment." /></div>;
     // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
-    if (now?.kind === "unknown" && typed === text.trim() && typed === stray && !hits.length) return <div className="desk-person"><AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /></div>;
+    if (now?.kind === "unknown" && !now.ofCode && typed === text.trim() && typed === now.code && !hits.length) return <div className="desk-person">{now.may_give ? <AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /> : <AnswerBand key={now.scan} look="yet" word="Not checked in yet" why={now.words} />}</div>;
     if (typed.length > 1) return (
       <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card number."} />
     );
-    if (now?.sent) return <div className="desk-person"><AnswerBand look="yet" word="Card not recognized" why={`Scanned at the entrance at ${clockThere(now.sent, club.time_zone)}. Scan the card here, or search for the member.`} /></div>;
+    if (now?.sent) return <div className="desk-person"><AnswerBand look="yet" word={ofStranger(now.why ?? "")} why={`Scanned at the entrance at ${clockThere(now.sent, club.time_zone)}. Scan the card here, or search for the member.`} /></div>;
     if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;
     if (opening) return <div className="desk-opening" aria-busy="true"><h2>{opening}</h2><Loading rows={4} /></div>;
     if (panel === "join" && card) return <JoinNow club={club} card={card} onClose={close} onDone={again} />;

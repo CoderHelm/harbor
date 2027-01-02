@@ -54,7 +54,9 @@ pub const OPEN: &[&str] = &[
     "companies",
     "company-agreements",
     "company-people",
+    "connected-apps",
     "connections",
+    "connectors",
     "content",
     "cover",
     "desk",
@@ -119,6 +121,7 @@ pub const OPEN: &[&str] = &[
     "relationships",
     "rentals",
     "reports",
+    "requests",
     "roles",
     "rules",
     "run-by",
@@ -144,7 +147,7 @@ pub const OPEN: &[&str] = &[
 ];
 /// Whoever runs the server updates it, for all teams at once. What members and websites use without staff is
 /// closed until somebody from outside has looked at it.
-pub const CLOSED: &[&str] = &["apps", "me", "oauth", "public", "updates"];
+pub const CLOSED: &[&str] = &["apps", "email-changes", "me", "member-sign-in", "oauth", "public", "updates"];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);
@@ -608,7 +611,8 @@ mod tests {
 
     #[test]
     fn every_area_of_the_api_is_open_or_closed_on_purpose() {
-        for path in crate::app::openapi().paths.paths.keys() {
+        // What is outside /v1 is closed before its area is looked at.
+        for path in crate::app::openapi().paths.paths.keys().filter(|p| p.starts_with("/v1/")) {
             let area = path.trim_start_matches("/v1/").split('/').next().unwrap();
             assert!(
                 OPEN.contains(&area) != CLOSED.contains(&area),
