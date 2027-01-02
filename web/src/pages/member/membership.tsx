@@ -32,7 +32,7 @@ function One({ m, zone }: { m: Its; zone: string }) {
   // Until the club has answered, nothing else can be asked for.
   const o = options.data, asked = useRequests().data?.some((r) => r.result_id === m.id);
   return (
-    <div className="m-two">
+    <div className="m-children">
       <Part title={m.plan}>
         <Plan m={m} more={<>
           <Fact name="Club">{m.club}</Fact>
