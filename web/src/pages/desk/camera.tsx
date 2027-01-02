@@ -57,17 +57,15 @@ export function useCamera({ stays, onRead, onAway }: { stays?: boolean; onRead: 
       video.current!.srcObject = stream;
       setOn({ facing: facingMode, next });
       const paper = document.createElement("canvas"), pen = paper.getContext("2d", { willReadFrequently: true })!;
-      let before: string | undefined, turned = false, held: string | undefined, seen = 0;
+      let before: string | undefined, at = 0, held: string | undefined, seen = 0;
       const look = () => {
         const v = video.current;
         if (gone || !v) return;
         const side = Math.min(v.videoWidth, v.videoHeight);
         if (side > 0) {
           paper.width = paper.height = Math.min(SIDE, side);
-          // Bars are read from left to right, so every second picture is looked at from the side.
-          if (turned) pen.setTransform(0, 1, -1, 0, paper.width, 0);
           pen.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, 0, 0, paper.width, paper.height);
-          const code = library.codeIn(pen.getImageData(0, 0, paper.width, paper.height));
+          const code = library.codeIn(pen.getImageData(0, 0, paper.width, paper.height), library.ANGLES[at]);
           // Bars can be misread in a blurred picture. They count once two pictures say the same.
           if (code && (code.sure || code.text === before)) {
             if (!stays) { off(); now.current.onRead(code.text); return; }
@@ -75,7 +73,7 @@ export function useCamera({ stays, onRead, onAway }: { stays?: boolean; onRead: 
             held = code.text; seen = performance.now();
             if (isNew) now.current.onRead(code.text);
           }
-          if (code) before = code.text; else turned = !turned;
+          if (code) before = code.text; else at = (at + 1) % library.ANGLES.length;
         }
         timer = window.setTimeout(look, REST);
       };
