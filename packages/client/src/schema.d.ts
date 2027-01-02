@@ -3865,6 +3865,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/enrolments/{id}/offer/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a place that is kept for somebody to the next in line at once. Whoever it was kept for goes off the waitlist and is told. Nobody is billed. */
+        post: operations["giveOfferOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/event-types": {
         parameters: {
             query?: never;
@@ -11047,7 +11064,7 @@ export interface components {
             currency: string;
             /**
              * Format: int64
-             * @description Below zero when the club owes the member.
+             * @description Below zero when the club owes the member. Without what is in `undecided_minor`.
              */
             owes_minor: number;
             /**
@@ -11057,6 +11074,11 @@ export interface components {
             pays_with?: string | null;
             /** Format: date */
             pays_with_expires_on?: string | null;
+            /**
+             * Format: int64
+             * @description Open on bills for places that ended, while the club decides what is owed for them. Nothing of it is to be paid until then.
+             */
+            undecided_minor: number;
         };
         /**
          * @description What a positive number in a balance column means.
@@ -14183,6 +14205,7 @@ export interface components {
             level?: string | null;
             /** Format: int64 */
             missed: number;
+            offer?: components["schemas"]["Offer"] | null;
             /** Format: uuid */
             offering_id: string;
             part_ids: string[];
@@ -14925,6 +14948,10 @@ export interface components {
             from_now_on?: boolean;
             /** @description How you know that it belongs there. */
             note: string;
+        };
+        GiveOn: {
+            /** @description Such as what they said on the phone. Staff only. */
+            reason: string;
         };
         GivenAgreement: {
             /** Format: date-time */
@@ -18810,6 +18837,31 @@ export interface components {
             /** @description What the previous system must go on billing them, because it is at another club. */
             stays?: string | null;
         };
+        /** @description A place that is kept for somebody on the waitlist. */
+        Offer: {
+            call?: components["schemas"]["ToCall"] | null;
+            /**
+             * Format: date-time
+             * @description Until when it is kept. Empty while the message about it waits to go out, because the day they have begins when it does.
+             */
+            kept_until?: string | null;
+            /** @description The same on the clock of the club, such as `2030-01-31T18:00`. */
+            kept_until_local?: string | null;
+            /** Format: date-time */
+            made_at: string;
+            /**
+             * @description What happens to the place then: `offered` to the next person, `desk` when somebody waits who could join and it is too close to the
+             *     start to offer it, or `free` for everybody when nobody else waits who can join. Only in the list of a program.
+             */
+            next?: string | null;
+            /** @description The message about it could not be sent or came back, so somebody should call them. */
+            not_told: boolean;
+            /**
+             * @description Who hears about it when the place goes to the next person: `them`, `other` for whoever books for them, or `nobody` when no message
+             *     can go. Only in the list of a program.
+             */
+            tells?: string | null;
+        };
         OfferedAgreement: {
             /**
              * Format: int32
@@ -18847,6 +18899,11 @@ export interface components {
             group_id: string;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: int32
+             * @description Free places that are kept for people on the waitlist, until they take them or their time is up. Nobody else gets them.
+             */
+            kept: number;
             kind: string;
             level_needed?: string | null;
             /** Format: uuid */
@@ -20577,6 +20634,11 @@ export interface components {
             ends_on?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: int32
+             * @description Places in it that are kept for people on the waitlist.
+             */
+            kept: number;
             name: string;
             /** Format: date */
             starts_on?: string | null;
@@ -24447,6 +24509,14 @@ export interface components {
              * @description Sessions in this span that begin later than now and have nobody to teach them.
              */
             uncovered: number;
+        };
+        /** @description Somebody to call about a place. */
+        ToCall: {
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description Empty when there is no number on file, neither theirs nor of anybody who books for them. */
+            phone?: string | null;
         };
         /** @description A class they are booked into today at this club. */
         TodayClass: {
@@ -39053,6 +39123,68 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    giveOfferOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GiveOn"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No place is kept for them */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
