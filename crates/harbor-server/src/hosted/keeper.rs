@@ -74,7 +74,8 @@ pub async fn keep(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
 }
 
 async fn keep_held(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
-    let day = demo::day_at(Utc::now());
+    let first: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM platform.place)").fetch_one(&main.pool).await?;
+    let day = demo::day_at(Utc::now()) - chrono::Days::new(u64::from(first));
     // Nobody else is making one now, so one still being made was cut off.
     sqlx::query("UPDATE platform.place SET state = 'ending' WHERE $1 OR state = 'making' OR state = 'taken' AND ends_at <= now()")
         .bind(afresh)
