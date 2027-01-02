@@ -7,7 +7,7 @@ import { useAddress } from "./content/data";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
 import { Addresses, Empty, Failed, Loading, More, Page, Tick } from "../ui";
-import { scheduleWords } from "./schedule/words";
+import { scheduleNote, scheduleWords } from "./schedule/words";
 
 type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
@@ -145,6 +145,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
                 <About entry={e} />
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
                 {[...detail(e), ...moneyDetail(e)].map((d) => <small key={d}><Addresses text={d} /></small>)}
+                {scheduleNote(e.action, (e.after ?? {}) as Record<string, unknown>) && <small>{scheduleNote(e.action, (e.after ?? {}) as Record<string, unknown>)}</small>}
                 {says(e.after) && <small><Addresses text={local(says(e.after)!)} /></small>}
                 {changed.map((f) => <small key={f}><Addresses text={`${fields[f] ?? f}: ${show(f, (e.before as Record<string, unknown>)?.[f])}, now ${show(f, (e.after as Record<string, unknown>)?.[f])}`} /></small>)}
                 <small className="by">By <Addresses text={by} /></small>

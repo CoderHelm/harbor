@@ -19521,8 +19521,10 @@ export interface components {
             booked_by_id?: string | null;
             /** @description Join the waitlist when it is full. */
             or_wait?: boolean;
-            /** @description It is paid outside Harbor, so no bill is made. Needs the right to bill members, and a reason. */
+            /** @description It is paid outside Harbor, so no bill is made. Needs the right to bill members, and `paid_how`. */
             outside?: boolean;
+            /** @description How it is paid outside Harbor. It is kept with the place once they have one, and lets nobody in whom the rules would not. */
+            paid_how?: string | null;
             part_ids?: string[];
             /**
              * Format: uuid
@@ -19531,7 +19533,7 @@ export interface components {
             payer_id?: string | null;
             /** Format: uuid */
             person_id: string;
-            /** @description Why staff let them in when the rules would not, or how it is paid outside Harbor. Staff only. */
+            /** @description Why staff let them in when the rules would not. Staff only. */
             reason?: string | null;
             /** @description The `seen` of the quote that was shown. When the price has changed since, nobody is enrolled. */
             seen?: string | null;
@@ -25592,6 +25594,8 @@ export interface components {
              * @description What is still to be paid.
              */
             open_minor: number;
+            /** @description How it is paid outside Harbor, as staff wrote it. */
+            paid_how?: string | null;
             payer?: string | null;
             /** Format: uuid */
             payer_id?: string | null;

@@ -49,7 +49,7 @@ export function Program() {
       </>}>
         {league && <Teams o={o} act={setDoing} />}
         <Section title={`${o.taken} of ${o.capacity} enrolled`}>
-          {o.enrolments.length ? <List label="Enrolled" rows={o.enrolments} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => [old(e), e.booked_by && `enrolled by ${e.booked_by}`].filter(Boolean).join(", ")} columns={[
+          {o.enrolments.length ? <List label="Enrolled" rows={o.enrolments} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => [old(e), e.booked_by && `enrolled by ${e.booked_by}`, e.reason && `let in: ${e.reason}`].filter(Boolean).join(", ")} columns={[
             ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
             ...(o.level_taught ? [{ name: "Level passed", cell: (e: Enrolment): ReactNode => e.level ?? <span className="quiet">None yet</span> }] : []),
             ...(bills ? [{ name: "Bill", phone: true, cell: (e: Enrolment): ReactNode => <Bill place={e.place} /> }, { name: "Payer", cell: (e: Enrolment): ReactNode => e.place?.payer_id && <Link className="link" to={`/members/${e.place.payer_id}/payments`}>{e.place.payer}</Link> }] : []),
@@ -57,7 +57,7 @@ export function Program() {
             { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
           ]} /> : <p className="quiet">Nobody yet.</p>}
         </Section>
-        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{old(e)}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span></>} columns={[
+        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{[old(e), e.reason && `let in: ${e.reason}`].filter(Boolean).join(", ")}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span></>} columns={[
           ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
           { name: "Number", cell: (e) => `Number ${o.waitlist.indexOf(e) + 1}` },
           { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <>{priced && o.taken < o.capacity && <Button small onClick={() => setDoing({ what: "enrol", who: e })}>Enroll</Button>} <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button></> },
