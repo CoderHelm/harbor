@@ -60076,6 +60076,182 @@
           }
         ]
       }
+    },
+    "/v1/members/look": {
+      "get": {
+        "operationId": "readMembersLook",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersLookOf"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveMembersLook",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveMembersLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersLookOf"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/members/look/shades": {
+      "get": {
+        "operationId": "tryMembersColor",
+        "parameters": [
+          {
+            "name": "color",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersShades"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/members/look/follow": {
+      "post": {
+        "operationId": "followMembersLook",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowMembersLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersLookOf"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/instructors/{id}/members": {
+      "get": {
+        "operationId": "readCoachCard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachCard"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveCoachCard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCoachCard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoachCard"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -68284,7 +68460,8 @@
           "sizes",
           "created_at",
           "version",
-          "used"
+          "used",
+          "shown_by"
         ],
         "properties": {
           "added_by": {
@@ -68336,6 +68513,12 @@
               "null"
             ],
             "format": "int32"
+          },
+          "shown_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -79941,6 +80124,19 @@
           },
           "time_zone": {
             "type": "string"
+          },
+          "coach_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coach_photo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -79985,6 +80181,19 @@
                   "string",
                   "null"
                 ]
+              },
+              "coach_text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coach_photo": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
               }
             }
           }
@@ -105353,6 +105562,302 @@
               "format": "uuid"
             },
             "description": "The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them."
+          }
+        }
+      },
+      "MembersShade": {
+        "type": "object",
+        "description": "The color in light or in dark.",
+        "required": [
+          "button",
+          "on_button",
+          "over",
+          "edge",
+          "link"
+        ],
+        "properties": {
+          "button": {
+            "type": "string"
+          },
+          "on_button": {
+            "type": "string"
+          },
+          "over": {
+            "type": "string"
+          },
+          "edge": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          }
+        }
+      },
+      "MembersShades": {
+        "type": "object",
+        "required": [
+          "light",
+          "dark"
+        ],
+        "properties": {
+          "light": {
+            "$ref": "#/components/schemas/MembersShade"
+          },
+          "dark": {
+            "$ref": "#/components/schemas/MembersShade"
+          }
+        }
+      },
+      "MembersLook": {
+        "type": "object",
+        "required": [
+          "coaches"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shades": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MembersShades"
+              }
+            ]
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "coaches": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MyLook": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "shades": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MembersShades"
+              }
+            ]
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "MembersLookOf": {
+        "type": "object",
+        "required": [
+          "own",
+          "look",
+          "version"
+        ],
+        "properties": {
+          "own": {
+            "type": "boolean"
+          },
+          "look": {
+            "$ref": "#/components/schemas/MembersLook"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ChosenLook": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "coaches": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SaveMembersLook": {
+        "type": "object",
+        "required": [
+          "look",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "look": {
+            "$ref": "#/components/schemas/ChosenLook"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "FollowMembersLook": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "CoachCard": {
+        "type": "object",
+        "required": [
+          "instructor_id",
+          "name",
+          "has_photo",
+          "with_photo",
+          "signs_in",
+          "yours",
+          "club_shows",
+          "version"
+        ],
+        "properties": {
+          "instructor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_photo": {
+            "type": "boolean"
+          },
+          "adult": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "agreed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "with_photo": {
+            "type": "boolean"
+          },
+          "signs_in": {
+            "type": "boolean"
+          },
+          "yours": {
+            "type": "boolean"
+          },
+          "club_shows": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SaveCoachCard": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agrees": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "with_photo": {
+            "type": "boolean"
+          },
+          "adult": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       }
