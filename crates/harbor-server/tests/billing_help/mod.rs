@@ -4,12 +4,13 @@
 use std::panic::Location;
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Days, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Duration, Months, NaiveDate, Utc};
 use harbor::app::App;
 use harbor::billing::provider::{About, Notice, Outcome, sign_demo_notice};
 use harbor::imports::run_folder;
 use harbor_core::check::Folder;
 use harbor_core::membership::What;
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -23,6 +24,15 @@ pub fn month() -> (NaiveDate, NaiveDate) {
     let today = harbor::billing::settings::today("America/New_York");
     let first = today.with_day(1).unwrap();
     (first, first + Months::new(1) - chrono::Days::new(1))
+}
+
+/// No month ends in the middle of a test: in its last minute the test waits for the next one.
+async fn month_stays() {
+    let zone = Zone::of_club("America/New_York");
+    let month = |at: DateTime<Utc>| at.with_timezone(&zone).month();
+    while month(Utc::now()) != month(Utc::now() + Duration::minutes(1)) {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 /// The n-th day of this month.
@@ -156,6 +166,7 @@ pub fn club_files(name: &str, tokens: &[&str], billed_through: NaiveDate, ends_o
 
 /// `name` keeps clubs in one database apart.
 pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
+    month_stays().await;
     let files = club_files(name, tokens, month().0 - Days::new(1), None);
     let done = run_folder(&app, &files, name, false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);

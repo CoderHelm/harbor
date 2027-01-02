@@ -1,4 +1,5 @@
 import { ADDRESS } from "../../infra/lib/releases.mjs";
+import { summary } from "../client/install.js";
 import { esc } from "../lib/html.mjs";
 
 /** The regions that are on in a new account without being asked for. */
@@ -8,6 +9,9 @@ export const REGIONS = [
   ["ap-south-1", "Asia Pacific, Mumbai"], ["ap-southeast-1", "Asia Pacific, Singapore"], ["ap-southeast-2", "Asia Pacific, Sydney"], ["ap-northeast-1", "Asia Pacific, Tokyo"], ["ap-northeast-2", "Asia Pacific, Seoul"],
 ];
 const DAYS = { daily: "Every day", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+
+/** What is chosen before anybody answers, as it is checked below. */
+const USUAL = { address: "aws", host: "", size: "0.5", standby: "off", updates: "off", stage: "prod" };
 
 const option = (value, text, chosen) => `<option value="${value}"${chosen ? " selected" : ""}>${esc(text)}</option>`;
 const answer = (name, value, title, text, on = false) => `<label class="answer"><input type="radio" name="${name}" value="${value}"${on ? " checked" : ""}><span><b>${title}</b><span>${text}</span></span></label>`;
@@ -51,11 +55,10 @@ ${answer("updates", "on", "By itself", "Once a week or every day, in the hour yo
 <div class="field"><label for="timezone">Time zone</label><input id="timezone" name="timezone" type="text" value="UTC" readonly></div></div>`)}
 ${question("Name", "", field("stage", "Install name", "Everything Harbor makes in the account starts with harbor and this name. Write another only if you install Harbor twice. It cannot be changed later.", { value: "prod", max: 15 }))}
 </form>
-<aside aria-label="Your install">
-<h2>Cost per month</h2>
-<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$11.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$4.50</dd></div></dl>
-<p class="total"><span>Fixed parts</span><span id="total">$60.10</span></p>
-<p class="small">You pay AWS. Storage and use are extra. Prices are for the region you chose, as of December 2026, before tax. <a href="/docs/costs/">How we calculate this</a></p>
+<aside aria-labelledby="your-install">
+<h2 id="your-install">Your install</h2>
+<dl id="chosen">${summary(USUAL, REGIONS[0][1]).map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
+<p class="small">You pay AWS for what Harbor uses. <a href="/docs/costs/">What AWS charges for</a></p>
 <div class="launch"><a class="button main" id="launch" target="_blank" rel="noopener noreferrer" hidden>Launch stack</a><button class="button main" id="launch-off" type="button">Launch stack</button>
 <p class="small" id="state" role="status">This button needs JavaScript. You can install from a terminal instead.</p></div>
 </aside></div>
@@ -72,16 +75,28 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 <li><h3>Tick the box about IAM</h3><p>It says <b>I acknowledge that AWS CloudFormation might create IAM resources with custom names</b>. Harbor makes a role for each of its functions, and each can reach only this install.</p></li>
 <li><h3>Press Create stack</h3><p>It takes 10 to 25 minutes, most of it waiting for the database and the address. You can close the page. AWS keeps going.</p></li>
 <li><h3>Confirm the alarms</h3><p>AWS sends an email with the subject <b>AWS Notification - Subscription Confirmation</b>. Until you follow its link, no alarm reaches you.</p></li>
-<li><h3>Open Harbor</h3><p>When the stack says <b>CREATE_COMPLETE</b>, open <b>Outputs</b> and follow <b>Address</b>. Your first password is in another email. Harbor then takes you through the rest.</p></li>
+<li><h3>Open Harbor</h3><p>When the stack says <b>CREATE_COMPLETE</b>, open <b>Outputs</b> and follow <b>Address</b>. Your first password is in another email, from <span class="whole">no-reply@verificationemail.com</span>. Harbor then takes you through the rest.</p></li>
 <li id="target" hidden><h3>Point your domain</h3><p>Add a CNAME record for your address where your domain is managed. Its value is the output <b>HostnameTarget</b>.</p></li>
 </ol>
 <p class="stops">If the stack says <b>ROLLBACK_COMPLETE</b>, see <a href="/docs/running/when-the-install-stops/">When the install stops</a>.</p></section>
 
+<section class="made"><h2 id="sign-in">How your staff sign in</h2>
+<p>Your staff sign in through Amazon Cognito in your own AWS account. The install makes it, and there is nothing to set up.</p>
+<dl><div><dt>Password</dt><dd>You invite people in Harbor under <b>Settings</b>, <b>Staff</b>. Each gets a first password by email and chooses their own.</dd></div>
+<div><dt>A second step for everyone</dt><dd>Everyone sets up an authenticator app at their first sign-in. After that they can add a passkey and use it instead.</dd></div>
+<div><dt>Your company's accounts</dt><dd>You can connect Microsoft, Okta, Google or another directory afterwards. <a href="/docs/signing-in/">How sign-in works</a></dd></div></dl></section>
+
+<section class="made"><h2 id="email">Three kinds of email</h2>
+<p>The first two work after the install. Messages to your members are set up afterwards, and AWS has to approve them, so ask early.</p>
+<dl><div><dt>Invitations and passwords</dt><dd>Amazon Cognito sends them from <span class="whole">no-reply@verificationemail.com</span>. If one is missing, look in the spam folder. Cognito sends <a href="https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html">at most 50 a day</a> for the whole AWS account, so spread the invitations if you have more staff.</dd></div>
+<div><dt>Alarms</dt><dd>Amazon SNS sends them to the email you type in <b>AdminEmail</b>, once you follow the link in its first email.</dd></div>
+<div><dt>Messages to members</dt><dd>Amazon SES sends them from your own domain. You add three records to the domain and ask AWS to let you write to everyone. AWS gives a first answer <a href="https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html">within 96 hours</a>. <a href="/docs/messages/email/">Set up email to members</a></dd></div></dl></section>
+
 <section class="made"><h2>What it makes in your account</h2>
 <dl><div><dt>Database</dt><dd>Aurora PostgreSQL, encrypted, with 35 days of backups. It has no address on the internet.</dd></div>
 <div><dt>Files</dt><dd>Two private buckets, one for your files and one for the program.</dd></div>
-<div><dt>Program</dt><dd>Lambda functions behind API Gateway and CloudFront. You pay for each request, and only the database runs all day.</dd></div>
-<div><dt>Sign-in</dt><dd>A Cognito user pool for your staff, with a second step for everybody.</dd></div>
+<div><dt>Program</dt><dd>Lambda functions behind API Gateway and CloudFront. They run when someone uses Harbor. Only the database runs all day.</dd></div>
+<div><dt>Sign-in</dt><dd>An Amazon Cognito user pool for your staff. Nobody can sign up without an invitation.</dd></div>
 <div><dt>Alarms</dt><dd>CloudWatch alarms that send an email when Harbor fails.</dd></div>
 <div><dt>Roles</dt><dd>One for each function, and one that applies updates. None can reach anything that is not Harbor's.</dd></div></dl></section>
 

@@ -856,18 +856,18 @@ test("the dashboard is one that AWS charges nothing for, and shows only what an 
   }
 });
 
-test("the docs name the number of alarms, and what AWS charges for them", () => {
+test("the docs name the number of alarms and rules, and no price of AWS", () => {
   const read = (file) => readFileSync(new URL(`../../docs/${file}`, import.meta.url), "utf8");
   const count = (...kinds) => {
     const all = of("AWS::CloudWatch::Alarm").filter(([, a]) => !a.Condition || kinds.includes(a.Condition));
     return [all.length, all.reduce((n, [, a]) => n + (a.Properties.Metrics?.filter((m) => m.MetricStat).length ?? 1), 0)];
   };
   const [alarms, numbers] = count("IsForAClub", "RunsByTheClock"), costs = read("costs.md");
-  assert.ok(costs.includes(`| ${alarms} alarms, Amazon CloudWatch |`) && costs.includes(`They look at ${numbers}, so $${(numbers / 10).toFixed(2)}.`), `${alarms} alarms on ${numbers} numbers`);
+  assert.ok(costs.includes(`| ${alarms} alarms, [Amazon CloudWatch]`) && costs.includes(`They look at ${numbers} |`), `${alarms} alarms on ${numbers} numbers`);
   const rules = (...yes) => where(t.Resources.Wall.Properties, "HasFirewall", ...yes).Rules.length;
-  assert.ok(costs.includes(`each of its ${rules("HoldsOne")} rules`) && costs.includes(`so $${5 + rules("HoldsOne")}. `) && read("demo.md").includes(`| $${5 + rules("HoldsOne", "IsDemo")}.00 |`));
-  const [database, secrets, watching] = [43.8, 0.8, numbers / 10], total = (wall) => Math.round(database + wall + secrets + watching);
-  assert.ok(costs.includes(`about **$${total(5 + rules("HoldsOne"))} a month**, and to about **$${total(7.3)}** from February 2027`));
+  assert.ok(costs.includes(`with its ${rules("HoldsOne")} rules`) && read("demo.md").includes(`with its ${rules("HoldsOne", "IsDemo")} rules`));
+  // Prices differ by region and change, so these pages link to AWS's own.
+  for (const file of ["costs.md", "demo.md", "install.md", "start/what-harbor-does.md"]) assert.doesNotMatch(read(file), /\$\d/, file);
   const [inDemo, seen] = count("MakesDatabases"), demo = read("demo.md");
-  assert.ok(demo.includes(`[${inDemo} alarms]`) && demo.includes(`look at ${seen} numbers`) && demo.includes(`| $${(seen / 10).toFixed(2)} |`), `${inDemo} alarms on ${seen} numbers`);
+  assert.ok(demo.includes(`| ${inDemo} alarms, [Amazon CloudWatch]`) && demo.includes(`They look at ${seen} |`), `${inDemo} alarms on ${seen} numbers`);
 });
