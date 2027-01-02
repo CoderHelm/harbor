@@ -10,14 +10,14 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::billing::owed::{Before, billed_before};
-use crate::db::fixed;
+use crate::db::{Held, fixed};
 use crate::error::{Error, Result};
 use crate::imports::follow;
 
 const AT_A_TIME: i64 = 500;
 
 /// Settles what was loaded from one source. False when time ran out, and then it is done again.
-pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Result<bool> {
+pub(crate) async fn settle(app: &App, source: &str, deadline: Option<Instant>, lock: &mut Held) -> Result<bool> {
     // `harbor` is the name for what is billed here.
     let called = if source == HARBOR_SOURCE { "another Harbor" } else { source };
     let mut tx = app.pool.begin().await?;
@@ -46,6 +46,9 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
     // that was turned down was billed too: what is owed for it is in the balance.
     let mut after = (Uuid::nil(), NaiveDate::MIN, NaiveDate::MIN);
     loop {
+        if !lock.still().await {
+            return Ok(false);
+        }
         let mut tx = app.pool.begin().await?;
         follow(&mut tx).await?;
         let days: Vec<(Uuid, NaiveDate, NaiveDate, String, i64)> = sqlx::query_as(
@@ -110,11 +113,17 @@ pub async fn taken_back(tx: &mut PgConnection, file: &str, source: &str) -> Resu
         "freezes" => "memberships.membership_freeze",
         _ => return Ok(()),
     };
+    // A freeze that is over costs nobody anything by staying. Without it Harbor would charge for days that are past.
+    let on = if file == "freezes" {
+        " AND (t.ends_on IS NULL OR t.ends_on >= platform.today(m.club_id) OR NOT platform.billed_by_harbor(m.club_id, a.person_id))"
+    } else {
+        ""
+    };
     let sql = format!(
         "WITH gone AS (DELETE FROM {table} t USING platform.import_record r, memberships.membership m, billing.account a
            WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND t.id = r.target_id AND m.id = t.membership_id AND a.id = m.account_id
              AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here'
-             AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id) RETURNING t.membership_id)
+             AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id){on} RETURNING t.membership_id)
          UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)) WHERE id IN (SELECT membership_id FROM gone)"
     );
     sqlx::query(fixed(sql)).bind(source).bind(file).execute(tx).await?;

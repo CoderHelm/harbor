@@ -66,6 +66,25 @@ async fn an_enrollment_has_a_place_in_every_session(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn somebody_blocked_from_booking_is_not_enrolled(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let p = program(&t, &season(&t, 5, json!({})).await, json!({})).await;
+    let kid = t.people(1, "2018-01-01", false).await[0];
+    let block = |scope: &str| {
+        format!(
+            "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), '{kid}', '{{{scope}}}', 'Took a towel', current_date - 1, '{{}}')"
+        )
+    };
+    t.sql(&block("enter")).await.unwrap();
+    t.sql(&block("book")).await.unwrap();
+    for body in [json!({ "person_id": kid }), json!({ "person_id": kid, "reason": "Only this once" })] {
+        assert_eq!(t.refused(&enrol_path(&p), body, 422).await, "Ada may not book: Took a towel");
+    }
+    t.sql("UPDATE people.block SET lifted_at = now(), lifted_by = '{}' WHERE 'book' = ANY(scope)").await.unwrap();
+    enrol(&t, &p, kid).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_name_does_not_take_a_season_back(pool: PgPool) {
     let t = Town::new(pool).await;
     let s = season(&t, 5, json!({})).await;
@@ -117,6 +136,26 @@ async fn sign_up_opens_in_three_steps(pool: PgPool) {
     let mut wrong = next.clone();
     wrong["everyone_opens_at"] = hours(-5);
     assert_eq!(t.change("PUT", &format!("/v1/seasons/{}", id(&next)), &next["version"], wrong).await.status, 422);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn sign_up_for_members_is_for_members_of_the_club(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let hours = |h: i64| json!(Utc::now() + Duration::hours(h));
+    let away = season(&t, 30, json!({ "club_id": t.other, "members_open_at": hours(-1), "everyone_opens_at": hours(48) })).await;
+    let away = program(&t, &away, json!({ "capacity": 9 })).await;
+    let here = season(&t, 30, json!({ "name": "Term here", "members_open_at": hours(-1), "everyone_opens_at": hours(48) })).await;
+    let here = program(&t, &here, json!({ "capacity": 9 })).await;
+    let (member, frozen) = (t.members(1).await[0], t.members(1).await[0]);
+    let freeze = "INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) SELECT gen_random_uuid(), membership_id, '2020-02-01' FROM memberships.membership_person WHERE person_id = $1";
+    sqlx::query(freeze).bind(frozen).execute(&t.app.pool).await.unwrap();
+    for (p, who) in [(&away, member), (&here, frozen)] {
+        assert!(t.refused(&enrol_path(p), json!({ "person_id": who }), 422).await.starts_with("Sign up for Ada opens on"));
+    }
+    enrol(&t, &here, member).await;
+    let every = "INSERT INTO access.plan_access (id, plan_id, every_club) VALUES (gen_random_uuid(), $1, true)";
+    sqlx::query(every).bind(t.plan).execute(&t.app.pool).await.unwrap();
+    enrol(&t, &away, member).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -88,6 +88,11 @@ impl Teams {
         let mut tx = self.main().begin().await?;
         // One at a time for each person, so the count holds.
         sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(db::lock_key(&format!("teams of {owner}"))).execute(&mut *tx).await?;
+        // The answer to an earlier press may have been lost. Its team is the one they want, and not an address that somebody has taken.
+        let there = "SELECT id FROM platform.team WHERE owner_email = $1 AND address = $2 AND name = $3 AND state IN ('making', 'open')";
+        if let Some((id,)) = sqlx::query_as(there).bind(&owner).bind(&address).bind(name).fetch_optional(&mut *tx).await? {
+            return Ok(id);
+        }
         let (made,): (i64,) = sqlx::query_as("SELECT count(*) FROM platform.team WHERE owner_email = $1 AND state IN ('making', 'open')")
             .bind(&owner)
             .fetch_one(&mut *tx)
@@ -235,9 +240,10 @@ impl Teams {
                 // Asked before it is saved. Asked twice it finds the account it made.
                 app.ask(asked, Question::Account { act: Act::Invite, username: row.owner_email.clone(), name: row.owner_name.clone() }).await?;
             }
-            let actor = json!({ "kind": "staff", "id": owner, "name": row.owner_name });
+            let actor = json!({ "kind": "harbor", "name": "Harbor" });
             audit(&mut own, &actor, "team.made", ("team", id), None, None, Some(json!({ "name": team.name, "address": team.origin }))).await?;
         }
+        sqlx::query("UPDATE messages.setup SET address = $1").bind(&team.origin).execute(&mut *own).await?;
         own.commit().await?;
         sqlx::query("INSERT INTO platform.team_person (team_id, email_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
             .bind(id)

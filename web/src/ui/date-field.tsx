@@ -13,11 +13,11 @@ const refuse = (day: string, { min, max, why }: Limits) => (min && day < min ? `
  * A day, typed the way people say it, or picked from a calendar. In a form, `name` sends it as 2030-01-31.
  * `known` is for days people know by heart, such as a birth date: no calendar, and it lies in the past.
  */
-export function DateField({ label, hint, error, optional, quiet, name, value, start, onChange, known, quick = [], from: given, ...limits }: Limits & {
-  label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; /** In a row of filters the label is only said, and this stands in the empty field. */ quiet?: string; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
+export function DateField({ label, hint, error, optional, name, value, start, onChange, known, quick = [], from: given, ...limits }: Limits & {
+  label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
   onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** Today at the club it is about, when that is another than the one chosen at the top. */ from?: string;
 }) {
-  const here = useToday(), from = given ?? here;
+  const from = useToday(undefined, given);
   const [own, setOwn] = useState<string | null>(start ?? null);
   const day = value === undefined ? own : value;
   const [text, setText] = useState(day ? date(day) : "");
@@ -29,15 +29,15 @@ export function DateField({ label, hint, error, optional, quiet, name, value, st
   const set = (next: string | null) => { setOwn(next); if (next !== day) onChange?.(next); };
   const write = (t: string) => { setTyped(true); setText(t); const read = readDate(t, from, known); set(read && !refuse(read, limits) ? read : null); };
   const read = text.trim() ? readDate(text, from, known) : undefined;
-  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Write a day, such as ${date("2030-01-03")}.` : refuse(read, limits);
+  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Enter a date, such as ${date("2030-01-03")}.` : refuse(read, limits);
   const choose = (next: string) => { setTyped(false); setLeft(false); setText(date(next)); set(next); };
   return (
-    <Labelled label={label} optional={optional} quiet={quiet !== undefined} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? `Such as ${date("1990-01-03")}.` : undefined)}>
+    <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? `Such as ${date("1990-01-03")}.` : undefined)}>
       {(its) => (
         <>
           <span className="date-field" ref={wrap}>
             <input
-              {...its} placeholder={quiet} value={text} autoComplete="off" spellCheck={false} onChange={(e) => write(e.target.value)}
+              {...its} value={text} autoComplete="off" spellCheck={false} onChange={(e) => write(e.target.value)}
               onBlur={() => { setLeft(true); if (read && !refuse(read, limits)) { setTyped(false); setText(date(read)); } }}
               onFocus={() => setLeft(false)}
               onKeyDown={(e) => { if (e.key === "ArrowDown" && e.altKey && !known) { e.preventDefault(); setOpen(true); } }}
@@ -61,7 +61,7 @@ const firstDay = () => {
 const dayName = (n: number, width: "short" | "long") => new Intl.DateTimeFormat(undefined, { weekday: width, timeZone: "UTC" }).format(Date.UTC(1970, 0, 4 + n));
 
 /** Arrows move a day or a week, Page Up and Page Down a month, Home and End to the ends of the week. */
-function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...limits }: Limits & { at: React.RefObject<HTMLElement | null>; day: string; chosen: string | null; today: string; onChoose: (day: string) => void; onClose: () => void; onLeave: () => void }) {
+export function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...limits }: Limits & { at: React.RefObject<HTMLElement | null>; day: string; chosen: string | null; today: string; onChoose: (day: string) => void; onClose: () => void; onLeave: () => void }) {
   const [hand, setHand] = useState(day);
   const moved = useRef(true);
   const id = useId();
@@ -81,8 +81,8 @@ function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...
   const days = Array.from({ length: 42 }, (_, n) => addDays(begin, n));
   const weeks = [0, 7, 14, 21, 28, 35].map((n) => days.slice(n, n + 7)).filter((w) => w.some((d) => d.slice(0, 7) === hand.slice(0, 7)));
   return (
-    <Pop at={at} onClose={onLeave} role="dialog" aria-label="Choose a day" className="calendar" onKeyDown={press} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) onLeave(); }}>
-      <header><IconButton icon="back" label="The month before" onClick={() => setHand(addMonths(hand, -1))} /><h3 id={id} aria-live="polite">{month(hand, true)}</h3><IconButton icon="next" label="The month after" onClick={() => setHand(addMonths(hand, 1))} /></header>
+    <Pop at={at} onClose={onLeave} role="dialog" aria-label="Choose a date" className="calendar" onKeyDown={press} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) onLeave(); }}>
+      <header><IconButton icon="back" label="Previous month" onClick={() => setHand(addMonths(hand, -1))} /><b id={id} aria-live="polite">{month(hand, true)}</b><IconButton icon="next" label="Next month" onClick={() => setHand(addMonths(hand, 1))} /></header>
       <table role="grid" aria-labelledby={id} ref={box}>
         <thead><tr>{[0, 1, 2, 3, 4, 5, 6].map((n) => <th key={n} scope="col" abbr={dayName((week + n) % 7, "long")}>{dayName((week + n) % 7, "short").slice(0, 2)}</th>)}</tr></thead>
         <tbody>

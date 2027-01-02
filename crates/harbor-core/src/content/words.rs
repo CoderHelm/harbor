@@ -30,14 +30,13 @@ pub struct Change {
 pub fn say(field: &Field, value: Option<&Value>, names: &Names) -> Option<String> {
     let Some(value) = value else {
         // Leaving clubs out is a choice in itself.
-        return (field.kind == FieldType::Clubs).then(|| "Every club".into());
+        return (field.kind == FieldType::Clubs).then(|| "All clubs".into());
     };
     let choice = |v: &Value| v.as_str().map(|v| field.options.iter().find(|o| o.value == v).map_or(v, |o| o.label.as_str()).to_string());
     let name = |v: &Value| v.as_str().and_then(|v| v.parse::<Uuid>().ok()).map(|id| names.get(&id).cloned().unwrap_or_else(|| "something removed".into()));
     let list = |f: &dyn Fn(&Value) -> Option<String>| value.as_array().map(|all| all.iter().filter_map(f).collect::<Vec<_>>().join(", "));
     match field.kind {
         FieldType::Text | FieldType::LongText | FieldType::Date | FieldType::Time => value.as_str().map(Into::into),
-        FieldType::Slug => value.as_str().map(|path| format!("/{path}")),
         FieldType::Rich => Some(rich::plain(value)),
         FieldType::Number => value.as_i64().map(|n| match field.unit.as_deref() {
             Some(unit) if n == 1 => format!("1 {}", unit.strip_suffix('s').unwrap_or(unit)),

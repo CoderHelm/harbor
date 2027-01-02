@@ -12,19 +12,17 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::changes::{can_undo, earliest_end, holder};
+use super::changes::{can_undo, earliest_end, holder, on_no_bill};
 use super::effect::{Outlook, outlook};
+use super::rules::{FreezeTerms, LeavingTerms, Rules};
 use super::store::{self, Record};
-use super::terms;
 use super::words::{Names, describe};
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::billing::ahead;
+use crate::companies::SEEN_BY;
 use crate::error::{Error, Problem, Result};
-use crate::history::reading::newest;
-use crate::history::words::areas;
 use crate::people;
-use crate::schedule::time;
 
 #[derive(Serialize, ToSchema)]
 pub struct HeldBy {
@@ -67,6 +65,8 @@ pub struct HeldPrice {
     pub for_a_while: bool,
     pub note: Option<String>,
     pub approved_by: Option<String>,
+    /// The published versions it was taken from, the plan's own price first.
+    pub versions: Vec<Uuid>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -76,15 +76,6 @@ pub struct HeldShare {
     pub basis_points: u32,
     pub from: NaiveDate,
     pub to: Option<NaiveDate>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct HeldStop {
-    /// `cancel`, `buy_out`, `cool_off` or `freeze`.
-    pub kind: String,
-    pub by: String,
-    pub at: DateTime<Utc>,
-    pub reason: Option<String>,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -99,6 +90,8 @@ pub struct MembershipEntry {
     pub title: String,
     pub text: String,
     pub reason: Option<String>,
+    /// The reason that was chosen from the list. Missing when none was recorded.
+    pub reason_name: Option<String>,
     /// Who did it. "Harbor" when it happened by itself.
     pub by: String,
     pub at: DateTime<Utc>,
@@ -140,9 +133,10 @@ pub struct HeldMembership {
     pub earliest_end: NaiveDate,
     /// The last day it can be taken back at no cost, while there is one.
     pub cool_off_until: Option<NaiveDate>,
+    /// The kinds of freeze the rules offer today.
+    pub freeze_kinds: Vec<FreezeTerms>,
+    pub leaving: LeavingTerms,
     pub outlook: Outlook,
-    /// Who ended it, or froze it, when it stands so and Harbor knows.
-    pub stopped: Option<HeldStop>,
     pub people: Vec<HeldBy>,
     pub prices: Vec<HeldPrice>,
     pub freezes: Vec<HeldFreeze>,
@@ -194,9 +188,11 @@ pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<
             })
             .map(|c| c.id)
             .collect();
-        out.extend(entries(&r, &names)?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
+        let once: Vec<Uuid> =
+            r.changes.iter().filter(|c| matches!(c.details.0, What::BuyOut { .. } | What::Freeze { once_on: Some(_), .. })).map(|c| c.id).collect();
+        out.extend(entries(&r, &names, &HashSet::new())?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
             let mut again = e.state == "scheduled" || !matches!(e.kind.as_str(), "cool_off" | "freeze" | "end_addon" | "end_share");
-            if e.kind == "buy_out" {
+            if once.contains(&e.id) {
                 let done = billed.contains(&format!("once:{}", e.id));
                 e.text = format!("{} {}", e.text, if done { "Harbor has billed this." } else { "Nobody has billed this yet." });
                 again = !done;
@@ -207,7 +203,7 @@ pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<
     Ok(out)
 }
 
-fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
+fn entries(r: &Record, names: &Names, on_no_bill: &HashSet<Uuid>) -> Result<Vec<MembershipEntry>> {
     let built = r.built()?;
     let plan = |on: NaiveDate| built.life.term_on(on).plan.clone();
     let by = |v: &Value| v["name"].as_str().unwrap_or("Harbor").to_string();
@@ -228,12 +224,13 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
                 title,
                 text,
                 reason: Some(c.reason.clone()),
+                reason_name: c.reason_name.clone(),
                 by: by(&c.made_by),
                 at: c.made_at,
                 state: if c.state == "scheduled" && idle.is_some() { "passed_over".into() } else { c.state.clone() },
                 why_not: idle.filter(|_| c.state != "undone"),
                 undone_by: c.undone_by.as_ref().map(by),
-                can_undo: can_undo(r, c),
+                can_undo: can_undo(r, c, on_no_bill),
                 waived: c.waived,
                 plan: Some(plan(c.effective_on)),
             }
@@ -251,6 +248,7 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
             title: "Join".into(),
             text: format!("{} at {}.", r.start.terms[0].plan, names.of(r.start.terms[0].club_id)),
             reason: r.row.began_reason.clone(),
+            reason_name: None,
             by: by(who),
             at,
             state: if r.row.starts_on > r.today { "scheduled" } else { "done" }.into(),
@@ -270,6 +268,7 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
             title: if r.row.starts_on > r.today { "Starts" } else { "Started" }.into(),
             text: format!("{} at {}.", r.start.terms[0].plan, names.of(r.start.terms[0].club_id)),
             reason: None,
+            reason_name: None,
             by: "Moved in".into(),
             at: r.row.starts_on.and_hms_opt(12, 0, 0).unwrap_or_default().and_utc(),
             state: if r.row.starts_on > r.today { "scheduled" } else { "done" }.into(),
@@ -295,6 +294,7 @@ fn by_itself(r: &Record, planned: &[MembershipEntry]) -> Result<Vec<MembershipEn
         title: title.into(),
         text,
         reason: None,
+        reason_name: None,
         by: "Harbor".into(),
         at: Utc::now(),
         state: "scheduled".into(),
@@ -345,29 +345,21 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
         let approvers: Vec<Uuid> = life.prices.iter().chain(&life.extras).filter_map(|p| p.approved_by).collect();
         let approvers: std::collections::HashMap<Uuid, String> =
             sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE id = ANY($1)").bind(approvers).fetch_all(&mut *db).await?.into_iter().collect();
-        let all = entries(r, &names)?;
-        let state = life.state_on(r.today);
-        let stops: &[&str] = match state {
-            harbor_core::membership::State::Ended => &["cancel", "buy_out", "cool_off"],
-            harbor_core::membership::State::Frozen => &["freeze"],
-            _ => &[],
-        };
-        let stopped = all.iter().filter(|e| stops.contains(&e.kind.as_str()) && e.state == "done").max_by_key(|e| e.at).map(|e| HeldStop {
-            kind: e.kind.clone(),
-            by: e.by.clone(),
-            at: e.at,
-            reason: e.reason.clone(),
-        });
-        let mut ahead: Vec<MembershipEntry> = all.into_iter().filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today).collect();
+        let mut ahead: Vec<MembershipEntry> = entries(r, &names, &on_no_bill(db, &[r.row.id]).await?)?
+            .into_iter()
+            .filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today)
+            .collect();
         ahead.extend(by_itself(r, &ahead)?);
         ahead.sort_by_key(|e| e.on);
+        let state = life.state_on(r.today);
         let ended = state == harbor_core::membership::State::Ended;
-        let allows = terms::of(db, term.plan_id, term.club_id, r.today).await?;
+        let rules = Rules::of(db, r, term.plan_id, term.club_id, &term.currency, r.today).await?;
         let bought = match (r.row.how.as_deref(), r.row.began_at) {
             (Some("joined"), Some(at)) => store::today_in(&r.row.time_zone, at),
             _ => r.row.starts_on,
         };
-        let cool_off = bought + chrono::Duration::days(allows.cool_off_days);
+        let leaving = rules.leaving();
+        let cool_off = bought + chrono::Duration::days(leaving.cooling_days);
         let next = ahead::of(db, &r.known_as(&built.life)).await?.next;
         let price = |p: &harbor_core::membership::Price, for_a_while: bool| HeldPrice {
             from: p.from,
@@ -378,6 +370,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             for_a_while,
             note: p.note.clone(),
             approved_by: p.approved_by.and_then(|a| approvers.get(&a).cloned()),
+            versions: p.versions.clone(),
         };
         out.push(HeldMembership {
             id: r.row.id,
@@ -399,10 +392,11 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             price_minor: life.price_on(life.ends_on.map_or(day, |e| day.min(e))),
             covers: term.covers,
             notice_days: term.notice_days,
-            earliest_end: earliest_end(raw, r.today),
+            earliest_end: earliest_end(raw, r.today, &leaving),
             cool_off_until: (!ended && r.today <= cool_off).then_some(cool_off),
+            freeze_kinds: if ended { Vec::new() } else { rules.freezes() },
+            leaving,
             outlook: outlook(&life, r.today, next),
-            stopped,
             people: shown
                 .people
                 .iter()
@@ -502,8 +496,9 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let records = of_person(&mut db, id, clubs).await?;
     let names = Names::load(&mut db, &records).await?;
     let (mut ahead, mut past) = (Vec::new(), Vec::new());
+    let open = on_no_bill(&mut db, &records.iter().map(|r| r.row.id).collect::<Vec<_>>()).await?;
     for r in &records {
-        let all = entries(r, &names)?;
+        let all = entries(r, &names, &open)?;
         let (later, before): (Vec<_>, Vec<_>) = all.into_iter().partition(|e| e.on >= r.today && matches!(e.state.as_str(), "scheduled" | "passed_over"));
         ahead.extend(by_itself(r, &later)?);
         ahead.extend(later);
@@ -512,7 +507,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let given_back = store::given_back(&mut db, &records).await?;
     let names = Names::load(&mut db, &given_back).await?;
     for r in &given_back {
-        past.extend(entries(r, &names)?.into_iter().filter(|e| e.kind != "start").map(|mut e| {
+        past.extend(entries(r, &names, &HashSet::new())?.into_iter().filter(|e| e.kind != "start").map(|mut e| {
             if matches!(e.state.as_str(), "scheduled" | "passed_over") {
                 e.state = "passed_over".into();
                 e.why_not = e.why_not.or(Some("It was given back to the other system before.".into()));
@@ -523,24 +518,57 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     // One that was sold here began that way, whatever is known of it since.
     let joined: HashSet<Uuid> = past.iter().filter(|e| e.kind == "join").map(|e| e.id).collect();
     past.retain(|e| e.kind != "start" || !joined.contains(&e.id));
-    // Changes to a membership are told above, with whether they can be undone.
-    let actions: Vec<&str> = areas().into_iter().filter(|a| a.0 == "people.read").flat_map(|a| a.1).collect();
-    let home: Option<String> = sqlx::query_scalar("SELECT c.time_zone FROM people.person p JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1")
-        .bind(id)
-        .fetch_optional(&mut *db)
-        .await?;
-    for l in newest(&mut db, id, &actions, 200).await? {
-        let zone = l.time_zone.as_deref().or(home.as_deref()).map_or(Ok(chrono_tz::UTC), time::zone)?;
+    #[derive(FromRow)]
+    struct Logged {
+        id: Uuid,
+        occurred_at: DateTime<Utc>,
+        on: NaiveDate,
+        actor: Value,
+        action: String,
+        before: Option<Value>,
+        after: Option<Value>,
+    }
+    let logged: Vec<Logged> = sqlx::query_as(
+        "SELECT l.id, l.occurred_at, coalesce(platform.local(l.occurred_at, c.zone_moments, c.zone_offsets), l.occurred_at AT TIME ZONE 'UTC')::date AS on, l.actor, l.action, l.before, l.after
+         FROM platform.audit_log l LEFT JOIN platform.club c ON c.id = (SELECT home_club_id FROM people.person WHERE id = $1)
+         WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
+           AND (split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') OR (l.action = 'member.signed_out' AND l.subject_type = 'person')) ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    for l in logged {
+        let after = l.after.unwrap_or_default();
+        let (title, text) = match l.action.as_str() {
+            "person.created" => ("Added", String::new()),
+            "person.updated" => {
+                let was = l.before.unwrap_or_default();
+                let word = |v: &Value| v.as_str().filter(|s| !s.is_empty()).unwrap_or("empty").to_string();
+                let said = after.as_object().into_iter().flatten().map(|(k, v)| format!("{}: {}, now {}", k.replace('_', " "), word(&was[k]), word(v)));
+                ("Details changed", said.collect::<Vec<_>>().join(". "))
+            }
+            "person.adult_said" => {
+                let title = match after["adult_said"].as_bool() {
+                    Some(true) => "Said they are an adult",
+                    Some(false) => "Said they are a child",
+                    None => "Took back whether they are an adult",
+                };
+                (title, after["reason"].as_str().unwrap_or_default().to_string())
+            }
+            "member.signed_out" => ("Signed out everywhere", String::new()),
+            _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),
+        };
         past.push(MembershipEntry {
             id: l.id,
             membership_id: None,
             version: None,
-            kind: l.subject_type,
-            on: time::local(zone, l.occurred_at).date(),
-            title: l.title,
-            text: l.details.join(". "),
-            reason: l.reason,
-            by: l.by,
+            kind: l.action.split('.').next().unwrap_or_default().into(),
+            on: l.on,
+            title: title.into(),
+            text,
+            reason: after["reason"].as_str().map(Into::into),
+            reason_name: None,
+            by: l.actor["name"].as_str().unwrap_or("Harbor").into(),
             at: l.occurred_at,
             state: "done".into(),
             why_not: None,
@@ -561,6 +589,7 @@ pub struct Upcoming {
     pub entry: MembershipEntry,
     pub person_id: Option<Uuid>,
     pub person: Option<String>,
+    pub club_id: Uuid,
     pub club: String,
 }
 
@@ -590,10 +619,30 @@ pub struct Ahead {
     pub limit: Option<i64>,
 }
 
+/// Planned changes in words, in the order they are given in: the id of each, and the membership it is for.
+pub(super) async fn told(db: &mut PgConnection, wanted: &[(Uuid, Uuid)]) -> Result<Vec<Upcoming>> {
+    let mut ids: Vec<Uuid> = wanted.iter().map(|w| w.1).collect();
+    ids.sort();
+    ids.dedup();
+    let records = store::load(db, &ids, Utc::now()).await?;
+    let names = Names::load(db, &records).await?;
+    let mut by_id = std::collections::HashMap::new();
+    let open = on_no_bill(db, &ids).await?;
+    for r in &records {
+        let life = r.built()?.life;
+        for entry in entries(r, &names, &open)? {
+            let person_id = holder(r, &life.trimmed());
+            let (person, club_id) = (person_id.map(|p| names.of(p).into()), r.row.club_id);
+            by_id.insert(entry.id, Upcoming { entry, person_id, person, club_id, club: names.of(club_id).into() });
+        }
+    }
+    Ok(wanted.iter().filter_map(|w| by_id.remove(&w.0)).collect())
+}
+
 /// Every planned change, soonest first.
 #[utoipa::path(get, path = "/v1/membership-changes", operation_id = "listUpcomingChanges", tag = "Memberships", params(Ahead), responses((status = 200, body = UpcomingPage)))]
 pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ahead>) -> Result<Json<UpcomingPage>> {
-    let clubs = caller.clubs("memberships.read")?;
+    let clubs = overlap(caller.clubs("memberships.read")?, caller.clubs_of(SEEN_BY)?);
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let after = match q.after.as_deref().map(|a| a.split_once('_').and_then(|(d, i)| Some((d.parse::<NaiveDate>().ok()?, i.parse::<Uuid>().ok()?)))) {
         None => None,
@@ -618,19 +667,7 @@ pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ah
     let more = found.len() as i64 > limit;
     found.truncate(limit as usize);
     let next = found.last().filter(|_| more).map(|f| format!("{}_{}", f.1, f.0));
-    let mut ids: Vec<Uuid> = found.iter().map(|f| f.2).collect();
-    ids.sort();
-    ids.dedup();
-    let records = store::load(&mut db, &ids, Utc::now()).await?;
-    let names = Names::load(&mut db, &records).await?;
-    let mut by_id = std::collections::HashMap::new();
-    for r in &records {
-        let life = r.built()?.life;
-        for entry in entries(r, &names)? {
-            let person_id = holder(r, &life.trimmed());
-            by_id.insert(entry.id, Upcoming { entry, person_id, person: person_id.map(|p| names.of(p).into()), club: names.of(r.row.club_id).into() });
-        }
-    }
+    let changes = told(&mut db, &found.iter().map(|f| (f.0, f.2)).collect::<Vec<_>>()).await?;
     let kinds = sqlx::query_as(
         "SELECT c.kind, count(*) AS count FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id
          WHERE c.state = 'scheduled' AND m.state <> 'ended' AND ($1::uuid IS NULL OR m.club_id = $1) AND ($2::uuid[] IS NULL OR m.club_id = ANY($2)) GROUP BY c.kind ORDER BY count DESC, c.kind",
@@ -639,17 +676,7 @@ pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ah
     .bind(&clubs)
     .fetch_all(&mut *db)
     .await?;
-    let changes = found.iter().filter_map(|f| by_id.remove(&f.0)).collect();
     Ok(Json(UpcomingPage { changes, next, kinds }))
-}
-
-#[derive(Serialize, FromRow, ToSchema)]
-pub struct FreezeKind {
-    pub code: String,
-    pub name: String,
-    pub has_fee: bool,
-    pub counts: bool,
-    pub backdate_days: i32,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -679,20 +706,30 @@ pub struct KnownAddon {
 /// What staff choose from when they change a membership.
 #[derive(Serialize, ToSchema)]
 pub struct Choices {
-    pub freeze_kinds: Vec<FreezeKind>,
     pub price_reasons: Vec<PriceReason>,
+    /// Why somebody leaves or freezes.
+    pub reasons: Vec<ChangeReason>,
     pub approvers: Vec<Approver>,
     pub addons: Vec<KnownAddon>,
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ChangeReason {
+    /// Send this as `reason_id`.
+    pub id: Uuid,
+    pub name: String,
+    pub for_leaving: bool,
+    pub for_freezing: bool,
 }
 
 #[utoipa::path(get, path = "/v1/membership-choices", operation_id = "readMembershipChoices", tag = "Memberships", responses((status = 200, body = Choices)))]
 pub async fn choices(State(app): State<App>, caller: Caller) -> Result<Json<Choices>> {
     caller.need_any(&["memberships.read"])?;
     Ok(Json(Choices {
-        freeze_kinds: sqlx::query_as("SELECT code, name, has_fee, counts, backdate_days FROM memberships.freeze_kind ORDER BY position, code")
+        price_reasons: sqlx::query_as("SELECT code, name, is_free FROM memberships.price_reason WHERE by_hand ORDER BY position, code")
             .fetch_all(&app.pool)
             .await?,
-        price_reasons: sqlx::query_as("SELECT code, name, is_free FROM memberships.price_reason WHERE by_hand ORDER BY position, code")
+        reasons: sqlx::query_as("SELECT id, name, for_leaving, for_freezing FROM memberships.reason WHERE offered ORDER BY sort, name")
             .fetch_all(&app.pool)
             .await?,
         approvers: sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE disabled_at IS NULL ORDER BY name, id").fetch_all(&app.pool).await?,

@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{Datelike, Days, Months, NaiveDate};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::reading::{self, AuditEntry, AuditFind, AuditPage};
+use super::reading::{self, AuditEntry, AuditFind, AuditPage, Sight};
 use super::words;
 use crate::app::App;
 use crate::auth::Caller;
@@ -49,7 +50,7 @@ pub struct AuditFilter {
 
 #[derive(Debug, PartialEq, Serialize, ToSchema)]
 pub struct AuditChoiceOf {
-    /// `person_id`, `by`, `staff_user` or `api_key`.
+    /// The filter to send it in: `person_id`, `subject_id` or `by`.
     pub field: String,
     pub value: Uuid,
     pub label: String,
@@ -179,10 +180,11 @@ const THINGS: &[(&str, &[&str])] = &[
     ("membership", &["membership", "memberships", "contract", "contracts"]),
     ("refund", &["refund", "refunds", "refunded", "refunding"]),
     ("payment", &["payment", "payments", "paid", "pay", "charge", "charged", "charges"]),
+    ("method", &["card", "cards", "method", "methods"]),
     ("invoice", &["invoice", "invoices", "bill", "bills", "billed", "invoiced"]),
     ("credit", &["credit", "credits", "credited"]),
     ("gift", &["gift"]),
-    ("debt", &["debt", "debts"]),
+    ("debt", &["debt", "debts", "balance", "balances", "unpaid"]),
     ("run", &["run", "runs"]),
     ("price", &["price", "prices", "raise", "raised", "increase", "increases", "increased"]),
     ("booking", &["booking", "bookings", "booked", "book", "waitlist", "reservation", "reservations"]),
@@ -190,7 +192,13 @@ const THINGS: &[(&str, &[&str])] = &[
     ("program", &["program", "programs", "season", "seasons", "enrollment", "enrollments", "enrolled", "league", "team", "teams"]),
     ("instructor", &["instructor", "instructors", "coach", "coaches", "trainer", "trainers", "cover"]),
     ("room", &["room", "rooms", "space", "spaces", "rental", "rentals"]),
-    ("content", &["content", "draft", "drafts", "page", "pages", "website", "news", "release", "releases"]),
+    ("content", &["content", "draft", "drafts", "release", "releases"]),
+    ("document", &["document", "documents", "waiver", "waivers", "signature", "signatures"]),
+    ("health", &["health"]),
+    ("message", &["message", "messages"]),
+    ("entry", &["door", "doors", "entry", "entries", "visit", "visits", "pass", "passes"]),
+    ("drawer", &["drawer", "drawers", "cash"]),
+    ("stock", &["stock", "item", "items"]),
     ("image", &["image", "images", "picture", "pictures", "photo", "photos"]),
     ("plan", &["plan", "plans"]),
     ("access", &["access", "role", "roles", "permission", "permissions", "admin", "administrator", "invited", "invite", "manager"]),
@@ -520,8 +528,7 @@ fn read(question: &str, all: &[Name], today: NaiveDate, decimals: u32) -> Read {
             Kind::Club => "club_id",
             _ if acts(n) || (doing && n.kind == Kind::Member) => "by",
             Kind::Member => "person_id",
-            Kind::Staff => "staff_user",
-            Kind::Key => "api_key",
+            Kind::Staff | Kind::Key => "subject_id",
         };
         let [one] = who[..] else {
             let choices = who.iter().take(8).map(|n| AuditChoiceOf { field: field(n).into(), value: n.id, label: n.text.clone() }).collect();
@@ -537,12 +544,12 @@ fn read(question: &str, all: &[Name], today: NaiveDate, decimals: u32) -> Read {
                 r.find.by = Some(one.id);
                 r.shown.push(show("by", &one.text));
             }
-            kind @ ("person_id" | "staff_user" | "api_key") if about.is_none() => {
+            kind @ ("person_id" | "subject_id") if about.is_none() => {
                 about = Some(one.kind);
                 if kind == "person_id" {
                     r.find.person_id = Some(one.id);
                 } else {
-                    (r.find.subject_type, r.find.subject_id) = (Some(kind.into()), Some(one.id));
+                    r.find.subject_id = Some(one.id);
                 }
                 r.shown.push(show("about", &one.text));
             }
@@ -618,16 +625,16 @@ pub struct AuditAnswer {
     pub page: AuditPage,
 }
 
-fn answer(asks: Asks, first: Option<&AuditEntry>, asked: Option<&str>, home: chrono_tz::Tz) -> Result<Option<String>> {
-    let Some(e) = first else { return Ok((asks != Asks::What).then(|| "Nothing like that was written down.".into())) };
+fn answer(asks: Asks, first: Option<&AuditEntry>, asked: Option<&str>, home: Zone) -> Result<Option<String>> {
+    let Some(e) = first else { return Ok((asks != Asks::What).then(|| "Harbor found no record of that.".into())) };
     let zone = reading::clock(asked, e, home)?;
     let at = time::local(zone, e.occurred_at).format("%Y-%m-%d at %H:%M");
     Ok(match asks {
         Asks::Who => Some(format!("{}, on {at}", e.by)),
         Asks::When => Some(format!("On {at}, by {}", e.by)),
         Asks::Why => Some(match &e.reason {
-            Some(why) => format!("\u{201c}{why}\u{201d}, written by {} on {at}", e.by),
-            None => format!("No reason was written down. {} did it, on {at}", e.by),
+            Some(why) => format!("\u{201c}{why}\u{201d}, by {} on {at}", e.by),
+            None => format!("{} did it on {at}, and gave no reason", e.by),
         }),
         Asks::What => None,
     })
@@ -637,32 +644,26 @@ fn answer(asks: Asks, first: Option<&AuditEntry>, asked: Option<&str>, home: chr
 #[utoipa::path(get, path = "/v1/audit-log/ask", operation_id = "askAuditLog", tag = "Audit", params(AuditQuestion),
     responses((status = 200, body = AuditAnswer), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQuestion>) -> Result<Json<AuditAnswer>> {
-    let clubs = caller.clubs("audit.read")?;
+    let sight = Sight::of(&caller)?;
+    let clubs = &sight.clubs;
     let question = q.q.trim();
     if question.is_empty() || question.chars().count() > 300 {
         return Err(Error::invalid("q", "Ask in up to 300 characters."));
     }
     let mut db = app.pool.acquire().await?;
-    let mut all = Vec::new();
-    let sql = "SELECT 'staff', id, name FROM platform.staff_user UNION ALL SELECT 'key', id, name FROM platform.api_key
-               UNION ALL SELECT 'club', id, name FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)";
-    let rows: Vec<(String, Uuid, String)> = sqlx::query_as(sql).bind(&clubs).fetch_all(&mut *db).await?;
-    for (kind, id, text) in rows {
-        let kind = match kind.as_str() {
-            "staff" => Kind::Staff,
-            "key" => Kind::Key,
-            _ => Kind::Club,
-        };
-        all.push(Name { kind, id, text });
-    }
+    let doers = reading::doers(&mut db, clubs.as_deref()).await?;
+    let mut all: Vec<Name> = doers.into_iter().map(|d| Name { kind: if d.key { Kind::Key } else { Kind::Staff }, id: d.id, text: d.name }).collect();
+    let here: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)").bind(clubs).fetch_all(&mut *db).await?;
+    all.extend(here.into_iter().map(|(id, text)| Name { kind: Kind::Club, id, text }));
     if let Ok(known) = caller.clubs("people.read") {
         // Every word, and every two or three beside each other, could be a last name.
         let said: Vec<String> = Text::new(question).0.into_iter().map(|w| w.plain).collect();
         let runs: Vec<String> = (1..=3).flat_map(|n| said.windows(n).map(|w| w.join(" ")).collect::<Vec<_>>()).collect();
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, first_name || ' ' || last_name FROM people.person WHERE merged_into IS NULL AND people.at_clubs(id, $2)
-               AND (lower(last_name) = ANY($1) OR lower(first_name) = ANY($1))
-             ORDER BY (lower(last_name) = ANY($1) AND lower(first_name) = ANY($1)) DESC, status = 'active' DESC, id LIMIT 200",
+            "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.listed l JOIN people.person p ON p.id = l.id
+             WHERE (l.last_name = ANY($1) OR l.first_name = ANY($1)) AND people.at_clubs(l.id, $2)
+             ORDER BY (l.last_name = ANY($1) AND l.first_name = ANY($1)) DESC, l.state = 'active' DESC, l.id LIMIT 200",
         )
         .bind(runs)
         .bind(known)
@@ -674,13 +675,13 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
     let currency: Option<String> = sqlx::query_scalar(
         "SELECT currency::text FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) GROUP BY currency ORDER BY count(*) DESC LIMIT 1",
     )
-    .bind(&clubs)
+    .bind(clubs)
     .fetch_optional(&mut *db)
     .await?;
     let decimals = harbor_core::money::decimals(currency.as_deref().unwrap_or("USD"));
     let mut r = read(question, &all, time::today(home), decimals);
     r.find.time_zone = q.time_zone;
-    let page = reading::page(&mut db, &caller, r.find.clone(), 200).await?;
+    let page = reading::page(&mut db, &sight, r.find.clone(), 200).await?;
     // Nothing is answered while it is not known who was meant.
     let answer = if r.unsure.is_empty() { answer(r.asks, page.entries.first(), r.find.time_zone.as_deref(), home)? } else { None };
     Ok(Json(AuditAnswer { answer, find: r.find, shown: r.shown, unsure: r.unsure, missed: r.missed, page }))
@@ -730,7 +731,7 @@ mod tests {
     #[test]
     fn who_gave_access_and_what_someone_did() {
         let r = of("who gave Priya access");
-        assert_eq!((r.find.subject_type.as_deref(), r.find.subject_id, r.find.what.as_deref()), (Some("staff_user"), Some(PRIYA), Some("access give")));
+        assert_eq!((r.find.subject_id, r.find.what.as_deref()), (Some(PRIYA), Some("access give")));
         let r = of("What did Noor do yesterday?");
         assert_eq!((r.asks, r.find.by, r.find.from, r.find.to, r.find.what), (Asks::What, Some(NOOR), date("2030-01-15"), date("2030-01-15"), None));
         let r = of("when did Grace Lin cancel Wren Holt's membership");

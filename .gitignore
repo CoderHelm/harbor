@@ -1,6 +1,12 @@
 /target
 node_modules
 /web/dist
+/packages/*/dist
+/packages/react/elements
+/examples/club-site/dist
+/examples/club-site/shots
+/examples/club-site/test-results
+/examples/club-site/playwright-report
 /web/test-results
 /web/shots
 /web/playwright-report
@@ -17,3 +23,4 @@ node_modules
 __pycache__
 /dist
 /infra/dist
+own-sign-in.key

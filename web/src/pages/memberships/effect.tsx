@@ -6,17 +6,20 @@ import { type Outlook, price } from "./data";
 
 type Payment = NonNullable<Outlook["next_payment"]>;
 
-/** The next sum, and what it is made of when that is more than one plain price. */
-export function NextPayment({ of: p, currency }: { of: Payment; currency: string }) {
-  const plain = p.parts.length === 1 && !p.parts[0]!.days && !p.parts[0]!.company_minor;
+/** The next sum, and what it is made of when that is more than one plain price. What a company pays comes on top, by its name where it is known. */
+export function NextPayment({ of: p, currency, plan, company = "the company" }: { of: Payment; currency: string; /** Anything else that is paid for is named. */ plan?: string; company?: string }) {
+  const one = p.parts.length === 1 && !p.parts[0]!.days ? p.parts[0]! : undefined, plain = one && !one.company_minor && (!plan || one.text === plan);
+  if (one && !plain && !one.company_minor) return <>{money(p.amount_minor, currency)} on {date(p.on)}<small>{local(one.text)}</small></>;
+  if (one && one.company_minor > 0) return <>{money(p.amount_minor, currency)} on {date(p.on)}<small>{company[0]!.toUpperCase() + company.slice(1)} pays {money(one.company_minor, currency)}</small></>;
   return (
     <>
       {money(p.amount_minor, currency)} on {date(p.on)}
       {!plain && p.parts.map((x, n) => (
         <small key={n}>
-          {local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}: {money(x.amount_minor, currency)}{x.company_minor > 0 && `, the company pays ${money(x.company_minor, currency)}`}
+          {local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}: {money(x.amount_minor, currency)}{x.company_minor > 0 && `, ${company} pays ${money(x.company_minor, currency)}`}
         </small>
       ))}
+      {p.tax_included_minor != null && <small>Includes {money(p.tax_included_minor, currency)} tax</small>}
     </>
   );
 }
@@ -43,8 +46,9 @@ export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
   if (e.paid_ahead_minor < 0) rows.push(["More on the next bill", `${money(-e.paid_ahead_minor, currency)}, for days billed already`]);
   if (e.paid_elsewhere_minor) rows.push([e.paid_elsewhere_minor > 0 ? "To give back by hand" : "To take by hand", `${money(Math.abs(e.paid_elsewhere_minor), currency)}, for days that another system billed`]);
   rows.push(["Next payment", next ? <><NextPayment of={next} currency={currency} />{moved && <small>It was {money(was.amount_minor, currency)} on {date(was.on)}.</small>}</> : "None"]);
+  if (e.no_way_to_pay) rows.push(["Payment method", <Problem key="method">{local(e.no_way_to_pay)}</Problem>]);
   if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);
   if (e.set_aside.length) rows.push(["Will not happen", <Lines key="aside">{e.set_aside.map((s) => `${s.title} on ${date(s.on)}. ${local(s.why)}`)}</Lines>]);
   if (e.terms.length) rows.push(["Terms", <Lines key="terms">{e.terms.map((t) => (t.ok ? local(t.text) : <Problem key={t.text}>{local(t.text)}</Problem>))}</Lines>]);
-  return <Effect><Facts rows={rows} /></Effect>;
+  return <>{e.current_system && <p>{local(e.current_system)}</p>}<Effect><Facts rows={rows} /></Effect></>;
 }

@@ -173,7 +173,8 @@ impl Town {
     /// Puts a session into the past, as if the time had gone by.
     pub async fn went_by(&self, session: &Value) {
         let sql = format!(
-            "UPDATE bookings.session SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour', on_date = (now() - interval '2 hours')::date WHERE id = '{}'",
+            "UPDATE bookings.session s SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour', on_date = ((now() - interval '2 hours') AT TIME ZONE c.time_zone)::date
+             FROM platform.club c WHERE c.id = s.club_id AND s.id = '{}'",
             id(session)
         );
         self.sql(&sql).await.unwrap();

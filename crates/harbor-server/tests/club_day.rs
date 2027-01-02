@@ -8,8 +8,9 @@ mod town;
 use std::fs::{read_dir, read_to_string};
 use std::path::{Path, PathBuf};
 
-use chrono::{Days, Months, NaiveDate, Utc};
+use chrono::{Datelike, Days, Months, NaiveDate, Utc};
 use common::club::*;
+use harbor::demo;
 use harbor::imports::{read_own, run_folder};
 use harbor_core::bring;
 use serde_json::{Value, json};
@@ -33,6 +34,7 @@ on_both_sides! {
     the_day_of_a_club
     a_debt_moves_on_the_clubs_day
     a_company_stops_paying_after_the_clubs_day
+    a_company_counts_what_holds_today
     an_agreement_may_end_today_and_no_sooner
     a_price_rises_tomorrow_at_the_soonest
     a_payer_is_eighteen_on_the_day
@@ -44,10 +46,14 @@ on_both_sides! {
     a_pack_can_be_used_to_the_end_of_its_last_day
     a_program_called_off_ends_the_day_before
     a_payer_is_asked_about_to_the_end_of_their_last_day
+    an_instructor_is_qualified_to_the_end_of_the_last_day
+    a_membership_ends_soon_until_its_last_day_is_over
+    a_month_counts_who_started_up_to_today
+    the_stories_of_the_demo_are_told_on_the_clubs_day
 }
 
 fn today(zone: &str) -> NaiveDate {
-    Utc::now().with_timezone(&zone.parse::<chrono_tz::Tz>().unwrap()).date_naive()
+    Utc::now().with_timezone(&zone.parse::<harbor_core::zone::Zone>().unwrap()).date_naive()
 }
 
 /// Both clubs in one time zone, and the day it is there.
@@ -64,6 +70,13 @@ async fn sql(c: &Club, text: String) {
 async fn ok(c: &Club, method: &str, path: &str, version: Option<i64>, body: Value) -> Value {
     let r = c.send(method, path, version, body).await;
     assert!(r.status.is_success(), "{path} {} {}", r.status, r.body);
+    r.body
+}
+
+/// Sells at the price that is shown first.
+async fn sold(c: &Club, ask: Value) -> Value {
+    let r = c.sell(ask).await;
+    assert_eq!(r.status, 201, "{}", r.body);
     r.body
 }
 
@@ -115,7 +128,7 @@ async fn a_company_stops_paying_after_the_clubs_day(pool: PgPool, zone: &str) {
     let (agreement, path) = company(&c, day).await;
     ok(&c, "POST", &format!("{path}/people"), None, json!({ "people": [{ "person_id": ADA }] })).await;
     let ask = json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": ADA, "payer_id": ADA, "starts_on": day, "agreement_id": agreement["id"], "reason": "Through work" });
-    let held = ok(&c, "POST", "/v1/memberships", None, ask).await;
+    let held = sold(&c, ask).await;
     let list = c.desk.get(&path).await.body;
     let place = &list["people"][0];
     ok(&c, "POST", &format!("/v1/company-people/{}/leave", place["id"].as_str().unwrap()), place["version"].as_i64(), json!({})).await;
@@ -123,6 +136,30 @@ async fn a_company_stops_paying_after_the_clubs_day(pool: PgPool, zone: &str) {
     assert_eq!(held["shares"][0]["to"], json!(day), "today is the last day they share: {held}");
     let left: NaiveDate = sqlx::query_scalar("SELECT left_on FROM people.company_employee").fetch_one(&c.pool).await.unwrap();
     assert_eq!(left, day);
+}
+
+async fn a_company_counts_what_holds_today(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    let (agreement, path) = company(&c, day).await;
+    ok(&c, "POST", &format!("{path}/people"), None, json!({ "people": [{ "person_id": ADA }] })).await;
+    let ask = json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": ADA, "payer_id": ADA, "starts_on": day, "agreement_id": agreement["id"], "reason": "Through work" });
+    sold(&c, ask).await;
+    let billing = common::with_key(&c.app, &["billing.read", "people.read"]).await;
+    let counts = async || {
+        let (one, all, paying) = (c.desk.get(&path).await.body, c.desk.get("/v1/companies").await.body, billing.get("/v1/billing/companies").await.body);
+        assert_eq!((&all[0]["shares"], &all[0]["agreements"]), (&one["shares"], &one["agreements"]));
+        let plan = one["people"][0]["plan"].is_string();
+        (one["shares"].as_i64().unwrap(), one["agreements_list"][0]["used_by"].as_i64().unwrap(), paying[0]["members"].as_i64().unwrap(), plan)
+    };
+    let (before, after) = (day - Days::new(1), day + Days::new(1));
+    for (from, to, held) in [(day, day, 1), (day, after, 1), (before, before, 0), (after, after, 0)] {
+        sql(&c, format!("UPDATE memberships.membership_share SET starts_on = '{from}', ends_on = '{to}'")).await;
+        assert_eq!(counts().await, (held, held, held, to >= day), "from {from} to {to}");
+    }
+    for (last, still) in [(day, 1), (before, 0)] {
+        sql(&c, format!("UPDATE people.company_agreement SET ends_on = '{last}'")).await;
+        assert_eq!(c.desk.get(&path).await.body["agreements"], still, "to {last}");
+    }
 }
 
 async fn an_agreement_may_end_today_and_no_sooner(pool: PgPool, zone: &str) {
@@ -155,7 +192,7 @@ async fn a_payer_is_eighteen_on_the_day(pool: PgPool, zone: &str) {
     born(day + Days::new(1)).await;
     no(&c, "POST", "/v1/memberships", None, ask.clone(), "under 18").await;
     born(day).await;
-    ok(&c, "POST", "/v1/memberships", None, ask).await;
+    sold(&c, ask).await;
 }
 
 async fn a_right_holds_from_its_first_day_to_its_last(pool: PgPool, zone: &str) {
@@ -188,7 +225,7 @@ async fn a_block_holds_to_the_end_of_its_last_day(pool: PgPool, zone: &str) {
     until(day).await;
     no(&c, "POST", "/v1/memberships", None, ask.clone(), "blocked from buying").await;
     until(day - Days::new(1)).await;
-    ok(&c, "POST", "/v1/memberships", None, ask).await;
+    sold(&c, ask).await;
 }
 
 async fn a_person_and_a_household_begin_today(pool: PgPool, zone: &str) {
@@ -208,7 +245,10 @@ async fn a_freeze_that_is_brought_along_is_settled_today(pool: PgPool, zone: &st
     let files = common::folder(&[
         ("clubs", &format!("id,name,time_zone,currency,country\nC1,Tidewater North,{zone},USD,US\n")),
         ("plans", "id,name,billing_cadence\nL1,One Club,monthly\n"),
-        ("memberships", "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\nM1,L1,C1,P1,frozen,2024-01-01,49.00,USD\n"),
+        (
+            "memberships",
+            "id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\nM1,L1,C1,P1,frozen,2024-01-01,2024-01-31,49.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id\nMP1,M1,P1\n"),
         ("freezes", "id,membership_id,starts_on\nF1,M1,2024-02-01\n"),
     ]);
@@ -315,9 +355,108 @@ async fn a_payer_is_asked_about_to_the_end_of_their_last_day(pool: PgPool, zone:
     assert!(!left.contains(&ben) && left.contains(&ADA.parse().unwrap()));
 }
 
+async fn an_instructor_is_qualified_to_the_end_of_the_last_day(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    let desk = common::with_key(&c.app, &["schedule.read"]).await;
+    let (kind, class) = (Uuid::now_v7(), Uuid::now_v7());
+    sql(&c, format!(
+        "INSERT INTO bookings.qualification_kind (id, name) VALUES ('{kind}', 'Ride');
+         WITH g AS (INSERT INTO bookings.activity_group (id, name) VALUES (gen_random_uuid(), 'Riding') RETURNING id),
+           r AS (INSERT INTO bookings.booking_rule (id, name) VALUES (gen_random_uuid(), 'Riding') RETURNING id)
+         INSERT INTO bookings.activity (id, group_id, rule_id, kind, name, minutes, capacity, qualification_id) SELECT '{class}', g.id, r.id, 'class', 'Ride 45', 45, 9, '{kind}' FROM g, r;
+         INSERT INTO bookings.instructor (id, name) VALUES ('{class}', 'Maya');
+         INSERT INTO bookings.instructor_club (instructor_id, club_id) VALUES ('{class}', '{NORTH}');
+         INSERT INTO bookings.instructor_qualification (id, instructor_id, qualification_id, expires_on) VALUES (gen_random_uuid(), '{class}', '{kind}', '{day}')"
+    ))
+    .await;
+    // At North, and wherever: the picker, and both filters of the list.
+    let found = async || {
+        let mut all = Vec::new();
+        for club in [Some(NORTH), None] {
+            let (at, scope) = (club.map(|c| format!("&club_id={c}")).unwrap_or_default(), club.map(|c| format!("&scope=club:{c}")).unwrap_or_default());
+            let rows = desk.get(&format!("/v1/find/coaches?activity_id={class}{at}")).await.body["rows"].clone();
+            all.push(rows[0]["group"] == "likely");
+            for asked in [format!("qualification_id:any:{kind}"), format!("activity_id:any:{class}")] {
+                let rows = desk.get(&format!("/v1/instructors/page?where={asked}{scope}")).await.body["rows"].clone();
+                all.push(rows.as_array().unwrap().len() == 1);
+            }
+        }
+        all
+    };
+    assert_eq!(found().await, [true; 6]);
+    // Next door, on the other side of the day line, changes nothing for North.
+    let other = if zone == AHEAD { BEHIND } else { AHEAD };
+    sql(&c, format!("UPDATE platform.club SET time_zone = '{other}' WHERE id = '{SOUTH}'")).await;
+    assert_eq!(found().await, [true; 6]);
+    sql(&c, format!("UPDATE platform.club SET time_zone = '{zone}'; UPDATE bookings.instructor_qualification SET expires_on = '{}'", day - Days::new(1))).await;
+    assert_eq!(found().await, [false; 6]);
+}
+
+async fn a_membership_ends_soon_until_its_last_day_is_over(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    sql(&c, format!("UPDATE people.person SET home_club_id = '{NORTH}' WHERE id = '{ADA}'")).await;
+    let held = c.old(SOLO, ADA, 4900, -400, None).await;
+    for (ends, soon) in [(day, true), (day - Days::new(1), false), (day + Days::new(30), true), (day + Days::new(31), false)] {
+        sql(&c, format!("UPDATE memberships.membership SET ends_on = '{ends}' WHERE id = '{held}'")).await;
+        for club in ["", format!("&club_id={NORTH}").as_str()] {
+            let found = c.desk.get(&format!("/v1/people?standing=ending_soon{club}")).await.body.to_string();
+            assert_eq!(found.contains(ADA), soon, "{ends} {club} {found}");
+        }
+        for at in ["", format!("?scope=club:{NORTH}").as_str()] {
+            let counted = c.desk.get(&format!("/v1/overview{at}")).await.body["totals"]["ending_soon"].as_i64();
+            assert_eq!(counted, Some(soon as i64), "{ends} {at}");
+        }
+    }
+}
+
+async fn a_month_counts_who_started_up_to_today(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    let held = c.old(SOLO, ADA, 4900, -400, None).await;
+    for (starts, counted) in [(day, 1), (day + Days::new(1), 0)] {
+        sql(&c, format!("UPDATE memberships.membership SET starts_on = '{starts}' WHERE id = '{held}'")).await;
+        let months = c.desk.get("/v1/overview").await.body["months"].clone();
+        let months = months.as_array().unwrap();
+        assert_eq!((months.len(), &months[11]["month"]), (12, &json!(day.with_day(1).unwrap())));
+        assert_eq!(months.iter().map(|m| m["started"].as_i64().unwrap()).sum::<i64>(), counted, "{starts}");
+    }
+}
+
+async fn the_stories_of_the_demo_are_told_on_the_clubs_day(pool: PgPool, zone: &str) {
+    let (app, day) = (common::app(pool.clone()), today(zone));
+    let mut files = demo::tidewater(400, false, day);
+    let clubs = String::from_utf8(files["clubs.csv"].clone()).unwrap();
+    let moved = ["America/New_York", "America/Chicago", "America/Denver"].iter().fold(clubs, |all, here| all.replace(here, zone));
+    files.insert("clubs.csv".into(), moved.into_bytes());
+    let import = run_folder(&app, &files, "Tidewater demo", false, &json!({ "kind": "command", "name": "Test" })).await.unwrap();
+    assert_eq!(import.state, "done", "{:?}", import.failure);
+    harbor::content::demo::prices(&app).await.unwrap();
+    harbor::demo_memberships::more(&app, false).await.unwrap();
+
+    // Each was asked for on a day at the club, and begins so many days after it.
+    let asked: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT DISTINCT n.reason, n.effective_on - platform.local(n.made_at, c.zone_moments, c.zone_offsets)::date
+         FROM memberships.membership_change n JOIN memberships.membership m ON m.id = n.membership_id JOIN platform.club c ON c.id = m.club_id
+         WHERE n.reason IN ('Asked at the desk', 'Promised when the pool was closed', 'Working abroad for a month') ORDER BY 1, 2",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let asked: Vec<_> = asked.iter().map(|(why, after)| (why.as_str(), *after)).collect();
+    assert_eq!(asked, [("Asked at the desk", 0), ("Promised when the pool was closed", 0), ("Working abroad for a month", 42)]);
+    let others: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT DISTINCT * FROM (SELECT 'agreement', starts_on - $1::date FROM people.company_agreement UNION ALL SELECT 'block', starts_on - $1::date FROM people.block
+           UNION ALL SELECT 'increase', effective_on - $1::date FROM memberships.price_increase) x (what, after) ORDER BY 1",
+    )
+    .bind(day)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(others, [("agreement".to_string(), -400), ("block".to_string(), -3), ("increase".to_string(), 54)]);
+}
+
 #[sqlx::test]
 async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
-    let (mut c, day) = there(pool, AHEAD).await;
+    let (c, day) = there(pool, AHEAD).await;
     sqlx::query("UPDATE platform.club SET time_zone = $1 WHERE id = $2::uuid").bind(BEHIND).bind(SOUTH).execute(&c.pool).await.unwrap();
     let earliest = today(BEHIND);
     assert!(earliest < day);
@@ -328,16 +467,7 @@ async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     // Eighteen today at the club they pay.
     sqlx::query("UPDATE people.person SET birth_date = $1 WHERE id = $2::uuid").bind(day - Months::new(18 * 12)).bind(CAM).execute(&c.pool).await.unwrap();
     let ask = |holder: &str, payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": holder, "payer_id": payer, "starts_on": day, "reason": "Walked in" });
-    ok(&c, "POST", "/v1/memberships", None, ask(CAM, CAM)).await;
-
-    // Ada paid for Ben in a membership that ended yesterday at its club, while it is still that day elsewhere.
-    let theirs = c.old(FAMILY, ADA, 12900, -400, None).await;
-    sql(&c, format!("INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on) VALUES (gen_random_uuid(), '{theirs}', '{BEN}', 'covered', '2024-01-01')")).await;
-    sql(&c, format!("UPDATE memberships.membership SET ends_on = '{earliest}' WHERE id = '{theirs}'")).await;
-    c.desk = common::with_key(&c.app, harbor::auth::PERMISSIONS).await;
-    no(&c, "POST", "/v1/memberships", None, ask(BEN, ADA), "do not pay for this person yet").await;
-    sql(&c, format!("UPDATE memberships.membership SET ends_on = '{day}' WHERE id = '{theirs}'")).await;
-    ok(&c, "POST", "/v1/memberships", None, ask(BEN, ADA)).await;
+    sold(&c, ask(CAM, CAM)).await;
 
     // A right to book holds until its last day is over everywhere.
     sql(&c, format!("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, ends_on) VALUES (gen_random_uuid(), '{ADA}', '{DOT}', 'guardian', '{{book_for}}', '{earliest}')")).await;
@@ -345,25 +475,98 @@ async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     assert!(harbor::schedule::rules::books_for(&mut db, ADA.parse().unwrap(), DOT.parse().unwrap()).await.unwrap());
 }
 
+/// The day each increase was made on, in the file of price increases: one for every club, then one for North.
+async fn increases_made(c: &Club, at: &str) -> Vec<String> {
+    let boss = common::Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
+    for club in [None, Some(NORTH)] {
+        let rise = json!({ "plan_id": FAMILY, "club_id": club, "effective_on": Utc::now().date_naive() + Days::new(40), "how": "to", "amount": 14900, "reason": "Costs" });
+        let made = boss.post("/v1/price-increases", rise).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+    }
+    sql(c, format!("UPDATE memberships.price_increase SET created_at = '{at}'")).await;
+    let file = common::list_file(&c.app, &boss, json!({ "list": "price-increases", "sort": "club", "columns": ["club", "created"] })).await;
+    assert_eq!((file[0][1].as_str(), file[1][0].as_str(), file[2][0].as_str()), ("Made on", "All clubs", "Tidewater North"));
+    file[1..].iter().map(|line| line[1].clone()).collect()
+}
+
+/// Two people in a course that begins in four days, which is when it is spoken of: one since eight yesterday evening, one since nine this morning.
+async fn who_is_told_of_a_course(pool: PgPool, zone: &str) {
+    let (t, day) = town(pool, zone).await;
+    let first = day + Days::new(4);
+    let season = json!({ "club_id": t.club, "kind": "term", "name": "Term", "starts_on": first, "ends_on": first + Days::new(27), "state": "published" });
+    let season = t.made("/v1/seasons", season).await;
+    let program = json!({ "season_id": season["id"], "activity_id": t.class, "name": "Splash", "capacity": 5, "waitlist_size": 2, "state": "published" });
+    let program = t.made("/v1/programs", program).await;
+    let people = t.people(2, "1990-05-06", false).await;
+    let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
+    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "version": 0 });
+    assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
+    t.sql("UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await.unwrap();
+    for (who, since) in people.iter().zip([format!("{} 20:00", day - Days::new(1)), format!("{day} 09:00")]) {
+        t.sql(&format!(
+            "INSERT INTO bookings.enrolment (id, offering_id, person_id, state, created_at)
+             SELECT gen_random_uuid(), '{}', '{who}', 'enrolled', platform.moment('{since}', zone_moments, zone_offsets) FROM platform.club WHERE id = '{}'",
+            id(&program),
+            t.club
+        ))
+        .await
+        .unwrap();
+    }
+    for _ in 0..2 {
+        t.app.run(harbor::app::Job::Remind, None).await.unwrap();
+    }
+    let told: Vec<Value> = t.events("enrolment.starts_soon").await.into_iter().map(|e| e["person_id"].clone()).collect();
+    assert_eq!(told, [json!(people[0])], "once, and not on the day somebody joins");
+}
+
+#[sqlx::test]
+async fn whoever_joined_a_course_yesterday_evening_is_told_when_it_begins(pool: PgPool) {
+    who_is_told_of_a_course(pool, "America/New_York").await;
+}
+
+#[sqlx::test]
+async fn whoever_joined_a_course_this_morning_is_not_told_the_same_day(pool: PgPool) {
+    who_is_told_of_a_course(pool, "Pacific/Auckland").await;
+}
+
+#[sqlx::test]
+async fn an_increase_made_in_the_evening_is_of_that_day(pool: PgPool) {
+    let (c, _) = there(pool, "America/New_York").await;
+    // Where it is already the next day, an increase for every club stays on the earlier one.
+    sqlx::query("UPDATE platform.club SET time_zone = $1 WHERE id = $2::uuid").bind(AHEAD).bind(SOUTH).execute(&c.pool).await.unwrap();
+    assert_eq!(increases_made(&c, "2025-03-05T01:00:00Z").await, ["2025-03-04", "2025-03-04"], "8 PM on March 4 in New York");
+}
+
+#[sqlx::test]
+async fn an_increase_made_in_the_morning_ahead_of_utc_is_of_the_new_day(pool: PgPool) {
+    let (c, _) = there(pool, "Pacific/Auckland").await;
+    assert_eq!(increases_made(&c, "2025-03-04T20:00:00Z").await, ["2025-03-05", "2025-03-05"], "9 AM on March 5 in Auckland");
+}
+
 /// Where the day in UTC is right, and words of the line: what only counts, lists or warns ahead,
-/// pretend data and the days of a provider. No words means the whole file.
+/// pretend data and the days of a provider. No words means the whole file. On the pages it is a time that already is the club's own, or the first ten of a list.
 const UTC_IS_FINE: &[(&str, &[&str])] = &[
-    ("src/billing/accounts.rs", &["(SELECT s.membership_id FROM memberships.membership_share s", "UNION SELECT s.membership_id FROM billing.split s"]),
     ("src/billing/matching.rs", &["let since = to.map_or("]),
     ("src/billing/provider/demo.rs", &[]),
     ("src/billing/provider/stripe.rs", &["DateTime::from_timestamp("]),
-    ("src/companies.rs", &[") AS shares", ") AS agreements", ") AS used_by", "JOIN memberships.membership_share s ON s.membership_id = ms.id"]),
-    ("src/demo_memberships.rs", &[]),
-    ("src/hosted/front.rs", &["demo::old_system("]),
+    ("src/demo_large.sql", &[]),
     ("src/hosted/keeper.rs", &[]),
-    ("src/main.rs", &["moving::example("]),
-    ("src/moves/demo.rs", &[]),
-    ("src/overview.rs", &[]),
-    ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),
-    ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),
-    ("src/schedule/demo.rs", &[]),
+    ("src/main.rs", &["demo::tidewater(", "moving::example(", "chrono::Local::now()"]),
+    ("src/people.rs", &["Duration::hours(14)"]),
+    // Days that are over everywhere with room to spare, and a day for when there is no club at all.
+    ("src/reports/mend.rs", &["let today = now.date_naive();"]),
+    ("src/reports/overview.rs", &["c.today).max().unwrap_or_else("]),
+    ("src/reports/span.rs", &["let over = today.unwrap_or_else("]),
+    ("src/reports/staying.rs", &["c.1).min().unwrap_or_else("]),
+    ("src/reports/sums.rs", &["let today = now.date_naive();", "Duration::days(OVER + now.timestamp()", "(now.date_naive() - once_more(now))"]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
+    ("web/src/pages/desk/front.tsx", &["all.slice(0, 10).map("]),
+    ("web/src/pages/schedule/calendar/time-grid.tsx", &["now.slice(0, 10)"]),
+    ("web/src/pages/schedule/calendar/work.tsx", &["localOf("]),
+    ("web/src/pages/schedule/plan.ts", &["local.slice(0, 10)"]),
+    ("web/src/pages/schedule/programs.tsx", &["at?.slice(0, 10)"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),
+    ("migrations/0028_one_home.sql", &["current_date) FROM platform.club c"]),
 ];
 
 fn files(folder: &Path, out: &mut Vec<PathBuf>) {
@@ -373,31 +576,60 @@ fn files(folder: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A moment is made a day without asking where. On a page that is its text cut to the first ten letters.
+fn in_utc(name: &str, line: &str) -> bool {
+    if name.starts_with("web/") {
+        let cut = |(at, _): (usize, &str)| !line[..at].ends_with("_local") && !line[..at].ends_with(".toISOString()");
+        return line.contains("new Date().toISOString().slice(0, 10)") || line.match_indices(".slice(0, 10)").any(cut);
+    }
+    let a_time = ["current_date", "_at::date", "_at)::date", "now()::date"].iter().any(|w| line.to_lowercase().contains(w));
+    a_time || line.contains(".date_naive()") && !line.contains(".with_timezone(")
+}
+
+#[test]
+fn a_day_in_utc_is_seen_in_every_form() {
+    for (name, line, seen) in [
+        ("src/a.rs", "x.created_at::date < x.first", true),
+        ("src/a.rs", "min(x.created_at)::date", true),
+        ("src/a.rs", "platform.local(x.created_at, c.zone_moments, c.zone_offsets)::date", false),
+        ("src/a.rs", "a.created_at.date_naive()", true),
+        ("src/a.rs", "now.with_timezone(&zone).date_naive()", false),
+        ("web/src/a.tsx", "date(r.created_at.slice(0, 10))", true),
+        ("web/src/a.tsx", "date((r.finished_at ?? r.created_at).slice(0, 10))", true),
+        ("web/src/a.tsx", "new Date().toISOString().slice(0, 10)", true),
+        ("web/src/a.tsx", "[s.starts_local.slice(0, 10), s.created_at.slice(0, 10)]", true),
+        ("web/src/a.tsx", "date(s.starts_local.slice(0, 10))", false),
+        ("web/src/a.tsx", "new Date(+d + 864e5).toISOString().slice(0, 10)", false),
+    ] {
+        assert_eq!(in_utc(name, line), seen, "{line}");
+    }
+}
+
 #[test]
 fn nothing_new_goes_by_the_day_in_utc() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut all = Vec::new();
     files(&here.join("src"), &mut all);
     files(&here.join("migrations"), &mut all);
+    files(&here.join("../../web/src"), &mut all);
     all.sort();
     let mut new = Vec::new();
     for path in all {
-        let name = path.strip_prefix(here).unwrap().display().to_string();
+        let name = path.strip_prefix(here).unwrap().display().to_string().replace("../", "");
         // A migration that was applied is never changed.
         if name.strip_prefix("migrations/").is_some_and(|n| n < "0026") {
             continue;
         }
         let fine = UTC_IS_FINE.iter().find(|f| f.0 == name).map(|f| f.1);
         for (n, line) in read_to_string(&path).unwrap_or_default().lines().enumerate() {
-            let in_utc = line.to_lowercase().contains("current_date") || (line.contains(".date_naive()") && !line.contains(".with_timezone("));
-            if in_utc && !fine.is_some_and(|words| words.is_empty() || words.iter().any(|w| line.contains(w))) {
+            if in_utc(&name, line) && !fine.is_some_and(|words| words.is_empty() || words.iter().any(|w| line.contains(w))) {
                 new.push(format!("{name}:{}: {}", n + 1, line.trim()));
             }
         }
     }
     assert!(
         new.is_empty(),
-        "These go by the day in UTC, which is another day than the club's for some hours of every day:\n{}\nIn SQL write platform.today(club_id), in Rust crate::db::today(db, Some(club)). About no club in particular: NULL or None, the earliest day at any club, and never for money. Where UTC is right, add the line to UTC_IS_FINE in tests/club_day.rs.",
+        "These go by the day in UTC, which is another day than the club's for some hours of every day:\n{}\nIn SQL write platform.today(club_id), in Rust crate::db::today(db, Some(club)). About no club in particular: NULL or None, the earliest day at any club, and never for money. On a page useDay or dayAt of web/src/club.ts. Where UTC is right, add the line to UTC_IS_FINE in tests/club_day.rs.",
         new.join("\n")
     );
 }

@@ -1,16 +1,16 @@
 //! What people at Tidewater asked for lately, what is planned, and the companies that help pay.
 //! It goes through the same steps as the desk, so nothing here could not have happened.
 
-use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
-use serde_json::json;
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::ensure_staff;
 use crate::change::audit;
+use crate::db::today;
 use crate::demo::DESK;
-use crate::demo_staff::who;
 use crate::error::{Error, Result};
 use crate::memberships::{changes, increases, settle};
 
@@ -23,9 +23,17 @@ pub async fn more(app: &App, staff: bool) -> Result<()> {
         return Ok(());
     }
     let maya = if staff { Some(ensure_staff(&mut *app.pool.acquire().await?, "maya.lund@tidewater.example.com", "Maya Lund").await?) } else { None };
-    sqlx::query("UPDATE memberships.policy SET buy_out_percent = 50, freeze_fee_minor = 1500, freeze_most_days = 90 WHERE plan_id IS NULL AND club_id IS NULL")
-        .execute(&app.pool)
-        .await?;
+    // What a freeze and leaving early cost at Tidewater, since before these stories began.
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by)
+         SELECT gen_random_uuid(), v.item_id, v.number + 1, v.title, v.body || r.more, v.clubs, 'import', v.written_by, v.published_by
+         FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id LEFT JOIN memberships.freeze_kind k ON k.item_id::text = v.body ->> 'freeze_kind'
+         JOIN (VALUES ('cancel_policy', NULL, '{\"early_percent\": 50}'::jsonb),
+           ('freeze_policy', 'ordinary', '{\"days_a_year\": 90, \"monthly_fee\": {\"amount_minor\": 1500, \"currency\": \"USD\"}}')) r (kind, code, more)
+           ON r.kind = i.kind AND r.code IS NOT DISTINCT FROM k.code",
+    )
+    .execute(&app.pool)
+    .await?;
     // Works out where every membership stands before anyone asks for anything.
     settle::run(app, Utc::now(), None).await?;
     companies(&app.pool).await?;
@@ -36,11 +44,15 @@ pub async fn more(app: &App, staff: bool) -> Result<()> {
     increase(&app.pool).await
 }
 
+fn who(name: &str) -> Value {
+    json!({ "kind": "staff", "name": name })
+}
+
 /// Live memberships in a fixed order, so the same people have the same story every time.
 async fn on_plan(db: &PgPool, plan: &str, state: &str, most: i64) -> Result<Vec<Uuid>> {
     let rows: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT m.id FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.import_record r ON r.target_id = m.id AND r.file = 'memberships'
-         WHERE p.name = $1 AND m.state = $2 AND m.ends_on IS NULL AND m.starts_on < current_date - 60 ORDER BY r.source_key LIMIT $3",
+         WHERE p.name = $1 AND m.state = $2 AND m.ends_on IS NULL AND m.starts_on < platform.today(m.club_id) - 60 ORDER BY r.source_key LIMIT $3",
     )
     .bind(plan)
     .bind(state)
@@ -58,14 +70,26 @@ struct Ask {
     reason: &'static str,
     /// Days from the day it was asked.
     on: u64,
-    change: serde_json::Value,
+    change: Value,
+}
+
+/// So many days ago at the club of a membership, by the clock there, and the day it was.
+async fn back(db: &PgPool, membership: Uuid, days: i64) -> Result<(DateTime<Utc>, NaiveDate)> {
+    Ok(sqlx::query_as(
+        "SELECT platform.moment(t.at, c.zone_moments, c.zone_offsets), t.at::date FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id
+         CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets) - make_interval(days => $2::int) AS at) t WHERE m.id = $1",
+    )
+    .bind(membership)
+    .bind(days)
+    .fetch_one(db)
+    .await?)
 }
 
 /// One that no longer fits is left out. Which ones fit depends on the day the clubs are invented.
 async fn ask(app: &App, a: Ask) -> Result<()> {
-    let then: DateTime<Utc> = Utc::now() - Duration::days(a.ago);
+    let (then, asked_on) = back(&app.pool, a.id, a.ago).await?;
     let mut body = a.change;
-    let day = |n: u64| (then.date_naive() + Days::new(n)).to_string();
+    let day = |n: u64| (asked_on + Days::new(n)).to_string();
     body["on"] = json!(day(a.on));
     if let Some(n) = body["until"].as_u64() {
         body["until"] = json!(day(n));
@@ -195,7 +219,7 @@ async fn holder(db: &PgPool, membership: Uuid) -> Result<Uuid> {
 pub const WAITING: [&str; 3] = ["Marguerite van der Heijden", "Bo Ek", "Ignacio Larkspur"];
 
 async fn companies(db: &PgPool) -> Result<()> {
-    let today = Utc::now().date_naive();
+    let today = today(&mut *db.acquire().await?, None).await?;
     let names = [
         (
             "Gannet Ferries",
@@ -274,8 +298,9 @@ async fn companies(db: &PgPool) -> Result<()> {
                 if let Some((id,)) = membership {
                     let body: changes::NewChange =
                         serde_json::from_value(json!({ "kind": "start_share", "agreement_id": agreement, "reason": format!("Works for {name}") }))?;
+                    let (then, _) = back(db, id, 20 - n as i64).await?;
                     let mut tx = db.begin().await?;
-                    match changes::make_at(&mut tx, &actor, id, &body, Utc::now() - Duration::days(20 - n as i64)).await {
+                    match changes::make_at(&mut tx, &actor, id, &body, then).await {
                         Ok(_) => tx.commit().await?,
                         Err(Error::Told(_)) => {}
                         Err(e) => return Err(e),
@@ -292,20 +317,22 @@ async fn twice(db: &PgPool) -> Result<()> {
     type Someone = (Uuid, String, String, Option<NaiveDate>, Option<Uuid>);
     let first: Option<Someone> = sqlx::query_as(
         "SELECT p.id, p.first_name, p.last_name, p.birth_date, p.home_club_id FROM people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people'
-         JOIN people.person_contact c ON c.person_id = p.id AND c.kind = 'email' WHERE p.birth_date < current_date - interval '25 years' ORDER BY r.source_key OFFSET 6 LIMIT 1",
+         JOIN people.person_contact c ON c.person_id = p.id AND c.kind = 'email' WHERE p.birth_date < platform.today(NULL) - interval '25 years' ORDER BY r.source_key OFFSET 6 LIMIT 1",
     )
     .fetch_optional(db)
     .await?;
     let Some((id, first, last, born, club)) = first else { return Ok(()) };
     let again = Uuid::now_v7();
-    sqlx::query("INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id, joined_on) VALUES ($1, $2, $3, $4, $5, current_date - 12)")
-        .bind(again)
-        .bind(&first)
-        .bind(&last)
-        .bind(born)
-        .bind(club)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id, joined_on) VALUES ($1, $2, $3, $4, $5, platform.today($5) - 12)",
+    )
+    .bind(again)
+    .bind(&first)
+    .bind(&last)
+    .bind(born)
+    .bind(club)
+    .execute(db)
+    .await?;
     // Says that this person is invented too.
     sqlx::query(
         "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
@@ -336,7 +363,7 @@ async fn twice(db: &PgPool) -> Result<()> {
 
 async fn blocked(db: &PgPool) -> Result<()> {
     let people: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT p.id FROM people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people' AND r.source <> $1 WHERE p.birth_date < current_date - interval '20 years' ORDER BY r.source_key DESC LIMIT 2",
+        "SELECT p.id FROM people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people' AND r.source <> $1 WHERE p.birth_date < platform.today(NULL) - interval '20 years' ORDER BY r.source_key DESC LIMIT 2",
     )
     .bind(DESK)
     .fetch_all(db)
@@ -347,7 +374,7 @@ async fn blocked(db: &PgPool) -> Result<()> {
     ];
     for ((person,), (scope, reason, days)) in people.into_iter().zip(stories) {
         let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO people.block (id, person_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, $4, current_date - 3, current_date + $5::int, $6)")
+        sqlx::query("INSERT INTO people.block (id, person_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, $4, platform.today(NULL) - 3, platform.today(NULL) + $5::int, $6)")
             .bind(id)
             .bind(person)
             .bind(scope)
@@ -357,7 +384,7 @@ async fn blocked(db: &PgPool) -> Result<()> {
             .execute(db)
             .await?;
         let mut db = db.acquire().await?;
-        audit(&mut db, &who("Maya Lund"), "block.added", ("block", id), Some(person), None, Some(json!({ "says": reason }))).await?;
+        audit(&mut db, &who("Maya Lund"), "block.added", ("block", id), Some(person), None, Some(json!({ "title": "Blocked", "says": reason }))).await?;
     }
     Ok(())
 }
@@ -366,7 +393,7 @@ async fn increase(db: &PgPool) -> Result<()> {
     let body = increases::NewIncrease {
         plan_id: plan(db, "Family").await?,
         club_id: None,
-        effective_on: Utc::now().date_naive() + Days::new(54),
+        effective_on: today(&mut *db.acquire().await?, None).await? + Days::new(54),
         how: "percent".into(),
         amount: 400,
         own_prices: false,

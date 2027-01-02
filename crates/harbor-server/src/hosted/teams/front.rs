@@ -21,10 +21,11 @@ use uuid::Uuid;
 use super::address::Host;
 use super::making::New;
 use super::{Found, Teams, own, person};
+use crate::address::Address;
 use crate::app::{App, dress, on, routes};
 use crate::auth::{self, SAME_SITE_HEADER, hash, secret};
 use crate::error::{Error, Result};
-use crate::hosted::front::{Address, cookie_named, from};
+use crate::hosted::front::{cookie_named, from};
 use crate::mail::{self, Mail};
 use crate::web;
 
@@ -35,25 +36,43 @@ pub struct Hostname(pub String);
 /// The areas of the API a team has here. One that is not in either list is closed, and a test
 /// asks for a decision about it.
 pub const OPEN: &[&str] = &[
+    "access",
     "activities",
     "activity-groups",
     "appointments",
+    "attachments",
+    "audit",
     "audit-log",
     "audit-log.csv",
     "billing",
     "blocks",
     "booking-rules",
     "bookings",
+    "bulk",
+    "club-hours",
+    "club-sets",
     "clubs",
     "companies",
     "company-agreements",
     "company-people",
+    "connected-apps",
+    "connections",
+    "connectors",
     "content",
     "cover",
+    "desk",
+    "document-approval",
+    "document-keeping",
+    "document-requirements",
+    "document-rules",
+    "document-templates",
+    "documents",
     "endless-freezes",
     "enrolments",
+    "event-types",
     "exports",
     "feeds",
+    "find",
     "games",
     "health",
     "help",
@@ -64,11 +83,22 @@ pub const OPEN: &[&str] = &[
     "instructor-qualifications",
     "instructors",
     "invoices",
+    "jobs",
     "keys",
+    "letter-rules",
     "levels",
+    "list-exports",
+    "machine",
     "membership-changes",
     "membership-choices",
+    "membership-exceptions",
     "memberships",
+    "message-adapters",
+    "message-kinds",
+    "message-rules",
+    "message-setup",
+    "message-stops",
+    "messages",
     "method-links",
     "moves",
     "my-day",
@@ -80,27 +110,45 @@ pub const OPEN: &[&str] = &[
     "payroll.csv",
     "people",
     "plans",
+    "plans-for-sale",
     "price-increases",
+    "prices",
+    "prices-for-new-members",
     "programs",
     "published",
     "qualifications",
+    "ready",
+    "regions",
     "relationships",
     "rentals",
+    "reports",
+    "requests",
     "roles",
+    "rules",
     "run-by",
     "schedule",
     "seasons",
     "session",
+    "setup",
+    "sign",
     "sign-in",
     "spaces",
     "staff",
+    "staff-passkeys",
+    "stock",
     "switch-exceptions",
     "team-members",
     "teams",
     "terminals",
+    "unpaid",
+    "unsubscribe",
+    "views",
+    "webhook-deliveries",
+    "webhooks",
 ];
-/// Whoever runs the server updates it, for all teams at once.
-pub const CLOSED: &[&str] = &["updates"];
+/// Whoever runs the server updates it, for all teams at once. What members and websites use without staff is
+/// closed until somebody from outside has looked at it.
+pub const CLOSED: &[&str] = &["apps", "email-changes", "me", "member-sign-in", "oauth", "public", "updates"];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);
@@ -111,16 +159,23 @@ const LINKS_TO_ONE: i64 = 5;
 const LINKS_FROM_ONE: i64 = 20;
 
 struct Front {
+    ready: crate::ready::Last,
     teams: Arc<Teams>,
     routes: Router<App>,
 }
 type Shared = State<Arc<Front>>;
 
+/// Whether the database that knows the teams answers.
+async fn ready(State(front): Shared) -> Response {
+    crate::ready::answer(&front.teams.parts.main.pool, &front.ready).await
+}
+
 pub fn router(teams: Arc<Teams>) -> Router {
     let calls = teams.parts.main.may_call.clone();
-    let front = Arc::new(Front { teams, routes: routes() });
+    let front = Arc::new(Front { ready: Default::default(), teams, routes: routes() });
     let own = Router::new()
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
+        .route("/v1/ready", get(ready))
         .route("/v1/hosting/start", get(start))
         .route("/v1/hosting/links", post(ask_link))
         .route("/v1/hosting/codes", post(ask_code))
@@ -182,10 +237,9 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
         return own::answer(teams, team, request).instrument(span).await;
     }
     if !OPEN.contains(&area) {
-        return Err(if CLOSED.contains(&area) {
-            Error::forbidden("Harbor is kept up to date for you here, for everybody at once.")
-        } else {
-            Error::not_found("page")
+        return Err(match area {
+            "updates" => Error::forbidden("Harbor is kept up to date for you here, for everybody at once."),
+            _ => Error::not_found("page"),
         });
     }
     let people_may_change = !request.method().is_safe() && (area == "staff" || path == "/v1/session/return");
@@ -558,7 +612,8 @@ mod tests {
 
     #[test]
     fn every_area_of_the_api_is_open_or_closed_on_purpose() {
-        for path in crate::app::openapi().paths.paths.keys() {
+        // What is outside /v1 is closed before its area is looked at.
+        for path in crate::app::openapi().paths.paths.keys().filter(|p| p.starts_with("/v1/")) {
             let area = path.trim_start_matches("/v1/").split('/').next().unwrap();
             assert!(
                 OPEN.contains(&area) != CLOSED.contains(&area),

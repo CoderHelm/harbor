@@ -95,20 +95,20 @@ impl Cause {
                 "Your bank did not accept your payment. We will try again in a few days. You can also pay now, or use another card."
             }
             Self::TooOften | Self::SuspectedFraud | Self::Unknown => {
-                "Your payment did not go through. We will not try again by ourselves. Please pay another way, or talk to us."
+                "Your payment did not go through. We will not try again automatically. Please pay another way, or talk to us."
             }
             Self::NeedsPayer => "Your bank wants you to confirm this payment yourself. Please use the link to pay.",
             Self::Expired => "Your card has expired. Please add a new one.",
             Self::WrongDetails if bank => "Your bank account could not be found with the details we have. Please add it again.",
             Self::WrongDetails | Self::Closed => {
                 if bank {
-                    "Your bank account can no longer be used for payments. Please add another way to pay."
+                    "Your bank account can no longer be used for payments. Please add another payment method."
                 } else {
-                    "Your card can no longer be used. Please add another way to pay."
+                    "Your card can no longer be used. Please add another payment method."
                 }
             }
-            Self::Disputed => "Your bank is looking into a payment to us at your request. We will not charge this way to pay until that is settled.",
-            Self::NoPermission => "Your bank tells us that you did not agree to a payment. We have stopped charging this way to pay. Please talk to us.",
+            Self::Disputed => "Your bank is looking into a payment to us at your request. We will not charge this payment method until that is settled.",
+            Self::NoPermission => "Your bank tells us that you did not agree to a payment. We have stopped charging this payment method. Please talk to us.",
         }
     }
 }

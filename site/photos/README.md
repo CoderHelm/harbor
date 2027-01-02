@@ -10,10 +10,10 @@ It was taken in a real gym. The lower edge was cut off, and nothing else was cha
 
 ## Pictures of the product
 
-The pictures in `app` are screens of the public demo, so everybody in them is invented. One command takes them all again, for example after the product has a new look:
+The pictures in `app` are screens of the public demo, so everybody in them is invented. `npm run pictures` in `site` takes them again together with those of the docs, as [Writing docs](../../docs/contributing/writing-docs.md#pictures) says. To take only these from the public demo:
 
 ```sh
 cd site && node shots/home.mjs
 ```
 
-It starts its own copy of the demo and writes over the pictures. Then look at the front page: a screen that was moved or renamed is named by the command, and its old picture stays.
+It opens a copy of the demo and writes over the pictures. Then look at the front page: a screen that was moved or renamed is named by the command, and its old picture stays.

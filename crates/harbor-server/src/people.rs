@@ -5,18 +5,22 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::acting::Details;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::connected::command::SentRequest;
+use crate::connected::{self, reply};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
-use crate::history::looked;
+use crate::error::{Error, Problem, Result, Sent};
+use crate::lists;
+use crate::people_find;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PersonRow {
@@ -32,7 +36,8 @@ pub struct PersonRow {
     /// The plan of their most current membership.
     pub plan: Option<String>,
     pub membership_state: Option<String>,
-    /// What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own.
+    /// What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own, and for
+    /// whoever does not see the billing of a club.
     pub owes_minor: Option<i64>,
     pub currency: Option<String>,
 }
@@ -53,14 +58,27 @@ pub struct Find {
     pub search: Option<String>,
     pub club_id: Option<Uuid>,
     /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
+    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,
+    /// `not_billed_yet` for whose last payment in the previous system is still open.
     pub standing: Option<String>,
     pub after: Option<String>,
     pub limit: Option<i64>,
 }
 
-const STANDINGS: &[&str] =
-    &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"];
+const STANDINGS: &[&str] = &[
+    "active",
+    "frozen",
+    "pending",
+    "ended",
+    "none",
+    "owes",
+    "ending_soon",
+    "no_payment_method",
+    "no_guardian",
+    "nobody_covered",
+    "endless_freeze",
+    "not_billed_yet",
+];
 
 type Cursor = (String, String, Uuid);
 
@@ -68,56 +86,73 @@ fn read_cursor(text: &str) -> Option<Cursor> {
     serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(text).ok()?).ok()
 }
 
+/// Who owes and who has no way to pay is about the money of a club, so finding them takes `billing.read`.
+const MONEY: &[&str] = &["owes", "no_payment_method", "not_billed_yet"];
+
 /// Makes a search word safe inside a LIKE pattern.
 pub fn like(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     format!("%{escaped}%")
 }
 
-// $1 to $3 are the search, $4 the club, $5 the standing, $6 the clubs the caller looks after.
-const MATCHES: &str = "
-  ($1::text IS NULL
-    OR lower(p.first_name || ' ' || p.last_name || ' ' || coalesce(p.preferred_name, '')) LIKE $1
-    OR p.id IN (SELECT person_id FROM people.person_contact WHERE value LIKE $1 AND ended_at IS NULL)
-    OR ($2::text IS NOT NULL AND p.id IN (SELECT person_id FROM people.person_contact WHERE kind = 'phone' AND value LIKE $2 AND ended_at IS NULL))
-    OR p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3)
-    OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
-  AND p.merged_into IS NULL
-  AND people.at_clubs(p.id, $6::uuid[])
-  AND ($4::uuid IS NULL OR p.home_club_id = $4)
-  AND ($5::text IS NULL
-    OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
-    OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id
-        WHERE l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0))
-    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.birth_date > current_date - interval '18 years'
-        AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
-    OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
-        JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
-        WHERE ($5 = 'ending_soon' AND m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30)
-          OR ($5 = 'nobody_covered' AND m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id))
-          OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
-            AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND is_default)
-            AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
-    OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
-    OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-        WHERE mp.person_id = p.id AND m.state = $5)))";
-
-/// What needs someone, in the order it is read.
-const NEEDS: &[&str] = &["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
-
-/// How many people the list finds for each of `NEEDS`, so that a number and the list behind it are one count.
-/// Each standing is written into its own part, so the database leaves out what the others ask.
-pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
-    let part = |code: &&str| {
-        let matches = MATCHES.replace("$5", &format!("'{code}'::text")).replace("$6", "$5");
-        format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.person p WHERE {matches} LIMIT 1000) x")
+/// Puts one standing into a question about `people.listed r`. Each is asked from the side that has the fewest rows. Who owes
+/// counts at the club the money is owed to, which need not be their home club. The arrays are worked out once, not for each person.
+fn standing(q: &mut QueryBuilder<Postgres>, code: Option<&str>, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) {
+    let Some(code) = code else {
+        q.push("true");
+        return at(q, club, mine);
     };
-    let sql = NEEDS.iter().map(part).collect::<Vec<_>>().join(" UNION ALL ");
-    let none = None::<String>;
-    Ok(sqlx::query_as(fixed(sql)).bind(&none).bind(&none).bind(&none).bind(club).bind(mine).fetch_all(pool).await?)
+    q.push(match code {
+        "active" => "r.state = 'active'",
+        "none" => "r.state = 'none'",
+        "owes" => "r.id IN (SELECT person_id FROM billing.owing WHERE open_minor > 0",
+        "ending_soon" => {
+            "r.id = ANY (ARRAY(SELECT a.person_id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+               WHERE m.state = 'active' AND m.ends_on BETWEEN (SELECT platform.today("
+        }
+        "not_billed_yet" => "r.id IN (SELECT a.person_id FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open",
+        "nobody_covered" => "r.pays_for_nobody",
+        "no_payment_method" => people_find::NO_WAY,
+        "no_guardian" => people_find::NO_GUARDIAN,
+        "endless_freeze" => people_find::NO_END,
+        _ => "r.id IN (SELECT o.person_id FROM memberships.membership m JOIN memberships.membership_person o ON o.membership_id = m.id WHERE m.state = ",
+    });
+    match code {
+        "frozen" | "pending" | "ended" => {
+            q.push_bind(code.to_string()).push(")");
+        }
+        "ending_soon" => {
+            q.push_bind(club).push(")) AND (SELECT platform.today(").push_bind(club).push(")) + 30))");
+        }
+        "owes" | "not_billed_yet" => {
+            let at = if code == "owes" { "club_id" } else { "a.club_id" };
+            if let Some(club) = club {
+                q.push(format!(" AND {at} = ")).push_bind(club);
+            }
+            if let Some(mine) = mine {
+                q.push(format!(" AND {at} = ANY(")).push_bind(mine.clone()).push(")");
+            }
+            q.push(")");
+        }
+        _ => {}
+    }
+    at(q, club.filter(|_| !["owes", "not_billed_yet"].contains(&code)), mine);
 }
 
-/// Find people.
+/// At home at one club, and looked after by these.
+fn at(q: &mut QueryBuilder<Postgres>, home: Option<Uuid>, mine: &Option<Vec<Uuid>>) {
+    if let Some(club) = home {
+        q.push(" AND r.home_club_id = ").push_bind(club);
+    }
+    if let Some(mine) = mine {
+        people_find::looked_after(q.push(" AND "), mine);
+    }
+}
+
+/// So many people are found first and then sorted. Any more are read in the order of their names until a page is full.
+const FEW: i64 = 100_000;
+
+/// Find people. What they owe, and finding people by it, takes `billing.read`.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
     let mine = caller.clubs("people.read")?;
@@ -132,29 +167,49 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
     {
         return Err(Error::invalid("standing", "That is not a standing people can be filtered by."));
     }
+    let bills = caller.clubs_or_none("billing.read");
+    let mine = match q.standing.as_deref() {
+        Some(s) if MONEY.contains(&s) => overlap(mine, caller.clubs("billing.read")?),
+        _ => mine,
+    };
     let after = match q.after.as_deref() {
         None => None,
         Some(text) => Some(read_cursor(text).ok_or_else(|| Error::invalid("after", "Start from the first page again."))?),
     };
-    let (last, first, id) = match after {
-        Some((l, f, i)) => (Some(l), Some(f), Some(i)),
-        None => (None, None, None),
+    let (club, code) = (q.club_id, q.standing);
+    let ask = |q: &mut QueryBuilder<Postgres>| {
+        q.push("FROM people.listed r WHERE ");
+        standing(q, code.as_deref(), club, &mine);
+        if let Some(search) = &search {
+            // The index knows nothing of one or two letters. The members of one club are read instead.
+            let short = search.chars().count() < 3 && (club.is_some() || mine.is_some());
+            q.push(if short { " AND (r.words || '' LIKE " } else { " AND (r.words LIKE " }).push_bind(like(search));
+            if let Some(digits) = &digits {
+                q.push(" OR r.words LIKE ").push_bind(like(digits));
+            }
+            if let Ok(id) = search.parse::<Uuid>() {
+                q.push(" OR r.id = ").push_bind(id).push(" OR r.id = (SELECT merged_into FROM people.person WHERE id = ").push_bind(id).push(")");
+            }
+            q.push(")");
+        }
     };
-    if id.is_some() && search.is_none() {
-        looked(&app, &caller.actor(), "people.listed", ("people", caller.id()), None, None).await?;
+    let mut guess = QueryBuilder::new(format!("{} ", lists::GUESS));
+    ask(&mut guess);
+    let few = lists::about(&mut *app.pool.acquire().await?, guess).await? < FEW;
+    let mut page = QueryBuilder::new("WITH page AS (SELECT * FROM (SELECT r.id AS at, r.last_name AS last, r.first_name AS first ");
+    ask(&mut page);
+    if let Some((last, first, id)) = after {
+        page.push(" AND (r.last_name, r.first_name, r.id) > (").push_bind(last).push(", ").push_bind(first).push(", ").push_bind(id).push(")");
     }
-    let pattern = search.as_deref().map(like);
-    let phone = digits.as_deref().map(like);
-    let sql = format!(
-        "WITH page AS (
-           SELECT p.* FROM people.person p WHERE {MATCHES}
-             AND ($7::text IS NULL OR (lower(p.last_name), lower(p.first_name), p.id) > ($7, $8, $9))
-           ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT $10)
+    // Found first and sorted then, unless they are too many for that.
+    page.push(if few { " OFFSET 0) x" } else { ") x" }).push(" ORDER BY last, first, at LIMIT ").push_bind(limit + 1);
+    page.push(
+        ")
          SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.status, c.name AS home_club,
            (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
            (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS phone,
            m.plan, m.state AS membership_state, owed.owes_minor, owed.currency
-         FROM page p
+         FROM page JOIN people.person p ON p.id = page.at
          LEFT JOIN platform.club c ON c.id = p.home_club_id
          LEFT JOIN LATERAL (
            SELECT pl.name AS plan, ms.state FROM memberships.membership_person mp
@@ -162,27 +217,21 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
            WHERE mp.person_id = p.id
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
          LEFT JOIN LATERAL (
-           SELECT coalesce(sum(l.amount_minor), 0)::bigint AS owes_minor, coalesce(min(l.currency), min(a.currency))::text AS currency
-           FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           WHERE a.person_id = p.id AND ($6::uuid[] IS NULL OR a.club_id = ANY($6)) HAVING count(*) > 0 AND count(DISTINCT l.currency) <= 1) owed ON true
-         ORDER BY lower(p.last_name), lower(p.first_name), p.id"
+           SELECT coalesce(sum(s.net) FILTER (WHERE s.net > 0), sum(s.net))::bigint AS owes_minor, coalesce(min(s.currency) FILTER (WHERE s.net <> 0), min(s.currency)) AS currency
+           FROM (SELECT a.currency::text AS currency, coalesce(sum(l.amount_minor), 0) AS net
+             FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+             WHERE a.person_id = p.id AND (",
     );
-    let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} LIMIT 1000) x");
-    let mut people: Vec<PersonRow> = sqlx::query_as(fixed(sql))
-        .bind(&pattern)
-        .bind(&phone)
-        .bind(&search)
-        .bind(q.club_id)
-        .bind(&q.standing)
-        .bind(&mine)
-        .bind(last)
-        .bind(first)
-        .bind(id)
-        .bind(limit + 1)
-        .fetch_all(&app.pool)
-        .await?;
-    let (count,): (i64,) =
-        sqlx::query_as(fixed(count_sql)).bind(&pattern).bind(&phone).bind(&search).bind(q.club_id).bind(&q.standing).bind(&mine).fetch_one(&app.pool).await?;
+    page.push_bind(&bills).push("::uuid[] IS NULL OR a.club_id = ANY(").push_bind(&bills).push(
+        ")) GROUP BY a.id) s
+           HAVING count(*) > 0 AND count(DISTINCT s.currency) FILTER (WHERE s.net <> 0) <= 1) owed ON true
+         ORDER BY page.last, page.first, page.at",
+    );
+    let mut count = QueryBuilder::new("SELECT count(*) FROM (SELECT 1 ");
+    ask(&mut count);
+    count.push(" LIMIT 1000) x");
+    let (mut people, count): (Vec<PersonRow>, i64) =
+        tokio::try_join!(page.build_query_as().persistent(false).fetch_all(&app.pool), count.build_query_scalar().persistent(false).fetch_one(&app.pool))?;
     let more = people.len() as i64 > limit;
     people.truncate(limit as usize);
     let next = match people.last() {
@@ -269,7 +318,8 @@ pub struct MembershipTerms {
     pub ends_on: Option<NaiveDate>,
     pub commitment_ends_on: Option<NaiveDate>,
     pub billed_through: Option<NaiveDate>,
-    pub amount_minor: i64,
+    /// What it costs now. Empty for whoever may not see memberships.
+    pub amount_minor: Option<i64>,
     pub currency: String,
     pub payer_id: Uuid,
     pub payer_name: String,
@@ -287,6 +337,8 @@ pub struct Account {
     pub pays_with_expires_on: Option<NaiveDate>,
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
+    /// Harbor bills nothing here yet, because the last payment in the previous system is still open.
+    pub not_billed_yet: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -295,6 +347,11 @@ pub struct Note {
     pub body: String,
     pub author: Option<String>,
     pub written_at: DateTime<Utc>,
+    pub club_id: Option<Uuid>,
+    /// `everyone`, or `club` for staff of that club only.
+    pub visible_to: String,
+    /// Comes up at the front desk until someone has dealt with it.
+    pub at_desk: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -319,6 +376,10 @@ pub struct Profile {
     pub last_name: String,
     pub preferred_name: Option<String>,
     pub birth_date: Option<NaiveDate>,
+    /// What staff said when there is no birth date. Null when nobody said anything.
+    pub adult_said: Option<bool>,
+    /// Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record.
+    pub adult: bool,
     pub category: Option<String>,
     pub home_club_id: Option<Uuid>,
     pub home_club: Option<String>,
@@ -347,9 +408,9 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     row.map(|r| r.0).ok_or_else(|| Error::not_found("person"))
 }
 
-async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
+pub(crate) async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
-        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.category, p.home_club_id,
+        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
            (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version
          FROM people.person p WHERE p.id = $1 {}",
         if lock { "FOR UPDATE" } else { "" }
@@ -377,7 +438,7 @@ pub fn no_such(field: &str) -> impl FnOnce(Error) -> Error {
     move |e| if matches!(e, Error::Told(_)) { Error::invalid(field, "There is no such person.") } else { e }
 }
 
-/// One person, with everything staff need to help them.
+/// One person, with everything staff need to help them. Their accounts, and what is said about them, take `accounts.read`.
 #[utoipa::path(get, path = "/v1/people/{id}", operation_id = "readPerson", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = Person), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
@@ -417,15 +478,16 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let prices = caller.clubs_or_none("memberships.read");
     let terms: Vec<MembershipTerms> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, pl.billing_cadence, c.name AS club, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor,
+           CASE WHEN $3::uuid[] IS NULL OR m.club_id = ANY($3) THEN coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) END AS amount_minor,
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id
          WHERE (a.person_id = $1 OR m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1)) AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",
-    ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
+    ).bind(id).bind(&mine).bind(&prices).fetch_all(&mut *db).await?;
     let mut memberships = Vec::with_capacity(terms.len());
     for t in terms {
         let people = sqlx::query_as(
@@ -446,15 +508,19 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         "SELECT a.id, c.name AS club, a.currency::text AS currency,
            coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
            pm.label AS pays_with, pm.expires_on AS pays_with_expires_on,
-           CASE WHEN pm.label IS NOT NULL THEN 'chosen' WHEN EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL) THEN 'none_chosen' ELSE 'none_stored' END AS way_to_pay
+           CASE WHEN pm.label IS NOT NULL THEN 'chosen' WHEN EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL) THEN 'none_chosen' ELSE 'none_stored' END AS way_to_pay, platform.last_charge_open(a.id) AS not_billed_yet
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id
          LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default) pm ON true
          WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
-    ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
-    let notes: Vec<Note> = sqlx::query_as("SELECT id, body, author, written_at FROM people.person_note WHERE person_id = $1 ORDER BY written_at DESC, id DESC")
-        .bind(id)
-        .fetch_all(&mut *db)
-        .await?;
+    ).bind(id).bind(overlap(mine.clone(), caller.clubs_or_none("accounts.read"))).fetch_all(&mut *db).await?;
+    let notes: Vec<Note> = sqlx::query_as(
+        "SELECT id, body, author, written_at, club_id, visible_to, at_desk FROM people.person_note
+         WHERE person_id = $1 AND (visible_to = 'everyone' OR $2::uuid[] IS NULL OR club_id = ANY($2)) ORDER BY written_at DESC, id DESC",
+    )
+    .bind(id)
+    .bind(&mine)
+    .fetch_all(&mut *db)
+    .await?;
     let old_ids: Vec<OldId> =
         sqlx::query_as("SELECT system, value FROM people.person_external_ref WHERE person_id = $1 ORDER BY system, value").bind(id).fetch_all(&mut *db).await?;
     let flags = flags(&profile, &memberships, &accounts, &relationships, crate::db::today(&mut db, profile.home_club_id).await?);
@@ -482,9 +548,11 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         let amount = harbor_core::money::format(a.owes_minor, &a.currency);
         add("stop", "owes", format!("Owes {amount} {} at {}.", a.currency, a.club));
     }
-    let child = who.birth_date.and_then(|b| age(b, today)).is_some_and(|a| a < 18);
-    if child && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
-        add("warn", "no_guardian", "Under 18 with nobody recorded who can sign for them.".into());
+    for a in accounts.iter().filter(|a| a.not_billed_yet) {
+        add("warn", "not_billed_yet", format!("Not billed at {} yet. Their last payment in the previous system is still open.", a.club));
+    }
+    if !who.adult && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
+        add("warn", "no_guardian", "A child with nobody recorded who can sign for them.".into());
     }
     for m in memberships.iter().map(|m| (&m.terms, &m.freezes)) {
         let (t, freezes) = m;
@@ -507,7 +575,8 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         if t.state == "pending" {
             add("info", "starting", format!("{} starts on {}.", t.plan, short(t.starts_on)));
         }
-        let pays = t.payer_id == who.id && matches!(t.state.as_str(), "active" | "frozen") && t.amount_minor > 0 && t.billing_cadence != "once";
+        let pays =
+            t.payer_id == who.id && matches!(t.state.as_str(), "active" | "frozen") && t.amount_minor.is_some_and(|a| a > 0) && t.billing_cadence != "once";
         let account = accounts.iter().find(|a| a.club == t.club && a.currency == t.currency);
         if pays && let Some(a) = account {
             if a.pays_with.is_none() {
@@ -536,6 +605,25 @@ pub struct NewPerson {
     pub home_club_id: Option<Uuid>,
     pub email: Option<String>,
     pub phone: Option<String>,
+}
+
+impl NewPerson {
+    /// Takes the spaces off and refuses what is no name, date, address or number.
+    fn tidy(&mut self) -> Result<()> {
+        self.first_name = name("first_name", &self.first_name)?;
+        self.last_name = name("last_name", &self.last_name)?;
+        birth(self.birth_date)?;
+        for field in [&mut self.preferred_name, &mut self.email, &mut self.phone] {
+            *field = field.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+        }
+        if let Some(v) = &self.email {
+            self.email = Some(harbor_core::check::email(v).ok_or_else(|| Error::invalid("email", "This is not an email address."))?);
+        }
+        if let Some(v) = &self.phone {
+            self.phone = Some(harbor_core::check::phone(v).ok_or_else(|| Error::invalid("phone", "This is not a phone number."))?);
+        }
+        Ok(())
+    }
 }
 
 fn name(field: &str, value: &str) -> Result<String> {
@@ -568,57 +656,71 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
 
 /// Add a person.
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
-    responses((status = 201, body = Profile), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
+    responses((status = 201, body = Profile), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPerson>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(mut body) = body?;
     match body.home_club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None if mine.is_some() => return Err(Error::invalid("home_club_id", "Choose their home club.")),
         None => {}
     }
-    let first = name("first_name", &body.first_name)?;
-    let last = name("last_name", &body.last_name)?;
-    birth(body.birth_date)?;
-    let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
-    let email =
-        clean(&body.email).map(|v| harbor_core::check::email(&v).ok_or_else(|| Error::invalid("email", "This is not an email address."))).transpose()?;
-    let phone = clean(&body.phone).map(|v| harbor_core::check::phone(&v).ok_or_else(|| Error::invalid("phone", "This is not a phone number."))).transpose()?;
-    let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/people").await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    body.tidy()?;
+    let mut change = reply::begin!(&app, &caller, &headers, &body, "POST /v1/people");
     let tx = &mut change.tx;
     club_exists(tx, body.home_club_id).await?;
-    let id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO people.person (id, first_name, last_name, preferred_name, birth_date, home_club_id, joined_on)
-         VALUES ($1, $2, $3, $4, $5, $6, platform.today($6))",
-    )
-    .bind(id)
-    .bind(&first)
-    .bind(&last)
-    .bind(clean(&body.preferred_name))
-    .bind(body.birth_date)
-    .bind(body.home_club_id)
-    .execute(&mut **tx)
-    .await?;
-    for (kind, value) in [("email", &email), ("phone", &phone)] {
+    if let Some(club) = body.home_club_id
+        && let Some(link) = connected::people::at(tx, club, None).await?
+    {
+        let asked = connected::people::add(tx, &link, &body, &caller.actor()).await?;
+        return reply::finish(&app, change, &[asked]).await;
+    }
+    let made = add(tx, &caller.actor(), Uuid::now_v7(), &body).await?;
+    let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
+    change.finish(&app, answer).await
+}
+
+/// The rows of a new person. The names and contacts are clean already.
+pub(crate) async fn write_new(tx: &mut PgConnection, id: Uuid, d: &Details, home: Option<Uuid>) -> Result<()> {
+    sqlx::query("INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id, joined_on) VALUES ($1, $2, $3, $4, $5, platform.today($5))")
+        .bind(id)
+        .bind(&d.first_name)
+        .bind(&d.last_name)
+        .bind(d.birth_date)
+        .bind(home)
+        .execute(&mut *tx)
+        .await?;
+    for (kind, value) in [("email", &d.email), ("phone", &d.phone)] {
         if let Some(value) = value {
             sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, $3, $4, true)")
                 .bind(Uuid::now_v7())
                 .bind(id)
                 .bind(kind)
                 .bind(value)
-                .execute(&mut **tx)
+                .execute(&mut *tx)
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// Adds a person under this id.
+pub(crate) async fn add(tx: &mut PgConnection, actor: &Value, id: Uuid, n: &NewPerson) -> Result<Profile> {
+    let details = Details {
+        first_name: Some(n.first_name.clone()),
+        last_name: Some(n.last_name.clone()),
+        birth_date: n.birth_date,
+        email: n.email.clone(),
+        phone: n.phone.clone(),
+    };
+    write_new(tx, id, &details, n.home_club_id).await?;
+    if n.preferred_name.is_some() {
+        sqlx::query("UPDATE people.person SET preferred_name = $2 WHERE id = $1").bind(id).bind(&n.preferred_name).execute(&mut *tx).await?;
+    }
     let made = profile(tx, id, false).await?;
-    let actor = caller.actor();
-    audit(tx, &actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
-    event(tx, &actor, "person.created", ("person", id), made.version, json!({})).await?;
-    let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
-    change.finish(&app, answer).await
+    audit(tx, actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
+    event(tx, actor, "person.created", ("person", id), made.version, json!({})).await?;
+    Ok(made)
 }
 
 /// Only the fields you send are changed. Send an empty text to clear one.
@@ -635,15 +737,13 @@ pub struct PersonChange {
 
 /// Change a person. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
-    responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
+    responses((status = 200, body = Profile), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<PersonChange>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let route = format!("PATCH /v1/people/{id} {expected}");
-    let mut change = match change::begin(&app, &caller, &headers, &body, &route).await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    let mut change = reply::begin!(&app, &caller, &headers, &body, &route);
     let tx = &mut change.tx;
     let id = known_at(tx, id, &mine).await?;
     let before = profile(tx, id, true).await?;
@@ -656,6 +756,20 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.version != expected {
         return Err(Error::stale());
     }
+    if let Some(link) = connected::people::passed_on(tx, id).await? {
+        return match connected::people::change(tx, &link, &before, &body, &caller.actor()).await? {
+            Some(asked) => reply::finish(&app, change, &[asked]).await,
+            None => change.finish(&app, Answer::new(StatusCode::OK, before.version, &before)?).await,
+        };
+    }
+    let after = alter(tx, &caller.actor(), before, &body).await?;
+    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
+    change.finish(&app, answer).await
+}
+
+/// Changes a person. The caller holds the record.
+pub(crate) async fn alter(tx: &mut PgConnection, actor: &Value, before: Profile, body: &PersonChange) -> Result<Profile> {
+    let id = before.id;
     let text = |new: &Option<String>, old: &Option<String>| match new.as_deref().map(str::trim) {
         None => old.clone(),
         Some("") => None,
@@ -681,23 +795,19 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(birth_date)
     .bind(text(&body.category, &before.category))
     .bind(body.home_club_id.or(before.home_club_id))
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
     let after = profile(tx, id, false).await?;
     let (old, new) = differences(&before, &after)?;
     if new.is_empty() {
         // Nothing was different, so the version stays as it was.
-        sqlx::query("UPDATE people.person SET version = $2 WHERE id = $1").bind(id).bind(before.version).execute(&mut **tx).await?;
-        change.nothing_new();
-        let answer = Answer::new(StatusCode::OK, before.version, &before)?;
-        return change.finish(&app, answer).await;
+        sqlx::query("UPDATE people.person SET version = $2 WHERE id = $1").bind(id).bind(before.version).execute(&mut *tx).await?;
+        return Ok(before);
     }
-    let actor = caller.actor();
     let changed: Vec<&String> = new.keys().collect();
-    event(tx, &actor, "person.updated", ("person", id), after.version, json!({ "changed": changed })).await?;
-    audit(tx, &actor, "person.updated", ("person", id), Some(id), Some(old.into()), Some(new.into())).await?;
-    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
-    change.finish(&app, answer).await
+    event(tx, actor, "person.updated", ("person", id), after.version, json!({ "changed": changed })).await?;
+    audit(tx, actor, "person.updated", ("person", id), Some(id), Some(old.into()), Some(new.into())).await?;
+    Ok(after)
 }
 
 type Fields = serde_json::Map<String, Value>;
@@ -706,7 +816,7 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
     let (Value::Object(a), Value::Object(b)) = (serde_json::to_value(before)?, serde_json::to_value(after)?) else {
         return Ok(Default::default());
     };
-    let differs = |k: &String| k != "version" && k != "home_club_id" && a.get(k) != b.get(k);
+    let differs = |k: &String| !["version", "home_club_id", "adult"].contains(&k.as_str()) && a.get(k) != b.get(k);
     let pick = |m: &Fields| m.iter().filter(|(k, _)| differs(k)).map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>();
     Ok((pick(&a), pick(&b)))
 }
@@ -714,13 +824,22 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewNote {
     pub body: String,
+    /// The club it is about.
+    pub club_id: Option<Uuid>,
+    /// Only staff of that club may read it.
+    #[serde(default)]
+    pub club_only: bool,
+    /// Bring it up at the front desk the next time they come in.
+    #[serde(default)]
+    pub at_desk: bool,
 }
 
 /// Write a note about a person.
 #[utoipa::path(post, path = "/v1/people/{id}/notes", operation_id = "addNote", tag = "People", params(("id" = Uuid, Path)), request_body = NewNote,
     responses((status = 201, body = Note), (status = 422, body = Problem)))]
-pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewNote>) -> Result<Answer> {
+pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewNote>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let text = body.body.trim();
     if text.is_empty() {
         return Err(Error::invalid("body", "Write something first."));
@@ -731,6 +850,11 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if harbor_core::check::holds_card_number(text) {
         return Err(Error::invalid("body", "This seems to hold a card number. Never write one in a note."));
     }
+    match body.club_id {
+        Some(club) => caller.need_at("people.write", club)?,
+        None if body.club_only => return Err(Error::invalid("club_id", "Choose the club whose staff may read it.")),
+        None => {}
+    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/notes")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -739,14 +863,20 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let id = known_at(tx, id, &mine).await?;
     let actor = caller.actor();
     let author = actor["name"].as_str().unwrap_or_default().to_string();
-    let note: Note =
-        sqlx::query_as("INSERT INTO people.person_note (id, person_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, body, author, written_at")
-            .bind(Uuid::now_v7())
-            .bind(id)
-            .bind(text)
-            .bind(author)
-            .fetch_one(&mut **tx)
-            .await?;
+    let note: Note = sqlx::query_as(
+        "INSERT INTO people.person_note (id, person_id, body, author, author_id, club_id, visible_to, at_desk) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING id, body, author, written_at, club_id, visible_to, at_desk",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(text)
+    .bind(author)
+    .bind(caller.id())
+    .bind(body.club_id)
+    .bind(if body.club_only { "club" } else { "everyone" })
+    .bind(body.at_desk)
+    .fetch_one(&mut **tx)
+    .await?;
     audit(tx, &actor, "note.added", ("person_note", note.id), Some(id), None, None).await?;
     event(tx, &actor, "person.note_added", ("person", id), 1, json!({ "note_id": note.id })).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &note)?;

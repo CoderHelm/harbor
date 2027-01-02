@@ -11,8 +11,8 @@ export type Someone = { id: string; name: string; note?: string };
 const known = (p: Schemas["PersonRow"]) => [p.birth_date && age(p.birth_date) < 18 && `${age(p.birth_date)} years old`, p.plan, p.home_club, p.email ?? (p.phone && phone(p.phone))].filter(Boolean).join(", ");
 
 /** Finds a person by name, phone, email, card or old id. `first` stands there before anything is typed, such as the household. */
-export function PersonField({ label, hint, error, optional, quiet, value, onChange, first = [], onAdd }: {
-  label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; /** In a row of filters the label is only said, and this stands in the empty field. */ quiet?: string; value: Someone | null; onChange: (person: Someone | null) => void; first?: Someone[]; /** Offered when nobody is found. */ onAdd?: (typed: string) => void;
+export function PersonField({ label, hint, error, optional, value, onChange, first = [], onAdd }: {
+  label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; value: Someone | null; onChange: (person: Someone | null) => void; first?: Someone[]; /** Offered when nobody is found. */ onAdd?: (typed: string) => void;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -32,12 +32,12 @@ export function PersonField({ label, hint, error, optional, quiet, value, onChan
   const o = useOptions(shown.length + adds, choose);
   const showing = open && (shown.length + adds > 0 || search.length > 1);
   return (
-    <Labelled label={label} hint={value?.note ?? hint} error={error} optional={optional} quiet={quiet !== undefined}>
+    <Labelled label={label} hint={value?.note ?? hint} error={error} optional={optional}>
       {(its) => (
         <span className="person-field" ref={wrap}>
           <input
             {...its} role="combobox" aria-expanded={showing} aria-controls={list} aria-autocomplete="list" aria-activedescendant={showing && shown.length + adds ? `${list}-${o.hand}` : undefined}
-            placeholder={quiet ?? "Name, phone, email or card"} autoComplete="off" spellCheck={false} value={value ? value.name : text}
+            placeholder="Name, phone, email or card" autoComplete="off" spellCheck={false} value={value ? value.name : text}
             onChange={(e) => { if (value) onChange(null); setText(e.target.value); setOpen(true); o.setAt(0); }}
             onFocus={(e) => { if (value) e.target.select(); else setOpen(true); }} onBlur={() => setOpen(false)}
             onKeyDown={(e) => {
@@ -45,7 +45,7 @@ export function PersonField({ label, hint, error, optional, quiet, value, onChan
               else if (!showing) { if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } } else o.press(e);
             }}
           />
-          {value && <IconButton icon="close" label={`Take out ${value.name}`} size={16} onClick={() => { onChange(null); wrap.current?.querySelector("input")?.focus(); }} />}
+          {value && <IconButton icon="close" label={`Remove ${value.name}`} size={16} onClick={() => { onChange(null); wrap.current?.querySelector("input")?.focus(); }} />}
           {showing && (
             // Pressing in the list must not take focus from the field.
             <Pop at={wrap} onClose={() => setOpen(false)} className="options people-found" onMouseDown={(e) => e.preventDefault()}>
@@ -53,7 +53,7 @@ export function PersonField({ label, hint, error, optional, quiet, value, onChan
                 {shown.map((p, n) => <li key={p.id} id={`${list}-${n}`} role="option" aria-selected={n === o.hand} onMouseMove={() => o.setAt(n)} onClick={() => choose(n)}><span className="name">{p.name}{p.note && <small>{p.note}</small>}</span>{p.state && <span className="note">{stateWord(p.state)}</span>}</li>)}
                 {adds > 0 && <li id={`${list}-${shown.length}`} role="option" aria-selected={o.hand === shown.length} onMouseMove={() => o.setAt(shown.length)} onClick={() => choose(shown.length)}><span className="name">Add {text.trim()}</span></li>}
               </ul>
-              {!shown.length && !adds && <p className="none" role="status">{people.isFetching ? "Looking..." : "Nobody matches."}</p>}
+              {!shown.length && !adds && <p className="none" role="status">{people.isFetching ? "Looking..." : "No matches."}</p>}
             </Pop>
           )}
         </span>

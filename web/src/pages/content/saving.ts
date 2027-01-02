@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import api, { ask, Failure, once } from "../../api";
+import api, { ask, Failure } from "../../api";
 import { type Item, same, type Values } from "./data";
 
 /** A field two people changed. Nothing is saved for it until somebody chooses. */
@@ -13,10 +13,10 @@ const header = (version: number) => ({ "If-Match": `"${version}"` });
 const at = (id: string, version: number) => ({ params: { path: { id }, header: header(version) } });
 
 /**
- * What somebody is writing, saved by itself a moment after they stop. Only the fields that were
+ * What somebody is writing, saved by itself a moment after they stop, or by a button where `bySelf` says no. Only the fields that were
  * changed are sent. When somebody else saved first, theirs and ours are put together field by field.
  */
-export function useDraft(id: string) {
+export function useDraft(id: string, bySelf: (item: Item) => boolean = () => true) {
   const client = useQueryClient();
   const q = useQuery({
     queryKey: ["content", "one", id], refetchInterval: 15_000, staleTime: 0,
@@ -28,13 +28,14 @@ export function useDraft(id: string) {
   const [clashes, setClashes] = useState<Clash[]>([]);
   /** Raised when fields were changed from outside, so that editors that keep their own text start again. */
   const [epoch, setEpoch] = useState(0);
+  const own = useRef(bySelf);
   const now = useRef({ item: undefined as Item | undefined, base: {} as Values, values: {} as Values, clashes: [] as Clash[], busy: false, timer: 0, ready: false });
   const keep = (next: Values) => { now.current.values = next; setValues(next); };
 
   /** Takes in how the record stands on the server, without losing anything typed here. */
   const take = useCallback((item: Item) => {
     const s = now.current;
-    const theirs = (item.draft?.values ?? item.live?.values ?? item.later[0]?.values ?? {}) as Values;
+    const theirs = (item.draft?.values ?? item.live?.values ?? item.later[0]?.values ?? item.not_applied?.values ?? {}) as Values;
     const next: Values = { ...theirs };
     const found: Clash[] = [];
     if (s.ready) {
@@ -74,7 +75,7 @@ export function useDraft(id: string) {
       for (let turn = 0; ; turn++) {
         try {
           if (!s.item?.draft) {
-            store(await ask(api.POST("/v1/content/{id}/draft", { params: { path: { id } }, headers: once() })));
+            store(await ask(api.POST("/v1/content/{id}/draft", { params: { path: { id } } })));
             continue;
           } else {
             const out = changed();
@@ -112,8 +113,11 @@ export function useDraft(id: string) {
     keep(next);
     setSaving("waiting");
     window.clearTimeout(s.timer);
-    s.timer = window.setTimeout(() => void save(), 700);
+    if (!s.item || own.current(s.item)) s.timer = window.setTimeout(() => void save(), 700);
   }, [save]);
+
+  /** Takes back what was typed and is not saved. */
+  const undo = useCallback(() => { const s = now.current; s.clashes = []; setClashes([]); setFailure(undefined); keep(s.base); setSaving("saved"); setEpoch((n) => n + 1); }, []);
 
   const settle = useCallback((clash: Clash, mine: boolean) => {
     const s = now.current;
@@ -141,14 +145,14 @@ export function useDraft(id: string) {
   const base = now.current.base;
   /** What was typed and is not saved yet. */
   const typed = Object.fromEntries([...new Set([...Object.keys(values), ...Object.keys(base)])].filter((f) => !same(values[f], base[f])).map((f) => [f, values[f] ?? null]));
-  return { item: q.data, error: q.error, again: q.refetch, values, typed, set, save, saving, failure, clashes, settle, epoch, store };
+  return { item: q.data, error: q.error, again: q.refetch, values, typed, set, save, undo, saving, failure, clashes, settle, epoch, store };
 }
 
 export const act = {
   ask: (id: string, version: number, note?: string) => ask(api.POST("/v1/content/{id}/ask", { ...at(id, version), body: { note } })),
   answer: (id: string, version: number, approved: boolean, note?: string) => ask(api.POST("/v1/content/{id}/answer", { ...at(id, version), body: { approved, note } })),
-  publish: (id: string, version: number, starts_on?: string) => ask(api.POST("/v1/content/{id}/publish", { params: { path: { id }, header: header(version) }, headers: once(), body: { starts_on } })),
+  publish: (id: string, version: number, starts_on?: string) => ask(api.POST("/v1/content/{id}/publish", { params: { path: { id }, header: header(version) }, body: { starts_on } })),
   drop: (id: string, version: number) => ask(api.DELETE("/v1/content/{id}/draft", at(id, version))),
-  callOff: (id: string, version_id: string) => ask(api.POST("/v1/content/{id}/call-off", { params: { path: { id } }, headers: once(), body: { version_id } })),
-  restore: (id: string, version_id: string, replaces_draft?: number) => ask(api.POST("/v1/content/{id}/restore", { params: { path: { id } }, headers: once(), body: { version_id, replaces_draft } })),
+  callOff: (id: string, version_id: string) => ask(api.POST("/v1/content/{id}/call-off", { params: { path: { id } }, body: { version_id } })),
+  restore: (id: string, version_id: string, replaces_draft?: number) => ask(api.POST("/v1/content/{id}/restore", { params: { path: { id } }, body: { version_id, replaces_draft } })),
 };

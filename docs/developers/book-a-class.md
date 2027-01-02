@@ -101,7 +101,7 @@ createServer(async (request, response) => {
 node classes.mjs
 ```
 
-Open `http://127.0.0.1:3000` and press **Book** beside a class. Then open the class in Harbor, under **Schedule**. The member is in the list.
+Open `http://127.0.0.1:3000` and press **Book** beside a class. Then open the class in Harbor, under **Calendar**. The member is in the list.
 
 Press the same button again. The page says **They are already booked.** That is Harbor's own sentence, from the `detail` of its answer. You can always show it to a person.
 

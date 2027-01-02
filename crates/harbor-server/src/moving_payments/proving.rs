@@ -11,7 +11,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use harbor_core::paying::{Expected, Finding, Listed, judge};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -22,9 +22,9 @@ use crate::billing::owed::month_of;
 use crate::billing::payments::{provider_account, question, send};
 use crate::billing::provider::{Answer as Said, Look, What};
 use crate::billing::settings;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, audit, begin_change, event, fetched};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How many payers one question asks about.
 const AT_A_TIME: i64 = 50;
@@ -65,7 +65,6 @@ pub async fn go_on(app: &App, run: Uuid, deadline: Option<Instant>) -> Result<bo
                 .bind(run)
                 .execute(&mut *tx)
                 .await?;
-            audit(&mut tx, &crate::billing::harbor(), "proving.finished", ("club", club), None, None, Some(json!({ "with_id": run }))).await?;
             event(&mut tx, &crate::billing::harbor(), "proving.finished", ("club", club), 1, json!({ "proof_run_id": run })).await?;
             tx.commit().await?;
             return Ok(true);
@@ -106,16 +105,6 @@ pub async fn go_on(app: &App, run: Uuid, deadline: Option<Instant>) -> Result<bo
     }
 }
 
-/// Stops looking because the provider did not help.
-async fn stopped(tx: &mut PgConnection, club: Uuid, run: Uuid, why: &str) -> Result<()> {
-    let sql = "UPDATE billing.proof_run SET state = 'stopped', failure = $2, updated_at = now(), version = version + 1 WHERE id = $1 AND state = 'running'";
-    if sqlx::query(sql).bind(run).bind(why).execute(&mut *tx).await?.rows_affected() > 0 {
-        let about = json!({ "with_id": run, "why": why });
-        audit(tx, &crate::billing::harbor(), "proving.stopped", ("club", club), None, None, Some(about)).await?;
-    }
-    Ok(())
-}
-
 /// Records what the provider holds for the payers of one question.
 pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, said: &Said) -> Result<()> {
     let row: Option<(Uuid, NaiveDate)> =
@@ -123,13 +112,20 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
     let Some((club, next_run)) = row else { return Ok(()) };
     let held = match said {
         Said::Held(held) => held,
-        Said::Refused { why } | Said::Unknown { why } => {
+        Said::Refused { why, .. } | Said::Unknown { why } => {
             sqlx::query("UPDATE billing.proof_item SET state = 'new', ask_id = NULL WHERE run_id = $1 AND ask_id = $2 AND state = 'asked'")
                 .bind(run)
                 .bind(ask)
                 .execute(&mut *tx)
                 .await?;
-            return stopped(tx, club, run, why).await;
+            sqlx::query(
+                "UPDATE billing.proof_run SET state = 'stopped', failure = $2, updated_at = now(), version = version + 1 WHERE id = $1 AND state = 'running'",
+            )
+            .bind(run)
+            .bind(why)
+            .execute(tx)
+            .await?;
+            return Ok(());
         }
         _ => return Ok(()),
     };
@@ -176,6 +172,7 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
     sqlx::query(
         "UPDATE billing.payment_method m SET proof = r.finding, proved_at = now(), proof_found = r.found, expires_on = coalesce(r.expires_on, m.expires_on), last_four = coalesce(m.last_four, r.last_four),
            label = coalesce(m.label, r.label), same_account = coalesce(r.same_account, m.same_account), updated_at = now(),
+           works_at = CASE WHEN r.finding = 'matched' THEN billing.place((SELECT club_id FROM billing.account WHERE id = m.account_id), m.provider, m.kind) ELSE m.works_at END,
            finished = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > platform.today((SELECT club_id FROM billing.account WHERE id = m.account_id)) THEN NULL ELSE m.finished END,
            finished_cause = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > platform.today((SELECT club_id FROM billing.account WHERE id = m.account_id)) THEN NULL ELSE m.finished_cause END
          FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text, same_account text) WHERE m.id = r.method",
@@ -189,7 +186,7 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
         .execute(&mut *tx)
         .await?;
     if held.is_empty() && !look.payers.is_empty() {
-        stopped(tx, club, run, "The provider answered without saying anything about these payers.").await?;
+        sqlx::query("UPDATE billing.proof_run SET state = 'stopped', failure = 'The provider answered without saying anything about these payers.', updated_at = now(), version = version + 1 WHERE id = $1 AND state = 'running'").bind(run).execute(&mut *tx).await?;
     }
     sqlx::query("UPDATE billing.proof_item SET state = 'new', ask_id = NULL WHERE run_id = $1 AND ask_id = $2 AND state = 'asked'")
         .bind(run)
@@ -277,8 +274,11 @@ pub struct ProvingAction {
 /// Look every stored card and bank account of a club up at its provider. Nothing is charged.
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving", operation_id = "changeProving", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = ProvingAction,
     responses((status = 202, body = Proving), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProvingAction>) -> Result<Answer> {
-    caller.need_at("billing.write", id)?;
+pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ProvingAction>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving"));
     let tx = &mut change.tx;
     let club = settings::club(tx, id).await?;
@@ -313,7 +313,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
                 "INSERT INTO billing.proof_item (run_id, method_id, provider_account_id, payer_ref, state, finding)
                  SELECT $1, m.id, p.id, m.payer_ref, CASE WHEN m.payer_ref IS NULL THEN 'done' ELSE 'new' END, CASE WHEN m.payer_ref IS NULL THEN 'no_payer' END
                  FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN billing.provider_account p ON p.club_id = a.club_id AND p.provider = m.provider AND p.state = 'on' AND m.kind = ANY(p.kinds)
-                 WHERE a.club_id = $2 AND m.ended_at IS NULL AND (NOT $3 OR m.proof IS DISTINCT FROM 'matched')",
+                 WHERE a.club_id = $2 AND m.ended_at IS NULL AND (NOT $3 OR m.proof IS DISTINCT FROM 'matched' OR billing.stored_elsewhere(m))",
             )
             .bind(run)
             .bind(id)
@@ -425,10 +425,12 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 }
 
 /// The same list as a file, to work through in the old system or at the provider.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/clubs/{id}/proving/methods.csv", operation_id = "downloadProvedMethods", tag = "Moving payments", params(("id" = Uuid, Path), MethodFind),
-    responses((status = 200, content_type = "text/csv", body = String)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<MethodFind>) -> Result<axum::response::Response> {
     caller.need_at("billing.read", id)?;
+    caller.proved_person()?;
     let rows: Vec<ProvedMethod> = sqlx::query_as(fixed(methods(""))).bind(id).bind(&q.finding).bind(None::<String>).fetch_all(&app.pool).await?;
     let keys: HashMap<Uuid, String> = sqlx::query_as("SELECT target_id, min(source_key) FROM platform.import_record WHERE file = 'payment_methods' GROUP BY 1")
         .fetch_all(&app.pool)
@@ -439,6 +441,7 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let broken = |e: csv::Error| Error::Broken(e.into());
     csv.write_record(["id", "payer", "kind", "label", "finding", "payer_ref", "token_ref", "provider_token_ref", "provider_label", "expires_on"])
         .map_err(broken)?;
+    let count = rows.len();
     for r in rows {
         let fits = r.fits.as_ref();
         csv.write_record([
@@ -455,7 +458,9 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         ])
         .map_err(broken)?;
     }
-    super::history::file("stored-methods.csv", csv)
+    let file = super::history::file("stored-methods.csv", csv)?;
+    fetched(&app, &caller, "payment_methods.fetched", id, json!({ "count": count, "finding": q.finding })).await?;
+    Ok(file)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -482,9 +487,12 @@ pub struct Fixed {
 /// Take the provider's own reference in place of a number that was only the old system's.
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving/fix", operation_id = "fixStoredMethods", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = Fixes,
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
-pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
-    caller.need_at("billing.write", id)?;
+pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Fixes>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")
@@ -518,9 +526,10 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         };
         let expected = Expected { token: one.token.clone(), kind: one.kind.clone(), last_four: one.last_four.clone() };
         let proof = judge(&expected, std::slice::from_ref(&one), next_run.unwrap_or(today), today).0;
+        let mut saving = Connection::begin(&mut **tx).await?;
         let done = sqlx::query(
-            "UPDATE billing.payment_method m SET token_ref = $2, kind = $3, label = $4, last_four = $5, expires_on = $6, proof = $7, proved_at = now(), proof_found = NULL, version = version + 1, updated_at = now()
-             WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM billing.payment_method o WHERE o.provider = m.provider AND o.token_ref = $2 AND o.id <> m.id)",
+            "UPDATE billing.payment_method m SET token_ref = $2, kind = $3, label = $4, last_four = $5, expires_on = $6, proof = $7, proved_at = now(), proof_found = NULL, version = version + 1, updated_at = now(),
+               works_at = billing.place($8, m.provider, $3) WHERE id = $1",
         )
         .bind(method)
         .bind(&one.token)
@@ -529,20 +538,23 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .bind(&one.last_four)
         .bind(one.expires_on)
         .bind(proof.code())
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-        if done == 0 {
-            out.left.push(method);
-            continue;
+        .bind(id)
+        .execute(&mut *saving)
+        .await;
+        match done {
+            Ok(_) => saving.commit().await?,
+            // Somebody else has it.
+            Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+                saving.rollback().await?;
+                out.left.push(method);
+                continue;
+            }
+            Err(e) => return Err(e.into()),
         }
         out.fixed += 1;
         audit(tx, &actor, "payment_method.reference_fixed", ("account", account), person, None, Some(json!({ "label": one.label, "with_id": method }))).await?;
     }
     let answer = Answer::unversioned(StatusCode::OK, &out)?;
-    if out.fixed == 0 {
-        change.nothing_new();
-    }
     change.finish(&app, answer).await
 }
 

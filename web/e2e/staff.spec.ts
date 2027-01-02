@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { provider } from "./provider";
 import { signIn } from "./sign-in";
 
@@ -10,8 +10,7 @@ async function works(page: Page, what: string) {
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} at ${width}`).toBeLessThanOrEqual(0);
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.map((v) => `${what} ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect((await problems(page)).map((v) => `${what} ${width}: ${v}`)).toEqual([]);
   }
 }
 const unique = Date.now().toString(36);
@@ -45,10 +44,11 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
   await page.getByRole("dialog").getByRole("button", { name: "Turn off access" }).click();
   await expect(page.getByText("Turned off, and cannot sign in")).toBeVisible();
   await page.goto("/activity");
-  await expect(page.getByText("Turned off access for Iris Vale").first()).toBeVisible();
+  await expect(page.getByText("turned off access for Iris Vale").first()).toBeVisible();
   await page.setViewportSize({ width: 390, height: 900 });
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
 });
 
 test("a role is copied, changed and deleted", async ({ page }) => {
@@ -60,14 +60,90 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await page.getByRole("link", { name: "Copy role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a role" })).toBeVisible();
   await page.getByLabel("Name").fill(`Books ${unique}`);
-  await page.getByLabel("Give back more than the limit, and approve").uncheck();
+  await page.getByLabel("Refund over the limit").uncheck();
   await page.getByRole("button", { name: "Add role" }).click();
   await page.getByRole("link", { name: `Books ${unique}` }).first().click();
-  await expect(page.getByLabel("Give back more than the limit, and approve")).not.toBeChecked();
+  await expect(page.getByLabel("Refund over the limit")).not.toBeChecked();
   await page.getByRole("button", { name: "Delete role" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
   await expect(page.getByRole("link", { name: `Books ${unique}` })).toHaveCount(0);
+});
+
+test("a permission that is new is offered once", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  // A new club gives the desk this right from the start, so here an update is played that only offers it.
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: desk.permissions.filter((p: string) => p !== "memberships.sell"), offered: ["memberships.sell"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  page.on("request", (r) => { if (r.method() === "PUT") answered = r.postDataJSON().permissions; });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("Front desk cannot sell or freeze memberships yet. Allow it?");
+  await works(page, "roles with an offer");
+  for (const width of [390, 1728]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-offer-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Allow" }).click();
+  await expect(page.getByText("Role saved.")).toBeVisible();
+  expect(answered).toContain("memberships.sell");
+  await expect(offer).toHaveCount(0);
+});
+
+test("a role that can do more than its work needs gives it back when somebody says so", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: [...desk.permissions, "billing.read", "content.read"], offered_away: ["billing.read", "content.read"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  // The answer is only looked at, so that the role stays as it is for the other tests.
+  await page.route("**/v1/roles/*", async (route) => { answered = route.request().postDataJSON().permissions; await route.fulfill({ status: 200, json: {} }); });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("Front desk can do more than this work needs. Take these away?");
+  await expect(offer.getByRole("listitem")).toHaveText(["See billing for the whole club", "See drafts of plans and club hours"]);
+  await works(page, "roles with something to take away");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-take-away-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Take away" }).click();
+  await expect(page.getByText("Front desk can no longer: See billing for the whole club, See drafts of plans and club hours.")).toBeVisible();
+  expect(answered).toContain("accounts.read");
+  expect(answered).not.toContain("billing.read");
+  expect(answered).not.toContain("content.read");
+  await expect(offer).toHaveCount(0);
+});
+
+test("what is wrong with a role is said at its field, and the first one has the focus", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles/new");
+  await page.getByRole("button", { name: "Add role" }).click();
+  await expect(page.getByText("Give the role a name of up to 80 characters.")).toBeInViewport();
+  await expect(page.getByLabel("Name")).toBeFocused();
+  await page.getByLabel("Name").fill(`Empty ${unique}`);
+  await page.getByRole("button", { name: "Add role" }).click();
+  await expect(page.getByText("Choose at least one thing this role can do.")).toBeInViewport();
+  await expect(page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "See", exact: true })).toBeFocused();
+});
+
+test("who signed in is in the activity when it is asked for", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/activity");
+  await expect(page.getByRole("row").nth(1)).toBeVisible();
+  await expect(page.getByRole("cell", { name: /^Signed in/ })).toHaveCount(0);
+  await page.getByLabel("Show sign ins").check();
+  await expect(page.getByRole("cell", { name: /^Signed in/ }).first()).toBeVisible();
 });
 
 test("a key is shown once", async ({ page }) => {
@@ -75,12 +151,30 @@ test("a key is shown once", async ({ page }) => {
   await page.goto("/settings/keys");
   await works(page, "keys");
   await page.getByRole("link", { name: "Add a key" }).click();
-  await page.getByLabel("What it is for").fill(`Lobby screen ${unique}`);
-  await page.getByLabel("See the schedule").check();
-  await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).toBeEnabled();
-  // Money is off until somebody chooses it, is marked, and says what it means for a program.
-  for (const words of [/Send bills and take payments.*gives nothing back.*Sensitive/, /Give money back.*up to the limit of the club.*Sensitive/]) await expect(page.getByRole("checkbox", { name: words })).not.toBeChecked();
-  await expect(page.getByText("a person who just signed in has to approve, start or go on with a billing run")).toBeVisible();
+  await page.getByLabel("Name").fill(`Lobby screen ${unique}`);
+  // It starts with the schedule, at one club. More, and every club, is chosen by somebody.
+  await expect(page.getByRole("group", { name: "Schedule", exact: true }).getByRole("checkbox", { name: "See" })).toBeChecked();
+  const may = page.locator("div.areas").getByRole("checkbox", { checked: true });
+  await expect(may).toHaveCount(1);
+  await expect(page.getByRole("checkbox", { name: "All clubs" })).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Clubs", exact: true }).getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(page.getByRole("checkbox", { name: /Health and private files.*Sensitive/ })).not.toBeChecked();
+  for (const words of [/Edit members/, /Move data in/, /Take a copy of everything/, /Approve and publish/, /Send events to other systems/]) await expect(page.getByRole("checkbox", { name: words })).toHaveAccessibleName(/Sensitive/);
+  for (const words of [/sell and freeze/i, /change and end/i, /exceptions/i, /refund over|give back more/i, /their own classes/i, /away/i]) await expect(page.getByRole("checkbox", { name: words })).toHaveCount(0);
+  await expect(page.getByText("A key cannot sell or change a membership, charge a card or give money back.")).toBeVisible();
+  // Only one that looks at nothing sensitive can go without a last day.
+  const lasts = page.getByLabel("Expires");
+  const never = lasts.getByRole("option", { name: "No end date" });
+  await lasts.selectOption("");
+  const copy = page.getByRole("checkbox", { name: /Take a copy of everything/ });
+  await copy.check();
+  await expect(lasts).toHaveValue("365");
+  await expect(never).toHaveCount(0);
+  await copy.uncheck();
+  await expect(lasts).toHaveValue("");
+  await page.getByRole("checkbox", { name: /Bills, cash and checks.*Sensitive/ }).check();
+  await expect(lasts).toHaveValue("365");
+  await expect(never).toHaveCount(0);
   await works(page, "new key");
   await page.getByRole("button", { name: "Add key" }).click();
   const key = await page.getByLabel("Secret key", { exact: true }).inputValue();
@@ -134,7 +228,7 @@ test("a company directory is connected, tried, turned on and used", async ({ pag
   await page.getByRole("link", { name: `Tidewater ${unique}` }).click();
   await page.getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
   await page.getByRole("dialog").getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Sign-in" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   p.close();
 });
 
@@ -147,7 +241,7 @@ test("a locked screen opens with a new sign in and an account shows its sessions
   await expect(page.getByRole("heading", { name: "Harbor is locked" })).toBeVisible();
   const again = await context.newPage();
   await signIn(again);
-  await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -156,7 +250,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await signIn(page, "priya.santoro@tidewater.example.com", "Priya Santoro");
     // Whoever may only teach comes in on their own day.
     await expect(page).toHaveURL(/\/my-day$/);
-    await expect(page.getByRole("navigation", { name: "Areas" }).getByRole("link")).toHaveCount(1);
+    await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveCount(1);
     const days = page.getByRole("navigation", { name: "Days" });
     await days.getByRole("button", { name: /, you teach$/ }).last().click();
     const classes = page.getByRole("table", { name: "Your classes" });

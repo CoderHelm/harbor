@@ -1,14 +1,18 @@
 //! A club's move from another system: where it stands, what is next, and the way back.
 
 pub mod after;
+pub mod again;
+pub mod balances;
 pub mod choose;
 pub mod classes;
+pub mod connections;
 pub mod demo;
 pub mod feeds;
 pub mod handback;
 pub mod joins;
 pub mod look;
 pub mod owner;
+pub mod payers;
 pub mod proof;
 pub mod shares;
 pub mod sheet;
@@ -30,7 +34,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::db::{fixed, lock_key, today};
+use crate::db::{fixed, lock_key, one_moment, today};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
@@ -56,7 +60,7 @@ pub struct MoveRow {
     pub version: i32,
 }
 
-const MOVE: &str = "SELECT id, name, club_id, source, size, switch_on, billing_day, lead, state, frozen_at, last_import_id, sample, switched_at, keep_files, closed_at, version FROM platform.move";
+pub(crate) const MOVE: &str = "SELECT id, name, club_id, source, size, switch_on, billing_day, lead, state, frozen_at, last_import_id, sample, switched_at, keep_files, closed_at, version FROM platform.move";
 
 /// A move the caller may work on. It brings what every club shares, such as people and plans, so the permission has
 /// to be there for all of them.
@@ -66,7 +70,20 @@ pub(crate) async fn one(db: &mut PgConnection, caller: &Caller, permission: &str
     found.ok_or_else(|| Error::not_found("move"))
 }
 
-/// The same, held until the end of the change.
+/// A move whose own club is enough, for what concerns nobody else. Whoever has these permissions at other clubs only is told
+/// that there is no such move.
+pub(crate) async fn one_there(db: &mut PgConnection, caller: &Caller, permissions: &[&str], id: Uuid) -> Result<MoveRow> {
+    permissions.iter().try_for_each(|p| caller.need_any(&[p]))?;
+    let found: Option<MoveRow> = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(id).fetch_optional(db).await?;
+    let about = found.ok_or_else(|| Error::not_found("move"))?;
+    match about.club_id {
+        Some(club) => permissions.iter().try_for_each(|p| caller.need_of(p, club, "move"))?,
+        None => permissions.iter().try_for_each(|p| caller.need(p))?,
+    }
+    Ok(about)
+}
+
+/// The same as `one`, held until the end of the change.
 pub(crate) async fn hold(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<MoveRow> {
     caller.need(permission)?;
     sqlx::query("SELECT 1 FROM platform.move WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *db).await?;
@@ -147,22 +164,49 @@ pub async fn before_load(db: &mut PgConnection, batch: Uuid, source: &str, last_
         Some((true, false)) => return Err(Error::conflict("Stop the regular imports for this club first. Then this can be its last one.")),
         _ => return Err(Error::invalid("last_for", "This move is not from this system, or it is not being prepared.")),
     }
-    let whole: bool = sqlx::query_scalar("SELECT whole AND chosen IS NULL FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(db).await?;
-    if whole { Ok(()) } else { Err(Error::conflict("The last import has to hold everything. This one holds only a part.")) }
+    let (whole, chosen, club): (bool, Option<sqlx::types::Json<choose::Chosen>>, Option<String>) = sqlx::query_as(
+        "SELECT b.whole, b.chosen, (SELECT r.source_key FROM platform.import_record r JOIN platform.move m ON m.club_id = r.target_id WHERE m.id = $2 AND r.source = $3 AND r.file = 'clubs' LIMIT 1)
+         FROM platform.import_batch b WHERE b.id = $1",
+    )
+    .bind(batch)
+    .bind(id)
+    .bind(source)
+    .fetch_one(db)
+    .await?;
+    // Clubs that are left out are not in the way of one that comes.
+    let holds = chosen.is_none_or(|c| c.is_by_club() && club.is_some_and(|key| c.clubs.contains(&key)));
+    if whole && holds { Ok(()) } else { Err(Error::conflict("The last import has to hold everything. This one holds only a part.")) }
 }
 
 /// Ties clubs that just arrived to their moves, and remembers a last import.
 pub async fn loaded(db: &mut PgConnection, batch: Uuid, source: &str) -> Result<()> {
-    let new: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "UPDATE platform.move m SET club_id = c.id, updated_at = now(), version = m.version + 1
-         FROM platform.club c JOIN platform.import_record r ON r.file = 'clubs' AND r.target_id = c.id
-         WHERE m.club_id IS NULL AND m.state = 'preparing' AND m.source = $1 AND r.source = $1 AND lower(c.name) = lower(m.name)
-           AND NOT EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = c.id AND o.state IN ('preparing', 'switched'))
-         RETURNING m.id, c.id",
+    // Where somebody said which club is which, that counts and not the name.
+    let mut new: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE platform.move m SET club_id = r.target_id, updated_at = now(), version = m.version + 1
+         FROM platform.connected_match x JOIN platform.app_connection a ON a.id = x.connection_id JOIN platform.feed f ON f.id = a.feed_id
+         JOIN platform.import_record r ON r.source = f.source AND r.file = 'clubs' AND r.source_key = x.key
+         WHERE x.move_id = m.id AND f.source = $1 AND m.club_id IS NULL AND m.state = 'preparing'
+           AND NOT EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = r.target_id AND o.state IN ('preparing', 'switched'))
+         RETURNING m.id, r.target_id",
     )
     .bind(source)
     .fetch_all(&mut *db)
     .await?;
+    let named: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE platform.move m SET club_id = c.id, updated_at = now(), version = m.version + 1
+         FROM platform.club c JOIN platform.import_record r ON r.file = 'clubs' AND r.target_id = c.id
+         WHERE m.club_id IS NULL AND m.state = 'preparing' AND m.source = $1 AND r.source = $1 AND lower(c.name) = lower(m.name)
+           AND NOT EXISTS (SELECT 1 FROM platform.connected_match x WHERE x.move_id = m.id)
+           -- a club that Harbor charges is given back by a person, never by a load
+           AND NOT billing.charged_here(c.id, $2)
+           AND NOT EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = c.id AND o.state IN ('preparing', 'switched'))
+         RETURNING m.id, c.id",
+    )
+    .bind(source)
+    .bind(batch)
+    .fetch_all(&mut *db)
+    .await?;
+    new.extend(named);
     for (_, club) in new {
         follow_club(db, club).await?;
     }
@@ -211,7 +255,7 @@ pub struct Move {
     #[serde(flatten)]
     pub about: MoveRow,
     pub steps: Vec<steps::StepNow>,
-    /// The first step that is not done.
+    /// The first step with a fault in it, else the first that is not done.
     pub next: Option<String>,
     pub gates: Vec<steps::Gate>,
     pub dates: Vec<Planned>,
@@ -228,7 +272,7 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
     let (steps, gates) = steps::now(db, &about).await?;
     let day = today(db, about.club_id).await?;
     let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), day);
-    let next = steps.iter().find(|s| s.state != "done").map(|s| s.key.clone());
+    let next = steps.iter().find(|s| s.state == "wrong").or_else(|| steps.iter().find(|s| s.state != "done")).map(|s| s.key.clone());
     let turns = turn::of(db, about.id).await?;
     Ok(Move { steps, next, gates, dates, notes, turns, about })
 }
@@ -237,7 +281,7 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
 #[utoipa::path(get, path = "/v1/moves", operation_id = "listMoves", tag = "Moving data", responses((status = 200, body = [Move])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Move>>> {
     caller.need("imports.run")?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let rows: Vec<MoveRow> =
         sqlx::query_as(fixed(format!("{MOVE} WHERE state <> 'dropped' ORDER BY state = 'closed', switch_on, name"))).fetch_all(&mut *db).await?;
     let mut out = Vec::with_capacity(rows.len());
@@ -249,7 +293,8 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Mov
 
 #[utoipa::path(get, path = "/v1/moves/{id}", operation_id = "readMove", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Move), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Move>> {
-    let mut db = app.pool.acquire().await?;
+    // A switch that is done in the middle of this would show its turn as switched and the club as not.
+    let mut db = one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     Ok(Json(whole(&mut db, about).await?))
 }
@@ -308,10 +353,10 @@ async fn write(db: &mut PgConnection, id: Uuid, body: &MoveChoice) -> Result<()>
     Ok(())
 }
 
-async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveChoice) -> Result<()> {
+pub(crate) async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveChoice) -> Result<()> {
     write(db, id, body).await?;
     sheet::seed(db, id, body.switch_on).await?;
-    audit(db, actor, "move.started", ("move", id), None, None, Some(json!(body))).await?;
+    noted(db, actor, "move.started", id, None, None, Some(json!(body))).await?;
     event(db, actor, "move.started", ("move", id), 1, json!({ "club_id": body.club_id })).await
 }
 
@@ -355,8 +400,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(before.switch_on)
         .execute(&mut **tx)
         .await?;
+    noted(tx, &caller.actor(), "move.changed", id, None, Some(json!(before)), Some(json!(body))).await?;
     let about = one(tx, &caller, "imports.run", id).await?;
-    audit(tx, &caller.actor(), "move.changed", ("move", id), None, Some(json!(before)), Some(json!(about))).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
     change.finish(&app, answer).await
 }
@@ -377,6 +422,7 @@ impl Why {
 #[utoipa::path(post, path = "/v1/moves/{id}/drop", operation_id = "dropMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
 pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));
@@ -395,7 +441,7 @@ pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.dropped", ("move", id), None, None, Some(json!({ "reason": why }))).await?;
+    noted(tx, &caller.actor(), "move.dropped", id, None, None, Some(json!({ "reason": why }))).await?;
     let about = one(tx, &caller, "settings.manage", id).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
     change.finish(&app, answer).await
@@ -489,7 +535,9 @@ pub async fn save_ask(
 ) -> Result<Answer> {
     caller.need("imports.run")?;
     let Json(body) = body?;
-    let label = moving::ask(&kind).ok_or_else(|| Error::not_found("kind of data"))?.label;
+    if moving::ask(&kind).is_none() {
+        return Err(Error::not_found("kind of data"));
+    }
     if !matches!(body.state.as_str(), "asked" | "here" | "none") {
         return Err(Error::invalid("state", "Say asked, here or none."));
     }
@@ -510,8 +558,7 @@ pub async fn save_ask(
     .bind(caller.actor())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.asked", ("move", id), None, None, Some(json!({ "kind": kind, "label": label, "state": body.state, "reason": body.note })))
-        .await?;
+    noted(tx, &caller.actor(), "move.asked", id, None, None, Some(json!({ "kind": kind, "state": body.state }))).await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
 }
@@ -523,6 +570,9 @@ pub struct NewReason {
     pub about: String,
     pub key: String,
     pub reason: String,
+    /// For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<i64>,
 }
 
 /// Say why something may stay as it is. It counts from then on, with your name under it.
@@ -537,44 +587,111 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
         _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
     };
     caller.need(permission)?;
+    if permission == "billing.write" {
+        caller.bills_a_club().iter().try_for_each(|p| caller.need(p))?;
+    }
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/reasons"));
     let tx = &mut change.tx;
-    hold(tx, &caller, permission, id).await?;
-    sqlx::query("UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL")
-        .bind(id)
-        .bind(&body.about)
-        .bind(&body.key)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(Uuid::now_v7())
-        .bind(id)
-        .bind(&body.about)
-        .bind(&body.key)
-        .bind(body.reason.trim())
-        .bind(caller.actor())
-        .execute(&mut **tx)
-        .await?;
-    let payer: Option<Uuid> = body.key.parse().ok().filter(|_| body.about == "payer");
-    let (person, company): (Option<Uuid>, Option<String>) =
-        sqlx::query_as("SELECT (SELECT id FROM people.person WHERE id = $1), (SELECT name FROM people.company WHERE id = $1)")
-            .bind(payer)
-            .fetch_one(&mut **tx)
+    let about = hold(tx, &caller, permission, id).await?;
+    let shown = if body.about == "refused" { shown(tx, &about, &body).await? } else { None };
+    let new = explain(tx, id, (&body.about, &body.key, body.reason.trim()), None, &caller.actor(), json!(body)).await?;
+    if let Some((own, everywhere)) = shown {
+        sqlx::query("UPDATE platform.move_reason SET key = id::text, seen = $2, seen_everywhere = $3 WHERE id = $1")
+            .bind(new)
+            .bind(own)
+            .bind(everywhere)
+            .execute(&mut **tx)
             .await?;
-    let why = json!({ "about": body.about, "key": body.key, "reason": body.reason.trim(), "company": company });
-    audit(tx, &caller.actor(), "move.explained", ("move", id), person, None, Some(why)).await?;
+    }
     let answer = Answer::new(StatusCode::CREATED, 1, &body)?;
     change.finish(&app, answer).await
 }
 
-/// Reasons of all moves from the same system, by what they are about.
+/// The sentences a reason for refused rows is given for. It counts for what this club was shown, and another club has to
+/// look at its own rows. Nothing when an older reason stands there, which counts for its sentence everywhere.
+async fn shown(db: &mut PgConnection, about: &MoveRow, body: &NewReason) -> Result<Option<(Vec<String>, Vec<String>)>> {
+    let apart = payers::all(db, about, None).await?;
+    let of: Vec<_> = steps::refused_groups(db, about, &apart).await?.into_iter().filter(|g| g.key == body.key).collect();
+    if of.is_empty() || body.rows.is_some_and(|n| of.iter().all(|g| g.rows != n)) {
+        return Err(Error::conflict("The refused rows changed since you looked. Look at them again."));
+    }
+    if of.iter().any(|g| g.for_all) {
+        return Ok(None);
+    }
+    let (own, everywhere): (Vec<_>, Vec<_>) = of.into_iter().map(|g| g.said).unzip();
+    let (mut own, mut everywhere) = (own.concat(), everywhere.concat());
+    // Other words for the same rows, of which some may be missing from the latest files.
+    let before: Option<(Option<Vec<String>>, Option<Vec<String>>)> =
+        sqlx::query_as("SELECT seen, seen_everywhere FROM platform.move_reason WHERE move_id = $1 AND about = 'refused' AND key = $2 AND ended_at IS NULL")
+            .bind(about.id)
+            .bind(&body.key)
+            .fetch_optional(db)
+            .await?;
+    if let Some((Some(was), Some(was_everywhere))) = before {
+        own.extend(was);
+        everywhere.extend(was_everywhere);
+    }
+    Ok(Some((own, everywhere)))
+}
+
+/// The line in the audit log about something done to a move. It names the club, so that it is found there too.
+async fn noted(db: &mut PgConnection, actor: &Value, action: &str, id: Uuid, person: Option<Uuid>, before: Option<Value>, after: Option<Value>) -> Result<()> {
+    let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM platform.move WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
+    let mut after = after.unwrap_or_else(|| json!({}));
+    if let (Some(club), Some(told)) = (club, after.as_object_mut()) {
+        told.insert("club_id".into(), json!(club));
+    }
+    audit(db, actor, action, ("move", id), person, before, Some(after)).await
+}
+
+/// The line in the audit log about a file that names people, written before anybody gets it.
+async fn handed_out(db: &mut PgConnection, caller: &Caller, id: Uuid, file: &str, rows: Option<usize>) -> Result<()> {
+    noted(db, &caller.actor(), "move.list_fetched", id, None, None, Some(json!({ "file": file, "count": rows }))).await
+}
+
+/// Keeps what somebody said about one thing in place of an earlier answer. `why` is what it is about, its key and the reason.
+async fn explain(db: &mut PgConnection, id: Uuid, why: (&str, &str, &str), person: Option<Uuid>, actor: &Value, what: Value) -> Result<Uuid> {
+    let (about, key, reason) = why;
+    let new = Uuid::now_v7();
+    sqlx::query("UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL")
+        .bind(id)
+        .bind(about)
+        .bind(key)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor) VALUES ($1, $2, $3, $4, $5, $6)")
+        .bind(new)
+        .bind(id)
+        .bind(about)
+        .bind(key)
+        .bind(reason)
+        .bind(actor)
+        .execute(&mut *db)
+        .await?;
+    let person = match (about, person) {
+        // Whoever pays is a person or a company, and only a person has a record of their own.
+        ("payer", None) => sqlx::query_scalar("SELECT id FROM people.person WHERE id::text = $1").bind(key).fetch_optional(&mut *db).await?,
+        _ => person,
+    };
+    let action = match about {
+        "refused" => "move.refused_row_excused",
+        "gone" => "move.missing_row_excused",
+        "billing" => "move.bill_difference_excused",
+        "payer" => "move.payer_excused",
+        _ => "move.said_harbor_is_right",
+    };
+    noted(db, actor, action, id, person, None, Some(what)).await?;
+    Ok(new)
+}
+
+/// The reasons of a move by their key. Those for records that are gone count for every move from the same system.
 pub(crate) async fn reasons(db: &mut PgConnection, about: &MoveRow, what: &str) -> Result<std::collections::HashMap<String, (String, String)>> {
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT r.key, r.reason, r.actor FROM platform.move_reason r JOIN platform.move m ON m.id = r.move_id
-         WHERE r.about = $1 AND r.ended_at IS NULL AND (m.id = $2 OR m.source = $3 AND $1 IN ('refused', 'gone')) ORDER BY m.id = $2",
+         WHERE r.about = $1 AND r.ended_at IS NULL AND (m.id = $2 OR m.source = $3 AND $1 = 'gone') ORDER BY m.id = $2",
     )
     .bind(what)
     .bind(about.id)
@@ -605,7 +722,7 @@ pub(crate) fn csv_file(name: &str, head: &[&str], rows: impl Iterator<Item = Vec
 /// The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it.
 #[utoipa::path(get, path = "/v1/moves/{id}/plan.csv", operation_id = "movePlanFile", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn plan_file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
     let now = whole(&mut db, about).await?;
     let rows = now.steps.iter().zip(&now.dates).map(|(s, d)| {

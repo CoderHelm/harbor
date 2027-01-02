@@ -133,6 +133,7 @@ pub async fn put_session(tx: &mut PgConnection, by: &By, site: &Site, r: Ref<'_>
                 title: Some(m.title.clone().unwrap_or_default()),
                 note: Some(m.note.clone().unwrap_or_default()),
                 staff: Some(m.staff.clone()),
+                ..Default::default()
             };
             sessions::alter(tx, by, site, &before, &change, false).await?;
             if m.publish {
@@ -146,7 +147,7 @@ pub async fn put_session(tx: &mut PgConnection, by: &By, site: &Site, r: Ref<'_>
     };
     if let Some(reason) = cancelled {
         let s = sessions::held(tx, by, id).await?;
-        sessions::call_off(tx, by, &s, reason).await?;
+        sessions::call_off(tx, by, &s, reason, None).await?;
     }
     Ok(id)
 }
@@ -247,6 +248,7 @@ pub async fn put_booking(tx: &mut PgConnection, by: &By, r: Ref<'_>, b: &Outside
         "INSERT INTO bookings.booking (id, session_id, person_id, booked_by_id, state, late, waiting_since, cancelled_at, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $5 = 'cancelled' THEN now() END, $7)
          ON CONFLICT (id) DO UPDATE SET state = excluded.state, late = excluded.late, cancelled_at = excluded.cancelled_at,
+           moved_from = CASE WHEN booking.state <> 'cancelled' THEN booking.moved_from END,
            version = booking.version + 1, updated_at = now()",
     )
     .bind(id)

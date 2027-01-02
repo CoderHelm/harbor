@@ -7,6 +7,7 @@ pub mod bookings;
 pub mod cover;
 pub mod demo;
 pub mod holds;
+pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
 pub mod outside;
@@ -18,12 +19,13 @@ pub mod sessions;
 pub mod setup;
 pub mod teams;
 pub mod time;
+pub mod uncovered;
 
 use std::time::Instant;
 
 use axum::http::StatusCode;
 use chrono::NaiveDate;
-use chrono_tz::Tz;
+use harbor_core::zone::Zone;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -34,6 +36,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
+use crate::messages::together;
 
 /// Begins a change, or answers a repeat of one with its first answer.
 macro_rules! begin {
@@ -47,6 +50,10 @@ macro_rules! begin {
 pub(crate) use begin;
 
 pub fn routes() -> OpenApiRouter<App> {
+    setup_routes().merge(class_routes()).merge(instructor_routes()).merge(booking_routes()).merge(program_routes())
+}
+
+fn setup_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(setup::read))
         .routes(routes!(setup::add_group))
@@ -60,6 +67,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(setup::change_rule))
         .routes(routes!(setup::add_qualification))
         .routes(routes!(setup::add_level))
+}
+
+fn class_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(sessions::timetable))
         .routes(routes!(sessions::create))
         .routes(routes!(sessions::read, sessions::update))
@@ -72,7 +83,14 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(holds::remove))
         .routes(routes!(holds::rentals, holds::ask_rental))
         .routes(routes!(holds::answer_rental))
+}
+
+fn instructor_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(instructors::list, instructors::create))
+        .routes(routes!(instructor_find::page))
+        .routes(routes!(instructor_find::marks))
+        .routes(routes!(instructor_find::find))
         .routes(routes!(instructors::read, instructors::update))
         .routes(routes!(instructors::photo, instructors::set_photo))
         .routes(routes!(instructors::add_qualification))
@@ -80,6 +98,8 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(instructors::set_hours))
         .routes(routes!(instructors::add_away))
         .routes(routes!(instructors::end_away))
+        .routes(routes!(uncovered::preview))
+        .routes(routes!(uncovered::list, uncovered::settle))
         .routes(routes!(instructors::add_rate))
         .routes(routes!(instructors::my_day))
         .routes(routes!(instructors::exceptions))
@@ -89,6 +109,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(cover::ask))
         .routes(routes!(cover::take))
         .routes(routes!(cover::withdraw))
+}
+
+fn booking_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(bookings::check))
         .routes(routes!(bookings::create))
         .routes(routes!(bookings::cancel))
@@ -98,6 +122,10 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(bookings::of_person))
         .routes(routes!(bookings::openings))
         .routes(routes!(bookings::book_appointment))
+}
+
+fn program_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(programs::seasons, programs::add_season))
         .routes(routes!(programs::change_season))
         .routes(routes!(programs::roll))
@@ -116,26 +144,34 @@ pub fn routes() -> OpenApiRouter<App> {
 
 /// Who makes a change. A quiet one copies what already happened in another system:
 /// nobody is told, nothing is charged and nobody is moved up.
+#[derive(Clone)]
 pub struct By {
     actor: Value,
     pub quiet: bool,
-    /// The larger action this is a part of. Its line in the audit log stands for all of them.
-    pub part_of: Option<Uuid>,
+    /// Whether people hear of it. When they do not, every event says `"tell": false`, and no message goes out for it.
+    pub tells: bool,
+    /// Holds what is done to several classes at once together, so that each member gets one message about all of it.
+    pub together: Option<Uuid>,
 }
 
 impl By {
     pub fn quietly(actor: Value) -> Self {
-        Self { actor, quiet: true, part_of: None }
+        Self { actor, quiet: true, tells: false, together: None }
     }
 
-    /// Harbor, which does this because of what this person did.
-    fn harbor(&self) -> Value {
-        json!({ "kind": "clock", "name": "Harbor", "started_by": self.actor })
+    /// The same person, doing something to several classes at once. `bookings::tell_together` ends it.
+    pub fn at_once(self, set: Uuid) -> Self {
+        Self { together: Some(set), ..self }
+    }
+
+    /// The same person, telling others of what they do or not.
+    pub fn telling(actor: Value, tells: bool) -> Self {
+        Self { actor, quiet: false, tells, together: None }
     }
 }
 impl From<Value> for By {
     fn from(actor: Value) -> Self {
-        Self { actor, quiet: false, part_of: None }
+        Self { actor, quiet: false, tells: true, together: None }
     }
 }
 impl std::ops::Deref for By {
@@ -145,8 +181,17 @@ impl std::ops::Deref for By {
     }
 }
 
-pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
-    if by.quiet { Ok(()) } else { crate::change::event(tx, by, kind, subject, sequence, data).await }
+pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, Uuid), sequence: i32, mut data: Value) -> Result<()> {
+    if by.quiet {
+        return Ok(());
+    }
+    if !by.tells {
+        data["tell"] = json!(false);
+    }
+    if let Some(set) = by.together.filter(|_| together::HELD.contains(&kind)) {
+        data["together"] = json!(set);
+    }
+    crate::change::event(tx, by, kind, subject, sequence, data).await
 }
 
 /// A club, as the schedule needs it.
@@ -154,7 +199,7 @@ pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, U
 pub struct Site {
     pub id: Uuid,
     pub name: String,
-    pub zone: Tz,
+    pub zone: Zone,
     pub currency: String,
 }
 

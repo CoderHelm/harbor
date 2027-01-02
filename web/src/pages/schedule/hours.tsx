@@ -1,17 +1,19 @@
 import { memo, useMemo, useRef } from "react";
 import { trouble } from "./grid";
 import { type Held, useMove } from "./move";
+import { Link } from "react-router";
 import { clock, clockOf, dayOf, endOf, hourOf, localOf, minutesOf, type Place, type Session, type Timetable } from "./plan";
 import { dayName } from "./data";
 
 type Props = {
   days: string[]; timetable: Timetable; rooms: Map<string, string>; may: (s: Session) => boolean; open?: string;
   onOpen: (s: Session) => void; onMove: (s: Session, to: Place) => void; onEmpty?: (local: string) => void; say: (day: string) => string;
+  /** Where a day is shown alone. */ alone: (day: string) => string;
 };
 type Grip = ReturnType<typeof useMove>["grip"];
 
 /** A week of a whole club. Many classes start in the same hour, so an hour is as tall as what starts in it, and every name can be read. */
-export function Hours({ days, timetable: t, rooms, may, open, onOpen, onMove, onEmpty, say }: Props) {
+export function Hours({ days, timetable: t, rooms, may, open, onOpen, onMove, onEmpty, say, alone }: Props) {
   const body = useRef<HTMLTableSectionElement>(null);
   const cells = useMemo(() => {
     const out = new Map<string, Session[]>();
@@ -44,7 +46,7 @@ export function Hours({ days, timetable: t, rooms, may, open, onOpen, onMove, on
   return (
     <div className="hours">
       <table aria-label="Week">
-        <thead><tr><th scope="col"><span className="hidden">Hour</span></th>{days.map((d) => <th key={d} scope="col" className={d === today ? "now-day" : undefined}>{dayName(d, true)} <b>{Number(d.slice(8))}</b></th>)}</tr></thead>
+        <thead><tr><th scope="col"><span className="hidden">Hour</span></th>{days.map((d) => <th key={d} scope="col" className={d === today ? "now-day" : undefined}><Link to={alone(d)}>{dayName(d, true)} <b>{Number(d.slice(8))}</b></Link></th>)}</tr></thead>
         <tbody ref={body}>{hours.map((h) => (
           <tr key={h}>
             <th scope="row">{hourOf(h)}</th>
@@ -84,7 +86,7 @@ const Cell = memo(function Cell({ at, sessions, grip, may, now, open, held, targ
 function Block({ s, grip, may, past, look, onOpen }: { s: Session; grip: Grip; may: (s: Session) => boolean; past: boolean; look: string; onOpen: (s: Session) => void }) {
   const wrong = trouble(s);
   return (
-    <button type="button" data-session={s.id} className={`block ${s.state} ${past ? "past" : ""} ${look}`} aria-keyshortcuts={may(s) ? "M" : undefined}
+    <button type="button" data-session={s.id} title={s.name} className={`block ${s.state} ${past ? "past" : ""} ${look}`} aria-keyshortcuts={may(s) ? "M" : undefined}
       onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
       <b>{s.name}</b>
       <span>{clockOf(s.starts_local)}{s.state === "cancelled" ? "" : `, ${s.state === "planned" ? "planned" : `${s.taken}\u00a0of\u00a0${s.capacity}`}`}</span>

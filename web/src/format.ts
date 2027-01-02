@@ -1,4 +1,6 @@
 const plain = new Intl.NumberFormat();
+/** An estimate, to three digits. */
+export const rough = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
 export const count = (n: number) => plain.format(n);
 export const many = (n: number, one: string, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
 
@@ -11,45 +13,33 @@ export function money(minor: number, currency: string, whole = false) {
 const day = (text: string) => new Date(`${text}T00:00:00Z`);
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 export const date = (text: string) => dayFormat.format(day(text));
+const dayShort = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC" });
 const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+/** A day of the next months. The year is only said when it is another one. */
+export const soon = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? dayShort : dayFormat).format(day(text));
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
+const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" });
+/** A month inside a sentence. The year is only said when it is another one. */
+export const monthName = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? monthAlone : monthLong).format(day(text));
 
-/** A moment by the clock of a club, or of this device without one. The year is left out when it is this one, and no line breaks inside the time. */
-export function moment(text: string, timeZone?: string) {
+/** The year is left out when it is this one, and no line breaks inside the time. */
+function sayMoment(text: string, timeZone?: string, soon = false) {
   const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
-  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(!soon && year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
   const time = parts.findIndex((p) => p.type === "hour");
   return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
 }
-
-const formats = new Map<string, Intl.DateTimeFormat>();
-function inZone(zone: string | undefined, options: Intl.DateTimeFormatOptions) {
-  const key = `${zone} ${Object.keys(options)}`;
-  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone }));
-  return formats.get(key)!;
-}
-/** The day a moment is on where a club is, as 2030-01-31. */
-export function dayIn(text: string, zone?: string | null) {
-  const parts = Object.fromEntries(inZone(zone ?? undefined, { calendar: "gregory", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(text)).map((p) => [p.type, p.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
-/** Today, Yesterday, or the day of the week and its date. */
-export function dayWord(day: string, zone?: string | null) {
-  const ago = (days: number) => dayIn(new Date(Date.now() - days * 86_400_000).toISOString(), zone);
-  return day === ago(0) ? "Today" : day === ago(1) ? "Yesterday" : weekdayDate(day);
-}
-/** The date and the time of a moment by the clock of this zone. Today has no date, nor has `said`, a day that stands above it already. */
-export function stamp(text: string, zone: string, said?: string) {
-  const at = new Date(text), known = dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone));
-  return { day: known ? undefined : inZone(zone, { year: "numeric", month: "short", day: "numeric" }).format(at), time: inZone(zone, { hour: "numeric", minute: "2-digit" }).format(at) };
-}
-/** What people call the clock of a zone in summer and winter, such as ET. One without such a name has its short one, such as UTC. */
-export function zoneName(zone: string) {
-  const name = (timeZoneName: "short" | "shortGeneric") => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? zone;
-  const all = name("shortGeneric");
-  return all.startsWith("GMT") ? name("short") : all;
-}
+/** A moment by the clock of this device: only for what belongs to no single club, such as a key, a sign in or the log of everything that was done. */
+export const moment = (text: string) => sayMoment(text);
+/** A moment by the clock of a club. */
+export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
+/** A time zone in short, such as EST. */
+export const zoneName = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
+/** Whether a clock there and the clock of this device say the same. */
+export const sameClock = (text: string, timeZone: string) => momentIn(text, timeZone) === moment(text);
+/** The same within the next days, which needs no year. */
+export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
@@ -69,7 +59,6 @@ export function age(born: string) {
   return now.getFullYear() - y - (had ? 0 : 1);
 }
 
-const utcTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
 const yearOf = (text: string) => text.slice(0, 4);
 const dayAndMonth = (year: boolean) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: year ? "numeric" : undefined, timeZone: "UTC" });
 /** Two days as Dec 29 to 31. The year is there when the first of them is not in `year`. */
@@ -92,13 +81,12 @@ function at(_: string, on: string, time: string, utc?: string) {
 /** Harbor writes days as 2030-01-31, times as 2030-01-31 14:59 and money as 129.00 USD. People read them the way their own device does. */
 export const local = (text: string) =>
   text
-    .replace(/\b(\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2})\b/g, (_, on: string, at: string) => `${date(on)} at ${utcTime.format(new Date(`${on}T${at}:00Z`))}`)
     .replace(/\b(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})( UTC)?\b/g, at)
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, date)
     .replace(/(-?\d+(?:\.\d+)?) ([A-Z]{3})\b/g, (_, amount: string, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount)));
 
 /** 12125550142 as +1 212 555 0142. Any other shape is shown as stored. */
-export const phone = (text: string) => text.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "+1 $1 $2 $3");
+export const phone = (text: string) => text.replace(/^(\+1)?(\d{3})(\d{3})(\d{4})$/, (_, country, ...parts) => [country, ...parts.slice(0, 3)].filter(Boolean).join(" "));
 
 export const every: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
 export const size = (bytes: number) => (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
@@ -125,13 +113,23 @@ export const length = (minutes: number) => (minutes < 120 ? `${minutes} min` : [
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
 export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${date(text)}`;
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+/** The time on this device, such as when a page was brought up to date. */
 export const clock = (text: string) => time.format(new Date(text));
 
-/** Today as 2030-01-31, in a club's time zone, or without one where this device is. */
-/** The day it is in a time zone, or on this device. What a club writes or decides goes by `useToday`. */
-export const today = (timeZone?: string) => (timeZone ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date()) : dayOf(new Date().toISOString()));
+/** The day it is on this device. What a club writes or decides goes by `useToday` and `useClock`. */
+export const today = () => dayOf(new Date().toISOString());
+/** 06:00 as people write it here. */
+export const hour = (text: string) => hourOf.format(new Date(`1970-01-01T${text}Z`));
+const hourOf = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
+
+/** The day it is by the clock of a club, as 2030-01-31. */
+export const todayIn = (timeZone: string) => dayIn(new Date().toISOString(), timeZone);
+/** The day a moment falls on by the clock of a club. */
+export const dayIn = (moment: string, timeZone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date(moment));
 /** The day a moment falls on, on this device. */
 export const dayOf = (moment: string) => {
   const d = new Date(moment);
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
 };
+/** The time at a club, without the day. */
+export const clockIn = (text: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone }).format(new Date(text));

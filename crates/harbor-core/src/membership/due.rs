@@ -112,7 +112,8 @@ fn part(whole: i64, basis_points: u32, (start, end): (Day, Day), from: Day, to: 
     (last.0 - first.0, last.1 - first.1)
 }
 
-fn company_side(amount: i64, basis_points: u32) -> i64 {
+/// The company's part of a price by an agreement. A part of a cent is the member's.
+pub(crate) fn company_side(amount: i64, basis_points: u32) -> i64 {
     (i128::from(amount) * i128::from(basis_points)).div_euclid(10_000) as i64
 }
 

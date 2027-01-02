@@ -60,7 +60,7 @@ async fn a_fee_comes_with_the_next_bill_once(pool: PgPool) {
     assert_eq!((shown["total_minor"].as_i64(), shown["previous_minor"].as_i64()), (Some(PRICE * 2 + 1_700), Some(PRICE * 2)), "{shown}");
     assert_eq!(shown["by_change"], json!([{ "key": "booking_fee", "count": 1, "amount_minor": 1_700 }]), "{shown}");
     w.say_start(run).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     w.sound().await;
     assert_eq!(w.provider_took().await, PRICE * 2 + 1_700);
     assert_eq!(check(&w, run).await["booking_fees"], json!([]));
@@ -82,11 +82,12 @@ async fn killed_at_any_step_a_fee_is_charged_once(pool: PgPool) {
         let w = club(app.clone(), &format!("f{n}x"), &["good"]).await;
         let fee = missed(&w, 0, on(1), Some(1_500)).await;
         let run = w.started().await;
-        let finished = stops::run(n, runs::bill(&app, run, None)).await;
+        let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
         if finished.is_none() {
-            assert!(runs::bill(&app, run, None).await.unwrap());
+            w.nobody_at_a_run().await;
+            assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
         }
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         w.sound().await;
         assert_eq!((w.provider_took().await, w.owes(0).await, lines(&w, fee).await), (PRICE + 1_500, 0, (1, 0)), "stop {n}");
         if finished.is_some() {
@@ -106,13 +107,31 @@ async fn a_fee_let_go_after_the_preview_is_not_billed(pool: PgPool) {
     assert_eq!(waive(&w, gone).await.status, StatusCode::CONFLICT);
     // Noted after somebody looked, so it waits for the next bill, and nobody is told that it was missed.
     let later = missed(&w, 1, on(2), Some(400)).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     w.sound().await;
     assert_eq!((lines(&w, gone).await, lines(&w, stays).await, lines(&w, later).await), ((0, 0), (1, 0), (0, 0)));
     assert_eq!(w.provider_took().await, PRICE * 2 + 900, "the membership is billed all the same");
     assert_eq!(check(&w, run).await["booking_fees"], json!([]));
     w.billed().await;
     assert_eq!((lines(&w, later).await, w.provider_took().await), ((1, 0), PRICE * 2 + 1_300));
+}
+
+/// A run that finds another amount than was looked at bills nothing for it. The next run asks for the fee again, also when the member
+/// has left.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_a_run_passed_over_is_billed_by_the_next(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let left = month().0 - Days::new(1);
+    let fee = missed(&w, 0, left - Days::new(2), Some(1_500)).await;
+    sqlx::query("UPDATE memberships.membership SET ends_on = $1").bind(left).execute(&w.pool).await.unwrap();
+    let run = w.started().await;
+    sqlx::query("UPDATE bookings.booking SET fee_minor = 900 WHERE id = $1").bind(fee).execute(&w.pool).await.unwrap();
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    let state: String = sqlx::query_scalar("SELECT state FROM billing.run_item WHERE run_id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
+    assert_eq!((state.as_str(), lines(&w, fee).await), ("gone", (0, 0)));
+    w.billed().await;
+    assert_eq!((lines(&w, fee).await, w.provider_took().await), ((1, 0), 900));
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -292,7 +311,7 @@ async fn a_fee_and_two_records_becoming_one_take_turns(pool: PgPool) {
         };
         let first = fee_of(&w, person, on(1), 1_500).await;
         let run = w.started().await;
-        assert!(meets(&w, person, first, runs::bill(&w.app, run, None)).await.unwrap());
+        assert!(meets(&w, person, first, runs::bill(&crate::common::program(&w.app).await, run, None)).await.unwrap());
         assert_eq!((lines(&w, first).await, w.provider_took().await), ((1, 0), PRICE + 1_500));
 
         // One is on a bill, and the other on none yet.

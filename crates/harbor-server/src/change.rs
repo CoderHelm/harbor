@@ -19,12 +19,14 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{self, Caller};
+use crate::developer::door::Member;
 use crate::error::{Error, OldPlan, Result};
-use crate::history::{self, Line};
+use crate::history::{refused, words};
 
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
 pub const NEEDS_KEY: &[(&str, &str)] = &[
+    ("POST", "/v1/imports/{id}/balances/{balance}"),
     ("PATCH", "/v1/billing/accounts/{id}"),
     ("POST", "/v1/billing/accounts/{id}/credit"),
     ("POST", "/v1/billing/accounts/{id}/gift-card"),
@@ -36,28 +38,50 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/billing/failures/{id}"),
     ("POST", "/v1/billing/gift-cards"),
     ("POST", "/v1/billing/payout-lines/{id}/settle"),
+    ("POST", "/v1/billing/shared-lines/{id}/club"),
+    ("POST", "/v1/billing/shared-fees/{id}"),
     ("POST", "/v1/billing/runs/{id}"),
+    ("POST", "/v1/billing/runs/{id}/items/{item}/confirm"),
+    ("POST", "/v1/billing/runs/{id}/prices"),
     ("POST", "/v1/billing/splits"),
     ("POST", "/v1/billing/splits/{id}"),
     ("POST", "/v1/billing/splits/{id}/end"),
+    ("POST", "/v1/billing/unbilled/{membership_id}/{month}/bill"),
+    ("POST", "/v1/billing/unbilled/{membership_id}/{month}/let-go"),
     ("POST", "/v1/billing/write-offs/{id}"),
     ("POST", "/v1/bookings/{id}/bill-fee"),
     ("POST", "/v1/bookings/{id}/waive-fee"),
     ("PATCH", "/v1/clubs/{id}/billing"),
     ("POST", "/v1/clubs/{id}/billing"),
+    ("PUT", "/v1/clubs/{id}/billing/by-itself"),
+    ("POST", "/v1/clubs/{id}/billing/by-itself"),
+    ("POST", "/v1/billing/by-itself"),
+    ("POST", "/v1/clubs/{id}/billing/works-again"),
     ("PUT", "/v1/companies/{id}/billing"),
     ("PATCH", "/v1/company-agreements/{id}"),
     ("POST", "/v1/company-people/{id}/leave"),
+    ("POST", "/v1/desk/charges"),
+    ("POST", "/v1/desk/drawers/{id}/count"),
+    ("POST", "/v1/desk/payments"),
+    ("POST", "/v1/desk/sales"),
+    ("POST", "/v1/desk/sales/ended"),
+    ("POST", "/v1/desk/sales/{id}/returns"),
     ("POST", "/v1/invoices"),
     ("POST", "/v1/invoices/{id}/credit"),
     ("POST", "/v1/invoices/{id}/installments"),
+    ("POST", "/v1/me/memberships"),
+    ("POST", "/v1/me/memberships/{id}/changes"),
+    ("POST", "/v1/me/payment-pages"),
     ("POST", "/v1/membership-changes/{id}/undo"),
     ("POST", "/v1/memberships"),
+    ("POST", "/v1/membership-exceptions/{id}/answer"),
     ("POST", "/v1/memberships/{id}/changes"),
     ("POST", "/v1/moves/{id}/parts/{part}/bill"),
     ("POST", "/v1/moves/{id}/turns"),
     ("POST", "/v1/moves/{id}/turns/{turn}/back"),
     ("POST", "/v1/moves/{id}/turns/{turn}/confirm"),
+    ("POST", "/v1/moves/{id}/turns/{turn}/go-on"),
+    ("POST", "/v1/moves/{id}/turns/{turn}/off"),
     ("POST", "/v1/old-payments/{id}/take-on"),
     ("POST", "/v1/old-payments/{id}/what-for"),
     ("POST", "/v1/switch-exceptions/{id}/settle"),
@@ -82,11 +106,11 @@ pub async fn needs_key(State(app): State<App>, path: MatchedPath, request: Reque
         return next.run(request).await;
     }
     // Whoever is not signed in hears that first.
+    let of_member = path.as_str().starts_with("/v1/me/");
     let (mut parts, _) = request.into_parts();
-    match Caller::from_request_parts(&mut parts, &app).await {
-        Ok(_) => Error::needs_key().into_response(),
-        Err(e) => e.into_response(),
-    }
+    let known =
+        if of_member { Member::from_request_parts(&mut parts, &app).await.map(|_| ()) } else { Caller::from_request_parts(&mut parts, &app).await.map(|_| ()) };
+    known.err().unwrap_or_else(Error::needs_key).into_response()
 }
 
 tokio::task_local! {
@@ -204,10 +228,8 @@ pub struct Change {
     pub tx: Transaction<'static, Postgres>,
     /// The caller and the key they sent, when they sent one.
     key: Option<(String, String)>,
-    route: String,
-    actor: Value,
-    /// The request asked for what was so already, and there is nothing to tell.
-    nothing_new: bool,
+    /// Whether open charges were looked at already for what this changes.
+    looked: bool,
 }
 
 pub enum Begin {
@@ -219,10 +241,15 @@ pub enum Begin {
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
 /// the first answer without its secrets, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
+    caller.may_change()?;
+    begin_for(app, caller.id().to_string(), headers, request, route).await
+}
+
+/// The same for a caller who is not staff, such as a member.
+pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
-    let mut tx = app.pool.begin().await?;
-    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, route: route.into(), actor: caller.actor(), nothing_new: false })) };
-    let who = caller.id().to_string();
+    let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
+    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, looked: false })) };
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -238,7 +265,7 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
     .await?
     .rows_affected();
     if fresh > 0 {
-        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), route: route.into(), actor: caller.actor(), nothing_new: false }));
+        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), looked: false }));
     }
     let (hash, status, version, body): (String, i32, Option<i32>, Value) =
         sqlx::query_as("SELECT request_hash, status_code, etag, response FROM platform.request_key WHERE caller = $1 AND key = $2")
@@ -253,6 +280,32 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
     Ok(Begin::Repeat(Answer { status, version, body, kept: Value::Null }))
 }
 
+/// Stands for a request that somebody asked about before it came.
+const TOO_LATE: &str = "too late";
+
+/// What the request with this key was answered, waiting for it if it is still being made. When there was none, the key is
+/// used up, so the request does nothing should it still arrive.
+pub async fn ended(app: &App, caller: &Caller, headers: &HeaderMap) -> Result<Option<Value>> {
+    let key = sent_key(headers).ok_or_else(Error::needs_key)?;
+    let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
+    sqlx::query(
+        "INSERT INTO platform.request_key (caller, key, request_hash, status_code, response, expires_at) VALUES ($1, $2, $3, 409, 'null', $4) ON CONFLICT (caller, key) DO NOTHING",
+    )
+    .bind(caller.id().to_string())
+    .bind(key)
+    .bind(TOO_LATE)
+    .bind(Utc::now() + Duration::hours(24))
+    .execute(&mut *tx)
+    .await?;
+    let answer: Value = sqlx::query_scalar("SELECT response FROM platform.request_key WHERE caller = $1 AND key = $2")
+        .bind(caller.id().to_string())
+        .bind(key)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(answer).filter(|a| !a.is_null()))
+}
+
 /// Begins a change, or answers with what the same request got before.
 macro_rules! begin_change {
     ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
@@ -265,13 +318,25 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// For a request that turned out to change nothing, or whose line stands already. Every other one has to leave a line in the audit log.
-    pub fn nothing_new(&mut self) {
-        self.nothing_new = true;
+    /// Stops the charges that are wrong because of this change, before it is saved. While one of them is being asked for
+    /// nothing is saved. Nothing more may be posted after it.
+    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<()> {
+        self.looked = true;
+        crate::billing::payments::stop_or_refuse(app, &mut self.tx, None).await
     }
 
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
+        if !self.looked {
+            self.stop_what_is_wrong(app).await?;
+        }
+        self.keep(&answer).await?;
+        self.tx.commit().await?;
+        app.publish().await;
+        Ok(answer)
+    }
+
+    async fn keep(&mut self, answer: &Answer) -> Result<()> {
         if let Some((who, key)) = &self.key {
             sqlx::query("UPDATE platform.request_key SET status_code = $3, etag = $4, response = $5 WHERE caller = $1 AND key = $2")
                 .bind(who)
@@ -282,19 +347,10 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
-        if !self.nothing_new && !history::told(&mut self.tx).await? {
-            if cfg!(debug_assertions) {
-                return Err(Error::Broken(anyhow::anyhow!("{} left no line in the audit log", self.route)));
-            }
-            history::gap(&mut self.tx, &self.actor, &self.route).await?;
-        }
-        self.tx.commit().await?;
-        app.publish().await;
-        Ok(answer)
+        Ok(())
     }
 }
 
-/// Writes down who did what. docs/routes.md says what a line needs.
 pub async fn audit(
     tx: &mut PgConnection,
     actor: &Value,
@@ -304,12 +360,96 @@ pub async fn audit(
     before: Option<Value>,
     after: Option<Value>,
 ) -> Result<()> {
-    history::write(tx, Line { actor, action, subject, person, before, after }).await?;
+    line(tx, actor, action, subject, person, before, after).await.map(|_| ())
+}
+
+/// A line that cannot be read as a sentence is found here, and not by whoever needs it later.
+fn reads_well(action: &str, before: Option<&Value>, after: Option<&Value>) -> Result<()> {
+    if cfg!(debug_assertions)
+        && let Some(why) = words::lacks(action, before, after)
+    {
+        return Err(Error::Broken(anyhow::anyhow!(why)));
+    }
     Ok(())
 }
 
+/// Writes a line of the audit log and gives its id.
+pub(crate) async fn line(
+    tx: &mut PgConnection,
+    actor: &Value,
+    action: &str,
+    subject: (&str, Uuid),
+    person: Option<Uuid>,
+    before: Option<Value>,
+    after: Option<Value>,
+) -> Result<Uuid> {
+    reads_well(action, before.as_ref(), after.as_ref())?;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, person_id, before, after)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(id)
+    .bind(actor)
+    .bind(action)
+    .bind(subject.0)
+    .bind(subject.1)
+    .bind(person)
+    .bind(before)
+    .bind(after)
+    .execute(tx)
+    .await?;
+    refused::line_written();
+    Ok(id)
+}
+
+/// Says in the activity list that somebody downloaded a file about people of this club. It is written before they get it.
+pub async fn fetched(app: &App, caller: &Caller, what: &str, club: Uuid, mut about: Value) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut *db).await?;
+    about["name"] = name.ok_or_else(|| Error::not_found("club"))?.into();
+    audit(&mut db, &caller.actor(), what, ("club", club), None, None, Some(about)).await
+}
+
+/// Somebody looked at something that is not for everybody, or was refused. The same again within the hour adds no line.
+/// Call it inside a transaction.
+pub async fn looked(tx: &mut PgConnection, actor: &Value, action: &str, subject: (&str, Uuid), person: Uuid, after: Value) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::db::lock_key(&format!("looked {action} {} {}", subject.1, actor["id"])))
+        .execute(&mut *tx)
+        .await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.audit_log WHERE person_id = $1 AND occurred_at > now() - interval '1 hour' AND action = $2 AND subject_id = $3
+           AND actor->>'kind' = $4->>'kind' AND actor->>'id' IS NOT DISTINCT FROM $4->>'id')",
+    )
+    .bind(person)
+    .bind(action)
+    .bind(subject.1)
+    .bind(actor)
+    .fetch_one(&mut *tx)
+    .await?;
+    if known { Ok(()) } else { audit(tx, actor, action, subject, Some(person), None, Some(after)).await }
+}
+
+/// A line's fields, with these beside them.
+pub fn and(line: impl serde::Serialize, more: Value) -> Result<Value> {
+    let mut line = serde_json::to_value(line)?;
+    if let (Some(line), Value::Object(more)) = (line.as_object_mut(), more) {
+        line.extend(more);
+    }
+    Ok(line)
+}
+
+/// The actor's name stays in the audit log. An event carries ids only.
+fn nameless(actor: &Value) -> Value {
+    let mut actor = actor.clone();
+    if let Some(a) = actor.as_object_mut() {
+        a.remove("name");
+    }
+    actor
+}
+
 pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
-    // The database keeps the ids of the actor and nothing else. Names stay in the audit log.
     sqlx::query(
         "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -319,9 +459,67 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     .bind(subject.0)
     .bind(subject.1)
     .bind(sequence)
-    .bind(actor)
+    .bind(nameless(actor))
     .bind(data)
     .execute(tx)
     .await?;
+    refused::event_written(kind);
     Ok(())
+}
+
+/// What happened to one of many things that were changed at once.
+pub struct Done {
+    pub what: &'static str,
+    pub subject: Uuid,
+    pub version: i32,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+}
+
+/// A line in the audit log and an event for each of them, with one statement for all lines and one for all events.
+pub async fn all_done(tx: &mut PgConnection, actor: &Value, subject_type: &str, done: Vec<Done>) -> Result<()> {
+    for d in &done {
+        reads_well(d.what, d.before.as_ref(), d.after.as_ref())?;
+    }
+    let ids = || done.iter().map(|_| Uuid::now_v7()).collect::<Vec<_>>();
+    let what: Vec<&str> = done.iter().map(|d| d.what).collect();
+    let subjects: Vec<Uuid> = done.iter().map(|d| d.subject).collect();
+    sqlx::query(
+        "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)
+         SELECT id, what, $5, subject, version, $6, '{}'::jsonb FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::int[]) x (id, what, subject, version)",
+    )
+    .bind(ids())
+    .bind(&what)
+    .bind(&subjects)
+    .bind(done.iter().map(|d| d.version).collect::<Vec<_>>())
+    .bind(subject_type)
+    .bind(nameless(actor))
+    .execute(&mut *tx)
+    .await?;
+    let ids = ids();
+    let (before, after): (Vec<_>, Vec<_>) = done.into_iter().map(|d| (d.before, d.after)).unzip();
+    sqlx::query(
+        "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, before, after)
+         SELECT id, $6, what, $7, subject, before, after FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::jsonb[], $5::jsonb[]) x (id, what, subject, before, after)",
+    )
+    .bind(ids)
+    .bind(what)
+    .bind(subjects)
+    .bind(before)
+    .bind(after)
+    .bind(actor)
+    .bind(subject_type)
+    .execute(tx)
+    .await?;
+    refused::line_written();
+    Ok(())
+}
+
+/// Turns a refusal by one of the database's own rules into words.
+pub fn refused(constraint: &str, detail: &str) -> impl FnOnce(sqlx::Error) -> Error {
+    let (constraint, detail) = (constraint.to_string(), detail.to_string());
+    move |e| match e.as_database_error().and_then(|d| d.constraint()) {
+        Some(c) if c == constraint => Error::conflict(detail),
+        _ => e.into(),
+    }
 }

@@ -21,7 +21,7 @@ pub struct Planned {
 }
 
 /// Days before the switch on which each step starts and should be done.
-const fn days(size: Size) -> [(&'static str, i64, i64); 10] {
+const fn days(size: Size) -> [(&'static str, i64, i64); 11] {
     match size {
         Size::Small => [
             ("collect", 14, 12),
@@ -31,6 +31,7 @@ const fn days(size: Size) -> [(&'static str, i64, i64); 10] {
             ("look", 8, 6),
             ("current", 8, 0),
             ("billing", 7, 3),
+            ("prices", 4, 3),
             ("rehearse", 2, 2),
             ("switch", 0, 0),
             ("close", -1, -35),
@@ -43,6 +44,7 @@ const fn days(size: Size) -> [(&'static str, i64, i64); 10] {
             ("look", 70, 49),
             ("current", 70, 0),
             ("billing", 63, 7),
+            ("prices", 21, 10),
             ("rehearse", 10, 5),
             ("switch", 0, 0),
             ("close", -1, -45),

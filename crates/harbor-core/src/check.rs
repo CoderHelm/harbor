@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
+use crate::shares::billed::{NEVER, Never};
+use crate::shares::{self, Again, Listed, Owing, Seen, Time, Told, Unbilled, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -33,6 +35,10 @@ pub struct Problem {
     pub old_id: Option<String>,
     pub column: Option<String>,
     pub message: String,
+    /// The same sentence for every row with this mistake, when `message` names a value of its own.
+    pub kind: Option<String>,
+    /// The value that `message` names.
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +80,22 @@ pub struct Checked {
     pub source: String,
     pub files: Vec<CheckedFile>,
     pub problems: Vec<Problem>,
+    /// Memberships that nobody would bill, because who pays for them does not add up or what was billed is not known.
+    pub unsettled: Vec<Unsettled>,
+    /// Memberships that began long ago and were never billed, for a person to look at.
+    pub never_billed: Vec<Never>,
+    /// Memberships somebody pays for that were refused, those above among them.
+    pub unbilled: Vec<Unbilled>,
+    /// Refused rows of balances.csv, unless they say that nothing is owed.
+    pub owing: Vec<Owing>,
+    /// Memberships that others pay a part of by earlier files, about which these say nothing. Their parts stay.
+    pub as_is: HashSet<String>,
+    /// The same where no file ever said it, because somebody shared the bill in Harbor.
+    pub shared_here: HashSet<String>,
+    /// What the files say about shared bills.
+    pub shares: Told,
+    /// Refused rows whose columns could be read, by file, with the ids they point at as written.
+    pub refused_rows: Vec<(&'static str, Row)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -151,23 +173,39 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
                 old_id: None,
                 column: None,
                 message: "This file is not part of the format and was ignored.".into(),
+                kind: None,
+                value: None,
             });
         }
     }
 
     let mut accepted: HashMap<&'static str, HashSet<String>> = HashMap::new();
     let mut files = Vec::new();
+    let own = source == format::HARBOR_SOURCE;
+    let mut seen = Seen::default();
+    let mut refused_rows = Vec::new();
     for spec in FILES {
         let Some(bytes) = folder.get(&format!("{}.csv", spec.name)) else { continue };
-        let mut reader = FileCheck { spec, own: source == format::HARBOR_SOURCE, accepted: &accepted, known, problems: &mut problems, doubled: Vec::new() };
+        let mut reader =
+            FileCheck { spec, own, accepted: &accepted, known, problems: &mut problems, seen: &mut seen, doubled: Vec::new(), refused: Vec::new() };
         let checked = reader.read(bytes);
+        refused_rows.extend(reader.refused.drain(..).map(|r| (spec.name, r)));
         accepted.insert(spec.name, checked.rows.iter().map(|r| r.id.clone()).collect());
         files.push(checked);
     }
     if files.is_empty() {
         return Err(Unreadable("There are no data files in this folder. Start with clubs.csv and people.csv.".into()));
     }
-    Ok(Checked { source, files, problems })
+    if let Some(f) = files.iter().find(|f| f.spec.name == "companies") {
+        shares::alike(&f.rows, &mut problems);
+    }
+    let (mut unsettled, never_billed) = shares::billed::settle(&mut files, &mut seen, known, own, &mut problems);
+    let (unclear, unbilled, [as_is, shared_here]) = shares::settle(&mut files, &mut seen, known, own, &mut problems);
+    unsettled.extend(unclear);
+    shares::hints(&files, &seen, known, own, &mut problems);
+    refused_rows.append(&mut seen.dropped);
+    let shares = shares::told(&files, known, own, &mut problems);
+    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, owing: seen.owing, as_is, shared_here, shares, refused_rows })
 }
 
 struct FileCheck<'a> {
@@ -177,8 +215,10 @@ struct FileCheck<'a> {
     accepted: &'a HashMap<&'static str, HashSet<String>>,
     known: &'a Known,
     problems: &'a mut Vec<Problem>,
+    seen: &'a mut Seen,
     /// Lines about one thing that do not agree: the first, and the one that says otherwise.
     doubled: Vec<(u64, u64)>,
+    refused: Vec<Row>,
 }
 
 /// Files where the first of two rows about one thing is no better than the second. Loading either
@@ -186,11 +226,38 @@ struct FileCheck<'a> {
 const NEVER_GUESSED: &[&str] = &["payment_methods", "balances", "payments", "invoices", "price_changes", "freezes"];
 
 /// What is wrong with a value: the column and a sentence that follows its name.
-type Wrong = (&'static str, String);
+type Wrong = (&'static str, Said);
+
+/// A sentence, and how it goes for every row alike when it names a value of this one.
+struct Said {
+    text: String,
+    alike: Option<(String, String)>,
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Said { text, alike: None }
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
+}
+
+/// `{}` in the sentence stands for the value.
+fn said(sentence: &str, value: impl ToString, alike: &str) -> Said {
+    let value = value.to_string();
+    Said { text: sentence.replacen("{}", &value, 1), alike: Some((alike.into(), value)) }
+}
 
 impl FileCheck<'_> {
-    fn report(&mut self, severity: Severity, line: Option<u64>, id: Option<&str>, column: Option<&str>, message: String) {
-        self.problems.push(Problem { severity, file: self.spec.name.into(), line, old_id: id.map(Into::into), column: column.map(Into::into), message });
+    fn report(&mut self, severity: Severity, line: Option<u64>, id: Option<&str>, column: Option<&str>, message: impl Into<Said>) {
+        let Said { text: message, alike } = message.into();
+        let (kind, value) = alike.unzip();
+        let (file, old_id, column) = (self.spec.name.into(), id.map(Into::into), column.map(Into::into));
+        self.problems.push(Problem { severity, file, line, old_id, column, message, kind, value });
     }
 
     fn read(&mut self, bytes: &[u8]) -> CheckedFile {
@@ -200,7 +267,7 @@ impl FileCheck<'_> {
         let headers: Vec<String> = match csv.headers() {
             Ok(h) => h.iter().map(|h| h.trim().to_lowercase()).collect(),
             Err(_) => {
-                self.report(Severity::Refused, Some(1), None, None, "The heading row could not be read. Save the file as CSV in UTF-8.".into());
+                self.report(Severity::Refused, Some(1), None, None, "The heading row could not be read. Save the file as CSV in UTF-8.");
                 Vec::new()
             }
         };
@@ -230,7 +297,14 @@ impl FileCheck<'_> {
                 Ok(false) => break,
                 Ok(true) => {}
                 Err(e) => {
-                    self.report(Severity::Refused, e.position().map(|p| p.line()), None, None, "The file could not be read past this line.".into());
+                    self.seen.unreadable |= self.spec.name == "membership_payers";
+                    let line = e.position().map(|p| p.line());
+                    match self.spec.name {
+                        "memberships" => self.seen.broken.push(Unbilled { lines: line.into_iter().collect(), ..Unbilled::default() }),
+                        "balances" => self.seen.owing.push(Owing { line: line.unwrap_or_default(), ..Owing::default() }),
+                        _ => {}
+                    }
+                    self.report(Severity::Refused, line, None, None, "The file could not be read past this line.");
                     break;
                 }
             }
@@ -238,10 +312,12 @@ impl FileCheck<'_> {
                 continue;
             }
             out.total += 1;
+            let line = record.position().map_or(0, |p| p.line());
             if !usable {
+                self.seen.unreadable |= self.spec.name == "membership_payers";
+                self.remember(line, "", None);
                 continue;
             }
-            let line = record.position().map_or(0, |p| p.line());
             if let Some(row) = self.row(line, &headers, &places, &record, &mut seen, &mut once) {
                 out.rows.push(row);
             }
@@ -261,23 +337,34 @@ impl FileCheck<'_> {
         let (kept, back) = rows.drain(..).partition(|r| !doubled.contains_key(&r.line));
         *rows = kept;
         for row in back {
-            let message = format!("Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.", doubled[&row.line]);
+            let message = said(
+                "Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.",
+                doubled[&row.line],
+                "Another line is about the same and does not agree, so neither is loaded. Keep the one that is right.",
+            );
             self.report(Severity::Refused, Some(row.line), Some(&row.id), None, message);
+            if self.spec.name == "balances" {
+                let amount = money::format(row.values["amount"].as_i64().unwrap_or_default(), row.text("currency").unwrap_or_default());
+                let texts = self.spec.columns.iter().filter_map(|c| Some((c.name, row.text(c.name)?)));
+                let raw = texts.chain([("amount", amount.as_str())]).collect();
+                self.remember(row.line, &row.id, Some(&raw));
+            }
+            self.refused.push(row);
         }
     }
 
     /// Two defaults for one payer would mean guessing whom to charge, so neither stays one.
     fn defaults(&mut self, rows: &mut [Row]) {
-        let key = |r: &Row| (r.text("payer_person_id").unwrap_or_default().to_string(), r.text("club_id").unwrap_or_default().to_string());
+        let key = |r: &Row| ["payer_person_id", "payer_company_id", "club_id"].map(|c| r.text(c).unwrap_or_default().to_string());
         let removed = self.known.get(REMOVED);
         let usual = |r: &Row| r.values["is_default"] == json!(true) && r.text("ended_on").is_none() && removed.is_none_or(|ids| !ids.contains(&r.id));
-        let mut marked: HashMap<(String, String), usize> = HashMap::new();
+        let mut marked: HashMap<[String; 3], usize> = HashMap::new();
         rows.iter().filter(|r| usual(r)).for_each(|r| *marked.entry(key(r)).or_default() += 1);
         for row in rows.iter_mut().filter(|r| usual(r) && marked[&key(r)] > 1) {
             row.values.insert("is_default".into(), json!(false));
             row.values.insert("said_default".into(), json!(true));
             let message = "Several ways to pay are marked as the default of this payer at this club, so none of them is. Choose one before the switch.";
-            self.report(Severity::Warning, Some(row.line), Some(&row.id), Some("is_default"), message.into());
+            self.report(Severity::Warning, Some(row.line), Some(&row.id), Some("is_default"), message);
         }
     }
 
@@ -302,12 +389,19 @@ impl FileCheck<'_> {
         }
         let id = raw.get("id").copied().unwrap_or_default().to_string();
         if record.len() != headers.len() {
+            // Nobody can say which membership such a row is about.
+            self.seen.unreadable |= self.spec.name == "membership_payers";
+            self.remember(line, &id, None);
             self.report(
                 Severity::Refused,
                 Some(line),
                 Some(&id).filter(|i| !i.is_empty()).map(|i| i.as_str()),
                 None,
-                format!("This line has {} values and the heading has {}. A value with a comma in it needs quotes.", record.len(), headers.len()),
+                said(
+                    &format!("This line has {{}} values and the heading has {}. A value with a comma in it needs quotes.", headers.len()),
+                    record.len(),
+                    "This line does not have as many values as the heading. A value with a comma in it needs quotes.",
+                ),
             );
             return None;
         }
@@ -335,6 +429,19 @@ impl FileCheck<'_> {
         if !id.is_empty() {
             let earlier = *seen.entry(id.clone()).or_insert(line);
             if earlier != line {
+                if self.spec.name == "memberships" {
+                    let payer = raw.get("payer_person_id").copied().unwrap_or_default();
+                    let currency = raw.get("currency").copied().unwrap_or_default().to_uppercase();
+                    let price = match raw.get("amount").copied().unwrap_or_default() {
+                        "" => String::new(),
+                        text => money::parse(text, &currency)
+                            .map_or_else(|_| shares::priced(&clip(text), &currency), |n| shares::priced(&money::format(n, &currency), &currency)),
+                    };
+                    let on = |c: &str| raw.get(c).filter(|t| !t.is_empty()).map(|t| date(t).unwrap_or_else(|_| clip(t))).unwrap_or_default();
+                    let state = raw.get("state").copied().unwrap_or_default().to_lowercase();
+                    let time = Time { state, starts: on("starts_on"), ends: on("ends_on"), billed: on("billed_through") };
+                    self.seen.twice.push(Again { id: id.clone(), line, payer: payer.into(), price, time });
+                }
                 wrong.push(("id", "is used by an earlier row in this file".into()));
                 self.doubled.push((earlier, line));
             }
@@ -346,25 +453,108 @@ impl FileCheck<'_> {
         if wrong.is_empty() {
             return Some(row);
         }
+        if self.spec.name == "membership_payers" {
+            match raw.get("membership_id").copied().filter(|m| !m.is_empty()) {
+                Some(m) => drop(self.seen.refused.insert(m.into())),
+                None => self.seen.unreadable = true,
+            }
+        }
+        self.remember(line, &row.id, Some(&raw));
+        let about = raw.get("membership_id").copied().unwrap_or_default();
+        match (self.spec.name, raw.get("person_id")) {
+            ("membership_people", Some(person)) => self.seen.covered.push((about.into(), person.to_string())),
+            ("price_changes", _) => drop(self.seen.priced.insert(about.into())),
+            _ => {}
+        }
+        for column in ["payer_person_id", "person_id"] {
+            let payer = raw.get(column).copied().unwrap_or_default();
+            let pays = ["memberships", "payment_methods", "balances"].contains(&self.spec.name);
+            if pays && !payer.is_empty() && !self.is_there("people", payer) {
+                self.seen.strangers.push((self.spec.name, row.id.clone(), payer.into()));
+            }
+        }
         for (column, message) in wrong {
             let id = Some(row.id.as_str()).filter(|i| !i.is_empty());
-            self.report(Severity::Refused, Some(line), id, Some(column), format!("{column} {message}."));
+            let message = Said { text: format!("{column} {}.", message.text), alike: message.alike.map(|(kind, value)| (format!("{column} {kind}."), value)) };
+            self.report(Severity::Refused, Some(line), id, Some(column), message);
         }
+        let points = self.spec.columns.iter().filter(|c| matches!(c.kind, Kind::Ref(_)));
+        row.values = points.map(|c| (c.name.to_string(), raw.get(c.name).filter(|v| !v.is_empty()).map_or(Value::Null, |v| json!(v)))).collect();
+        self.refused.push(row);
         None
     }
 
-    fn value(&self, column: &Column, text: &str, raw: &HashMap<&'static str, &str>) -> Result<Value, String> {
+    /// Remembers the money of a refused row, so that it is never missing from the sums without a word.
+    fn remember(&mut self, line: u64, id: &str, raw: Option<&HashMap<&'static str, &str>>) {
+        match self.spec.name {
+            "memberships" => self.nobody_bills(line, id, raw),
+            "balances" => {
+                let get = |c: &str| raw.and_then(|r| r.get(c)).copied().unwrap_or_default();
+                let currency = get("currency").to_uppercase();
+                let amount_minor = money::parse(get("amount"), &currency).ok().filter(|n| *n == 0 || !currency.is_empty());
+                if amount_minor == Some(0) {
+                    return;
+                }
+                let payer = [("people", "person_id"), ("companies", "company_id")].into_iter().find(|p| !get(p.1).is_empty());
+                self.seen.owing.push(Owing {
+                    line,
+                    id: id.into(),
+                    payer: payer.map(|(file, c)| Listed { file: file.into(), key: get(c).into() }),
+                    club: get("club_id").into(),
+                    currency,
+                    amount: clip(get("amount")),
+                    amount_minor,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Remembers a refused membership that somebody may pay for. Without values nobody can tell, and it counts as paid.
+    fn nobody_bills(&mut self, line: u64, id: &str, raw: Option<&HashMap<&'static str, &str>>) {
+        let get = |c: &str| raw.and_then(|r| r.get(c)).copied().unwrap_or_default();
+        let on = |c: &str| date(get(c)).ok().and_then(|d| d.parse::<NaiveDate>().ok());
+        let (starts, ends, billed) = (on("starts_on"), on("ends_on"), on("billed_through"));
+        if get("state").eq_ignore_ascii_case("ended") || ends.zip(billed).is_some_and(|(last, billed)| last <= billed) {
+            return;
+        }
+        let from = match billed.and_then(|d| d.succ_opt()) {
+            Some(next) => Some(starts.map_or(next, |s| s.max(next))),
+            None => starts,
+        };
+        let currency = get("currency").to_uppercase();
+        let price = money::parse(get("amount"), &currency).ok().filter(|n| *n == 0 || !currency.is_empty());
+        self.seen.broken.push(Unbilled {
+            id: id.into(),
+            lines: vec![line],
+            cause: None,
+            club: get("club_id").into(),
+            plan: get("plan_id").into(),
+            currency,
+            prices: price.into_iter().collect(),
+            payers: Some(get("payer_person_id")).filter(|p| !p.is_empty()).map(|p| Listed { file: "people".into(), key: p.into() }).into_iter().collect(),
+            covers: Vec::new(),
+            from,
+        });
+    }
+
+    fn is_there(&self, file: &str, id: &str) -> bool {
+        self.accepted.get(file).is_some_and(|ids| ids.contains(id)) || self.known.get(file).is_some_and(|ids| ids.contains(id))
+    }
+
+    fn value(&self, column: &Column, text: &str, raw: &HashMap<&'static str, &str>) -> Result<Value, Said> {
         Ok(match column.kind {
             Kind::Text(max) => {
                 if text.chars().count() > max {
-                    return Err(format!("is longer than {max} characters"));
+                    return Err(format!("is longer than {max} characters").into());
                 }
                 if text.contains('\0') {
                     return Err("holds a character that cannot be stored".into());
                 }
                 json!(text)
             }
-            Kind::Date => json!(date(text)?),
+            Kind::DateOrNever if text.eq_ignore_ascii_case(NEVER) => json!(NEVER),
+            Kind::Date | Kind::DateOrNever => json!(date(text)?),
             Kind::Timestamp => {
                 let t = DateTime::parse_from_rfc3339(text).map_err(|_| "is not a time with its zone, such as 2030-01-15T14:02:11Z".to_string())?;
                 json!(t.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::AutoSi, true))
@@ -382,21 +572,22 @@ impl FileCheck<'_> {
                 let currency = raw.get("currency").copied().unwrap_or_default().to_uppercase();
                 json!(money::parse(text, &currency)?)
             }
+            Kind::Percent => json!(percent(text)?),
             Kind::Currency | Kind::Country => {
                 let length = if column.kind == Kind::Currency { 3 } else { 2 };
                 if text.len() != length || !text.bytes().all(|b| b.is_ascii_alphabetic()) {
-                    return Err(format!("should be {} letters", if length == 3 { "three" } else { "two" }));
+                    return Err(format!("should be {} letters", if length == 3 { "three" } else { "two" }).into());
                 }
                 json!(text.to_uppercase())
             }
             Kind::TimeZone => {
-                text.parse::<chrono_tz::Tz>().map_err(|_| "is not a time zone Harbor knows, such as America/New_York".to_string())?;
+                text.parse::<crate::zone::Zone>().map_err(|_| "is not a time zone Harbor knows, such as America/New_York".to_string())?;
                 json!(text)
             }
             Kind::OneOf(items) => {
                 let text = text.to_lowercase();
                 if !items.contains(&text.as_str()) {
-                    return Err(format!("should be one of {}", items.join(", ")));
+                    return Err(format!("should be one of {}", items.join(", ")).into());
                 }
                 json!(text)
             }
@@ -406,17 +597,19 @@ impl FileCheck<'_> {
                     match items.iter().find(|i| **i == word) {
                         Some(i) if !picked.contains(i) => picked.push(i),
                         Some(_) => {}
-                        None => return Err(format!("can hold only {}", items.join(", "))),
+                        None => return Err(format!("can hold only {}", items.join(", ")).into()),
                     }
                 }
                 picked.sort_unstable();
                 json!(picked)
             }
             Kind::Ref(to) => {
-                let here = self.accepted.get(to).is_some_and(|ids| ids.contains(text));
-                let before = self.known.get(to).is_some_and(|ids| ids.contains(text));
-                if !here && !before {
-                    return Err(format!("points at \"{}\", which is not in {to}.csv or was refused there", clip(text)));
+                if !self.is_there(to, text) {
+                    return Err(said(
+                        &format!("points at \"{{}}\", which is not in {to}.csv or was refused there"),
+                        clip(text),
+                        &format!("points at something that is not in {to}.csv or was refused there"),
+                    ));
                 }
                 json!(text)
             }
@@ -437,7 +630,7 @@ impl FileCheck<'_> {
                     } else {
                         "commitment_ends_on"
                     },
-                    format!("is before {from}"),
+                    format!("is before {from}").into(),
                 ));
             }
         }
@@ -452,10 +645,42 @@ impl FileCheck<'_> {
                     wrong.push(("birth_date", "is before 1900".into()));
                 }
             }
+            "companies" => {
+                let earlier = first(get("name").to_lowercase());
+                if earlier != line {
+                    wrong.push(("name", format!("is the same as in line {earlier}. If it is one company, use one id for it everywhere").into()));
+                }
+                if row.values["terms_days"].as_i64().is_some_and(|d| d > 365) {
+                    wrong.push(("terms_days", "is more than 365".into()));
+                }
+            }
+            "membership_payers" => {
+                one_payer(row, "person_id", "company_id", wrong);
+                let pays = get("pays");
+                for (column, goes_with) in [("amount", "amount"), ("currency", "amount"), ("percent", "percent")] {
+                    let filled = !row.values[column].is_null();
+                    if pays == goes_with && !filled {
+                        wrong.push((column, format!("is needed when pays is {goes_with}").into()));
+                    } else if pays != goes_with && filled {
+                        wrong.push((column, format!("should be empty when pays is {pays}").into()));
+                    }
+                }
+                if row.values["amount"].as_i64().is_some_and(|a| a <= 0) {
+                    wrong.push(("amount", "should be above zero".into()));
+                }
+                for column in ["starts_on", "ends_on"] {
+                    if pays == "rest" && row.text(column).is_some() {
+                        wrong.push((column, "should be empty when pays is rest. That is for the whole time".into()));
+                    }
+                }
+            }
             "old_ids" => {
                 let earlier = first(format!("{}\n{}", get("system"), get("value")));
                 if earlier != line {
-                    wrong.push(("value", format!("is already used in line {earlier} for the same system")));
+                    wrong.push((
+                        "value",
+                        said("is already used in line {} for the same system", earlier, "is already used in another line for the same system"),
+                    ));
                 }
             }
             "contacts" => {
@@ -495,7 +720,7 @@ impl FileCheck<'_> {
                 if row.text("left_on").is_none() {
                     let earlier = first(format!("{}\n{}", get("household_id"), get("person_id")));
                     if earlier != line {
-                        wrong.push(("person_id", format!("is already in this household in line {earlier}")));
+                        wrong.push(("person_id", said("is already in this household in line {}", earlier, "is already in this household in another line")));
                     }
                 }
             }
@@ -516,7 +741,10 @@ impl FileCheck<'_> {
                 if row.text("ends_on").is_none() {
                     let earlier = first(format!("{}\n{}", get("membership_id"), get("person_id")));
                     if earlier != line {
-                        wrong.push(("person_id", format!("is already covered by this membership in line {earlier}")));
+                        wrong.push((
+                            "person_id",
+                            said("is already covered by this membership in line {}", earlier, "is already covered by this membership in another line"),
+                        ));
                     }
                 }
             }
@@ -526,14 +754,19 @@ impl FileCheck<'_> {
                 }
             }
             "payment_methods" => {
+                one_payer(row, "payer_person_id", "payer_company_id", wrong);
                 for column in ["id", "token_ref", "payer_ref", "label", "provider", "merchant_account"] {
                     if holds_card_number(&get(column)) {
                         wrong.push((column, "seems to hold a card number. Harbor never takes one. Use your payment provider's reference".into()));
                     }
                 }
-                let earlier = first(format!("token\n{}\n{}", get("provider"), get("token_ref")));
-                if earlier != line {
-                    wrong.push(("token_ref", format!("is already used in line {earlier}")));
+                // One payer can have the same card at several clubs that collect in one account.
+                let card = format!("token\n{}\n{}", get("provider"), get("token_ref"));
+                let payer = format!("{card}\n{}", get("payer_person_id"));
+                let (any, own, here) = (first(card), first(payer.clone()), first(format!("{payer}\n{}", get("club_id"))));
+                if any != own || here != line {
+                    let earlier = if any != own { any } else { here };
+                    wrong.push(("token_ref", said("is already used in line {}", earlier, "is already used in another line")));
                     self.doubled.push((earlier, line));
                 }
                 if row.text("last_four").is_some_and(|v| v.len() != 4 || !v.bytes().all(|b| b.is_ascii_digit())) {
@@ -567,16 +800,27 @@ impl FileCheck<'_> {
                 if row.text("payment_ref").is_some() {
                     let earlier = first(format!("{}\n{}", get("provider"), get("payment_ref")));
                     if earlier != line {
-                        wrong.push(("payment_ref", format!("is already used in line {earlier}. One payment is one row, with what was given back in refunded")));
+                        let message = said(
+                            "is already used in line {}. One payment is one row, with what was given back in refunded",
+                            earlier,
+                            "is already used in another line. One payment is one row, with what was given back in refunded",
+                        );
+                        wrong.push(("payment_ref", message));
                         self.doubled.push((earlier, line));
                     }
                 }
                 period(row, wrong);
             }
             "balances" => {
-                let earlier = first(format!("{}\n{}\n{}", get("person_id"), get("club_id"), get("currency")));
+                one_payer(row, "person_id", "company_id", wrong);
+                let earlier = first(format!("{}\n{}\n{}\n{}", get("person_id"), get("company_id"), get("club_id"), get("currency")));
                 if earlier != line {
-                    wrong.push(("person_id", format!("already has a balance at this club in line {earlier}. Add them into one row")));
+                    let message = said(
+                        "already has a balance at this club in line {}. Add them into one row",
+                        earlier,
+                        "already has a balance at this club in another line. Add them into one row",
+                    );
+                    wrong.push((if row.text("company_id").is_some() { "company_id" } else { "person_id" }, message));
                     self.doubled.push((earlier, line));
                 }
             }
@@ -595,7 +839,10 @@ impl FileCheck<'_> {
             "class_bookings" if get("state") != "cancelled" => {
                 let earlier = first(format!("{}\n{}", get("session_id"), get("person_id")));
                 if earlier != line {
-                    wrong.push(("person_id", format!("is already booked into this class in line {earlier}")));
+                    wrong.push((
+                        "person_id",
+                        said("is already booked into this class in line {}", earlier, "is already booked into this class in another line"),
+                    ));
                 }
             }
             "notes" if holds_card_number(&get("body")) => {
@@ -611,6 +858,15 @@ impl FileCheck<'_> {
     }
 }
 
+/// Money is owed by a person or by a company.
+fn one_payer(row: &Row, person: &'static str, company: &'static str, wrong: &mut Vec<Wrong>) {
+    match (row.text(person), row.text(company)) {
+        (None, None) => wrong.push((person, "is empty".into())),
+        (Some(_), Some(_)) => wrong.push((company, format!("and {person} are both filled. One of them pays").into())),
+        _ => {}
+    }
+}
+
 fn period(row: &Row, wrong: &mut Vec<Wrong>) {
     match (row.text("period_from"), row.text("period_to")) {
         (Some(a), Some(b)) if b < a => wrong.push(("period_to", "is before period_from".into())),
@@ -620,8 +876,23 @@ fn period(row: &Row, wrong: &mut Vec<Wrong>) {
     }
 }
 
+/// "33.3333" as 333333 millionths. Exact or refused.
+fn percent(text: &str) -> Result<i64, String> {
+    let (whole, cents) = text.split_once('.').unwrap_or((text, "0"));
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !number(whole) || !number(cents) {
+        return Err("is not a percent. Write it like 33.3333, with no sign".into());
+    }
+    let cents = cents.trim_end_matches('0');
+    if cents.len() > 4 {
+        return Err("has more than 4 decimals".into());
+    }
+    let ppm: i64 = format!("{whole}{cents:0<4}").parse().unwrap_or(i64::MAX);
+    if (1..=shares::MILLION).contains(&ppm) { Ok(ppm) } else { Err("should be above 0 and up to 100".into()) }
+}
+
 /// Keeps a long or odd value from filling a report.
-fn clip(text: &str) -> String {
+pub(crate) fn clip(text: &str) -> String {
     if text.chars().count() <= 60 { text.into() } else { text.chars().take(57).chain("...".chars()).collect() }
 }
 
@@ -760,6 +1031,16 @@ mod tests {
         assert!(!format!("{:?}", c.problems).contains("4111"));
         assert!(!holds_card_number("order 1234567890123 of 2030"));
         assert!(holds_card_number("card is 5555-5555-5555-4444 thanks"));
+    }
+
+    #[test]
+    fn one_card_is_listed_once_for_each_club_of_one_payer() {
+        let clubs = ("clubs", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\nC2,Tidewater South,America/New_York,USD,US\n");
+        let people = ("people", "id,first_name,last_name\nP1,Ada,Moss\nP2,Ben,Moss\n");
+        for (second, refused) in [("P1,C2", 0), ("P1,C1", 2), ("P2,C2", 2), ("P2,C1", 2)] {
+            let list = format!("id,payer_person_id,club_id,provider,token_ref,kind\nM1,P1,C1,adyen,tok_8421,card\nM2,{second},adyen,tok_8421,card\n");
+            assert_eq!(run(&[clubs, people, ("payment_methods", &list)]).refused(), refused, "{second}");
+        }
     }
 
     #[test]

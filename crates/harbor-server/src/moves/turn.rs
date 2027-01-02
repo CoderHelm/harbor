@@ -15,11 +15,14 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
+use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, csv_file, handed_out, hold, joins, no_load, noted, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::billing::{debts, invoices, payments, settings};
+use crate::billing::by_itself::{self, DecideByItself};
+use crate::billing::runs::Before;
+use crate::billing::{debts, invoices, owed, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::connected::{debits, quiet, rehearsal};
 use crate::db::not_long;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
@@ -37,10 +40,16 @@ pub struct Turn {
     /// `switching`, `switched`, `returning`, `back`, `stopped` or `closed`.
     pub state: String,
     pub failure: Option<String>,
+    /// It takes longer than it should, or Harbor could not come to its end. A person can go on with it.
+    pub stands_still: bool,
     pub started_by: Option<String>,
     pub started_at: DateTime<Utc>,
     pub switched_at: Option<DateTime<Utc>>,
-    /// Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that.
+    /// Who said that the previous system bills none of them any more. The export that is compared before the first charge
+    /// has to be made after that.
+    pub off_by: Option<String>,
+    pub off_at: Option<DateTime<Utc>>,
+    /// Who let Harbor charge them. It charges nobody before that.
     pub confirmed_by: Option<String>,
     pub confirmed_at: Option<DateTime<Utc>>,
     pub why_back: Option<String>,
@@ -51,8 +60,8 @@ pub struct Turn {
     pub open_changes: i64,
 }
 
-const TURN: &str = "SELECT t.id, t.what, t.name, t.rehearsal, t.activities, t.state, t.failure, t.started_by ->> 'name' AS started_by, t.started_at, t.switched_at,
-      t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
+const TURN: &str = "SELECT t.id, t.what, t.name, t.rehearsal, t.activities, t.state, t.failure, platform.stands_still(t) AS stands_still, t.started_by ->> 'name' AS started_by, t.started_at, t.switched_at,
+      coalesce(t.off_by, t.confirmed_by) ->> 'name' AS off_by, coalesce(t.off_at, t.confirmed_at) AS off_at, t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
       (SELECT count(*) FROM platform.move_change c WHERE c.turn_id = t.id AND c.state = 'open') AS open_changes FROM platform.move_turn t";
 
 pub(crate) async fn of(db: &mut PgConnection, move_id: Uuid) -> Result<Vec<Turn>> {
@@ -87,7 +96,7 @@ pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     if body.frozen != about.frozen_at.is_some() {
-        audit(tx, &caller.actor(), if body.frozen { "move.frozen" } else { "move.thawed" }, ("move", id), None, None, None).await?;
+        noted(tx, &caller.actor(), if body.frozen { "move.frozen" } else { "move.thawed" }, id, None, None, None).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
@@ -166,28 +175,110 @@ pub struct NewTurn {
     pub activities: Vec<Uuid>,
 }
 
+#[derive(FromRow)]
+struct LeftOpen {
+    file: String,
+    person: Option<String>,
+    switched_at: Option<DateTime<Utc>>,
+    open: i64,
+    owed: bool,
+    changed: bool,
+}
+
 /// What was changed in Harbor before it was given back, and is dealt with by nobody. The next switch would build on it.
 async fn left_open(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
-    let open: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
-           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END",
+    let found: Vec<LeftOpen> = sqlx::query_as(
+        "SELECT c.file, p.first_name || ' ' || p.last_name AS person, t.switched_at, count(*) OVER () AS open, bool_or(c.file = $4) OVER () AS owed, bool_or(c.file <> $4) OVER () AS changed
+         FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id LEFT JOIN people.person p ON p.id = c.person_id
+         WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
+           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END
+         ORDER BY t.started_at DESC, t.id, p.last_name, p.first_name, c.file, c.id LIMIT 3",
     )
     .bind(about.id)
     .bind(what)
     .bind(people)
-    .fetch_one(db)
+    .bind(handback::DEBTS)
+    .fetch_all(&mut *db)
     .await?;
-    match open {
-        0 => Ok(()),
-        1 => Err(Error::conflict("One change from the last time Harbor ran this is still open. Deal with it under Changed in Harbor first.")),
-        n => Err(Error::conflict(format!("{n} changes from the last time Harbor ran this are still open. Deal with them under Changed in Harbor first."))),
-    }
+    let Some(first) = found.first() else { return Ok(()) };
+    let which: Vec<String> = found
+        .iter()
+        .map(|c| match &c.person {
+            // Who owes money is for those who may read about it.
+            _ if c.file == handback::DEBTS => "a bill owed to Harbor".into(),
+            Some(person) => format!("{person} ({})", c.file.replace('_', " ")),
+            None => c.file.replace('_', " "),
+        })
+        .collect();
+    let rest = first.open - found.len() as i64;
+    let more = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+    let (head, them) = if first.open == 1 { ("One change".into(), "is still open") } else { (format!("{} changes", first.open), "are still open") };
+    let place = match (first.changed, first.owed) {
+        (true, true) => "Changes to enter and Amounts owed to Harbor",
+        (false, true) => "Amounts owed to Harbor",
+        _ => "Changes to enter",
+    };
+    let of = match first.switched_at {
+        Some(at) => format!("the switch of {}", super::clock(db, about.club_id, at).await?),
+        None => "that switch".into(),
+    };
+    Err(Error::conflict(format!(
+        "{head} from the last time Harbor ran this {them}: {}{more}. Under History open {of}, and settle this under {place}.",
+        which.join(", ")
+    )))
 }
 
 async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
     let (_, gates) = steps::now(db, about).await?;
     let shut: Vec<String> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| format!("{}: {}", g.title, g.evidence)).collect();
     if shut.is_empty() { Ok(()) } else { Err(Error::conflict(format!("This club cannot switch yet. {}", shut.join(" ")))) }
+}
+
+/// Refuses a switch as long as something is open that would leave somebody charged by both systems or by none. Asked when it
+/// is pressed and again when it happens, because hours can lie in between.
+/// `chosen` are the people or the types of class that go first.
+async fn may_switch(db: &mut PgConnection, about: &MoveRow, what: &str, chosen: &[Uuid]) -> Result<()> {
+    // Named first, because it is what somebody has to do now.
+    left_open(db, about, what, chosen).await?;
+    match what {
+        "club" => {
+            quiet::no_money_open(db, about.club()?, None).await?;
+            Box::pin(closed_gates(db, about)).await?;
+            rehearsal::no_open(db, about.club()?, None).await?;
+            payers::settled(db, about, None).await
+        }
+        "people" => {
+            quiet::no_money_open(db, about.club()?, Some(chosen)).await?;
+            payers::settled(db, about, Some(chosen)).await?;
+            all_can_pay(db, about, chosen).await
+        }
+        _ => {
+            quiet::no_money_open(db, about.club()?, None).await?;
+            // Their rules go with them. A group of people leaves the rules for classes with the club.
+            rehearsal::no_open(db, about.club()?, Some(chosen)).await
+        }
+    }
+}
+
+/// Everyone who pays for these people comes along, and Harbor can charge each of them.
+async fn all_can_pay(db: &mut PgConnection, about: &MoveRow, people: &[Uuid]) -> Result<()> {
+    let club = about.club()?;
+    if let Some(o) = joins::pays_from_outside(db, club, people).await? {
+        let name = o.name;
+        return Err(Error::conflict(if o.company {
+            format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
+        } else {
+            format!("{name} pays for these people too. Bring {name} along.")
+        }));
+    }
+    let all = joins::payers(db, club, about.id).await?;
+    let short: Vec<String> = all.into_iter().filter(|p| p.person_id.is_some_and(|id| people.contains(&id)) && !p.ready()).map(|p| p.name).collect();
+    if short.is_empty() {
+        return Ok(());
+    }
+    let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
+    Err(Error::conflict(format!("Harbor cannot charge everyone yet: {shown}{more}. Match their payment methods, or give a reason.")))
 }
 
 /// Switch, or rehearse it. Read the move again until this is `switched`.
@@ -207,6 +298,15 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     about.preparing()?;
     let club = about.club()?;
     no_load(tx, about.source()?).await?;
+    if body.rehearsal {
+        let passes: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.connected WHERE club_id = $1 AND areas <> '{}')").bind(club).fetch_one(&mut **tx).await?;
+        if passes {
+            return Err(Error::conflict(
+                "Harbor sends the changes of this club to your current system, and a rehearsal would interrupt that. Turn off the connected data, rehearse, and then turn it on again.",
+            ));
+        }
+    }
     let new = Uuid::now_v7();
     let mut people = Vec::new();
     let name = match body.what.as_str() {
@@ -220,11 +320,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             match live {
                 Some(true) => return Err(Error::conflict("A rehearsal is still open. Go back with it first.")),
                 Some(false) => return Err(Error::conflict("This club is switching already.")),
-                None if !body.rehearsal => {
-                    // Named first, because it is what somebody has to do now.
-                    left_open(tx, &about, "club", &[]).await?;
-                    Box::pin(closed_gates(tx, &about)).await?;
-                }
+                None if !body.rehearsal => may_switch(tx, &about, "club", &[]).await?,
                 None => {}
             }
             about.name.clone()
@@ -232,38 +328,23 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "people" => {
             people = coming(tx, club, &body.who).await?;
             let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
-            let already: Option<String> = sqlx::query_scalar(
-                "SELECT p.first_name || ' ' || p.last_name FROM people.person p WHERE p.id = ANY($1) AND (EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL)
+            let already: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.person p WHERE p.id = ANY($1) AND (EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL)
                    OR platform.runner($2, 'payments', p.id) IS DISTINCT FROM 'there') LIMIT 1",
             )
             .bind(&ids)
             .bind(club)
             .fetch_optional(&mut **tx)
             .await?;
-            if let Some(name) = already {
-                return Err(Error::conflict(format!("{name} is run by Harbor already.")));
+            if let Some((who, name)) = already {
+                let way_out = match people.iter().find(|p| p.person_id == who && p.must).and_then(|p| p.why.as_ref()) {
+                    Some(why) => format!(" {why}, so they move together. Move the whole club, or try again once that has ended."),
+                    None => String::new(),
+                };
+                return Err(Error::conflict(format!("{name} is run by Harbor already.{way_out}")));
             }
             if !body.rehearsal {
-                left_open(tx, &about, "people", &ids).await?;
-            }
-            if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
-                let name = o.name;
-                return Err(Error::conflict(if o.company {
-                    format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
-                } else {
-                    format!("{name} pays for these people too. Bring {name} along.")
-                }));
-            }
-            let short: Vec<String> = joins::payers(tx, club, id)
-                .await?
-                .into_iter()
-                .filter(|p| p.person_id.is_some_and(|id| ids.contains(&id)) && !p.ready())
-                .map(|p| p.name)
-                .collect();
-            if !body.rehearsal && !short.is_empty() {
-                let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-                let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
-                return Err(Error::conflict(format!("Harbor cannot charge everyone yet: {shown}{more}. Match their payment methods, or give a reason.")));
+                may_switch(tx, &about, "people", &ids).await?;
             }
             match ids.len() {
                 1 => people[0].name.clone(),
@@ -280,7 +361,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 return Err(Error::conflict(format!("{} is run by Harbor already.", k.name)));
             }
             if !body.rehearsal {
-                left_open(tx, &about, "classes", &[]).await?;
+                may_switch(tx, &about, "classes", &body.activities).await?;
             }
             chosen.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
         }
@@ -305,9 +386,17 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .execute(&mut **tx)
             .await?;
     }
-    let made = turn(tx, id, new).await?;
-    write_down(tx, &caller.actor(), "switch_started", (id, about.club_id), &made, json!({})).await?;
-    let answer = Answer::new(StatusCode::ACCEPTED, 1, &made)?;
+    noted(
+        tx,
+        &caller.actor(),
+        if body.rehearsal { "move.rehearsal_started" } else { "move.switch_started" },
+        id,
+        None,
+        None,
+        Some(json!({ "turn": new, "what": body.what, "rehearsal": body.rehearsal, "people": people.len() })),
+    )
+    .await?;
+    let answer = Answer::new(StatusCode::ACCEPTED, 1, &turn(tx, id, new).await?)?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Turn(new)).await?;
     Ok(answer)
@@ -320,14 +409,16 @@ pub async fn stop(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     caller.person()?;
     let mut tx = app.pool.begin().await?;
     alone(&mut tx, false).await?;
-    let about = hold(&mut tx, &caller, "imports.run", id).await?;
-    let stopped = stop_now(&mut tx, at, "Somebody stopped it.").await?;
-    let now = turn(&mut tx, id, at).await?;
-    if stopped {
-        write_down(&mut tx, &caller.actor(), "switch_stopped", (id, about.club_id), &now, json!({})).await?;
-    } else if now.state != "stopped" {
-        return Err(Error::conflict("It has switched already. Go back to undo it."));
+    hold(&mut tx, &caller, "imports.run", id).await?;
+    if !stop_now(&mut tx, at, "Somebody stopped it.").await? {
+        let state = turn(&mut tx, id, at).await?.state;
+        if state != "stopped" {
+            return Err(Error::conflict("It has switched already. Go back to undo it."));
+        }
+    } else {
+        noted(&mut tx, &caller.actor(), "move.switch_stopped", id, None, None, Some(json!({ "turn": at }))).await?;
     }
+    let now = turn(&mut tx, id, at).await?;
     tx.commit().await?;
     Ok(Json(now))
 }
@@ -361,20 +452,15 @@ struct Work {
 /// one transaction, so it is either done or not begun.
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     match Box::pin(run_now(app, id)).await {
-        Err(Error::Told(p)) => {
+        // A database that is busy says nothing about the switch, so that is tried again.
+        Err(Error::Told(p)) if p.status < 500 => {
             // Something it depends on changed since it was asked for.
             let mut tx = app.pool.begin().await?;
             alone(&mut tx, false).await?;
             if stop_now(&mut tx, id, &p.detail).await? {
-                let (about, club, by): (Uuid, Option<Uuid>, Value) = sqlx::query_as(
-                    "SELECT t.move_id, m.club_id, t.started_by FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id WHERE t.id = $1",
-                )
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
-                let actor = json!({ "kind": "harbor", "name": "Harbor", "started_by": by });
-                let now = turn(&mut tx, about, id).await?;
-                write_down(&mut tx, &actor, "switch_failed", (about, club), &now, json!({})).await?;
+                let of: Uuid = sqlx::query_scalar("SELECT move_id FROM platform.move_turn WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+                let harbor = json!({ "kind": "system", "name": "Harbor" });
+                noted(&mut tx, &harbor, "move.switch_stopped", of, None, None, Some(json!({ "turn": id }))).await?;
             } else {
                 sqlx::query("UPDATE platform.move_turn SET failure = $2 WHERE id = $1 AND state = 'returning'")
                     .bind(id)
@@ -390,7 +476,48 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
 }
 
 async fn run_now(app: &App, id: Uuid) -> Result<()> {
+    let club: Option<Uuid> = sqlx::query_scalar(
+        "SELECT m.club_id FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id WHERE t.id = $1 AND t.state = 'switching' AND m.club_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let Some(club) = club else { return Box::pin(change_hands(app, id)).await };
+    let held = quiet::begin(app, club).await?;
+    let ended = Box::pin(change_hands(app, id)).await;
+    if held {
+        quiet::end(app, club).await?;
+    }
+    ended?;
+    // The switch has happened. What this leaves open is asked of a person.
+    if let Err(e) = last_charges(app, club, id).await {
+        tracing::error!(error = %e, "the other system could not be asked about payments");
+    }
+    Ok(())
+}
+
+/// Fills the list of last payments there as far as the other system can say. Whoever is left is asked of a person.
+async fn last_charges(app: &App, club: Uuid, id: Uuid) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let row: Option<Turn> =
+        sqlx::query_as(crate::db::fixed(format!("{TURN} WHERE t.id = $1 AND t.state = 'switched' AND NOT t.rehearsal AND t.what <> 'classes'")))
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    let Some(now) = row else { return Ok(()) };
+    let about: MoveRow = sqlx::query_as(crate::db::fixed(format!("{} WHERE id = (SELECT move_id FROM platform.move_turn WHERE id = $1)", super::MOVE)))
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+    let unsaid = off_payers(&mut db, &about, &now).await?.into_iter().filter(|p| p.last_charge == "not_said");
+    let payers: Vec<(Uuid, Vec<Uuid>)> = unsaid.filter_map(|p| Some((p.person_id?, p.accounts))).collect();
+    drop(db);
+    debits::ask(app, club, id, &payers).await
+}
+
+async fn change_hands(app: &App, id: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
+    again::at_it(&mut tx, id).await?;
     alone(&mut tx, false).await?;
     let work: Option<Work> = sqlx::query_as(
         "SELECT move_id, what, rehearsal, activities, state, snapshot_key, started_by, returned_by FROM platform.move_turn WHERE id = $1 FOR UPDATE",
@@ -414,9 +541,12 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             no_load(&mut tx, &source).await?;
             lock_schedule(&mut tx, club).await?;
             changing_hands(&mut tx).await?;
-            if work.what == "club" && !work.rehearsal {
-                Box::pin(closed_gates(&mut tx, &about)).await?;
-                left_open(&mut tx, &about, "club", &[]).await?;
+            if !work.rehearsal {
+                let chosen: &[Uuid] = match &scope {
+                    Scope::People(_, chosen) | Scope::Classes(_, chosen) => chosen,
+                    Scope::Club(_) => &[],
+                };
+                may_switch(&mut tx, &about, &work.what, chosen).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;
@@ -464,7 +594,7 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                     .await?;
                 sqlx::query("UPDATE platform.club SET state = 'open' WHERE id = $1").bind(club).execute(&mut *tx).await?;
             }
-            told(&mut tx, &work.started_by, if work.rehearsal { "rehearsed" } else { "switched" }, &work, id, club, 0).await?;
+            told(&mut tx, &work.started_by, if work.rehearsal { "move.rehearsed" } else { "move.switched" }, &work, id, club, 0).await?;
         }
         "returning" => {
             lock_schedule(&mut tx, club).await?;
@@ -498,7 +628,7 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                 }
             }
             let actor = work.returned_by.clone().unwrap_or_else(|| work.started_by.clone());
-            told(&mut tx, &actor, "returned", &work, id, club, changes.len()).await?;
+            told(&mut tx, &actor, "move.returned", &work, id, club, changes.len()).await?;
         }
         _ => return Ok(()),
     }
@@ -508,35 +638,29 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
 
 async fn told(db: &mut PgConnection, actor: &Value, action: &str, work: &Work, id: Uuid, club: Uuid, changes: usize) -> Result<()> {
     let what = json!({ "turn": id, "what": work.what, "club_id": club, "rehearsal": work.rehearsal, "changes": changes });
-    let now = turn(db, work.move_id, id).await?;
-    write_down(db, actor, action, (work.move_id, Some(club)), &now, json!({ "changes": changes, "reason": now.why_back })).await?;
-    event(db, actor, &format!("move.{action}"), ("move", work.move_id), 1, what).await
-}
-
-/// The line of a switch. When people were chosen, each has a line too, so that it stands in their own history.
-async fn write_down(db: &mut PgConnection, actor: &Value, what: &str, (about, club): (Uuid, Option<Uuid>), turn: &Turn, more: Value) -> Result<()> {
-    let of_people = turn.what == "people";
-    let group = of_people.then(Uuid::now_v7);
-    let rehearsal = turn.rehearsal.then_some("yes");
-    let mut line = json!({
-        "turn": turn.id, "what": turn.what, "club_id": club, "rehearsal": rehearsal, "part_of": group,
-        "count": of_people.then_some(turn.people), "classes": (turn.what == "classes").then_some(&turn.name),
-    });
-    if let (Some(line), Value::Object(more)) = (line.as_object_mut(), more) {
-        line.extend(more);
+    let mut line = what.clone();
+    line["started_by"] = actor.clone();
+    if work.what == "people" && !work.rehearsal {
+        let people: Vec<Uuid> =
+            sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 ORDER BY person_id").bind(id).fetch_all(&mut *db).await?;
+        line["part_of"] = json!(id);
+        line["count"] = json!(people.len());
+        let each = json!({ "club_id": club, "part_of": id, "started_by": actor });
+        sqlx::query(
+            "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, person_id, after)
+             SELECT i, $3, $4, 'move', $5, p, $6 FROM unnest($1::uuid[], $2::uuid[]) t (i, p)",
+        )
+        .bind(people.iter().map(|_| Uuid::now_v7()).collect::<Vec<_>>())
+        .bind(&people)
+        .bind(actor)
+        .bind(if action == "move.returned" { "move.person_returned" } else { "move.person_switched" })
+        .bind(work.move_id)
+        .bind(each)
+        .execute(&mut *db)
+        .await?;
     }
-    audit(db, actor, &format!("move.{what}"), ("move", about), None, None, Some(line)).await?;
-    if of_people {
-        let people: Vec<(Uuid, bool)> = sqlx::query_as("SELECT person_id, why IS NOT NULL FROM platform.person_here WHERE turn_id = $1 ORDER BY person_id")
-            .bind(turn.id)
-            .fetch_all(&mut *db)
-            .await?;
-        for (person, along) in people {
-            let one = json!({ "turn": turn.id, "club_id": club, "rehearsal": rehearsal, "part_of": group, "along": along.then_some("yes") });
-            audit(db, actor, &format!("person.{what}"), ("move", about), Some(person), None, Some(one)).await?;
-        }
-    }
-    Ok(())
+    audit(db, actor, action, ("move", work.move_id), None, None, Some(line)).await?;
+    event(db, actor, action, ("move", work.move_id), 1, what).await
 }
 
 /// Copies the files of the last import to where they stay.
@@ -596,23 +720,39 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
             "Payments are still on their way for {names}{more}. Ask again under Billing, and go back when each has an answer."
         )));
     }
+    if now.what == "people"
+        && !now.rehearsal
+        && let Some((payer, stays)) = joins::pays_for_who_stays(tx, about.club()?, at).await?
+    {
+        return Err(Error::conflict(format!(
+            "{payer} pays for {stays}, who stays in Harbor. After going back {payer} would be charged by the current system. End that part first, or go back with {stays} first."
+        )));
+    }
     joins::forget_due(tx, id, about.club()?, at, now.what == "people").await?;
     let shares = shares::were_told(tx, &about, &now, body.shares.as_deref()).await?;
+    if now.what != "classes" && !now.rehearsal {
+        let people: Option<Vec<Uuid>> = match now.what.as_str() {
+            "people" => Some(
+                sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 AND ended_at IS NULL").bind(at).fetch_all(&mut **tx).await?,
+            ),
+            _ => None,
+        };
+        owed::given_back(tx, about.club()?, people.as_deref()).await?;
+    }
     // Nobody can change them in Harbor from here on, so the list of changes is complete.
     sqlx::query("UPDATE platform.run_by SET runner = 'there', since = now(), charge_from = NULL, version = version + 1 WHERE id = ANY(SELECT unnest(took) FROM platform.move_turn WHERE id = $1)")
         .bind(at)
         .execute(&mut **tx)
         .await?;
     sqlx::query("UPDATE platform.person_here SET ended_at = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
-    sqlx::query("UPDATE platform.move_turn SET state = 'returning', returned_by = $2, why_back = $3 WHERE id = $1")
+    sqlx::query("UPDATE platform.move_turn SET state = 'returning', returned_by = $2, why_back = $3, taken_up = 0, begun_at = now() WHERE id = $1")
         .bind(at)
         .bind(caller.actor())
         .bind(&why)
         .execute(&mut **tx)
         .await?;
-    let now = turn(tx, id, at).await?;
-    write_down(tx, &caller.actor(), "return_started", (id, about.club_id), &now, json!({ "reason": why, "shares": shares })).await?;
-    let answer = Answer::new(StatusCode::ACCEPTED, 1, &now)?;
+    noted(tx, &caller.actor(), "move.return_started", id, None, None, Some(json!({ "turn": at, "reason": why, "shares": shares }))).await?;
+    let answer = Answer::new(StatusCode::ACCEPTED, 1, &turn(tx, id, at).await?)?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Turn(at)).await?;
     Ok(answer)
@@ -631,14 +771,30 @@ pub struct OffPayer {
     pub plans: String,
     /// What the previous system must go on billing them, because it is at another club.
     pub stays: Option<String>,
+    /// `bank` or `card`, when Harbor knows how they paid there.
+    pub pays_by: Option<String>,
+    /// Whether their last payment there has ended: `settled`, `open`, `not_said` when a person has to say it, or
+    /// `not_asked` for somebody who pays by card or by bill. Harbor bills nobody whose last payment is open.
+    pub last_charge: String,
+    /// The day on which it will have ended there. Harbor bills them from the day after.
+    pub until: Option<NaiveDate>,
+    pub reason: Option<String>,
+    /// Harbor bills them nothing yet, because their last payment there is open or nobody has said how it ended.
+    pub held: bool,
+    /// What has fallen due for them so far and is billed nowhere. It is counted only for those who are held.
+    pub held_minor: i64,
+    pub currency: String,
+    #[serde(skip)]
+    pub accounts: Vec<Uuid>,
 }
 
 async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<OffPayer>> {
-    Ok(sqlx::query_as(
+    let mut all: Vec<OffPayer> = sqlx::query_as(
         "WITH ours AS (
-           SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
+           SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans,
+             coalesce(array_agg(DISTINCT w.account_id) FILTER (WHERE w.account_id IS NOT NULL), '{}') AS accounts, bool_or(w.collect = 'charge') AS charged
            FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($2)))
+           WHERE ((m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($2)))) OR platform.last_charge_open(w.account_id))
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
                -- Somebody who came earlier may pay a part for a member who comes only now.
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
@@ -650,28 +806,64 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
            WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today(b.id)) AND w.payer IN (SELECT payer FROM ours)
              AND platform.runner(b.id, 'payments', w.person_id) = 'there'
            GROUP BY 1)
+         SELECT x.*, x.last_charge IN ('open', 'not_said') AS held, 0::bigint AS held_minor, (SELECT currency::text FROM platform.club WHERE id = $2) AS currency FROM (
          SELECT o.payer AS id, o.person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = o.person_id LIMIT 1) AS old_id,
-           o.name, o.plans, e.stays FROM ours o LEFT JOIN elsewhere e ON e.payer = o.payer ORDER BY o.sorted_by, o.payer",
+           o.name, o.plans, e.stays, o.accounts, o.sorted_by, p.kind AS pays_by, l.until, l.reason,
+           CASE WHEN l.open THEN 'open' WHEN l.open IS NOT NULL THEN 'settled' WHEN o.charged AND NOT $5 AND p.kind IS DISTINCT FROM 'card' THEN 'not_said' ELSE 'not_asked' END AS last_charge
+         FROM ours o LEFT JOIN elsewhere e ON e.payer = o.payer
+         LEFT JOIN LATERAL (SELECT kind FROM billing.payment_method WHERE account_id = ANY(o.accounts) AND ended_at IS NULL ORDER BY kind LIMIT 1) p ON true
+         LEFT JOIN LATERAL (SELECT bool_or(x.open) AS open, max(x.until) AS until, (array_agg(x.reason ORDER BY x.said_at DESC))[1] AS reason
+           FROM platform.last_charge_now x WHERE x.account_id = ANY(o.accounts)) l ON true) x
+         ORDER BY x.sorted_by, x.id",
     )
     .bind(turn.id)
     .bind(about.club_id)
     .bind(&about.source)
     .bind(&turn.what)
-    .fetch_all(db)
-    .await?)
+    // Whoever joined in Harbor after the confirmation never paid there.
+    .bind(turn.confirmed_at.is_some())
+    .fetch_all(&mut *db)
+    .await?;
+    let held: Vec<Uuid> = all.iter().filter(|p| p.held).map(|p| p.id).collect();
+    if held.is_empty() {
+        return Ok(all);
+    }
+    let club = about.club()?;
+    let theirs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT membership_id FROM platform.who_pays($1) WHERE payer = ANY($2)").bind(club).bind(&held).fetch_all(&mut *db).await?;
+    let owed = joins::owed_now(db, club, &theirs).await?;
+    let mut due: HashMap<Uuid, i64> = HashMap::new();
+    for part in joins::parts(db, club, &owed, Before::Bills(&[])).await? {
+        *due.entry(part.payer).or_default() += part.minor;
+    }
+    for payer in all.iter_mut().filter(|p| p.held) {
+        payer.held_minor = due.get(&payer.id).copied().unwrap_or(0).max(0);
+    }
+    Ok(all)
 }
 
 /// Everyone the previous system must stop billing, as a spreadsheet for whoever does it there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/payers.csv", operation_id = "payersToTakeOffFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn payers_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let rows = off_payers(&mut db, &about, &at).await?;
+    handed_out(&mut db, &caller, id, "payers", Some(rows.len())).await?;
     csv_file(
         "stop-billing-these.csv",
-        &["number", "name", "stop billing", "goes on there"],
-        rows.into_iter().map(|p| vec![p.old_id.unwrap_or_default(), p.name, p.plans, p.stays.unwrap_or_default()]),
+        &["number", "name", "stop billing", "goes on there", "pays by", "last payment there"],
+        rows.into_iter().map(|p| {
+            let last = match (p.last_charge.as_str(), p.until) {
+                ("open", Some(day)) => format!("open until {day}"),
+                ("not_said", _) => "please check".into(),
+                ("not_asked", _) => String::new(),
+                (state, _) => state.into(),
+            };
+            vec![p.old_id.unwrap_or_default(), p.name, p.plans, p.stays.unwrap_or_default(), p.pays_by.unwrap_or_default(), last]
+        }),
     )
 }
 
@@ -685,50 +877,199 @@ pub async fn payers(State(app): State<App>, caller: Caller, Path((id, at)): Path
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Confirm {
+pub struct AllOff {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
 }
 
-/// Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
-#[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Confirm>) -> Result<Answer> {
-    caller.need("billing.write")?;
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LastCharge {
+    /// Who this is said about, by the ids of the list.
+    pub payers: Vec<Uuid>,
+    /// True when it was collected and cannot come back, or when nothing is on its way.
+    pub settled: bool,
+    /// The day on which it will have ended. Leave it out when nobody knows yet.
+    pub until: Option<NaiveDate>,
+    /// How you know.
+    pub reason: String,
+}
+
+async fn say_last(tx: &mut PgConnection, turn: Uuid, payer: &OffPayer, (settled, until, reason): (bool, Option<NaiveDate>, &str), actor: &Value) -> Result<()> {
+    sqlx::query("UPDATE platform.last_charge SET ended_at = now() WHERE account_id = ANY($1) AND ended_at IS NULL")
+        .bind(&payer.accounts)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO platform.last_charge (id, turn_id, account_id, settled, until, reason, said_by) SELECT gen_random_uuid(), $1, unnest($2::uuid[]), $3, $4, $5, $6",
+    )
+    .bind(turn)
+    .bind(&payer.accounts)
+    .bind(settled)
+    .bind(until)
+    .bind(reason)
+    .bind(actor)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Say how the last payment of these payers in the previous system ended. While it is open, Harbor bills them nothing.
+#[utoipa::path(put, path = "/v1/moves/{id}/turns/{turn}/last-charges", operation_id = "sayLastCharge", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = LastCharge, responses((status = 200, body = [OffPayer]), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn last_charge(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, at)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    body: Sent<LastCharge>,
+) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
+    let why = body.reason.trim();
+    if why.is_empty() {
+        return Err(Error::invalid("reason", "Say how you know."));
+    }
+    if body.settled && body.until.is_some() {
+        return Err(Error::invalid("until", "Choose either that it has ended or the day on which it ends."));
+    }
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/turns/{at}/last-charges"));
+    let tx = &mut change.tx;
+    alone(tx, false).await?;
+    let about = hold(tx, &caller, "billing.write", id).await?;
+    let now = turn(tx, id, at).await?;
+    if now.rehearsal || now.what == "classes" || !matches!(now.state.as_str(), "switched" | "closed") {
+        return Err(Error::conflict("Harbor does not bill these people, so there is nothing to say."));
+    }
+    let club = about.club()?;
+    let (today,): (NaiveDate,) = sqlx::query_as("SELECT platform.today(id) FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut **tx).await?;
+    if body.until.is_some_and(|day| day < today || day > today + chrono::Days::new(90)) {
+        return Err(Error::invalid("until", "Choose a day from today on, and within 90 days."));
+    }
+    let (actor, listed) = (caller.actor(), off_payers(tx, &about, &now).await?);
+    let which: std::collections::BTreeSet<Uuid> = body.payers.iter().copied().collect();
+    for payer in &which {
+        let Some(payer) = listed.iter().find(|p| p.id == *payer && !p.accounts.is_empty()) else {
+            return Err(Error::invalid("payers", "One of these is not on the list any more. Read it again."));
+        };
+        say_last(tx, at, payer, (body.settled, body.until, why), &actor).await?;
+        let what = if body.settled { "last_charge.settled" } else { "last_charge.open" };
+        let after = json!({ "club_id": club, "reason": why, "until": body.until, "part_of": at });
+        audit(tx, &actor, what, (if payer.person_id.is_some() { "person" } else { "company" }, payer.id), payer.person_id, None, Some(after)).await?;
+    }
+    if which.len() > 1 {
+        let after = json!({ "club_id": club, "reason": why, "until": body.until, "part_of": at, "count": which.len() });
+        audit(tx, &actor, "last_charge.said", ("move", id), None, None, Some(after)).await?;
+    }
+    let answer = Answer::new(StatusCode::OK, 1, &off_payers(tx, &about, &now).await?)?;
+    change.finish(&app, answer).await
+}
+
+fn as_listed(listed: usize, said: i64) -> Result<()> {
+    if i64::try_from(listed).is_ok_and(|n| n == said) {
+        return Ok(());
+    }
+    Err(Error::invalid("payers", format!("There are {listed} payers on the list now, not {said}. Open the list again and go through what is new.")))
+}
+
+fn bills(turn: &Turn) -> Result<()> {
+    if turn.rehearsal || turn.what == "classes" || !matches!(turn.state.as_str(), "switched" | "closed") {
+        return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
+    }
+    Ok(())
+}
+
+/// Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
+#[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/off", operation_id = "sayBillingIsOff", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = AllOff, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn off(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<AllOff>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
+    caller.proved_person()?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/off"));
+    let tx = &mut change.tx;
+    not_long(tx).await?;
+    alone(tx, false).await?;
+    let about = hold(tx, &caller, "billing.write", id).await?;
+    let now = turn(tx, id, at).await?;
+    bills(&now)?;
+    if now.confirmed_at.is_none() {
+        let listed: Vec<Uuid> = off_payers(tx, &about, &now).await?.into_iter().map(|p| p.id).collect();
+        as_listed(listed.len(), body.payers)?;
+        sqlx::query("UPDATE platform.move_turn SET off_by = $2, off_at = clock_timestamp(), off_payers = $3 WHERE id = $1")
+            .bind(at)
+            .bind(caller.actor())
+            .bind(&listed)
+            .execute(&mut **tx)
+            .await?;
+        noted(tx, &caller.actor(), "move.said_off", id, None, None, Some(json!({ "turn": at, "payers": listed.len() }))).await?;
+    }
+    let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;
+    change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Confirm {
+    /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
+    pub payers: i64,
+    /// When the compared export was made. Needed only when its files do not say it.
+    #[serde(default)]
+    pub made_at: Option<DateTime<Utc>>,
+    /// How you know that the last payment there has ended for everybody of whom nobody said it yet. Without this Harbor
+    /// bills those payers only once somebody has said it. It does not wait for them with the others.
+    #[serde(default)]
+    pub settled: Option<String>,
+    /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
+    /// decided. It counts when the whole club moved, and takes `settings.manage`.
+    #[serde(default)]
+    pub bills_by_itself: Option<bool>,
+}
+
+/// Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.
+#[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Confirm>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
+    caller.proved_person()?;
+    let Json(body) = body?;
+    if body.bills_by_itself.is_some() {
+        caller.need("settings.manage")?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "billing.write", id).await?;
     let now = turn(tx, id, at).await?;
-    if now.rehearsal || now.what == "classes" || !matches!(now.state.as_str(), "switched" | "closed") {
-        return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
-    }
+    bills(&now)?;
     if now.confirmed_at.is_none() {
-        if now.what == "people" {
-            let people: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1").bind(at).fetch_all(&mut **tx).await?;
-            if let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await? {
-                return Err(Error::conflict(format!(
-                    "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
-                )));
-            }
-        }
-        let listed = off_payers(tx, &about, &now).await?.len() as i64;
-        let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
-        if due > 0 {
+        shares::settled(tx, &about).await?;
+        if let Some(people) = payers::people(tx, &now).await?
+            && let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await?
+        {
             return Err(Error::conflict(format!(
-                "{due} bills fell due since the last import. Say for each who billed it, so that nobody pays twice and nobody is missed."
+                "{name} pays for these people and is still charged by the current system. End that part in Harbor, or wait until {name} has moved as well."
             )));
         }
-        if listed != body.payers {
-            return Err(Error::invalid(
-                "payers",
-                format!("There are {listed} payers on the list now, not {}. Open the list again and go through what is new.", body.payers),
-            ));
+        let listed = off_payers(tx, &about, &now).await?;
+        let settled = body.settled.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
+        if due > 0 {
+            let open = if due == 1 { "one membership".into() } else { format!("{due} memberships") };
+            return Err(Error::conflict(format!(
+                "It is open who billed some days of {open}. Say it for each, so that nobody pays twice and nobody is missed."
+            )));
         }
+        let people = payers::people(tx, &now).await?;
+        balances::settled(tx, &about, people.as_deref()).await?;
+        payers::agree(tx, &about, people.as_deref()).await?;
+        as_listed(listed.len(), body.payers)?;
         let payers = payers_of(tx, at).await?;
         payments_ready(tx, about.club()?, payers.as_deref()).await?.or_refuse()?;
+        let compared = made_since(tx, &about, &now, &listed, body.made_at).await?;
         sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1")
             .bind(at)
             .bind(caller.actor())
@@ -742,11 +1083,53 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
         }
-        audit(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed }))).await?;
+        // Whoever nobody said anything about is not billed yet. The others do not wait for them.
+        let unsaid: Vec<&OffPayer> = listed.iter().filter(|p| p.last_charge == "not_said").collect();
+        for payer in &unsaid {
+            let said = (settled.is_some(), None, settled.unwrap_or("The result of their last payment there is not confirmed."));
+            say_last(tx, at, payer, said, &caller.actor()).await?;
+        }
+        if let Some(bills) = body.bills_by_itself.filter(|_| now.what == "club") {
+            let choice = DecideByItself { bills: Some(bills), day: None, hour: None, limit_percent: None };
+            by_itself::decide(tx, about.club()?, &choice, &caller.actor()).await?;
+        }
+        noted(
+            tx,
+            &caller.actor(),
+            "move.off_billing_confirmed",
+            id,
+            None,
+            None,
+            Some(
+                json!({ "turn": at, "payers": listed.len(), "import": compared.id, "made_at": compared.taken_at, "reason": settled, "said_for": unsaid.len() }),
+            ),
+        )
+        .await?;
         event(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), 1, json!({ "turn": at, "club_id": about.club_id })).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;
     change.finish(&app, answer).await
+}
+
+/// The export that was compared, when it was made after somebody said that all of these payers are off there.
+async fn made_since(
+    db: &mut PgConnection,
+    about: &MoveRow,
+    turn: &Turn,
+    listed: &[OffPayer],
+    made_at: Option<DateTime<Utc>>,
+) -> Result<payers::ComparedImport> {
+    let Some(off_at) = turn.off_at else {
+        return Err(Error::conflict("Say first that your current system bills none of them any more. Then bring one more complete export, made after that."));
+    };
+    let said: Vec<Uuid> = sqlx::query_scalar("SELECT unnest(off_payers) FROM platform.move_turn WHERE id = $1").bind(turn.id).fetch_all(&mut *db).await?;
+    let new: Vec<&str> = listed.iter().filter(|p| !said.contains(&p.id)).map(|p| p.name.as_str()).collect();
+    if !new.is_empty() {
+        let shown = new.iter().take(3).copied().collect::<Vec<_>>().join(", ");
+        let more = if new.len() > 3 { format!(" and {} more", new.len() - 3) } else { String::new() };
+        return Err(Error::conflict(format!("New on the list since you said that all are off: {shown}{more}. Take them off there too, and say it again.")));
+    }
+    payers::read_after(db, about, off_at, made_at).await
 }
 
 /// What one payer pays of a bill.
@@ -760,14 +1143,14 @@ pub struct BillPart {
     pub amount_minor: i64,
 }
 
-/// A bill that has fallen due and that neither system is known to have made.
+/// A bill that has fallen due and that neither system is known to have made, or one that the last import says was made there.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Unbilled {
     pub membership_id: Uuid,
     pub person_id: Option<Uuid>,
     pub payer: String,
     pub plan: String,
-    /// The first and last day nobody has billed.
+    /// The first and last day Harbor knows no bill for.
     pub from: NaiveDate,
     pub to: NaiveDate,
     /// The whole amount, whoever pays it.
@@ -777,6 +1160,9 @@ pub struct Unbilled {
     pub currency: String,
     /// It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand.
     pub gap: bool,
+    /// The last day that was billed there by the last complete import, when it is one of these or later. An answer from
+    /// before that import does not count then.
+    pub there: Option<NaiveDate>,
     /// Why Harbor bills it, once somebody has said so.
     pub reason: Option<String>,
     pub reason_by: Option<String>,
@@ -796,19 +1182,25 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     .fetch_all(&mut *db)
     .await?;
     let payers: HashMap<Uuid, (Option<Uuid>, String)> = held.into_iter().map(|(m, p, name)| (m, (p, name))).collect();
-    let said: HashMap<String, (String, Option<String>)> = sqlx::query_as::<_, (String, String, Option<String>)>(
-        "SELECT key, reason, actor ->> 'name' FROM platform.move_reason WHERE move_id = $1 AND about = 'due' AND ended_at IS NULL",
+    let said: HashMap<String, (String, Option<String>, DateTime<Utc>)> = sqlx::query_as::<_, (String, String, Option<String>, DateTime<Utc>)>(
+        "SELECT key, reason, actor ->> 'name', created_at FROM platform.move_reason WHERE move_id = $1 AND about = 'due' AND ended_at IS NULL",
     )
     .bind(about.id)
     .fetch_all(&mut *db)
     .await?
     .into_iter()
-    .map(|(k, r, by)| (k, (r, by)))
+    .map(|(k, r, by, at)| (k, (r, by, at)))
     .collect();
     let mut out: Vec<Unbilled> = Vec::new();
-    let owed = joins::owed_now(db, club, &payers.keys().copied().collect::<Vec<_>>()).await?;
+    let ids: Vec<Uuid> = payers.keys().copied().collect();
+    let mut owed = joins::owed_now(db, club, &ids).await?;
+    let (loaded_at, there) = match turn.confirmed_at {
+        None => payers::billed_there(db, about, &ids).await?,
+        Some(_) => Default::default(),
+    };
+    owed.extend(joins::owed_ahead(db, club, &there).await?);
     let mut parts: HashMap<Uuid, Vec<BillPart>> = HashMap::new();
-    for p in joins::parts(db, club, &owed).await?.into_iter().filter(|p| p.minor != 0) {
+    for p in joins::parts(db, club, &owed, Before::Bills(&[])).await?.into_iter().filter(|p| p.minor != 0) {
         parts.entry(p.membership).or_default().push(BillPart { id: p.payer, person_id: p.person, payer: p.name, amount_minor: p.minor });
     }
     for o in owed {
@@ -817,7 +1209,8 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
             continue;
         }
         let Some((person_id, payer)) = payers.get(&o.membership_id).cloned() else { continue };
-        let reason = said.get(&due_key(o.membership_id, o.from)).cloned();
+        let there = there.get(&o.membership_id).copied().filter(|t| *t >= o.from);
+        let reason = said.get(&due_key(o.membership_id, o.from)).filter(|r| there.is_none() || loaded_at.is_none_or(|loaded| r.2 > loaded)).cloned();
         let mut parts = parts.remove(&o.membership_id).unwrap_or_default();
         parts.sort_by_key(|p| (p.person_id != person_id, p.payer.to_lowercase(), p.id));
         out.push(Unbilled {
@@ -831,11 +1224,35 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
             to: o.to,
             currency: o.lines.first().map(|l| l.currency.clone()).unwrap_or_default(),
             gap: o.gap,
+            there,
             reason_by: reason.as_ref().and_then(|r| r.1.clone()),
             reason: reason.map(|r| r.0),
         });
     }
     out.retain(|u| u.amount_minor > 0);
+    // One that is paid by the year, or costs nothing just now, has no bill that fell due. What was billed for it has to be said all the same.
+    for u in joins::unsaid(db, club, Some(&payers.keys().copied().collect::<Vec<_>>())).await? {
+        if out.iter().any(|o| o.membership_id == u.membership_id) {
+            continue;
+        }
+        let Some((person_id, payer)) = payers.get(&u.membership_id).cloned() else { continue };
+        let reason = said.get(&due_key(u.membership_id, u.from)).cloned();
+        out.push(Unbilled {
+            membership_id: u.membership_id,
+            person_id,
+            payer,
+            plan: u.plan,
+            from: u.from,
+            to: u.to,
+            amount_minor: u.amount_minor,
+            parts: Vec::new(),
+            currency: u.currency,
+            gap: false,
+            there: None,
+            reason_by: reason.as_ref().and_then(|r| r.1.clone()),
+            reason: reason.map(|r| r.0),
+        });
+    }
     out.sort_by_key(|u| (u.reason.is_some(), u.payer.to_lowercase(), u.membership_id));
     Ok(out)
 }
@@ -861,7 +1278,7 @@ fn due_key(membership: Uuid, from: NaiveDate) -> String {
 /// Bills that fell due around the switch, which neither system is known to have made.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/unbilled", operation_id = "listUnbilled", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = [Unbilled])))]
 pub async fn unbilled_now(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Vec<Unbilled>>> {
-    let mut db = app.pool.acquire().await?;
+    let mut db = crate::db::one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     Ok(Json(if at.what == "classes" || at.rehearsal || !matches!(at.state.as_str(), "switched" | "closed") {
@@ -892,7 +1309,9 @@ pub async fn who_billed(
     headers: HeaderMap,
     body: Sent<WhoBilled>,
 ) -> Result<Answer> {
-    caller.need("billing.write")?;
+    for permission in caller.bills_a_club() {
+        caller.need(permission)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let why = body.reason.trim();
@@ -911,6 +1330,7 @@ pub async fn who_billed(
         return Err(Error::invalid("only", "Say who was billed there for one membership at a time, and through which day."));
     }
     let open = unbilled(tx, &about, &now).await?;
+    let today = crate::db::today(tx, Some(about.club()?)).await?;
     for membership in &body.memberships {
         let Some(due) = open.iter().find(|d| d.membership_id == *membership) else {
             return Err(Error::invalid("memberships", "One of these is not on the list any more. Read it again."));
@@ -920,6 +1340,9 @@ pub async fn who_billed(
                 return Err(Error::invalid("through", format!("{} is billed until the day before {} already.", due.payer, due.from)));
             }
             if let Some(only) = &body.only {
+                if due.from > today {
+                    return Err(Error::invalid("only", "These days have not begun yet. Answer for everyone who pays, or once they have."));
+                }
                 if through != due.to {
                     return Err(Error::invalid(
                         "through",
@@ -945,14 +1368,16 @@ pub async fn who_billed(
                 .await?;
         }
     }
-    let (who, group) = (if body.through.is_some() { "there" } else { "here" }, Uuid::now_v7());
-    let said = json!({ "turn": at, "what": who, "part_of": group, "count": body.memberships.len(), "through": body.through, "only": body.only, "reason": why });
-    audit(tx, &caller.actor(), "move.who_billed", ("move", id), None, None, Some(said)).await?;
-    for due in open.iter().filter(|d| body.memberships.contains(&d.membership_id)) {
-        let company = due.person_id.is_none().then_some(&due.payer);
-        let one = json!({ "part_of": group, "plan": due.plan, "from": due.from, "to": body.through.unwrap_or(due.to), "company": company, "reason": why });
-        audit(tx, &caller.actor(), &format!("membership.billed_{who}"), ("membership", due.membership_id), due.person_id, None, Some(one)).await?;
-    }
+    noted(
+        tx,
+        &caller.actor(),
+        "move.who_billed",
+        id,
+        None,
+        None,
+        Some(json!({ "turn": at, "memberships": body.memberships, "through": body.through, "only": body.only, "reason": why })),
+    )
+    .await?;
     let answer = Answer::new(StatusCode::OK, 1, &unbilled(tx, &about, &now).await?)?;
     change.finish(&app, answer).await
 }
@@ -969,19 +1394,39 @@ pub async fn billed(State(app): State<App>, caller: Caller, Path((id, at)): Path
 /// The same as a spreadsheet, for whoever bills there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/billed.csv", operation_id = "billedByHarborFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let rows = joins::billed_here(&mut db, about.club()?, about.source()?, &at).await?;
+    handed_out(&mut db, &caller, id, "billed", Some(rows.len())).await?;
     csv_file(
         "billed-by-harbor.csv",
-        &["membership number", "member numbers", "members", "payer number", "payer", "plan", "from", "to", "amount", "currency", "paid"],
+        &[
+            "membership number",
+            "member numbers",
+            "members",
+            "payer number",
+            "payer",
+            "plan",
+            "from",
+            "to",
+            "amount",
+            "currency",
+            "paid",
+            "whole bill",
+            "paid on it",
+            "written off of it",
+        ],
         rows.into_iter().map(|b| {
             let amount = harbor_core::money::format(b.amount_minor, &b.currency);
             let numbers: Vec<&str> = b.members.iter().filter_map(|m| m.old_id.as_deref()).collect();
             let names: Vec<&str> = b.members.iter().map(|m| m.name.as_str()).collect();
             let whose = [b.membership_old_id.unwrap_or_default(), numbers.join("; "), names.join("; "), b.old_id.unwrap_or_default()];
-            whose.into_iter().chain([b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state]).collect()
+            let [bill, paid, off] = [b.bill_minor, b.bill_minor.map(|_| b.paid_minor), b.bill_minor.map(|_| b.written_off_minor)]
+                .map(|minor| minor.map_or(String::new(), |m| harbor_core::money::format(m, &b.currency)));
+            whose.into_iter().chain([b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state, bill, paid, off]).collect()
         }),
     )
 }
@@ -1023,9 +1468,13 @@ pub struct ChangeBack {
 const CHANGES: &str = "SELECT c.id, c.turn_id, c.file, c.harbor_id, c.source_key, c.kind, c.person_id, p.first_name || ' ' || p.last_name AS person, c.before, c.after, c.state, c.actor ->> 'name' AS settled_by, c.version
     FROM platform.move_change c LEFT JOIN people.person p ON p.id = c.person_id WHERE c.move_id = $1";
 
-async fn changes_of(db: &mut PgConnection, move_id: Uuid, at: Uuid) -> Result<Vec<ChangeBack>> {
+/// What is owed on bills is about the money of a club, so it takes `billing.read`.
+async fn changes_of(db: &mut PgConnection, caller: &Caller, move_id: Uuid, at: Uuid) -> Result<Vec<ChangeBack>> {
     let sql = format!("{CHANGES} AND c.turn_id = $2 ORDER BY c.state <> 'open', lower(p.last_name), lower(p.first_name), c.person_id, c.file, c.id");
     let mut all: Vec<ChangeBack> = sqlx::query_as(crate::db::fixed(sql)).bind(move_id).bind(at).fetch_all(&mut *db).await?;
+    if caller.need("billing.read").is_err() {
+        all.retain(|c| c.file != handback::DEBTS);
+    }
     let values = all.iter().flat_map(|c| [&c.before, &c.after]).filter_map(Value::as_object).flat_map(|m| m.values());
     let ids: Vec<Uuid> = values.filter_map(|v| v.as_str()?.parse().ok()).collect();
     let names = classes::names(db, &ids).await?;
@@ -1035,13 +1484,13 @@ async fn changes_of(db: &mut PgConnection, move_id: Uuid, at: Uuid) -> Result<Ve
     Ok(all)
 }
 
-/// What changed in Harbor between the switch and going back.
+/// What changed in Harbor between the switch and going back. The bills somebody owes are left out without `billing.read`.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes", operation_id = "listChangesBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = [ChangeBack])))]
 pub async fn changes(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Vec<ChangeBack>>> {
     let mut db = app.pool.acquire().await?;
     one(&mut db, &caller, "people.read", id).await?;
     turn(&mut db, id, at).await?;
-    Ok(Json(changes_of(&mut db, id, at).await?))
+    Ok(Json(changes_of(&mut db, &caller, id, at).await?))
 }
 
 fn shown(row: &Value, column: &str) -> String {
@@ -1080,6 +1529,8 @@ fn lines(c: &ChangeBack, names: &HashMap<String, String>) -> Vec<ChangeLine> {
 /// One line for each changed value, to type into the current system by hand.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.csv", operation_id = "changesBackList", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("people.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "people.read", id).await?;
     turn(&mut db, id, at).await?;
@@ -1089,9 +1540,10 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
         .await?
         .into_iter()
         .collect();
-    let mut all = changes_of(&mut db, id, at).await?;
+    let mut all = changes_of(&mut db, &caller, id, at).await?;
     // What stays owed to Harbor must not be typed in there as well.
     all.retain(|c| c.file != handback::DEBTS || c.state == "theirs");
+    handed_out(&mut db, &caller, id, "changes", Some(all.iter().map(|c| c.lines.len()).sum())).await?;
     let rows = all.iter().flat_map(|c| {
         let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
         c.lines.iter().map(move |l| {
@@ -1105,12 +1557,15 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
 /// The changed rows in the import format, for a system that can load it.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.zip", operation_id = "changesBackFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
 pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.may_take_all()?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;
     let folder = handback::folder(&mut db, at, about.source()?).await?;
-    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip_up(&folder)?)
-        .into_response())
+    let zip = zip_up(&folder)?;
+    handed_out(&mut db, &caller, id, "changed files", None).await?;
+    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1126,7 +1581,7 @@ async fn collected_there(tx: &mut PgConnection, caller: &Caller, about: &MoveRow
     let invoice = change.harbor_id;
     let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
     let payer = invoices::hold(tx, account).await?;
-    if payments::may_charge(tx, account).await? {
+    if payments::began(tx, account).await? {
         return Err(Error::conflict("Harbor charges them again. Keep it in Harbor."));
     }
     let (open, on_its_way): (i64, bool) = sqlx::query_as(
@@ -1219,14 +1674,14 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(
+    noted(
         tx,
         &caller.actor(),
         "move.change_settled",
-        ("move", id),
+        id,
         before.person_id,
         Some(json!({ "state": before.state })),
-        Some(json!({ "change": at, "state": body.state, "thing": before.file.replace('_', " ") })),
+        Some(json!({ "change": at, "state": body.state })),
     )
     .await?;
     let now = read().fetch_one(&mut **tx).await?;
@@ -1299,26 +1754,19 @@ pub async fn incoming(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 pub async fn settle_incoming(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<StatusCode> {
     let mut tx = app.pool.begin().await?;
     let about = hold(&mut tx, &caller, "people.write", id).await?;
-    let found: Option<(String, Option<Uuid>, bool)> = sqlx::query_as(
-        "SELECT file, person_id, settled_at IS NOT NULL FROM platform.incoming_change WHERE id = $1 AND source = $2
-         AND (club_id = $3 OR person_id IN (SELECT id FROM people.person WHERE home_club_id = $3)) FOR UPDATE",
+    let done = sqlx::query(
+        "UPDATE platform.incoming_change SET settled_at = coalesce(settled_at, now()), settled_by = coalesce(settled_by, $4) WHERE id = $1 AND source = $2
+         AND (club_id = $3 OR person_id IN (SELECT id FROM people.person WHERE home_club_id = $3))",
     )
     .bind(at)
     .bind(&about.source)
     .bind(about.club_id)
-    .fetch_optional(&mut *tx)
+    .bind(caller.actor())
+    .execute(&mut *tx)
     .await?;
-    let (file, person, settled) = found.ok_or_else(|| Error::not_found("change"))?;
-    if settled {
-        return Ok(StatusCode::NO_CONTENT);
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("change"));
     }
-    sqlx::query("UPDATE platform.incoming_change SET settled_at = now(), settled_by = $2 WHERE id = $1")
-        .bind(at)
-        .bind(caller.actor())
-        .execute(&mut *tx)
-        .await?;
-    let what = json!({ "change": at, "thing": file.replace('_', " ") });
-    audit(&mut tx, &caller.actor(), "move.incoming_settled", ("move", id), person, None, Some(what)).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

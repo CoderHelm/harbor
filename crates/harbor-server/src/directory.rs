@@ -42,6 +42,8 @@ pub enum Question {
     Exchange { way: String, code: String, verifier: String, back_to: String, nonce: String, groups_claim: Option<String> },
     /// Does the directory still know this person?
     Still { way: String, sealed: String, groups_claim: Option<String> },
+    /// Does this provider answer at all?
+    Reach { way: String },
     /// Throw a provider's secret away.
     Forget { provider: Uuid },
     /// Change a password account.
@@ -156,7 +158,7 @@ pub enum Keep {
 
 impl Keep {
     /// The part that belongs to one team.
-    fn within(&self, team: Uuid) -> Self {
+    pub(crate) fn within(&self, team: Uuid) -> Self {
         match self {
             Keep::Folder(folder) => Keep::Folder(folder.join("teams").join(team.to_string())),
             #[cfg(feature = "aws")]
@@ -212,7 +214,7 @@ impl Keep {
     }
 
     /// Throws away everything in this part.
-    async fn clear(&self) -> anyhow::Result<()> {
+    pub(crate) async fn clear(&self) -> anyhow::Result<()> {
         match self {
             Keep::Folder(folder) => match tokio::fs::remove_dir_all(folder).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("secrets could not be thrown away"),
@@ -233,7 +235,7 @@ impl Keep {
         }
     }
 
-    async fn remove(&self, name: &str) -> anyhow::Result<()> {
+    pub(crate) async fn remove(&self, name: &str) -> anyhow::Result<()> {
         match self {
             Keep::Folder(folder) => match tokio::fs::remove_file(folder.join(name)).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("a secret could not be thrown away"),
@@ -245,6 +247,19 @@ impl Keep {
                 _ => Ok(()),
             },
         }
+    }
+
+    /// The key that seals things for whoever holds these secrets. Made when there is none.
+    pub(crate) async fn key(&self) -> anyhow::Result<Key> {
+        let text = match self.get("key").await? {
+            Some(text) => text,
+            None => {
+                let made = Key::new()?.text()?;
+                // Two at once make one key: the second finds the first one's.
+                if self.put("key", &made, false).await.is_err() { self.get("key").await?.context("the sealing key could not be kept")? } else { made }
+            }
+        };
+        Key::from_text(&text)
     }
 }
 
@@ -284,7 +299,7 @@ pub struct Directory {
 }
 
 /// Refuses to look up names that lead into a private network.
-struct PublicOnly;
+pub(crate) struct PublicOnly;
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
@@ -297,10 +312,10 @@ impl Resolve for PublicOnly {
     }
 }
 
-fn public(ip: IpAddr) -> bool {
+pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
             let shared = a == 100 && (64..128).contains(&b);
             !(v4.is_private()
                 || v4.is_loopback()
@@ -310,12 +325,18 @@ fn public(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || a == 0
                 || shared
+                || (a, b, c) == (192, 0, 0)
+                || a == 198 && (18..20).contains(&b)
                 || a >= 240)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => public(IpAddr::V4(v4)),
-            // Only the part of the address space that is handed out to the public.
-            None => v6.segments()[0] & 0xe000 == 0x2000 && v6.segments()[0] != 0x2002,
+            // Only the part of the address space that is handed out to the public, without 2002::/16 and 2001::/23: an address
+            // there can carry an IPv4 address inside.
+            None => {
+                let [a, b, ..] = v6.segments();
+                a & 0xe000 == 0x2000 && a != 0x2002 && !(a == 0x2001 && b < 0x200)
+            }
         },
     }
 }
@@ -391,6 +412,7 @@ impl Directory {
                     answer.sealed = Some(self.seal_pass(&way, &pass.subject, refresh).await?);
                 }
             }
+            Question::Reach { way } => self.reach(&way).await?,
             Question::Forget { provider } => self.keep.remove(&provider.to_string()).await?,
             Question::Account { act, username, name } => self.account(act, &username, &name).await?,
             Question::Open { origin, name } => {
@@ -412,31 +434,19 @@ impl Directory {
 
     // ------------------------------------------------------------- the sealing key
 
-    async fn key(&self) -> anyhow::Result<Key> {
-        let text = match self.keep.get("key").await? {
-            Some(text) => text,
-            None => {
-                let made = Key::new()?.text()?;
-                // Two at once make one key: the second finds the first one's.
-                if self.keep.put("key", &made, false).await.is_err() { self.keep.get("key").await?.context("the sealing key could not be kept")? } else { made }
-            }
-        };
-        Key::from_text(&text)
-    }
-
     async fn ready(&self, files: &Files) -> anyhow::Result<()> {
-        let public = self.key().await?.public()?;
+        let public = self.keep.key().await?.public()?;
         files.put(PUBLIC_KEY, serde_json::to_vec(&public)?).await
     }
 
     async fn open(&self, what: &str, sealed: &str) -> Told<Vec<u8>> {
         // Sealed for an install that is gone, such as one this was restored from.
-        self.key().await?.open(what, sealed).ok_or_else(|| trouble(TroubleKind::Refused, "Sign in again. This was sealed by another install."))
+        self.keep.key().await?.open(what, sealed).ok_or_else(|| trouble(TroubleKind::Refused, "Sign in again. This was sealed by another install."))
     }
 
     async fn seal_pass(&self, way: &str, subject: &str, refresh: String) -> anyhow::Result<String> {
         let pass = Pass { subject: subject.into(), refresh };
-        sealed::seal(&self.key().await?.public()?, &pass_of(self.team, way), &serde_json::to_vec(&pass)?)
+        sealed::seal(&self.keep.key().await?.public()?, &pass_of(self.team, way), &serde_json::to_vec(&pass)?)
     }
 
     // --------------------------------------------------------------- the provider
@@ -519,6 +529,18 @@ impl Directory {
         let kept = Kept { kind, issuer, client_id, authorize_url: authorize_url.clone(), token_url, keys_url, person_url, in_form, secret: Some(secret) };
         self.keep.put(&name, &serde_json::to_string(&kept).map_err(anyhow::Error::from)?, true).await?;
         Ok((authorize_url, scopes))
+    }
+
+    /// Its keys have to be there, and its sign-in page has to say something, whatever that is.
+    async fn reach(&self, way: &str) -> Told<()> {
+        let silent = || trouble(TroubleKind::Unreachable, "The provider did not answer.");
+        let kept = self.kept(way).await?;
+        let (status, keys) = self.read(self.http.get(self.address(&kept.keys_url, "The provider's address")?)).await?;
+        if status != 200 || !keys["keys"].is_array() {
+            return Err(silent());
+        }
+        let page = self.http.get(self.address(&kept.authorize_url, "The provider's address")?).send().await.map_err(|_| silent())?;
+        if page.status().is_server_error() { Err(silent()) } else { Ok(()) }
     }
 
     async fn kept(&self, way: &str) -> Told<Kept> {
@@ -846,6 +868,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_range_that_leads_inside_is_refused_from_its_first_to_its_last_address() {
+        for (first, last, before, after) in [
+            ("192.0.0.0", "192.0.0.255", "191.255.255.255", "192.0.1.0"),
+            ("198.18.0.0", "198.19.255.255", "198.17.255.255", "198.20.0.0"),
+            ("2001::", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::"),
+        ] {
+            for ip in [first, last] {
+                assert!(!public(ip.parse().unwrap()), "{ip}");
+            }
+            for ip in [before, after] {
+                assert!(public(ip.parse().unwrap()), "{ip}");
+            }
+        }
+        // The same behind an IPv6 address, and an IPv4 address inside one.
+        for ip in ["::ffff:192.0.0.170", "::ffff:198.18.0.1", "2001:0:a00:1::1"] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
     fn a_provider_may_not_lead_into_a_private_network() {
         for ip in [
             "127.0.0.1",
@@ -859,6 +901,16 @@ mod tests {
             "fe80::1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            "64:ff9b:1::a00:1",
+            "::10.0.0.1",
+            "::ffff:0:10.0.0.1",
+            "2002:a00:1::1",
+            "2001:0:a00:1::1",
+            "fd00:ec2::254",
+            "::",
+            "ff02::1",
+            "192.0.0.170",
+            "198.18.0.1",
         ] {
             assert!(!public(ip.parse().unwrap()), "{ip}");
         }

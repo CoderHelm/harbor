@@ -6,16 +6,15 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde_json::json;
-use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use super::operator::write_down;
 use super::{ROW, Teams, person};
 use crate::change::audit;
 use crate::directory::{self, Question};
 use crate::error::{Error, Result};
-use crate::files::{Files, TEAM_KINDS};
+use crate::files::{Files, KEPT, TEAM_KINDS};
 use crate::mail::{self, Mail};
+use crate::reader::outside;
 use crate::{db, demo};
 
 /// Days a closed team is kept.
@@ -59,9 +58,8 @@ impl Teams {
         Ok(mail::send(&self.parts.main.files, &Mail { to: to.into(), subject, text }).await?)
     }
 
-    /// Lets nobody in from now on, and says when everything is thrown away. `line` holds what the team reads about it.
-    pub(super) async fn close_down(&self, id: Uuid, by: &str, tell: &str, line: Transaction<'static, Postgres>) -> Result<DateTime<Utc>> {
-        let mut tx = self.main().begin().await?;
+    /// Lets nobody in from now on, and says when everything is thrown away.
+    pub(super) async fn close_down(&self, id: Uuid, by: &str, tell: &str) -> Result<DateTime<Utc>> {
         let closed: Option<(String, DateTime<Utc>, String)> = sqlx::query_as(
             "UPDATE platform.team SET state = 'closed', closed_at = now(), ends_at = now() + make_interval(days => $3), ended_by = $2
              WHERE id = $1 AND state = 'open' RETURNING name, ends_at, owner_email",
@@ -69,12 +67,9 @@ impl Teams {
         .bind(id)
         .bind(by)
         .bind(KEPT_DAYS)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(self.main())
         .await?;
         let (name, ends_at, owner) = closed.ok_or_else(|| Error::conflict("This organization is closed already."))?;
-        write_down(&mut tx, id, by, "closed").await?;
-        tx.commit().await?;
-        line.commit().await?;
         let text = format!(
             "{name} is closed. Nobody can sign in any more.\n\nOn {} everything in it is deleted. Until then an administrator can open it again, here:\n{}\n",
             day(ends_at),
@@ -101,21 +96,17 @@ impl Teams {
         .fetch_optional(&app.pool)
         .await?;
         let (staff, name) = staff.ok_or_else(|| Error::forbidden("Only an administrator of the organization can open it again."))?;
-        let mut line = app.pool.begin().await?;
-        audit(&mut line, &json!({ "kind": "staff", "id": staff, "name": name }), "team.opened", ("team", id), None, None, None).await?;
-        let mut tx = self.main().begin().await?;
         let opened = sqlx::query(
             "UPDATE platform.team SET state = 'open', closed_at = NULL, ends_at = NULL, ended_by = NULL, warned_at = NULL, last_used_at = now(),
                quiet_after = now() + make_interval(days => $2), copy_after = now() WHERE id = $1 AND state = 'closed' AND ends_at > now()",
         )
         .bind(id)
         .bind(QUIET_DAYS)
-        .execute(&mut *tx)
+        .execute(self.main())
         .await?;
         if opened.rows_affected() == 1 {
-            write_down(&mut tx, id, &name, "open").await?;
-            tx.commit().await?;
-            line.commit().await?;
+            let mut db = app.pool.acquire().await?;
+            audit(&mut db, &json!({ "kind": "staff", "id": staff, "name": name }), "team.opened", ("team", id), None, None, None).await?;
         }
         Ok(())
     }
@@ -166,13 +157,8 @@ impl Teams {
     /// A team without a club of its own that nobody opened for weeks is told, and then closed.
     async fn look_at_quiet(&self, team: &Quiet) -> Result<()> {
         let pool = db::connect(self.owner(&team.database), 1).await?;
-        let done = self.end_if_quiet(team, &pool).await;
+        let there = sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM platform.club)").fetch_one(&pool).await;
         pool.close().await;
-        done
-    }
-
-    async fn end_if_quiet(&self, team: &Quiet, pool: &sqlx::PgPool) -> Result<()> {
-        let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.club)").fetch_one(pool).await?;
         let next = |days: i32, warned: bool| {
             sqlx::query("UPDATE platform.team SET quiet_after = now() + make_interval(days => $2), warned_at = CASE WHEN $3 THEN now() END WHERE id = $1")
                 .bind(team.id)
@@ -180,7 +166,7 @@ impl Teams {
                 .bind(warned)
         };
         let quiet = (Utc::now() - team.last).num_days() as i32;
-        if there && !team.invented {
+        if there? && !team.invented {
             next(QUIET_DAYS, false).execute(self.main()).await?;
         } else if quiet < QUIET_DAYS {
             next((QUIET_DAYS - quiet).max(1), false).execute(self.main()).await?;
@@ -193,10 +179,7 @@ impl Teams {
             );
             self.write_to(&team.owner_email, format!("Do you still need {}?", team.name), text).await?;
         } else {
-            let mut line = pool.begin().await?;
-            let why = Some(json!({ "why": "Nobody had used it for a while" }));
-            audit(&mut line, &json!({ "kind": "harbor", "name": "Harbor" }), "team.closed", ("team", team.id), None, None, why).await?;
-            self.close_down(team.id, "Harbor", &team.owner_email, line).await?;
+            self.close_down(team.id, "Harbor", &team.owner_email).await?;
         }
         Ok(())
     }
@@ -226,26 +209,32 @@ impl Teams {
                 sqlx::query("UPDATE platform.team SET asked = $2, asked_at = now() WHERE id = $1").bind(id).bind(asked).execute(&mut *tx).await?;
                 tx.commit().await?;
                 app.ask(asked, Question::Close).await?;
+                app.read(asked, outside::Question::Close).await?;
                 return Ok(true);
             };
-            let Some(answer) = directory::answer_to(&app.files, asked).await? else {
+            let answers = directory::answer_to(&app.files, asked).await?.zip(outside::answer_to(&app.files, asked).await?);
+            let Some((directory, reader)) = answers else {
                 if row.asked_at.is_some_and(|t| t < Utc::now() - chrono::Duration::minutes(5)) {
                     sqlx::query("UPDATE platform.team SET asked = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
                     tx.commit().await?;
                 }
                 return Ok(false);
             };
-            if let Some(trouble) = answer.trouble {
-                return Err(Error::Broken(anyhow::anyhow!(trouble.text)));
+            if let Some(trouble) = directory.trouble.map(|t| t.text).or(reader.trouble.map(|t| t.text)) {
+                return Err(Error::Broken(anyhow::anyhow!(trouble)));
             }
         }
 
         // Its files, with the rights of the team, which reach no other.
         let (main, own) = (&self.parts.main.files, (self.parts.files_of)(id).await?);
-        for kind in TEAM_KINDS {
+        for kind in TEAM_KINDS.iter().filter(|k| **k != KEPT) {
             clear(main, &own, &format!("{kind}/{id}")).await?;
         }
-        own.remove(&format!("directory/public/{id}.json")).await?;
+        // Signed papers too, also those whose day has not come: whose they were is gone.
+        main.let_all_go(id).await?;
+        for kind in ["directory", "reading"] {
+            own.remove(&format!("{kind}/public/{id}.json")).await?;
+        }
         for kind in ["data", "pictures"] {
             clear(main, main, &format!("copies/{kind}/{id}")).await?;
         }
@@ -303,7 +292,7 @@ impl Teams {
     }
 
     /// Puts invented people in a team that has none of its own, or takes them out again. The keeper does it.
-    pub(super) async fn ask_for_invented(self: &Arc<Self>, id: Uuid, by: &str, want: bool, line: Transaction<'static, Postgres>) -> Result<()> {
+    pub(super) async fn ask_for_invented(self: &Arc<Self>, id: Uuid, by: &str, want: bool) -> Result<()> {
         let (invented,): (bool,) = sqlx::query_as("SELECT invented FROM platform.team WHERE id = $1").bind(id).fetch_one(self.main()).await?;
         if invented == want {
             return Err(Error::conflict(if want { "The invented people are here already." } else { "There are no invented people here." }));
@@ -319,7 +308,6 @@ impl Teams {
                 Some(d) if d.is_unique_violation() => Error::conflict("Harbor is at it already."),
                 _ => e.into(),
             })?;
-        line.commit().await?;
         self.ask_keeper().await
     }
 }
@@ -337,8 +325,11 @@ async fn clear(sees: &Files, may: &Files, place: &str) -> anyhow::Result<()> {
 
 /// Whether there is something here that somebody would miss: a club, a person, or what is written for the website.
 pub(super) async fn has_begun(pool: &sqlx::PgPool) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person) OR EXISTS (SELECT 1 FROM catalog.item) OR EXISTS (SELECT 1 FROM catalog.image)";
-    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person) OR EXISTS ({}) OR EXISTS (SELECT 1 FROM catalog.image)",
+        crate::content::OWN
+    );
+    Ok(sqlx::query_scalar(crate::db::fixed(sql)).fetch_one(pool).await?)
 }
 
 /// Whether what is in this database was invented by Harbor.

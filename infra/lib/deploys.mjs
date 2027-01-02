@@ -8,6 +8,7 @@
  *   website   may write the site's bucket and change the site's stack and distribution.
  *   demo      may start CloudFormation on harbor-demo, and hand it one service role.
  *   hosted    the same for harbor-hosted.
+ *   releases  may add a release's template to its bucket, and nothing else.
  *
  * The service role makes what is in the stack. Two policies hold it:
  *   its limit         what a Harbor stack is made of, by name, by tag or by the exact id
@@ -18,6 +19,8 @@
  */
 import { access } from "./access.mjs";
 import { allow, arn, iam, policy, ref, sub, when } from "./names.mjs";
+import { publisher } from "./releases.mjs";
+import { where } from "./where.mjs";
 
 export const STAGES = ["demo", "hosted"];
 const PATH = "/harbor-deploys/";
@@ -54,18 +57,17 @@ function parts({ name, id, making }) {
     // These carry the stack's name, so the name is the limit.
     named: [
       arn("lambda", `function:${name}-*`), arn("sqs", `${name}-*`), arn("sns", `${name}-*`), arn("events", `event-bus/${name}`), arn("events", `rule/${name}-*`),
-      arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`),
+      arn("logs", `log-group:*${name}*`), arn("cloudwatch", `alarm:${name}-*`), iam(`dashboard/${name}`).replace(":iam:", ":cloudwatch:"),
       arn("rds", `*:${name}`), arn("rds", `*:${name}-*`),
       arn("wafv2", `global/webacl/${name}/*`), cloudfront(`function/${name}-*`),
       ...(id === "Hosted" ? [arn("ses", "identity/${HostedHost}")] : []),
+      // AWS's own things that a database and a firewall start from.
+      arn("rds", "*pg:default.*"), arn("rds", "og:default:*"), arn("wafv2", "global/managedruleset/*/*"),
     ],
-    buckets: [bucket(`${name}-release-*`), bucket(`${name}-files-*`)],
+    buckets: [bucket(`${name}-release-*`), bucket(`${name}-files-*`), bucket(`${name}-kept-*`)],
     roles: iam(`role/${name}-*`),
     tagged, newlyTagged,
     always: [
-      // AWS's own things that a database and a firewall start from.
-      allow("rds:*", [arn("rds", "*pg:default.*"), arn("rds", "og:default:*")]),
-      allow("wafv2:*", arn("wafv2", "global/managedruleset/*/*")),
       // New parts of the network carry the tag from their first moment, and only then. A thing that is there cannot be given it.
       allow("ec2:CreateVpc", arn("ec2", "vpc/*"), { Condition: newlyTagged }),
       allow(creating.slice(1).map((a) => `ec2:${a}`), network, { Condition: newlyTagged }),
@@ -80,16 +82,19 @@ function parts({ name, id, making }) {
         "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [ref(`${id}Host`), sub(`*.\${${id}Host}`)] },
         Null: { "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false" },
       } }),
-      allow(["route53:GetHostedZone", "route53:ListResourceRecordSets"], "arn:${AWS::Partition}:route53:::hostedzone/${Zone}"),
-      allow("route53:GetChange", "arn:${AWS::Partition}:route53:::change/*"),
+      allow(["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:GetChange"], ["hostedzone/${Zone}", "change/*"].map((x) => `arn:\${AWS::Partition}:route53:::${x}`)),
       // Looking, and three things AWS lets nobody narrow. Making a CloudFront function touches no other.
-      allow(["ec2:Describe*", "rds:Describe*", "logs:Describe*", "cloudwatch:DescribeAlarms", "cognito-idp:DescribeUserPoolDomain", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:ListLogDeliveries", "logs:UpdateLogDelivery", "cloudfront:CreateFunction",
-        ...(id === "Hosted" ? ["cloudfront:CreateCachePolicy", "cloudfront:GetCachePolicy*"] : [])], "*"),
+      allow(["ec2:Describe*", "rds:Describe*", "logs:Describe*", "cloudwatch:DescribeAlarms", "cognito-idp:DescribeUserPoolDomain", "cloudfront:CreateFunction",
+        ...(id === "Hosted" ? ["cloudfront:CreateCachePolicy", "cloudfront:GetCachePolicy*"] : []),
+        // The delivery of the gateway's log. While the stack is made that is all five calls there are, and later never the one that deletes.
+        ...["logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:ListLogDeliveries", "logs:UpdateLogDelivery"].map((a) => when(making, ref("AWS::NoValue"), a)),
+        ...["logs:*LogDeliver*", "logs:PutResourcePolicy", ...(id === "Hosted" ? ["cloudfront:DeleteCachePolicy"] : [])].map((a) => when(making, a))], "*"),
+      // For the firewall while its log is set up. The condition refuses a direct call, but does not say which service calls.
+      when(making, ref("AWS::NoValue"), allow(["logs:DeleteLogDelivery", "logs:PutResourcePolicy"], "*", { Condition: { Bool: { "aws:ViaAWSService": "true" } } })),
     ],
     // Only for the stack that Making names. Most of these cannot tell a thing being made from one that is there.
     making: [
       allow(["cognito-idp:CreateUserPool", "cognito-idp:TagResource", "acm:RequestCertificate", "acm:AddTagsToCertificate", "cloudfront:CreateDistribution", "cloudfront:TagResource"], "*", { Condition: newlyTagged }),
-      allow(["logs:PutResourcePolicy", "logs:DeleteLogDelivery", ...(id === "Hosted" ? ["cloudfront:DeleteCachePolicy"] : [])], "*"),
       allow(["secretsmanager:CreateSecret", "secretsmanager:TagResource"], arn("secretsmanager", "secret:rds!cluster-*")),
       allow(["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey"], arn("kms", "key/*"), { Condition: via("rds", "secretsmanager") }),
       allow("iam:CreateServiceLinkedRole", iam("role/aws-service-role/*"), { Condition: { StringEquals: { "iam:AWSServiceName": ["rds.amazonaws.com", "ops.apigateway.amazonaws.com"] } } }),
@@ -105,6 +110,8 @@ function service(stage) {
   const at = forStage(stage), p = parts(at);
   return policy(
     allow(["lambda", "sqs", "sns", "events", "logs", "cloudwatch", "rds", "wafv2", "cloudfront", ...(at.id === "Hosted" ? ["ses"] : [])].map((s) => `${s}:*`), p.named),
+    // How this stack's email is sent and where it is told what came back. Not the sending.
+    allow(["ses:*Configuration*", "ses:*ag*"], arn("ses", `configuration-set/${at.name}`)),
     // The buckets themselves, and of what is in them only the program and the template.
     allow(["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"], p.buckets),
     allow("s3:GetObject", [bucket(`${at.name}-release-*/*`), bucket("harbor-install-${AWS::AccountId}-*/*")]),
@@ -121,10 +128,11 @@ function service(stage) {
 
 /** What a role inside the stack can do at most. The product's own limit, without the parts for updating itself, for one stack by its name. */
 function partsLimit(stage) {
+  // A club sends from any address it proved to be its own. These stacks share an account, so hosted sends from its one address and the demo from none.
   const { name, id, making } = forStage(stage);
   // Some of it is only for a server with many teams.
-  const all = access().Boundary.Properties.PolicyDocument.Statement.map((s) => (!s["Fn::If"] ? s : stage === "hosted" ? s["Fn::If"][1] : null)).filter(Boolean);
-  const own = all.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager|ses):/.test(a)));
+  const all = where(access().Boundary.Properties.PolicyDocument.Statement, stage === "hosted" ? "HoldsMany" : "HoldsOne");
+  const own = all.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager|ses):/.test(a)) && !JSON.stringify(s.Resource).includes("role/harbor-update/"));
   const here = JSON.parse(JSON.stringify(own), (_, value) => {
     const text = value?.["Fn::Sub"];
     if (!text) return value;
@@ -136,7 +144,7 @@ function partsLimit(stage) {
   const teams = stage === "hosted" ? [
     // Giving a pool the tag would make it Harbor's, so never one that another stack made.
     { Effect: "Deny", Action: "cognito-idp:TagResource", Resource: "*", Condition: { Null: { "aws:ResourceTag/aws:cloudformation:stack-name": "false" }, StringNotEquals: { "aws:ResourceTag/aws:cloudformation:stack-name": name } } },
-    allow("ses:SendEmail", arn("ses", "identity/${HostedHost}")),
+    allow("ses:SendEmail", [arn("ses", "identity/${HostedHost}"), arn("ses", `configuration-set/${name}`)]),
   ] : [];
   return policy(...here, secret, ...teams);
 }
@@ -152,6 +160,8 @@ function starter(stage) {
     allow(["cloudformation:CreateChangeSet", "cloudformation:UpdateStack"], stack, withService),
     when(making, allow("cloudformation:CreateStack", stack, withService)),
     allow("cloudformation:GetTemplateSummary", "*"),
+    // To see before a deploy whether the service role and the parts may do what the new version needs.
+    allow(["iam:GetPolicy", "iam:GetPolicyVersion"], ["service", "parts"].map((of) => iam(`policy${PATH}harbor-deploys-${stage}-${of}-limit`))),
     { Effect: "Allow", Action: "iam:PassRole", Resource: service, Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } },
     // A template this size goes through a bucket that lives for the minutes it is needed, and a program that is no release into the stack's own.
     allow(["s3:CreateBucket", "s3:DeleteBucket", "s3:PutObject", "s3:GetObject", "s3:DeleteObject"], [bucket("harbor-install-${AWS::AccountId}-*"), bucket("harbor-install-${AWS::AccountId}-*/*")], { Condition: ACCOUNT }),
@@ -166,6 +176,8 @@ const website = policy(
   allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], bucket("harbor-site-${AWS::AccountId}/*")),
   allow(["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "cloudfront:ListTagsForResource"], cloudfront("distribution/${SiteDistribution}")),
   allow(["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"], cloudfront("function/harbor-site-*")),
+  // The one policy with the website's headers. Others in the account belong to other products.
+  allow("cloudfront:UpdateResponseHeadersPolicy", cloudfront("response-headers-policy/${SiteHeaders}")),
   // To change the distribution, CloudFormation first reads what it refers to.
   allow(["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], "*"),
 );
@@ -186,6 +198,8 @@ export function deploys() {
       Making: { Type: "String", Default: "none", AllowedValues: ["none", ...STAGES], Description: "The stack GitHub is about to make for the first time. Set it back to none when the stack is there." },
       Zone: text("The id of the Route 53 zone of the addresses below.", "^$|^Z[A-Z0-9]{1,31}$"),
       SiteDistribution: text("The id of the website's CloudFront distribution. Empty: no role for the website.", "^$|^E[A-Z0-9]{5,31}$"),
+      Releases: { Type: "String", Default: "no", AllowedValues: ["no", "yes"], Description: "yes makes the role that puts the template of a release into its bucket (infra/releases)." },
+      SiteHeaders: text("The id of the website's policy for headers in CloudFront. Needed with SiteDistribution.", "^$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"),
       ...perStage(({ id, name }, stage) => ({
         // AWS makes a certificate for a name of up to 64 characters. The policies have room for that.
         [`${id}Host`]: { ...text(`The address of ${name}. Empty: no roles for ${stage}.`, HOST), MaxLength: 64 },
@@ -195,11 +209,13 @@ export function deploys() {
     },
     Rules: {
       Region: { Assertions: [{ Assert: { "Fn::Equals": [ref("AWS::Region"), "us-east-1"] }, AssertDescription: "Harbor's own address needs a certificate from us-east-1, so its stacks and these roles are there." }] },
+      Website: { Assertions: [{ Assert: { "Fn::Or": [{ "Fn::Equals": [ref("SiteDistribution"), ""] }, filled("SiteHeaders")] }, AssertDescription: "Fill in SiteHeaders, the policy for the website's headers. infra/deploys/README.md says where it is." }] },
       Zone: { Assertions: [{ Assert: { "Fn::Or": [{ "Fn::And": [{ "Fn::Equals": [ref("DemoHost"), ""] }, { "Fn::Equals": [ref("HostedHost"), ""] }] }, filled("Zone")] }, AssertDescription: "Fill in Zone, the zone the addresses are in." }] },
     },
     Conditions: {
       MakesProvider: { "Fn::Equals": [ref("MakeProvider"), "yes"] },
       HasWebsite: filled("SiteDistribution"),
+      HasReleases: { "Fn::Equals": [ref("Releases"), "yes"] },
       ...perStage(({ id, making }, stage) => ({
         [`Has${id}`]: filled(`${id}Host`), [`${id}HasGateway`]: filled(`${id}Gateway`), [`${id}HasSecret`]: filled(`${id}Secret`), [making]: { "Fn::Equals": [ref("Making"), stage] },
       })),
@@ -207,6 +223,7 @@ export function deploys() {
     Resources: {
       Provider: { Type: "AWS::IAM::OIDCProvider", Condition: "MakesProvider", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain", Properties: { Url: `https://${GITHUB}`, ClientIdList: ["sts.amazonaws.com"] } },
       Website: role("HasWebsite", "website-github", "GitHub puts the website up with this.", { AssumeRolePolicyDocument: trust("website"), Policies: [{ PolicyName: "website", PolicyDocument: website }] }),
+      Publisher: role("HasReleases", "releases-github", "GitHub adds the template of a release with this.", { AssumeRolePolicyDocument: trust("releases"), Policies: [{ PolicyName: "releases", PolicyDocument: publisher }] }),
       ...perStage(({ id, name }, stage) => ({
         [id]: role(`Has${id}`, `${stage}-github`, `GitHub starts deploys of ${name} with this.`, { MaxSessionDuration: 7200, AssumeRolePolicyDocument: trust(stage), Policies: [{ PolicyName: "start", PolicyDocument: starter(stage) }] }),
         [`${id}Service`]: role(`Has${id}`, `${stage}-service`, `CloudFormation makes ${name} with this.`, {
@@ -219,6 +236,7 @@ export function deploys() {
     },
     Outputs: {
       WebsiteRole: { Condition: "HasWebsite", Description: "AWS_ROLE in the environment website", Value: { "Fn::GetAtt": ["Website", "Arn"] } },
+      ReleasesRole: { Condition: "HasReleases", Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": ["Publisher", "Arn"] } },
       ...perStage(({ id }, stage) => ({
         [`${id}Role`]: { Condition: `Has${id}`, Description: `AWS_ROLE in the environment ${stage}`, Value: { "Fn::GetAtt": [id, "Arn"] } },
         [`${id}ServiceRole`]: { Condition: `Has${id}`, Description: `HARBOR_SERVICE_ROLE in the environment ${stage}`, Value: { "Fn::GetAtt": [`${id}Service`, "Arn"] } },
@@ -228,15 +246,24 @@ export function deploys() {
   };
 }
 
-/** Plain YAML. What fits on a line is on one line, and text is written as JSON, which YAML reads the same way. */
+/**
+ * Plain YAML. What fits on a line is on one line, and text is written as JSON, which YAML reads the same way.
+ * CloudFormation takes a file of 51,200 bytes, so its functions of one text are written in their short form,
+ * and a list stands level with its key.
+ */
 export function yaml(value, indent = "") {
   const plain = (v) => typeof v === "string" && /^[A-Za-z][A-Za-z0-9 ]*$/.test(v) && !/^(yes|no|on|off|true|false|null|y|n)$/i.test(v);
+  const short = (v) => {
+    const [[name, text] = [], ...more] = v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v) : [];
+    return !more.length && ["Ref", "Fn::Sub"].includes(name) && typeof text === "string" && `!${name.replace("Fn::", "")} ${JSON.stringify(text)}`;
+  };
   const flow = (v) => {
     if (Array.isArray(v)) return `[${v.map(flow).join(", ")}]`;
+    if (short(v)) return short(v);
     if (v && typeof v === "object") return `{ ${Object.entries(v).map(([k, x]) => `${plain(k) ? k : JSON.stringify(k)}: ${flow(x)}`).join(", ")} }`;
     return plain(v) ? v : JSON.stringify(v);
   };
   const fits = (v) => v === null || typeof v !== "object" || flow(v).length + indent.length < 190;
   if (Array.isArray(value)) return value.map((v) => (fits(v) ? `${indent}- ${flow(v)}\n` : `${indent}- ${yaml(v, `${indent}  `).trimStart()}`)).join("");
-  return Object.entries(value).map(([k, v]) => `${indent}${plain(k) ? k : JSON.stringify(k)}:${fits(v) ? ` ${flow(v)}\n` : `\n${yaml(v, `${indent}  `)}`}`).join("");
+  return Object.entries(value).map(([k, v]) => `${indent}${plain(k) ? k : JSON.stringify(k)}:${fits(v) ? ` ${flow(v)}\n` : `\n${yaml(v, Array.isArray(v) ? indent : `${indent}  `)}`}`).join("");
 }

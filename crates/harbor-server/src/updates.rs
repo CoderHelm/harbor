@@ -12,13 +12,19 @@ use uuid::Uuid;
 use crate::app::{App, Work};
 use crate::auth::Caller;
 use crate::change::audit;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Release {
     pub version: String,
     #[serde(default)]
     pub notes: String,
+    /// How long the database answers nothing while this release goes in. Missing when it does not restart.
+    #[serde(default)]
+    pub restart_seconds: Option<i32>,
+    /// The day this release was signed, such as `2030-01-31`.
+    #[serde(default)]
+    pub signed: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize, ToSchema)]
@@ -29,17 +35,31 @@ pub struct Updates {
     /// Whether Harbor can update itself here. Only an install on AWS can.
     #[serde(default)]
     pub can_update: bool,
-    /// `current`, `available`, `updating`, `taken_back`, `busy` or `problem`.
+    /// `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`.
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub detail: String,
     #[serde(default)]
     pub latest: Option<Release>,
+    /// The last look for a new release went wrong, and `detail` says why.
+    #[serde(default)]
+    pub look_failed: bool,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]
     pub checked_at: Option<String>,
+    /// The rules of the time zones Harbor goes by.
+    #[serde(default)]
+    pub time_zones: TimeZones,
+}
+
+#[derive(Default, Serialize, Deserialize, ToSchema)]
+pub struct TimeZones {
+    /// The release of IANA they are from, such as `2026f`.
+    pub release: String,
+    /// Clubs whose clock is not certain. Nothing is billed there until it is.
+    pub unsure: Vec<String>,
 }
 
 fn staff_only(caller: &Caller) -> Result<()> {
@@ -50,8 +70,10 @@ fn staff_only(caller: &Caller) -> Result<()> {
 }
 
 async fn status(app: &App) -> Result<Updates> {
+    let unsure = crate::zones::unsure(&mut *app.pool.acquire().await?).await?;
+    let time_zones = TimeZones { release: harbor_core::zone::rules().release().into(), unsure };
     if app.place.is_some() {
-        return Ok(Updates { running: crate::version(), ..Updates::default() });
+        return Ok(Updates { running: crate::version(), time_zones, ..Updates::default() });
     }
     let mut status: Updates = match app.files.get("updates/status.json").await? {
         Some(bytes) => serde_json::from_slice(&bytes)?,
@@ -59,6 +81,7 @@ async fn status(app: &App) -> Result<Updates> {
     };
     status.running = crate::version();
     status.can_update = app.work == Work::Queue;
+    status.time_zones = time_zones;
     Ok(status)
 }
 
@@ -77,8 +100,9 @@ pub struct UpdateTo {
 
 /// Update this install.
 #[utoipa::path(post, path = "/v1/updates", operation_id = "startUpdate", tag = "Updates", request_body = UpdateTo, responses((status = 202, body = Updates), (status = 409, body = Problem)))]
-pub async fn start(State(app): State<App>, caller: Caller, Json(body): Json<UpdateTo>) -> Result<(StatusCode, Json<Updates>)> {
+pub async fn start(State(app): State<App>, caller: Caller, body: Sent<UpdateTo>) -> Result<(StatusCode, Json<Updates>)> {
     staff_only(&caller)?;
+    let Json(body) = body?;
     let now = status(&app).await?;
     if !now.can_update {
         return Err(Error::conflict("This copy of Harbor is not installed on AWS, so it cannot update itself."));

@@ -42,6 +42,9 @@ pub struct Kind {
     pub summary_from: Vec<String>,
     /// Whether it can be sold, so it needs a price, a revenue account and a tax category.
     pub sold: bool,
+    /// It is written somewhere else now. What is here can be read and no longer changed.
+    #[serde(default)]
+    pub ended: bool,
     pub fields: Vec<Field>,
 }
 
@@ -75,8 +78,6 @@ pub enum FieldType {
     Images,
     /// Rows with fields of their own.
     Lines,
-    /// The end of a web address.
-    Slug,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

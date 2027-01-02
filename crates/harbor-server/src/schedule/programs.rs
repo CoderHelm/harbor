@@ -13,15 +13,16 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::bookings::Refusal;
+use super::bookings::{self, Refusal};
 use super::patterns::{self, Gap, NewPattern, Pattern};
-use super::sessions::{self, Assign, Make, SESSION, Session};
+use super::sessions::{self, Assign, Heard, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
+use crate::access::{Club, blocked, member_of};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
@@ -177,14 +178,14 @@ pub struct SeasonForm {
 
 /// Add a season. Seasons may overlap.
 #[utoipa::path(post, path = "/v1/seasons", operation_id = "addSeason", tag = "Programs", request_body = SeasonForm, responses((status = 201, body = Season), (status = 422, body = Problem)))]
-pub async fn add_season(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SeasonForm>) -> Result<Answer> {
+pub async fn add_season(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SeasonForm>) -> Result<Answer> {
     save_season(app, caller, None, headers, body).await
 }
 
 /// Change or publish a season. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/seasons/{id}", operation_id = "changeSeason", tag = "Programs", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SeasonForm,
     responses((status = 200, body = Season), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_season(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SeasonForm>) -> Result<Answer> {
+pub async fn change_season(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SeasonForm>) -> Result<Answer> {
     save_season(app, caller, Some(id), headers, body).await
 }
 
@@ -198,7 +199,9 @@ fn openings(returning: Option<DateTime<Utc>>, members: Option<DateTime<Utc>>, ev
     Ok(())
 }
 
-async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: SeasonForm) -> Result<Answer> {
+async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<SeasonForm>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     let name = filled("name", &body.name)?;
     if body.ends_on < body.starts_on {
@@ -307,29 +310,26 @@ pub struct OfferingForm {
     pub state: Option<String>,
     /// Needed to cancel. Told to everyone enrolled.
     pub reason: Option<String>,
+    /// When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
 }
 
 /// Add a program to a season.
 #[utoipa::path(post, path = "/v1/programs", operation_id = "addProgram", tag = "Programs", request_body = OfferingForm, responses((status = 201, body = Offering), (status = 422, body = Problem)))]
-pub async fn add_offering(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<OfferingForm>) -> Result<Answer> {
+pub async fn add_offering(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<OfferingForm>) -> Result<Answer> {
     save_offering(app, caller, None, headers, body).await
 }
 
 /// Change, publish or cancel a program. Needs `If-Match`. Cancelling also cancels its sessions and enrollments.
 #[utoipa::path(put, path = "/v1/programs/{id}", operation_id = "changeProgram", tag = "Programs", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = OfferingForm,
     responses((status = 200, body = Offering), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_offering(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<OfferingForm>,
-) -> Result<Answer> {
+pub async fn change_offering(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<OfferingForm>) -> Result<Answer> {
     save_offering(app, caller, Some(id), headers, body).await
 }
 
-async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: OfferingForm) -> Result<Answer> {
+async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<OfferingForm>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     within("capacity", body.capacity, 1, 10_000)?;
     within("waitlist_size", body.waitlist_size, 0, 10_000)?;
@@ -347,7 +347,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("programs {id:?} {expected:?}"));
-    let (tx, mut actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let within_season = season(tx, body.season_id).await?;
     caller.need_of("schedule.write", within_season.club_id, "season")?;
     lock_schedule(tx, within_season.club_id).await?;
@@ -425,11 +425,9 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     .await
     .said()?;
     let mut kind = if before.is_some() { "program.updated" } else { "program.created" };
-    let mut called_off = 0;
     if state == "cancelled" {
         let reason = filled("reason", body.reason.as_deref().unwrap_or_default())?;
-        actor.part_of = Some(Uuid::now_v7());
-        called_off = call_off(tx, &actor, new_id, &reason).await?;
+        call_off(tx, &actor, new_id, &reason, body.tell_coaches == Some(true)).await?;
         kind = "program.cancelled";
     } else if let Some(b) = &before
         && b.capacity != body.capacity
@@ -452,29 +450,22 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
         promote(tx, &actor, new_id).await?;
     }
     let after = offering(tx, new_id).await?;
-    let (old, mut new) = match &before {
+    let (old, new) = match &before {
         Some(b) => {
             let (old, new) = differences(b, &after)?;
             (Some(old), new)
         }
         None => (None, json!({ "name": after.name, "season": within_season.name })),
     };
-    let word = match (&before, state.as_str()) {
-        (Some(_), "cancelled") => "program.cancelled",
-        (Some(_), _) => "program.changed",
-        (None, _) => "program.added",
-    };
-    if let Some(all) = actor.part_of {
-        (new["part_of"], new["count"], new["reason"]) = (json!(all), json!(called_off), json!(body.reason));
-    }
-    audit(tx, &actor, word, ("offering", new_id), None, old, Some(new)).await?;
+    audit(tx, &actor, if before.is_some() { "program.changed" } else { "program.added" }, ("offering", new_id), None, old, Some(new)).await?;
     event(tx, &actor, kind, ("offering", new_id), after.version, json!({ "season_id": after.season_id, "state": after.state })).await?;
     let answer = Answer::new(if before.is_some() { StatusCode::OK } else { StatusCode::CREATED }, after.version, &after)?;
     change.finish(&app, answer).await
 }
 
-/// Ends everything about a program: its patterns, its sessions and its enrollments. Says how many sessions.
-async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> Result<usize> {
+/// Ends everything about a program: its patterns, its sessions and its enrollments.
+async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str, tell_coaches: bool) -> Result<()> {
+    let actor = &actor.clone().at_once(Uuid::now_v7());
     sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, platform.today(club_id) - 1), version = version + 1 WHERE offering_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -483,12 +474,15 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> 
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-    let sessions = ahead.len();
-    for (session,) in ahead {
-        let s = sessions::held(tx, actor, session).await?;
-        sessions::call_off(tx, actor, &s, reason).await?;
+    let set = tell_coaches.then(Uuid::now_v7);
+    for (session,) in &ahead {
+        let s = sessions::held(tx, actor, *session).await?;
+        sessions::call_off(tx, actor, &s, reason, set.map(|set| Heard { part_of: Some(set) })).await?;
     }
-    let (name,): (String,) = sqlx::query_as("SELECT name FROM bookings.offering WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    if let Some(set) = set.filter(|_| !ahead.is_empty()) {
+        event(tx, actor, "cover.settled", ("settling", set), 1, json!({ "part_of": set, "offering_id": id, "count": ahead.len() })).await?;
+    }
+    bookings::tell_together(tx, actor, true).await?;
     let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
         "UPDATE bookings.enrolment SET state = 'cancelled', reason = $2, version = version + 1, updated_at = now() WHERE offering_id = $1 AND state <> 'cancelled' RETURNING id, person_id, version",
     )
@@ -498,10 +492,8 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> 
     .await?;
     for (enrolment, person, version) in all {
         event(tx, actor, "enrolment.cancelled", ("enrolment", enrolment), version, json!({ "offering_id": id, "person_id": person, "by_club": true })).await?;
-        let about = json!({ "name": name, "reason": reason, "with_id": id, "part_of": actor.part_of });
-        audit(tx, actor, "enrolment.cancelled", ("enrolment", enrolment), Some(person), None, Some(about)).await?;
     }
-    Ok(sessions)
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -517,8 +509,9 @@ pub struct PartForm {
 /// Add a part, such as a camp week, or an alternative to choose from.
 #[utoipa::path(post, path = "/v1/programs/{id}/parts", operation_id = "addProgramPart", tag = "Programs", params(("id" = Uuid, Path)), request_body = PartForm,
     responses((status = 201, body = Offering), (status = 422, body = Problem)))]
-pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PartForm>) -> Result<Answer> {
+pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<PartForm>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     if body.starts_on.zip(body.ends_on).is_some_and(|(a, b)| b < a) {
         return Err(Error::invalid("ends_on", "This is before the first day."));
@@ -690,7 +683,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
             }
             None => false,
         };
-        let member = rules::is_member(db, person, today).await?;
+        let its = Club::read(db, o.club_id).await?;
+        let member = !member_of(db, person, &its).await?.is_empty();
         // Each opening left empty is the same as the next one.
         let members_at = season.members_open_at.or(season.everyone_opens_at);
         let returning_at = season.returning_opens_at.or(members_at);
@@ -728,8 +722,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
             no("level", true, format!("{name} has not passed {needed} yet."));
         }
     }
-    for reason in rules::blocks(db, person, today).await? {
-        no("blocked", true, format!("{name} may not book: {reason}"));
+    for (_, reason) in blocked(db, o.club_id, &[person], "book", today).await? {
+        no("blocked", false, format!("{name} may not book: {reason}"));
     }
     let (document,): (Option<String>,) =
         sqlx::query_as("SELECT document_needed FROM bookings.activity WHERE id = $1").bind(o.activity_id).fetch_one(&mut *db).await?;
@@ -859,8 +853,9 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
 /// Enroll a person in a program, with a place in every one of its sessions.
 #[utoipa::path(post, path = "/v1/programs/{id}/enrolments", operation_id = "enroll", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewEnrolment,
     responses((status = 201, body = Enrolment), (status = 403, body = Problem), (status = 409, description = "Full, or already enrolled", body = Problem), (status = 422, body = Problem)))]
-pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewEnrolment>) -> Result<Answer> {
+pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewEnrolment>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = held(tx, id).await?;
@@ -878,7 +873,7 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         ("enrolment", made.id),
         Some(body.person_id),
         None,
-        Some(json!({ "name": o.name, "state": made.state, "reason": made.reason, "with_id": o.id })),
+        Some(json!({ "name": o.name, "state": made.state, "reason": made.reason })),
     )
     .await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;
@@ -914,8 +909,6 @@ pub async fn promote(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<()> 
         .await
         .said()?;
         seat_person(tx, w.id).await?;
-        let about = json!({ "name": o.name, "with_id": id });
-        audit(tx, &actor.harbor(), "enrolment.promoted", ("enrolment", w.id), Some(w.person_id), None, Some(about)).await?;
         event(tx, actor, "enrolment.promoted", ("enrolment", w.id), w.version + 1, json!({ "offering_id": id, "person_id": w.person_id })).await?;
     }
     Ok(())
@@ -929,14 +922,9 @@ pub struct CancelEnrolment {
 /// End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting.
 #[utoipa::path(post, path = "/v1/enrolments/{id}/cancel", operation_id = "cancelEnrollment", tag = "Programs", params(("id" = Uuid, Path)), request_body = CancelEnrolment,
     responses((status = 200, body = Enrolment), (status = 409, body = Problem)))]
-pub async fn cancel_enrolment(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<CancelEnrolment>,
-) -> Result<Answer> {
+pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CancelEnrolment>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/enrolments/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let program = enrolment(tx, id).await?.offering_id;
@@ -959,16 +947,8 @@ pub async fn cancel_enrolment(
         .await?;
     let after = enrolment(tx, id).await?;
     event(tx, &actor, "enrolment.cancelled", ("enrolment", id), after.version, json!({ "offering_id": o.id, "person_id": after.person_id })).await?;
-    audit(
-        tx,
-        &actor,
-        "enrolment.cancelled",
-        ("enrolment", id),
-        Some(after.person_id),
-        None,
-        Some(json!({ "name": o.name, "reason": optional(&body.reason), "with_id": o.id })),
-    )
-    .await?;
+    audit(tx, &actor, "enrolment.cancelled", ("enrolment", id), Some(after.person_id), None, Some(json!({ "name": o.name, "reason": optional(&body.reason) })))
+        .await?;
     promote(tx, &actor, o.id).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
@@ -984,8 +964,9 @@ pub struct Passed {
 /// Record that someone passed a level.
 #[utoipa::path(post, path = "/v1/programs/{id}/levels", operation_id = "passLevel", tag = "Programs", params(("id" = Uuid, Path)), request_body = Passed,
     responses((status = 201, body = Enrolment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<Passed>) -> Result<Answer> {
+pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Passed>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/levels"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = offering(tx, id).await?;
@@ -1020,11 +1001,18 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     if added.rows_affected() == 0 {
         return Err(Error::conflict(format!("They already passed {level}.")));
     }
-    audit(tx, &actor, "level.passed", ("person", body.person_id), Some(body.person_id), None, Some(json!({ "name": level, "with_id": id }))).await?;
+    audit(tx, &actor, "level.passed", ("person", body.person_id), Some(body.person_id), None, Some(json!({ "name": level }))).await?;
     event(tx, &actor, "person.level_passed", ("person", body.person_id), 1, json!({ "level_id": body.level_id, "offering_id": id })).await?;
     let after = enrolment(tx, enrolled).await?;
     let answer = Answer::new(StatusCode::CREATED, after.version, &after)?;
     change.finish(&app, answer).await
+}
+
+/// Someone who teaches in a program.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ProgramCoach {
+    pub instructor_id: Uuid,
+    pub name: String,
 }
 
 /// A program with everyone and everything in it.
@@ -1036,6 +1024,8 @@ pub struct OfferingDetail {
     pub enrolments: Vec<Enrolment>,
     pub waitlist: Vec<Enrolment>,
     pub next_sessions: Vec<Session>,
+    /// Everyone who teaches a session or game still to come.
+    pub coaches: Vec<ProgramCoach>,
     pub teams: Vec<teams::Team>,
     pub games: Vec<Session>,
 }
@@ -1062,10 +1052,17 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let coaches = sqlx::query_as(
+        "SELECT i.id AS instructor_id, i.name FROM bookings.instructor i WHERE EXISTS (SELECT 1 FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id
+           WHERE st.instructor_id = i.id AND st.removed_at IS NULL AND s.offering_id = $1 AND s.state <> 'cancelled' AND s.starts_at > now()) ORDER BY lower(i.name), i.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
     let teams = teams::of(&mut db, &o).await?;
     let version = o.version;
-    Ok(([(header::ETAG, change::etag(version)?)], Json(OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, teams, games }))
-        .into_response())
+    let detail = OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, coaches, teams, games };
+    Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1093,8 +1090,9 @@ pub struct Rolled {
 /// Copy a season forward: its programs, parts, patterns and single sessions, all planned and none public.
 #[utoipa::path(post, path = "/v1/seasons/{id}/roll", operation_id = "rollSeason", tag = "Programs", params(("id" = Uuid, Path)), request_body = RollSeason,
     responses((status = 200, description = "What it would make", body = Rolled), (status = 201, body = Rolled), (status = 422, body = Problem)))]
-pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<RollSeason>) -> Result<Answer> {
+pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, body: Sent<RollSeason>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     openings(body.returning_opens_at, body.members_open_at, body.everyone_opens_at)?;
     if body.dry_run {

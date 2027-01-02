@@ -253,14 +253,15 @@ async fn shares_never_come_to_more_than_the_whole_on_any_day(pool: PgPool) {
     w.done("POST", "/v1/billing/splits", add(dan, 400_000, first(1), None)).await;
 
     // The database says the same to whoever does not ask first, for a new part and for a changed one.
-    let whole = async |sql: &'static str| {
+    let refuses = async |rule: &str, sql: &'static str| {
         let e = sqlx::query(sql).bind(m).execute(&w.pool).await.unwrap_err();
-        assert_eq!(e.as_database_error().unwrap().constraint(), Some("shares_fit"), "{sql}: {e}");
+        assert_eq!(e.as_database_error().unwrap().constraint(), Some(rule), "{sql}: {e}");
     };
-    whole("UPDATE billing.split SET share_ppm = 400001 WHERE membership_id = $1 AND share_ppm = 400000").await;
-    whole("UPDATE billing.split SET ends_on = NULL WHERE membership_id = $1 AND share_ppm = 500000").await;
-    whole("UPDATE billing.split SET share_ppm = 1000000 WHERE membership_id = $1 AND share_ppm IN (400000, 600000)").await;
-    whole("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on)
+    refuses("shares_fit", "UPDATE billing.split SET share_ppm = 400001 WHERE membership_id = $1 AND share_ppm = 400000").await;
+    refuses("shares_fit", "UPDATE billing.split SET ends_on = NULL WHERE membership_id = $1 AND share_ppm = 500000").await;
+    // The whole is what the others leave, and only one can pay that.
+    refuses("split_one_rest", "UPDATE billing.split SET share_ppm = 1000000 WHERE membership_id = $1 AND share_ppm IN (400000, 600000)").await;
+    refuses("shares_fit", "INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on)
            SELECT gen_random_uuid(), membership_id, (SELECT account_id FROM memberships.membership WHERE id = $1), 1, starts_on FROM billing.split WHERE membership_id = $1 AND share_ppm = 600000").await;
 }
 
@@ -315,16 +316,4 @@ async fn every_change_is_kept_with_a_name(pool: PgPool) {
     // What other programs are told holds no name.
     let told: Vec<String> = sqlx::query_scalar("SELECT data::text FROM platform.outbox_event WHERE type LIKE 'bill.split%'").fetch_all(&w.pool).await.unwrap();
     assert!(told.len() == 3 && !told.iter().any(|t| t.contains("Reed") || t.contains("aunt")), "{told:?}");
-
-    // The parent pays the rest, and it is still the membership of the child.
-    let child = person(&w, "Ivy", w.club).await;
-    sqlx::query("UPDATE memberships.membership_person SET person_id = $1 WHERE membership_id = $2").bind(child).bind(m).execute(&w.pool).await.unwrap();
-    let lines = desk.get("/v1/audit-log?what=company").await;
-    let titles: Vec<_> = lines.body["entries"].as_array().unwrap().iter().filter_map(|e| e["title"].as_str()).filter(|t| t.contains("Ben Reed")).collect();
-    let expected = [
-        "Ben Reed stops paying part of the membership of Ivy Reed",
-        "Changed what Ben Reed pays of the membership of Ivy Reed",
-        "Agreed that Ben Reed pays part of the membership of Ivy Reed",
-    ];
-    assert_eq!(titles, expected, "{}", lines.body);
 }

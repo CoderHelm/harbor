@@ -20,7 +20,7 @@ pub async fn run(app: &App, now: DateTime<Utc>, deadline: Option<Instant>) -> Re
     let here = store::run_here(&mut *app.pool.acquire().await?).await?;
     let sql = format!(
         "SELECT m.id FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id
-         WHERE m.state <> 'ended' AND m.id > $1 AND (m.next_on IS NULL OR m.next_on <= ($2 AT TIME ZONE c.time_zone)::date) AND {here} ORDER BY m.id LIMIT 200"
+         WHERE m.state <> 'ended' AND m.id > $1 AND (m.next_on IS NULL OR m.next_on <= platform.local($2, c.zone_moments, c.zone_offsets)::date) AND {here} ORDER BY m.id LIMIT 200"
     );
     loop {
         let ready: Vec<(Uuid,)> = sqlx::query_as(crate::db::fixed(sql.clone())).bind(last).bind(now).fetch_all(&app.pool).await?;

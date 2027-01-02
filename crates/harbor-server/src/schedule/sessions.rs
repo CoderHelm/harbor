@@ -1,16 +1,19 @@
 //! Sessions: the dated entries of the timetable.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::uncovered::{self, SettleSet};
 use super::{
     By, Said, Site, begin, bookings, changed, changed_id, differences, event, filled, instructors, lock_instructors, lock_schedule, optional, programs, site,
     time, within,
@@ -19,7 +22,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::moves::owner;
 
 /// Someone who teaches a session.
@@ -33,6 +36,8 @@ pub struct Teaching {
     pub reason: Option<String>,
     /// An open request for someone else to take it.
     pub cover_id: Option<Uuid>,
+    /// They are away then. They stay on the class until somebody takes it over. Always false on a weekly pattern.
+    pub away: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
@@ -71,6 +76,8 @@ pub struct Session {
     pub away_score: Option<i32>,
     /// Someone has to teach it. A game or open time needs nobody.
     pub needs_coach: bool,
+    /// It needs a coach and nobody who leads it is there: nobody was put on it, or whoever was is away.
+    pub uncovered: bool,
     #[schema(value_type = Vec<Teaching>)]
     pub staff: sqlx::types::Json<Vec<Teaching>>,
     pub version: i32,
@@ -81,11 +88,14 @@ pub const SESSION: &str = "SELECT s.id, s.activity_id, a.group_id, a.kind, coale
      (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
      s.cancel_reason, s.note, s.home_team_id, s.away_team_id, s.home_score, s.away_score, s.version,
      s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', st.role, 'reason', st.reason,
-         'cover_id', (SELECT id FROM bookings.cover_request WHERE staff_id = st.id AND state = 'open')) ORDER BY st.role = 'assistant', st.created_at, st.id)
-       FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id WHERE st.session_id = s.id AND st.removed_at IS NULL), '[]') AS staff
+     s.state <> 'cancelled' AND NOT t.led AND s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS uncovered, t.staff
    FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id
-   LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id";
+   LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+   CROSS JOIN LATERAL (SELECT coalesce(bool_or(st.role <> 'assistant' AND NOT w.away), false) AS led,
+       coalesce(jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', st.role, 'reason', st.reason, 'away', w.away,
+         'cover_id', (SELECT id FROM bookings.cover_request WHERE staff_id = st.id AND state = 'open')) ORDER BY st.role = 'assistant', st.created_at, st.id), '[]') AS staff
+     FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
+     CROSS JOIN LATERAL (SELECT bookings.is_away(st.instructor_id, s.starts_at, s.ends_at) AS away) w WHERE st.session_id = s.id AND st.removed_at IS NULL) t";
 
 pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Session> {
     sqlx::query_as(fixed(format!("{SESSION} WHERE s.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("session"))
@@ -95,18 +105,29 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Session> {
 /// Every change to a session or to its bookings starts here.
 pub async fn held(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    changeable(tx, by, id).await
+}
+
+/// The session, when it may be changed here. Whoever goes on to change it holds it first.
+pub async fn changeable(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     let s = one(tx, id).await?;
+    may_change(tx, by, &s).await?;
+    Ok(s)
+}
+
+/// Refuses a session that another system still runs. The caller holds it.
+pub async fn may_change(tx: &mut PgConnection, by: &By, s: &Session) -> Result<()> {
     may_write(tx, by, s.club_id, s.activity_id, s.pattern_id).await?;
     if !by.quiet {
         let sql = format!(
             "SELECT e.system FROM bookings.session s JOIN bookings.external_ref e ON e.kind = 'session' AND e.record_id = s.id WHERE s.id = $1 AND {COPIED_ALONE} LIMIT 1"
         );
-        let system: Option<String> = sqlx::query_scalar(fixed(sql)).bind(id).fetch_optional(&mut *tx).await?;
+        let system: Option<String> = sqlx::query_scalar(fixed(sql)).bind(s.id).fetch_optional(&mut *tx).await?;
         if let Some(system) = system {
-            return Err(kept_in(Some(&system)));
+            return Err(Error::conflict(kept_in(Some(&system))));
         }
     }
-    Ok(s)
+    Ok(())
 }
 
 /// A session `s` that another system sent without a weekly pattern, and nobody said yet that Harbor runs such classes.
@@ -122,8 +143,8 @@ pub fn kept_there() -> String {
     )
 }
 
-fn kept_in(system: Option<&str>) -> Error {
-    Error::conflict(format!("This class is still kept in {}. Change it there.", system.unwrap_or("another system")))
+pub fn kept_in(system: Option<&str>) -> String {
+    format!("This class is still kept in {}. Change it there.", system.unwrap_or("another system"))
 }
 
 /// Classes and patterns still kept in another system are changed there. Their copies here only follow.
@@ -139,7 +160,7 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uui
     .fetch_optional(tx)
     .await?;
     match kept {
-        Some((system,)) => Err(kept_in(system.as_deref())),
+        Some((system,)) => Err(Error::conflict(kept_in(system.as_deref()))),
         None => Ok(()),
     }
 }
@@ -166,20 +187,28 @@ pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: 
     }))
 }
 
-/// Where an instructor already is then, in words.
-pub async fn instructor_busy(db: &mut PgConnection, site: &Site, who: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<String>> {
+/// Where an instructor already is then, in words. `teaching_only` leaves out the times they are away.
+pub async fn instructor_busy(
+    db: &mut PgConnection,
+    site: &Site,
+    who: Uuid,
+    (from, to): (DateTime<Utc>, DateTime<Utc>),
+    except: Uuid,
+    teaching_only: bool,
+) -> Result<Option<String>> {
     type Busy = (String, Option<String>, Option<String>, DateTime<Utc>, DateTime<Utc>);
     let row: Option<Busy> = sqlx::query_as(
         "SELECT i.name, coalesce(s.title, o.name, a.name), c.name, lower(u.during), upper(u.during)
          FROM bookings.instructor_use u JOIN bookings.instructor i ON i.id = u.instructor_id
          LEFT JOIN bookings.session_staff st ON st.id = u.source_id LEFT JOIN bookings.session s ON s.id = st.session_id
          LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id LEFT JOIN platform.club c ON c.id = s.club_id
-         WHERE u.live AND u.instructor_id = $1 AND u.during && tstzrange($2, $3) AND s.id IS DISTINCT FROM $4 ORDER BY lower(u.during) LIMIT 1",
+         WHERE u.live AND u.instructor_id = $1 AND u.during && tstzrange($2, $3) AND s.id IS DISTINCT FROM $4 AND (u.teaches OR NOT $5) ORDER BY lower(u.during) LIMIT 1",
     )
     .bind(who)
     .bind(from)
     .bind(to)
     .bind(except)
+    .bind(teaching_only)
     .fetch_optional(db)
     .await?;
     Ok(row.map(|(name, what, club, a, b)| {
@@ -260,19 +289,20 @@ async fn space_here(db: &mut PgConnection, site: &Site, space: Uuid) -> Result<(
 }
 
 /// Refuses an instructor who is elsewhere, or who lacks what the activity needs and has no reason given.
+/// `stays_on` is for somebody whose class it is: they keep it while they are away, until somebody else takes it.
 async fn may_teach(
     db: &mut PgConnection,
     by: &By,
     site: &Site,
     a: &Assign,
-    activity: Uuid,
+    (class, activity): (Uuid, Uuid),
     (from, to): (DateTime<Utc>, DateTime<Utc>),
-    except: Uuid,
+    stays_on: bool,
 ) -> Result<()> {
     if !["lead", "assistant", "cover"].contains(&a.role()) {
         return Err(Error::invalid("staff", "A role is lead, assistant or cover."));
     }
-    if let Some(why) = instructor_busy(db, site, a.instructor_id, from, to, except).await? {
+    if let Some(why) = instructor_busy(db, site, a.instructor_id, (from, to), class, stays_on || by.quiet).await? {
         return Err(Error::conflict(why));
     }
     if by.quiet {
@@ -346,7 +376,7 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
         }
     }
     for a in &m.staff {
-        may_teach(tx, actor, site, a, m.activity_id, (m.starts_at, ends), id).await?;
+        may_teach(tx, actor, site, a, (id, m.activity_id), (m.starts_at, ends), m.pattern.is_some()).await?;
     }
     sqlx::query(
         "INSERT INTO bookings.session (id, activity_id, club_id, space_id, pattern_id, pattern_date, offering_id, part_id, title, starts_at, ends_at, on_date,
@@ -413,7 +443,9 @@ pub struct NewSession {
 /// Add a session to the schedule.
 #[utoipa::path(post, path = "/v1/schedule/sessions", operation_id = "addSession", tag = "Schedule", request_body = NewSession,
     responses((status = 201, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSession>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewSession>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/sessions");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -461,6 +493,16 @@ pub struct SessionChange {
     pub note: Option<String>,
     /// Everyone who teaches it from now on.
     pub staff: Option<Vec<Assign>>,
+    /// Whether everyone booked is told of a new time, room or instructor. They are when it is left out.
+    pub tell_members: Option<bool>,
+    /// Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
+    /// When you change several sessions one after another: what holds them together, so that each coach gets one message about all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<SettleSet>,
+    /// The set this change belongs to, once it is begun.
+    #[serde(skip)]
+    pub part_of: Option<Uuid>,
 }
 
 /// The club and instructors a change to this session touches, locked in the agreed order.
@@ -529,9 +571,17 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         }
         a.role.get_or_insert_with(|| "lead".into());
     }
+    let once_on: Vec<Uuid> = sqlx::query_scalar("SELECT instructor_id FROM bookings.session_staff WHERE session_id = $1 AND removed_at IS NOT NULL")
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
     for a in &staff {
         if moved || !kept.contains(a) {
-            may_teach(tx, actor, site, a, before.activity_id, (starts, ends), id).await?;
+            let stays_on = match before.staff.iter().find(|t| t.instructor_id == a.instructor_id) {
+                Some(t) => t.away || !moved,
+                None => once_on.contains(&a.instructor_id),
+            };
+            may_teach(tx, actor, site, a, (id, before.activity_id), (starts, ends), stays_on).await?;
         }
     }
     // People taken off go first, so that swapping two of them never meets itself.
@@ -560,8 +610,31 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     for a in staff.iter().filter(|a| !kept.contains(a)) {
         put_on(tx, id, before.activity_id, date, a).await?;
     }
+    if staff.iter().any(|a| a.role() != "assistant") {
+        sqlx::query("UPDATE bookings.cover_request SET state = 'withdrawn' WHERE session_id = $1 AND staff_id IS NULL AND state = 'open'")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if c.staff.is_some() {
+        // A request that was taken goes with whoever teaches now. Nothing is covered when nobody does, or who asked for it.
+        sqlx::query(
+            "UPDATE bookings.cover_request r SET state = CASE WHEN t.who IS NULL THEN 'withdrawn' ELSE 'taken' END, taken_by_id = t.who
+             FROM (SELECT x.id, CASE WHEN st.instructor_id IS DISTINCT FROM $2 THEN $2 END AS who FROM bookings.cover_request x
+               LEFT JOIN bookings.session_staff st ON st.id = x.staff_id WHERE x.session_id = $1 AND x.state = 'taken' AND x.taken_by_id <> ALL($3)) t
+             WHERE r.id = t.id",
+        )
+        .bind(id)
+        .bind(staff.iter().find(|a| a.role() != "assistant").map(|a| a.instructor_id))
+        .bind(staff.iter().map(|a| a.instructor_id).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+    }
     if new_room {
         bookings::reseat(tx, id).await?;
+    }
+    if starts != before.starts_at {
+        bookings::moved(tx, id, before.starts_at, starts).await?;
     }
     let after = one(tx, id).await?;
     let taught_by = |s: &Session| {
@@ -579,17 +652,99 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     if taught_by(before) != taught_by(&after) {
         what.push("instructor");
     }
+    let tells = c.tell_coaches == Some(true) && after.starts_at > Utc::now();
+    let stays: Vec<Uuid> = kept.iter().map(|k| k.instructor_id).filter(|w| staff.iter().any(|a| a.instructor_id == *w)).collect();
+    let was = if tells && (moved || new_room) { Some(was_at(tx, before).await?) } else { None };
     if !what.is_empty() {
-        event(tx, actor, "session.changed", ("session", id), after.version, json!({ "club_id": site.id, "changed": what })).await?;
-        if before.state == "published" && before.starts_at > Utc::now() {
-            bookings::tell(tx, actor, id, "booking.session_changed", json!({ "changed": what })).await?;
+        let mut data = json!({ "club_id": site.id, "changed": what });
+        if let Some(was) = was.as_ref().filter(|_| !stays.is_empty()) {
+            data["tells"] = json!(stays);
+            data["was"] = was.clone();
+            if let Some(set) = c.part_of {
+                data["part_of"] = json!(set);
+            }
         }
+        event(tx, actor, "session.changed", ("session", id), after.version, data).await?;
+        if before.state == "published" && before.starts_at > Utc::now() && c.tell_members.unwrap_or(true) {
+            tell_members(tx, actor, before, &after, what).await?;
+        }
+    }
+    if tells {
+        let had: Vec<Uuid> = kept.iter().map(|k| k.instructor_id).collect();
+        let instead: Vec<Uuid> = had.iter().filter(|w| !staff.iter().any(|a| a.instructor_id == **w)).copied().collect();
+        let new: Vec<&Assign> = staff.iter().filter(|a| !had.contains(&a.instructor_id)).collect();
+        say_who_teaches(tx, actor, &after, new, &instead, was, c.part_of).await?;
     }
     if capacity > before.capacity {
         bookings::promote(tx, actor, id).await?;
         return one(tx, id).await;
     }
     Ok(after)
+}
+
+/// Tells everyone booked or waiting. Members know a class by who leads it, so a change of assistants is no news to them.
+async fn tell_members(tx: &mut PgConnection, actor: &By, before: &Session, after: &Session, mut changed: Vec<&str>) -> Result<()> {
+    let leads = |s: &Session| s.staff.iter().filter(|t| t.role != "assistant").map(|t| t.instructor_id).collect::<BTreeSet<_>>();
+    let now = leads(after);
+    changed.retain(|w| *w != "instructor");
+    if leads(before) != now {
+        changed.push("instructor");
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let mut data = json!({ "changed": changed, "has_coach": !now.is_empty() });
+    if before.starts_at != after.starts_at {
+        data["was"]["starts_at"] = json!(before.starts_at);
+    }
+    if before.space_id != after.space_id {
+        data["was"]["space_id"] = json!(before.space_id);
+    }
+    bookings::tell(tx, actor, after.id, "booking.session_changed", data).await
+}
+
+/// Where a class stood before a change, for telling its coaches. One that is changed twice in a row stood where they last heard of it.
+async fn was_at(tx: &mut PgConnection, s: &Session) -> Result<Value> {
+    let waits: Option<Value> = sqlx::query_scalar(
+        "SELECT data -> 'was' FROM platform.outbox_event WHERE routed_at IS NULL AND type = 'session.changed' AND subject_id = $1 AND data ? 'tells' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(s.id)
+    .fetch_optional(tx)
+    .await?;
+    Ok(waits.unwrap_or_else(|| json!({ "starts_at": s.starts_at, "ends_at": s.ends_at, "space_id": s.space_id })))
+}
+
+/// Writes down who is new on a class and who is off it, for telling them.
+pub(super) async fn say_who_teaches(
+    tx: &mut PgConnection,
+    actor: &By,
+    s: &Session,
+    mut new: Vec<&Assign>,
+    instead: &[Uuid],
+    was: Option<Value>,
+    part_of: Option<Uuid>,
+) -> Result<()> {
+    let about = |instead: &[Uuid]| {
+        let mut data = json!({ "club_id": s.club_id, "session_id": s.id, "instead_of": instead });
+        if let Some(was) = &was {
+            data["was"] = was.clone();
+        }
+        if let Some(set) = part_of {
+            data["part_of"] = json!(set);
+        }
+        data
+    };
+    // Whoever leads comes first, and is named to those it is taken from. The others say nothing of them, so they hear it once.
+    new.sort_by_key(|a| a.role() == "assistant");
+    for (n, a) in new.iter().enumerate() {
+        let mut data = about(if n == 0 { instead } else { &[] });
+        data["instructor_id"] = json!(a.instructor_id);
+        event(tx, actor, "session.covered", ("session", s.id), s.version, data).await?;
+    }
+    if new.is_empty() && !instead.is_empty() {
+        event(tx, actor, "session.covered", ("session", s.id), s.version, about(instead)).await?;
+    }
+    Ok(())
 }
 
 pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid) -> Result<()> {
@@ -608,8 +763,9 @@ pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid
 #[utoipa::path(patch, path = "/v1/schedule/sessions/{id}", operation_id = "changeSession", tag = "Schedule",
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SessionChange,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SessionChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SessionChange>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(mut body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -619,14 +775,15 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.version != expected {
         return Err(Error::stale());
     }
-    let after = alter(tx, &actor, &site, &before, &body, true).await?;
-    let (old, mut new) = differences(&before, &after)?;
-    if new == json!({}) {
-        change.nothing_new();
-    } else {
-        (new["called"], new["was_on"]) = (json!(before.name), json!(before.starts_local));
-        audit(tx, &actor, "session.changed", ("session", id), None, Some(old), Some(new)).await?;
+    if let Some(set) = &body.set {
+        body.part_of = Some(uncovered::begin_set(tx, &caller, set.id).await?);
     }
+    let after = alter(tx, &actor, &site, &before, &body, true).await?;
+    if let (Some(set), Some(part_of)) = (&body.set, body.part_of) {
+        uncovered::add_to_set(tx, part_of, 1, set.more).await?;
+    }
+    let (old, new) = differences(&before, &after)?;
+    audit(tx, &actor, "session.changed", ("session", id), None, Some(old), Some(new)).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
@@ -635,48 +792,70 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub struct Cancelling {
     /// Told to everyone booked.
     pub reason: String,
+    /// Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
+    /// When you cancel several sessions one after another: what holds them together, so that each coach gets one message about all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<SettleSet>,
+}
+
+/// That whoever teaches a class hears of it, and the set it belongs to.
+#[derive(Clone, Copy)]
+pub struct Heard {
+    pub part_of: Option<Uuid>,
 }
 
 /// Cancels one session: everyone is told, sessions go back to their packs and the waitlist is cleared.
-pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &str) -> Result<()> {
+pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &str, coaches: Option<Heard>) -> Result<()> {
     if s.state == "cancelled" {
         return Err(Error::conflict("This session was already cancelled."));
     }
     if s.ends_at <= Utc::now() && !actor.quiet {
         return Err(Error::conflict("This session has already taken place."));
     }
-    // Everyone booked has a line of their own, under the one for the session or for the larger action.
-    let part_of = actor.part_of.unwrap_or_else(Uuid::now_v7);
-    let told = bookings::release(tx, actor, s, reason, part_of).await?;
+    let told = bookings::release(tx, actor, s.id).await?;
     sqlx::query("UPDATE bookings.cover_request SET state = 'withdrawn' WHERE session_id = $1 AND state = 'open'").bind(s.id).execute(&mut *tx).await?;
     sqlx::query("UPDATE bookings.session SET state = 'cancelled', cancel_reason = $2, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(s.id)
         .bind(reason)
         .execute(&mut *tx)
         .await?;
-    if !actor.quiet {
-        let mut about = json!({ "name": s.name, "starts_local": s.starts_local, "reason": reason, "part_of": part_of });
-        if actor.part_of.is_none() {
-            about["count"] = json!(told);
+    let mut data = json!({ "club_id": s.club_id, "bookings": told });
+    let mut by = By { quiet: actor.quiet, tells: actor.tells, ..By::from((**actor).clone()) };
+    if let Some(heard) = coaches.filter(|_| s.starts_at > Utc::now() && !s.staff.is_empty()) {
+        data["tells"] = json!(s.staff.iter().map(|t| t.instructor_id).collect::<Vec<_>>());
+        if let Some(set) = heard.part_of {
+            data["part_of"] = json!(set);
         }
-        audit(tx, actor, "session.cancelled", ("session", s.id), None, None, Some(about)).await?;
+        // Coaches can hear of it when members do not.
+        by.tells = true;
     }
-    event(tx, actor, "session.cancelled", ("session", s.id), s.version + 1, json!({ "club_id": s.club_id, "bookings": told })).await
+    event(tx, &by, "session.cancelled", ("session", s.id), s.version + 1, data).await
 }
 
 /// Cancel a session. It needs a reason.
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cancel", operation_id = "cancelSession", tag = "Schedule", params(("id" = Uuid, Path)), request_body = Cancelling,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Cancelling>) -> Result<Answer> {
+pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Cancelling>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let reason = filled("reason", &body.reason)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, None).await?;
     caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
-    call_off(tx, &actor, &before, &reason).await?;
+    let part_of = match &body.set {
+        Some(set) => Some(uncovered::begin_set(tx, &caller, set.id).await?),
+        None => None,
+    };
+    call_off(tx, &actor, &before, &reason, (body.tell_coaches == Some(true)).then_some(Heard { part_of })).await?;
+    if let (Some(set), Some(part_of)) = (&body.set, part_of) {
+        uncovered::add_to_set(tx, part_of, 1, set.more).await?;
+    }
     let after = one(tx, id).await?;
+    let about = json!({ "name": before.name, "starts_local": before.starts_local, "reason": reason, "booked": before.taken, "waiting": before.waiting });
+    audit(tx, &actor, "session.cancelled", ("session", id), None, None, Some(about)).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
@@ -722,6 +901,8 @@ pub struct Timetable {
     pub sessions: Vec<Session>,
     pub holds: Vec<Hold>,
     pub busy: Vec<Busy>,
+    /// Sessions in this span that begin later than now and have nobody to teach them.
+    pub uncovered: i64,
     /// Sessions still planned from now on, in this span and after it.
     pub planned: i64,
     pub open_covers: i64,
@@ -738,7 +919,7 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
     let mut db = app.pool.acquire().await?;
     let site = site(&mut db, q.club_id).await?;
     let (from, to) = time::span(site.zone, q.from, q.to);
-    let sessions = sqlx::query_as(fixed(format!("{SESSION} WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 ORDER BY s.starts_at, s.id")))
+    let sessions: Vec<Session> = sqlx::query_as(fixed(format!("{SESSION} WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 ORDER BY s.starts_at, s.id")))
         .bind(q.club_id)
         .bind(q.from)
         .bind(q.to)
@@ -778,8 +959,20 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
     .bind(q.club_id)
     .fetch_one(&mut *db)
     .await?;
-    let now_local = time::write(site.zone, Utc::now());
-    Ok(Json(Timetable { club_id: site.id, time_zone: site.zone.name().into(), now_local, sessions, holds, busy, planned, open_covers, open_rentals }))
+    let now = Utc::now();
+    let uncovered = sessions.iter().filter(|s| s.uncovered && s.starts_at > now).count() as i64;
+    Ok(Json(Timetable {
+        club_id: site.id,
+        time_zone: site.zone.name().into(),
+        now_local: time::write(site.zone, now),
+        sessions,
+        holds,
+        busy,
+        uncovered,
+        planned,
+        open_covers,
+        open_rentals,
+    }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -800,6 +993,8 @@ pub struct SessionDetail {
     pub picks_spot: bool,
     pub roster: Vec<bookings::Place>,
     pub waitlist: Vec<bookings::Place>,
+    /// Another system keeps the waitlist and gives out the places that come free.
+    pub line_there: bool,
     pub spots: Vec<Spot>,
     /// When cancelling begins to cost, and when the waitlist stops moving by itself.
     pub free_until: DateTime<Utc>,
@@ -815,8 +1010,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let session = one(&mut db, id).await?;
     super::need_session(&mut db, &caller, "schedule.read", session.club_id, id).await?;
     let terms = super::rules::terms(&mut db, session.activity_id, session.club_id).await?;
-    let (picks_spot, club): (bool, String) =
-        sqlx::query_as("SELECT a.picks_spot, c.name FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")
+    let (picks_spot, club, line_there): (bool, String, bool) =
+        sqlx::query_as("SELECT a.picks_spot, c.name, coalesce(platform.runner(c.id, 'classes', NULL, a.id) = 'there', false) FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")
             .bind(session.activity_id)
             .bind(session.club_id)
             .fetch_one(&mut *db)
@@ -840,6 +1035,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         picks_spot,
         roster,
         waitlist,
+        line_there,
         spots,
     };
     Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())

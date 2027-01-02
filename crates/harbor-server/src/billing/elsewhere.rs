@@ -62,8 +62,8 @@ pub struct OtherPayer {
     /// None for a person.
     pub company_id: Option<Uuid>,
     pub name: String,
-    /// `other_system` when the current system still charges them, or `paid_there` when it took a payment beside
-    /// Harbor that nobody has explained yet.
+    /// `other_system` when the current system still charges them, `credit_waits` when credit of theirs did not come in and
+    /// nobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet.
     pub reason: String,
 }
 
@@ -72,6 +72,9 @@ impl OtherPayer {
     pub fn text(&self) -> String {
         let name = &self.name;
         match (self.reason.as_str(), self.company_id) {
+            ("credit_waits", _) => {
+                format!("{name} pays a part, and credit of {name} from the switch is still open. Open the last import and say what becomes of it.")
+            }
             ("paid_there", _) => format!("{name} pays a part, and the current system took a payment from {name} too. Say what that one was for."),
             (_, Some(_)) => {
                 format!("{} A company comes to Harbor only with the whole club. Until then end that part.", still_charged(name))
@@ -96,13 +99,14 @@ pub(super) async fn in_the_way(db: &mut PgConnection, club: Uuid, waiting: &Wait
         starts_on: Option<NaiveDate>,
         ends_on: Option<NaiveDate>,
         charged_there: bool,
+        credit_waits: bool,
     }
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT * FROM (
-           SELECT w.membership_id, w.person_id, w.company_id, w.name, w.company_share, w.starts_on, w.ends_on, NOT platform.may_charge($1, w.person_id) AS charged_there,
+           SELECT w.membership_id, w.person_id, w.company_id, w.name, w.company_share, w.starts_on, w.ends_on, NOT platform.harbor_began($1, w.person_id) AS charged_there, platform.credit_waits($1, w.person_id, w.company_id) AS credit_waits,
              w.account_id IS NOT NULL AND billing.paid_there(w.account_id) AS paid_there
            FROM platform.who_pays($1) w WHERE NOT w.own AND w.membership_id = ANY($2)) x
-         WHERE charged_there OR paid_there ORDER BY name, starts_on",
+         WHERE charged_there OR credit_waits OR paid_there ORDER BY name, starts_on",
     )
     .bind(club)
     .bind(waiting.keys().copied().collect::<Vec<_>>())
@@ -119,7 +123,12 @@ pub(super) async fn in_the_way(db: &mut PgConnection, club: Uuid, waiting: &Wait
         if !waiting.get(&r.membership_id).is_some_and(|bills| bills.iter().any(meets)) {
             continue;
         }
-        let reason = if r.charged_there { "other_system" } else { "paid_there" }.into();
+        let reason = match (r.charged_there, r.credit_waits) {
+            (true, _) => "other_system",
+            (_, true) => "credit_waits",
+            _ => "paid_there",
+        };
+        let reason = reason.into();
         let one = OtherPayer { person_id: r.person_id, company_id: r.company_id, name: r.name, reason };
         let all = out.entry(r.membership_id).or_default();
         if !all.contains(&one) {

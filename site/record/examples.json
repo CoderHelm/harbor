@@ -374,6 +374,7 @@
    "decline_text": null,
    "reference": null,
    "look": null,
+   "to_do": null,
    "provider": "demo",
    "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
    "created_at": "2026-12-22T23:39:38.378272Z",
@@ -593,6 +594,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 2,
    "way_to_pay": "chosen"
@@ -708,6 +710,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 1,
    "way_to_pay": "chosen"
@@ -1103,6 +1106,7 @@
    "by": "Docs2",
    "cadence": "monthly",
    "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
    "created_at": "2026-12-22T23:39:34.136733Z",
    "currency": "USD",
    "done": 0,
@@ -1153,6 +1157,7 @@
    "by": "Docs2",
    "cadence": "monthly",
    "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
    "created_at": "2026-12-22T23:39:34.136733Z",
    "currency": "USD",
    "done": 0,
@@ -1226,86 +1231,6 @@
   "status": 200,
   "answer": []
  },
- "findDebts": {
-  "method": "GET",
-  "path": "/v1/billing/debts?club_id={club}&limit=2",
-  "status": 200,
-  "answer": {
-   "debts": [
-    {
-     "id": "01a2a01b-73e2-7200-957d-e2f639457b76",
-     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-     "club": "Tidewater Harbour",
-     "account_id": "2161bae8-1ee4-4bf1-9726-93f4557e0ab4",
-     "person_id": "01a2a01b-366a-716f-8207-f2ac9e1c245f",
-     "payer": "Anton Kaplan",
-     "due_minor": 13997,
-     "currency": "USD",
-     "opened_on": "2026-12-07",
-     "days": 15,
-     "promised_on": null,
-     "promised_minor": null,
-     "promise_note": null,
-     "promises_broken": 0,
-     "blocked_since": "2026-12-22",
-     "method": null,
-     "method_expired": false,
-     "last_state": null,
-     "last_text": null,
-     "last_at": null,
-     "in_flight": false,
-     "tries": 0,
-     "needs_person": false,
-     "next_action": "person",
-     "next_on": "2026-12-28",
-     "write_off": {
-      "amount_minor": 13997,
-      "by": "Omar Haddad",
-      "by_id": null,
-      "id": "01a2a01b-8bcc-73ff-b83d-c678692c2b08",
-      "reason": "Moved abroad and cannot be reached"
-     },
-     "version": 1
-    },
-    {
-     "id": "01a2a01b-7d21-702e-9758-3b055f4464e4",
-     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-     "club": "Tidewater Harbour",
-     "account_id": "9561ca82-652e-4580-89bc-895d3dce3541",
-     "person_id": "01a2a01b-36f4-7239-8a41-f6cd14a85340",
-     "payer": "Linnea Castellan",
-     "due_minor": 13231,
-     "currency": "USD",
-     "opened_on": "2026-11-30",
-     "days": 22,
-     "promised_on": null,
-     "promised_minor": null,
-     "promise_note": null,
-     "promises_broken": 0,
-     "blocked_since": "2026-12-22",
-     "method": null,
-     "method_expired": false,
-     "last_state": null,
-     "last_text": null,
-     "last_at": null,
-     "in_flight": false,
-     "tries": 0,
-     "needs_person": true,
-     "next_action": null,
-     "next_on": null,
-     "write_off": null,
-     "version": 1
-    }
-   ],
-   "count": 19,
-   "total": [
-    {
-     "currency": "USD",
-     "amount_minor": 292897
-    }
-   ]
-  }
- },
  "findInvoices": {
   "method": "GET",
   "path": "/v1/invoices?club_id={club}&limit=2",
@@ -1376,6 +1301,7 @@
      "decline_text": null,
      "reference": null,
      "look": null,
+     "to_do": null,
      "provider": "demo",
      "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
      "created_at": "2026-12-22T23:39:38.378272Z",
@@ -1399,6 +1325,7 @@
      "decline_text": null,
      "reference": null,
      "look": null,
+     "to_do": null,
      "provider": "demo",
      "provider_ref": "demo_01a2a01b8b7f761a86b861faae5a63af",
      "created_at": "2026-12-22T23:34:49.456860Z",
@@ -1510,6 +1437,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 2,
    "way_to_pay": "chosen"
@@ -1527,25 +1455,6 @@
   "method": "GET",
   "path": "/v1/imports/template",
   "status": 200
- },
- "joinMembership": {
-  "method": "POST",
-  "path": "/v1/memberships",
-  "body": {
-   "plan_id": "{plan}",
-   "club_id": "{club}",
-   "holder_id": "{person}",
-   "payer_id": "{person}",
-   "reason": "Came for a visit"
-  },
-  "key": true,
-  "status": 201,
-  "answer": {
-   "id": "01a2a01f-e19e-77ee-9712-88fd365e584d",
-   "starts_on": "2026-12-22",
-   "state": "active",
-   "version": 1
-  }
  },
  "liftBlock": {
   "method": "POST",
@@ -1934,7 +1843,16 @@
     "warnings": 0,
     "mapped": false,
     "created_at": "2026-12-22T23:34:27.134475Z",
-    "finished_at": "2026-12-22T23:34:29.280711Z"
+    "finished_at": "2026-12-22T23:34:29.280711Z",
+    "sent_by_program": false,
+    "whole": true,
+    "needs_person": [],
+    "charged_there": [],
+    "held_why": [],
+    "loads_itself": false,
+    "never_billed": [],
+    "never_billed_count": 0,
+    "other_currency": []
    }
   ]
  },
@@ -2219,6 +2137,7 @@
     "state": "draft",
     "plan": "One Club",
     "cadence": "monthly",
+    "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
     "club": "Tidewater Harbour",
     "effective_on": "2027-03-01",
     "how": "to",
@@ -2240,6 +2159,7 @@
     "state": "draft",
     "plan": "Family",
     "cadence": "monthly",
+    "club_id": null,
     "club": null,
     "effective_on": "2027-02-14",
     "how": "percent",
@@ -2531,6 +2451,7 @@
      "plan": "One Club",
      "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
      "person": "June Harrow",
+     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
      "club": "Tidewater Harbour"
     },
     {
@@ -2552,6 +2473,7 @@
      "plan": "Family",
      "person_id": "01a2a01b-366a-716f-8207-f28ff3b24b55",
      "person": "Caleb Kaplan",
+     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
      "club": "Tidewater Harbour"
     }
    ],
@@ -2654,6 +2576,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 1,
    "way_to_pay": "none_stored"
@@ -2837,66 +2760,6 @@
    "tax_minor": 0,
    "total_minor": 0,
    "version": 1
-  }
- },
- "previewMembership": {
-  "method": "POST",
-  "path": "/v1/memberships/preview",
-  "body": {
-   "plan_id": "{plan}",
-   "club_id": "{club}",
-   "holder_id": "{person}",
-   "payer_id": "{person}",
-   "reason": "Came for a visit"
-  },
-  "key": true,
-  "status": 200,
-  "answer": {
-   "plan": "One Club",
-   "cadence": "monthly",
-   "starts_on": "2026-12-22",
-   "currency": "USD",
-   "price_minor": 12900,
-   "list_minor": 12900,
-   "first_minor": 4162,
-   "first_until": "2026-12-31",
-   "company_minor": 0,
-   "company": null,
-   "outlook": {
-    "moments": [
-     {
-      "on": "2026-12-22",
-      "state": "active",
-      "plan": "One Club",
-      "pays_minor": 12900,
-      "cadence": "monthly",
-      "free": false
-     }
-    ],
-    "ends_on": null,
-    "commitment_ends_on": null,
-    "next_payment": {
-     "on": "2026-12-22",
-     "amount_minor": 4515,
-     "parts": [
-      {
-       "text": "One Club",
-       "from": "2026-12-22",
-       "to": "2026-12-31",
-       "days": 10,
-       "of_days": 31,
-       "amount_minor": 4162,
-       "company_minor": 0
-      }
-     ]
-    }
-   },
-   "commitment_ends_on": null,
-   "notice_days": 30,
-   "cool_off_until": "2027-01-05",
-   "warnings": [
-    "No way to pay is chosen for the payer at this club."
-   ]
   }
  },
  "previewMembershipChange": {
@@ -3104,19 +2967,17 @@
   "path": "/v1/billing/accounts/{account}",
   "status": 200,
   "answer": {
-   "id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
-   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-   "club": "Tidewater Harbour",
-   "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
-   "company_id": null,
-   "payer": "June Harrow",
-   "currency": "USD",
-   "collect": "charge",
-   "terms_days": null,
-   "po_number": null,
    "blocked_since": null,
-   "owes_minor": 0,
+   "booking_fees": [],
+   "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
+   "collect": "charge",
+   "company_id": null,
    "credit_minor": 0,
+   "currency": "USD",
+   "debt": null,
+   "entries": [],
+   "id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
    "methods": [
     {
      "id": "01a2a01f-e95d-71ee-a5cf-3b869e9b521e",
@@ -3128,80 +2989,61 @@
      "provider": "demo"
     }
    ],
-   "way_to_pay": "chosen",
-   "splits": [],
-   "booking_fees": [],
-   "debt": null,
-   "entries": [],
+   "owes_minor": 0,
+   "payer": "June Harrow",
+   "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
+   "po_number": null,
    "provider": "demo",
-   "version": 1
+   "splits": [],
+   "still_owed_minor": 0,
+   "terms_days": null,
+   "version": 1,
+   "way_to_pay": "chosen"
   }
  },
- "readBilling": {
+ "readAuditLog": {
   "method": "GET",
-  "path": "/v1/billing?club_id={club}",
+  "path": "/v1/audit-log?limit=2",
   "status": 200,
   "answer": {
-   "currency": "USD",
-   "next_month": "2027-01-01",
-   "has_provider": true,
-   "debts": 19,
-   "debts_minor": 292897,
-   "needs_person": 1,
-   "write_offs": 1,
-   "unanswered": 1,
-   "look": 0,
-   "unmatched": 3,
-   "collected_minor": 3727743,
-   "on_the_way_minor": 2528447,
-   "runs": [
+   "entries": [
     {
-     "id": "01a2a01b-8bd2-7533-8df0-c87cbf04798a",
-     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-     "club": "Tidewater Harbour",
-     "kind": "bill",
-     "period_start": "2027-01-01",
-     "period_end": "2027-01-31",
-     "state": "ready",
-     "failure": null,
-     "currency": "USD",
-     "total_minor": 4216404,
-     "payers": 185,
-     "needs_approval": false,
-     "approved_by": null,
-     "started_by": null,
-     "first_only": false,
-     "left_over": null,
-     "previewed_at": "2026-12-22T23:34:49.563579Z",
-     "started_at": null,
-     "finished_at": null,
-     "created_at": "2026-12-22T23:34:49.555451Z",
-     "version": 2
+     "id": "01a2a01d-dd7b-777f-8c41-5efbdfa6f1f0",
+     "occurred_at": "2026-12-22T23:37:21.509822Z",
+     "actor": {
+      "id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
+      "kind": "staff",
+      "name": "Grace Lin"
+     },
+     "action": "session.started",
+     "subject_type": "staff_user",
+     "subject_id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
+     "subject_name": "Grace Lin",
+     "person_id": null,
+     "person_name": null,
+     "before": null,
+     "after": {
+      "device": "Chrome on a Mac"
+     }
     },
     {
-     "id": "01a2a01b-6bae-74e9-9547-c8900da00634",
-     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-     "club": "Tidewater Harbour",
-     "kind": "bill",
-     "period_start": "2026-12-01",
-     "period_end": "2026-12-31",
-     "state": "done",
-     "failure": null,
-     "currency": "USD",
-     "total_minor": 3983256,
-     "payers": 194,
-     "needs_approval": false,
-     "approved_by": null,
-     "started_by": "Petra Holm",
-     "first_only": false,
-     "left_over": 20,
-     "previewed_at": "2026-12-22T23:34:41.332535Z",
-     "started_at": "2026-12-22T23:34:41.639156Z",
-     "finished_at": "2026-12-22T23:34:47.742047Z",
-     "created_at": "2026-12-22T23:34:41.329137Z",
-     "version": 4
+     "id": "01a2a01d-d24c-769b-be64-4724fb7f5b19",
+     "occurred_at": "2026-12-22T23:37:18.646064Z",
+     "actor": {
+      "kind": "harbor",
+      "name": "Harbor"
+     },
+     "action": "staff.first_administrator",
+     "subject_type": "staff_user",
+     "subject_id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
+     "subject_name": "Grace Lin",
+     "person_id": null,
+     "person_name": null,
+     "before": null,
+     "after": null
     }
-   ]
+   ],
+   "next": "01a2a01d-d24c-769b-be64-4724fb7f5b19"
   }
  },
  "readBillingRun": {
@@ -3664,102 +3506,6 @@
    "next": "f6c3c0c6-95d9-40be-a849-a75673e98cd0"
   }
  },
- "readMatching": {
-  "method": "GET",
-  "path": "/v1/billing/matching?club_id={club}",
-  "status": 200,
-  "answer": {
-   "payouts": [
-    {
-     "id": "01a2a01b-86cd-7272-8503-6e747ba9b733",
-     "provider": "demo",
-     "provider_ref": "demo_po_2026-12-22",
-     "arrived_on": "2026-12-22",
-     "gross_minor": 1202996,
-     "fee_minor": 31896,
-     "net_minor": 1171100,
-     "currency": "USD",
-     "payments": 61,
-     "problems": 2
-    }
-   ],
-   "problems": [
-    {
-     "id": "01a2a01b-8710-7695-9047-7b74f5b8de08",
-     "payout_id": "01a2a01b-86cd-7272-8503-6e747ba9b733",
-     "payout_ref": "demo_po_2026-12-22",
-     "arrived_on": "2026-12-22",
-     "kind": "payment",
-     "provider_ref": "demo_01a2a01b720273db8056fb7cc7b4c008",
-     "gross_minor": 9157,
-     "fee_minor": 261,
-     "currency": "USD",
-     "payment_id": "01a2a01b-7202-73db-8056-fb7cc7b4c008",
-     "payer": "Mira Galloway",
-     "problem": "amount",
-     "unmatched_minor": -500,
-     "settled_note": null,
-     "settled_by": null
-    },
-    {
-     "id": "01a2a01b-8768-77c2-ac6b-55414056d4a7",
-     "payout_id": "01a2a01b-86cd-7272-8503-6e747ba9b733",
-     "payout_ref": "demo_po_2026-12-22",
-     "arrived_on": "2026-12-22",
-     "kind": "payment",
-     "provider_ref": "terminal_0041",
-     "gross_minor": 4200,
-     "fee_minor": 119,
-     "currency": "USD",
-     "payment_id": null,
-     "payer": null,
-     "problem": "unknown",
-     "unmatched_minor": 4200,
-     "settled_note": null,
-     "settled_by": null
-    }
-   ],
-   "late": [],
-   "by_hand": [
-    {
-     "payment_id": "01a2a01b-857a-756a-b6a5-51939d45a36e",
-     "payer": "Soren Quill",
-     "how": "cash",
-     "reference": null,
-     "amount_minor": 8500,
-     "currency": "USD",
-     "taken_on": "2026-12-22",
-     "days": 0
-    },
-    {
-     "payment_id": "01a2a01b-858a-74fa-998b-402b153ada8f",
-     "payer": "Emeka Abara",
-     "how": "check",
-     "reference": "1042",
-     "amount_minor": 13020,
-     "currency": "USD",
-     "taken_on": "2026-12-22",
-     "days": 0
-    }
-   ],
-   "deposits": [
-    {
-     "id": "01a2a01b-86c4-7602-853f-bfee95a6fbcf",
-     "kind": "wire",
-     "amount_minor": 77400,
-     "currency": "USD",
-     "received_on": "2026-12-22",
-     "reference": "Lantern Dec",
-     "state": "waiting",
-     "difference_minor": 0,
-     "difference_reason": null,
-     "payments": 0,
-     "by": "Petra Holm",
-     "version": 1
-    }
-   ]
-  }
- },
  "readMembership": {
   "method": "GET",
   "path": "/v1/memberships/{membership}",
@@ -3833,7 +3579,10 @@
      "reason": "List price",
      "for_a_while": false,
      "note": null,
-     "approved_by": null
+     "approved_by": null,
+     "versions": [
+      "01a2a01b-3b52-7d10-9c41-5e0b7a6f2c18"
+     ]
     }
    ],
    "freezes": [],
@@ -3847,22 +3596,6 @@
   "path": "/v1/membership-choices",
   "status": 200,
   "answer": {
-   "freeze_kinds": [
-    {
-     "code": "ordinary",
-     "name": "Ordinary",
-     "has_fee": true,
-     "counts": true,
-     "backdate_days": 0
-    },
-    {
-     "code": "medical",
-     "name": "Medical",
-     "has_fee": false,
-     "counts": false,
-     "backdate_days": 30
-    }
-   ],
    "price_reasons": [
     {
      "code": "staff_override",
@@ -3873,6 +3606,20 @@
      "code": "promotion",
      "name": "Campaign",
      "is_free": false
+    }
+   ],
+   "reasons": [
+    {
+     "id": "01a2a01b-3a11-7d24-8c06-2b71f0a4c913",
+     "name": "Moved away",
+     "for_leaving": true,
+     "for_freezing": false
+    },
+    {
+     "id": "01a2a01b-3a11-7d24-8c06-2b7a5d0e6f42",
+     "name": "Health",
+     "for_leaving": true,
+     "for_freezing": true
     }
    ],
    "approvers": [
@@ -3949,13 +3696,23 @@
    "attention": [
     {
      "code": "owes",
-     "count": 37
+     "count": 37,
+     "list": "unpaid",
+     "filters": [],
+     "filter": "owes:empty:no"
     },
     {
      "code": "no_payment_method",
-     "count": 16
+     "count": 16,
+     "list": "people",
+     "filters": [
+      "needs:any:way_to_pay",
+      "club_id:any:01a2a01b-365b-7524-9e54-4ee67f35a849"
+     ],
+     "filter": "needs:any:way_to_pay"
     }
-   ]
+   ],
+   "stands_still": []
   }
  },
  "readPayment": {
@@ -3979,6 +3736,7 @@
    "decline_text": null,
    "reference": null,
    "look": null,
+   "to_do": null,
    "provider": "demo",
    "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
    "created_at": "2026-12-22T23:39:38.378272Z",
@@ -4152,7 +3910,10 @@
       "reason": "List price",
       "for_a_while": false,
       "note": null,
-      "approved_by": null
+      "approved_by": null,
+      "versions": [
+       "01a2a01b-3b52-7d10-9c41-5e0b7a6f2c18"
+      ]
      }
     ],
     "freezes": [],
@@ -4172,6 +3933,7 @@
    "state": "draft",
    "plan": "One Club",
    "cadence": "monthly",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
    "club": "Tidewater Harbour",
    "effective_on": "2027-03-01",
    "how": "to",
@@ -4311,6 +4073,7 @@
    ],
    "waitlist": [],
    "next_sessions": [],
+   "coaches": [],
    "teams": [],
    "games": []
   }
@@ -4755,7 +4518,11 @@
    "idle_minutes": null,
    "proved_until": null,
    "expires_at": null,
-   "way": null
+   "way": null,
+   "has": [
+    "bulk",
+    "views"
+   ]
   }
  },
  "readSetup": {
@@ -4840,6 +4607,7 @@
    "in_bank_on": null,
    "label": "Visa ending 4056",
    "look": null,
+   "to_do": null,
    "paid": [
     {
      "amount_minor": 13020,
@@ -5016,44 +4784,47 @@
   "body": {
    "account_id": "{account}",
    "invoice_id": "{invoice}",
-   "amount_minor": 13020,
-   "how": "stored"
+   "amount_minor": 2000,
+   "how": "cash"
   },
   "key": true,
   "status": 201,
   "answer": {
    "account_id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
-   "amount_minor": 13020,
+   "amount_minor": 2000,
    "cause": "staff",
    "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-   "created_at": "2026-12-22T23:39:38.378272Z",
+   "collects_until": null,
+   "created_at": "2026-12-23T17:15:57.013486Z",
    "currency": "USD",
    "decline_text": null,
    "disputes": [],
-   "how": "card",
-   "id": "01a2a01f-f411-70b6-8805-381140a29888",
+   "found_ref": null,
+   "how": "cash",
+   "id": "01a2a3e7-08e4-7474-8567-448b6b6ac218",
    "in_bank_on": null,
-   "label": "Visa ending 4056",
+   "label": null,
    "look": null,
+   "to_do": null,
    "paid": [
     {
-     "amount_minor": 13020,
+     "amount_minor": 2000,
      "invoice_id": "01a2a01f-f3cc-76b2-a21c-aa2f634027ac",
      "number": "INV-00203"
     }
    ],
    "payer": "June Harrow",
    "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
-   "provider": "demo",
-   "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
+   "provider": null,
+   "provider_ref": null,
    "reference": null,
    "refunded_minor": 0,
    "refunds": [],
-   "settled_at": "2026-12-22T23:39:38.405048Z",
+   "settled_at": "2026-12-23T17:15:57.013486Z",
    "state": "paid",
-   "taken_minor": 13020,
+   "taken_minor": 2000,
    "to_credit_minor": 0,
-   "version": 2
+   "version": 1
   }
  },
  "undoMembershipChange": {

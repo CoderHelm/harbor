@@ -1,0 +1,23 @@
+{
+  "name": "@harborforclubs/client",
+  "version": "0.1.0",
+  "description": "A typed client for the API of a Harbor install, for browsers and servers",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "repository": { "type": "git", "url": "git+https://github.com/CoderHelm/harbor.git", "directory": "packages/client" },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./webhooks": { "types": "./dist/webhooks.d.ts", "default": "./dist/webhooks.js" }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/schema.d.ts','dist/schema.d.ts')\"",
+    "check": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types 'test/*.test.ts'",
+    "prepack": "npm run build"
+  },
+  "dependencies": { "openapi-fetch": "^0.17.0" }
+}

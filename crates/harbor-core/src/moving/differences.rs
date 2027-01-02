@@ -53,13 +53,13 @@ pub struct Cause {
 const TITLES: &[(&str, &str, &str)] = &[
     (
         "unknown",
-        "Harbor does not know these payers",
+        "Payers not in Harbor",
         "Compare the member numbers in both files. Often the payer is a parent or a company that was not in the export of people.",
     ),
     ("unreadable", "The amount could not be read", "Open the file at these lines and correct the amount."),
     (
         "paid_by_other",
-        "Somebody else pays for them in Harbor",
+        "Different payer in Harbor",
         "Look at who is the payer in your current system. If a parent pays, the membership needs the parent's member number.",
     ),
     ("frozen", "Frozen in Harbor", "See whether the freeze is still on in your current system, and whether you bill a small amount while a member is frozen."),

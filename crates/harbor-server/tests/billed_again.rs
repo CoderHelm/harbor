@@ -1,0 +1,1533 @@
+//! No file makes Harbor bill days a second time, and none that a program sends changes what somebody pays.
+#![allow(clippy::unwrap_used)]
+
+mod adyen_help;
+mod billing_help;
+mod common;
+
+use std::collections::BTreeSet;
+
+use adyen_help::moved;
+use axum::http::StatusCode;
+use billing_help::{World, ago, month, send, world};
+use chrono::{Days, Months, NaiveDate};
+use common::{Client, actor, app, folder, with_key, with_person};
+use harbor::app::Job;
+use harbor::billing::runs;
+use harbor::imports::{Counts, Import, run_folder, zip_up};
+use harbor_core::check::Folder;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const MONTH: i64 = 12_900;
+const ALL: &[&str] = &["imports.run", "people.read", "billing.read", "billing.write", "billing.refund", "settings.manage"];
+
+/// One membership of a file.
+#[derive(Clone)]
+struct Row {
+    id: &'static str,
+    /// Who pays.
+    payer: &'static str,
+    /// Who is covered.
+    person: &'static str,
+    starts: NaiveDate,
+    billed: String,
+}
+
+fn joined() -> NaiveDate {
+    month().0 - Months::new(5)
+}
+
+/// The end of last month, which is how far the old system billed.
+fn before() -> NaiveDate {
+    month().0 - Days::new(1)
+}
+
+fn row(id: &'static str, billed: impl ToString) -> Row {
+    Row { id, payer: "Pa0", person: "Pa0", starts: joined(), billed: billed.to_string() }
+}
+
+fn files(rows: &[Row], more: &[(&str, String)]) -> Folder {
+    let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
+    let mut covered = String::from("id,membership_id,person_id\n");
+    for r in rows {
+        memberships += &format!("{},La,Ca,{},active,{},{},129.00,USD\n", r.id, r.payer, r.starts, r.billed);
+        covered += &format!("MP{},{},{}\n", r.id.trim_start_matches('M'), r.id, r.person);
+    }
+    let mut all = vec![
+        ("clubs", "id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,USD,US\n".to_string()),
+        (
+            "people",
+            "id,first_name,last_name,birth_date\nPa0,Ada0,Mossa,1980-02-03\nK1,Ben,Mossa,2016-05-06\nK2,Cleo,Mossa,2018-07-08\nN1,Di,Reed,1990-04-05\n".into(),
+        ),
+        ("plans", "id,name,billing_cadence\nLa,One Club,monthly\n".into()),
+        ("memberships", memberships),
+        ("membership_people", covered),
+    ];
+    all.extend(more.iter().cloned());
+    folder(&all.iter().map(|(n, t)| (*n, t.as_str())).collect::<Vec<_>>())
+}
+
+async fn load(w: &World, files: &Folder, overwrite: bool) -> Import {
+    let done = run_folder(&w.app, files, "again", overwrite, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    let proof = done.reconcile.as_ref().unwrap();
+    let refused = |rows: &[Counts]| rows.iter().map(|c| c.refused).sum::<i64>();
+    assert_eq!(proof.files.iter().map(|f| f.unaccounted).sum::<i64>(), 0, "every row is counted, also a refused one");
+    assert_eq!(proof.files.iter().map(|f| f.refused).sum::<i64>(), refused(&done.counts));
+    done
+}
+
+fn memberships(i: &Import) -> &Counts {
+    i.counts.iter().find(|c| c.file == "memberships").unwrap()
+}
+
+/// What the import says about its memberships, by number.
+async fn said(w: &World, i: &Import) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT source_key, message FROM platform.import_problem WHERE batch_id = $1 AND file = 'memberships' AND severity = 'refused' ORDER BY 1")
+        .bind(i.id)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap()
+}
+
+/// Bills this month once more, and holds the books against what the provider took.
+async fn took(w: &World) -> i64 {
+    w.billed().await;
+    w.sound().await;
+    w.provider_took().await
+}
+
+async fn a_day_that_goes_back(pool: PgPool, billed: bool, overwrite: bool, day: String) {
+    let w = world(app(pool), &["good"]).await;
+    if billed {
+        assert_eq!(took(&w).await, MONTH);
+    }
+    let i = load(&w, &files(&[row("Ma0", &day)], &[]), overwrite).await;
+    let c = memberships(&i);
+    if c.kept == 0 {
+        let until = if billed { month().1 } else { before() };
+        let said = said(&w, &i).await;
+        assert_eq!((said.len(), said[0].0.as_str(), c.refused), (1, "Ma0", 1));
+        let why = match day.as_str() {
+            "" => "billed_through is empty".to_string(),
+            "never" => "billed_through says never".to_string(),
+            _ => format!("billed up to {until}"),
+        };
+        assert!(said[0].1.contains(&why) && (["", "never"].contains(&day.as_str()) || said[0].1.contains("give the member a credit")), "{said:?}");
+        // The club cannot be taken for ready while it is out.
+        let ready = w.get(&format!("/v1/clubs/{}/moving/ready", w.club)).await;
+        assert!(ready["blockers"].as_array().unwrap().iter().any(|b| b["problem"] == "rows_refused"), "{ready}");
+    }
+    assert_eq!(took(&w).await, MONTH);
+}
+
+macro_rules! goes_back { ($($name:ident $billed:expr, $overwrite:expr, $day:expr;)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { a_day_that_goes_back(pool, $billed, $overwrite, $day).await }
+)* } }
+goes_back! {
+    an_earlier_last_day_after_a_run true, true, (before() - Months::new(1)).to_string();
+    an_earlier_last_day_after_a_run_is_kept_as_harbor_has_it true, false, (before() - Months::new(1)).to_string();
+    an_earlier_last_day_before_the_first_run false, false, (before() - Months::new(1)).to_string();
+    no_last_day_after_a_run true, true, String::new();
+    no_last_day_before_the_first_run false, false, String::new();
+    never_billed_after_a_run true, true, "never".into();
+    never_billed_before_the_first_run false, false, "never".into();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_later_start_does_not_open_days_again(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    for day in [String::new(), "never".into(), month().1.to_string()] {
+        let later = Row { starts: month().0 + Days::new(9), ..row("Ma0", day) };
+        load(&w, &files(&[later], &[]), true).await;
+        assert_eq!(took(&w).await, MONTH);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_changes_no_billed_day_still_comes_in(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let (first, last) = month();
+    let mut freezes = "id,membership_id,starts_on,ends_on\n".to_string();
+    for (id, from, to) in [("F1", first, last), ("F2", first - Months::new(4), first - Months::new(3))] {
+        freezes += &format!("{id},Ma0,{from},{to}\n");
+        let i = load(&w, &files(&[row("Ma0", last)], &[("freezes", freezes.clone())]), true).await;
+        assert_eq!(i.counts.iter().map(|c| c.refused).sum::<i64>(), 0);
+        assert_eq!(took(&w).await, MONTH);
+    }
+    // Paid ahead over there, by one month. Harbor would leave a month out, so somebody has to say yes first.
+    let i = load(&w, &files(&[row("Ma0", last + Months::new(1))], &[]), true).await;
+    assert_eq!((memberships(&i).refused, memberships(&i).updated), (1, 0));
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_membership_says_how_far_it_is_billed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let today = harbor::billing::settings::today("America/New_York");
+    let new = |id, person, starts: NaiveDate, billed: String| Row { payer: "N1", person, starts, ..row(id, billed) };
+    let all = [
+        row("Ma0", month().1),
+        new("Mn1", "N1", joined(), String::new()),
+        new("Mn2", "K1", joined(), before().to_string()),
+        new("Mn3", "K2", today, "never".into()),
+    ];
+    let i = load(&w, &files(&all, &[]), true).await;
+    let said = said(&w, &i).await;
+    let why = |n: usize, text: &str| assert!(said[n].1.contains(text), "{said:?}");
+    assert_eq!((said.len(), memberships(&i).created), (3, 0));
+    why(0, "billed_through is empty");
+    why(1, "Harbor would charge for One Club of Ben Mossa");
+    why(2, "Harbor would charge for One Club of Cleo Mossa");
+    let days: Vec<_> = memberships(&i).waiting.iter().map(|d| (d.number.as_str(), d.billed_through)).collect();
+    assert_eq!(days, [("Mn2", Some(before())), ("Mn3", None)]);
+}
+
+/// The way of a file through the API, up to the check.
+async fn sent(w: &World, who: &Client, files: &Folder) -> (Uuid, Value) {
+    let zip = zip_up(files).unwrap();
+    let started = send(who, "POST", "/v1/imports", json!({ "files": [{ "name": "move.zip", "size": zip.len() }] }), None).await;
+    assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
+    let id: Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
+    w.app.files.put(&format!("imports/{id}/0"), zip).await.unwrap();
+    assert_eq!(send(who, "POST", &format!("/v1/imports/{id}/check"), json!({}), None).await.status, StatusCode::ACCEPTED);
+    (id, checked(w, who, id).await)
+}
+
+async fn checked(w: &World, who: &Client, id: Uuid) -> Value {
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    let ready = who.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!(ready["state"], "ready", "{ready}");
+    ready["preview"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
+}
+
+/// Says that Harbor charges for everything that waits, and that none of it is another one.
+async fn allowed(w: &World, who: &Client, id: Uuid, counts: &Value) -> Value {
+    let choices: Vec<Value> =
+        counts["waiting"].as_array().unwrap().iter().map(|d| json!({ "number": d["number"], "other": d["other"], "same": false })).collect();
+    let r = send(who, "POST", &format!("/v1/imports/{id}/arrivals"), json!({ "choices": choices }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    checked(w, who, id).await
+}
+
+/// Number, the other number, who, and how much.
+fn waiting(counts: &Value) -> Vec<(&str, Option<&str>, &str, i64)> {
+    let mut all: Vec<_> = counts["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["number"].as_str().unwrap(), d["other"].as_str(), d["person"].as_str().unwrap(), d["amount_minor"].as_i64().unwrap()))
+        .collect();
+    all.sort();
+    all
+}
+
+/// Loads what was looked at, whatever was left out of it.
+async fn put_in(w: &World, who: &Client, id: Uuid) {
+    let sum = who.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    let r = send(who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true, "files_sum": sum }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
+}
+
+async fn loaded(w: &World, who: &Client, id: Uuid) -> Value {
+    loaded_and(w, who, id, true).await
+}
+
+/// The same, where the money of the files and of Harbor may differ.
+async fn loaded_and(w: &World, who: &Client, id: Uuid, agrees: bool) -> Value {
+    let load = format!("/v1/imports/{id}/load");
+    // Another currency than the club's is looked at by itself, before anything is loaded.
+    let other = who.get(&format!("/v1/imports/{id}")).await.body["other_currency"] != json!([]);
+    if other {
+        let r = send(who, "POST", &load, json!({ "overwrite": true }), None).await;
+        assert_eq!((r.status, &r.body["type"]), (StatusCode::CONFLICT, &json!("other_currency")), "{}", r.body);
+    }
+    let r = send(who, "POST", &load, json!({ "overwrite": true, "currencies_right": other }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    let done = who.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!((&done["state"], &done["reconcile"]["agrees"]), (&json!("done"), &json!(agrees)), "{done}");
+    done["counts"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
+}
+
+async fn asked_about(pool: PgPool) -> (World, Client, Uuid) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let who = with_person(&w.app, ALL).await;
+    // Only what is new, as a delivery of changes has it. The old number is not in it.
+    let (id, counts) = sent(&w, &who, &files(&[row("Ma9", before())], &[])).await;
+    let d = &counts["waiting"][0];
+    assert_eq!(
+        (&counts["refused"], &d["number"], &d["other"], &d["person"], &d["plan"]),
+        (&json!(1), &json!("Ma9"), &json!("Ma0"), &json!("Ada0 Mossa"), &json!("One Club")),
+        "{counts}"
+    );
+    (w, who, id)
+}
+
+fn choice(same: bool) -> Value {
+    json!({ "choices": [{ "number": "Ma9", "other": "Ma0", "same": same }] })
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_number_stays_out_until_a_person_answers(pool: PgPool) {
+    let (w, who, id) = asked_about(pool).await;
+    let path = format!("/v1/imports/{id}/arrivals");
+    let key = with_key(&w.app, ALL).await;
+    assert_eq!(send(&key, "POST", &path, choice(true), None).await.status, StatusCode::FORBIDDEN);
+    let wrong = json!({ "choices": [{ "number": "Ma9", "other": "Ma7", "same": true }] });
+    assert_eq!(send(&who, "POST", &path, wrong, None).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let counts = loaded(&w, &who, id).await;
+    assert_eq!((&counts["created"], &counts["refused"]), (&json!(0), &json!(1)));
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_same_membership_takes_the_new_number(pool: PgPool) {
+    let (w, who, id) = asked_about(pool).await;
+    let r = send(&who, "POST", &format!("/v1/imports/{id}/arrivals"), choice(true), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let counts = checked(&w, &who, id).await;
+    assert_eq!((&counts["refused"], &counts["created"], &counts["waiting"]), (&json!(0), &json!(0), &json!([])), "{counts}");
+    loaded(&w, &who, id).await;
+    assert_eq!(w.text("SELECT source_key FROM platform.import_record WHERE file = 'memberships' AND $1::uuid IS NOT NULL").await, ["Ma9"]);
+    assert_eq!(w.number("SELECT count(*) FROM memberships.membership WHERE club_id = $1").await, 1);
+    let day: Option<NaiveDate> = sqlx::query_scalar("SELECT billed_through FROM memberships.membership").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(day, Some(month().1), "the later day stays");
+    assert_eq!(took(&w).await, MONTH);
+    // The next file has the new number alone, and nobody is asked again.
+    let i = load(&w, &files(&[row("Ma9", month().1)], &[]), true).await;
+    assert_eq!((memberships(&i).refused, memberships(&i).created), (0, 0));
+    assert_eq!(took(&w).await, MONTH);
+    assert_eq!(w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'import.same_membership' AND $1::uuid IS NOT NULL").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_membership_is_billed_beside_the_first(pool: PgPool) {
+    let (w, who, id) = asked_about(pool).await;
+    assert_eq!(send(&who, "POST", &format!("/v1/imports/{id}/arrivals"), choice(false), None).await.status, StatusCode::ACCEPTED);
+    let counts = checked(&w, &who, id).await;
+    assert_eq!((&counts["refused"], &counts["created"]), (&json!(0), &json!(1)), "{counts}");
+    loaded(&w, &who, id).await;
+    assert_eq!(took(&w).await, 2 * MONTH, "a person said that these are two");
+    assert_eq!(took(&w).await, 2 * MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_numbers_in_one_file_are_asked_about_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let who = with_person(&w.app, ALL).await;
+    let new = |id, billed: NaiveDate| Row { payer: "N1", person: "N1", ..row(id, billed) };
+    let both = files(&[row("Ma0", month().1), new("Mx", before()), new("My", month().1)], &[]);
+    let (id, counts) = sent(&w, &who, &both).await;
+    assert_eq!(waiting(&counts), [("Mx", None, "Di Reed", MONTH), ("My", Some("Mx"), "Di Reed", MONTH)]);
+    let same = json!({ "choices": [{ "number": "Mx", "same": false }, { "number": "My", "other": "Mx", "same": true }] });
+    assert_eq!(send(&who, "POST", &format!("/v1/imports/{id}/arrivals"), same, None).await.status, StatusCode::ACCEPTED);
+    let counts = checked(&w, &who, id).await;
+    assert_eq!((&counts["created"], &counts["refused"], &counts["left"]), (&json!(1), &json!(0), &json!(1)), "{counts}");
+    loaded(&w, &who, id).await;
+    let day: Option<NaiveDate> = sqlx::query_scalar("SELECT m.billed_through FROM memberships.membership m JOIN platform.import_record r ON r.target_id = m.id AND r.file = 'memberships' WHERE r.source_key = 'Mx'")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(day, Some(month().1), "the later day of the two");
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_children_of_one_payer_are_two_people(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let who = with_person(&w.app, ALL).await;
+    let child = |id, person| Row { person, ..row(id, before()) };
+    let all = files(&[row("Ma0", month().1), child("Mk1", "K1"), child("Mk2", "K2")], &[]);
+    let (id, counts) = sent(&w, &who, &all).await;
+    assert_eq!(waiting(&counts), [("Mk1", None, "Ben Mossa", MONTH), ("Mk2", None, "Cleo Mossa", MONTH)]);
+    allowed(&w, &who, id, &counts).await;
+    assert_eq!(loaded(&w, &who, id).await["created"], 2);
+    assert_eq!(took(&w).await, 3 * MONTH);
+    // One of the two comes back under another number. That child is asked about, and not the other.
+    let (id, counts) = sent(&w, &who, &files(&[child("Mk3", "K2")], &[])).await;
+    assert_eq!(waiting(&counts), [("Mk3", Some("Mk2"), "Cleo Mossa", MONTH)]);
+    loaded(&w, &who, id).await;
+    assert_eq!(took(&w).await, 3 * MONTH);
+}
+
+/// A club that Harbor charges and has not billed yet. A load does not hand it back to the other system.
+async fn new_ones_before_the_first_run(pool: PgPool, load_first: bool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let new = files(&[row("Ma0", before()), Row { person: "K1", ..row("Mk1", before()) }], &[]);
+    let (mut id, mut counts) = sent(&w, &who, &new).await;
+    if load_first {
+        assert_eq!(loaded(&w, &who, id).await["refused"], 1);
+        assert_eq!(w.number("SELECT count(*) FROM platform.run_by WHERE club_id = $1").await, 0, "who charges is as it was");
+        (id, counts) = sent(&w, &who, &new).await;
+    }
+    assert_eq!(waiting(&counts), [("Mk1", None, "Ben Mossa", MONTH)]);
+    allowed(&w, &who, id, &counts).await;
+    assert_eq!(loaded(&w, &who, id).await["created"], 1);
+    assert_eq!(w.number("SELECT count(*) FROM platform.run_by WHERE club_id = $1").await, 0, "who charges is as it was");
+    assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["charged_there"], json!([]));
+    assert_eq!(took(&w).await, 2 * MONTH, "both are charged, once each");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_and_then_an_answer_leave_who_charges_as_it_is(pool: PgPool) {
+    new_ones_before_the_first_run(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_and_then_a_load_leave_who_charges_as_it_is(pool: PgPool) {
+    new_ones_before_the_first_run(pool, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_move_with_the_name_of_a_club_harbor_charges_takes_nothing_over(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let on = month().1 + Days::new(20);
+    let body = json!({ "name": "Tidewater a", "source": "old", "size": "small", "switch_on": on, "billing_day": 1, "lead": "Rosa" });
+    assert_eq!(send(&who, "POST", "/v1/moves", body, None).await.status, StatusCode::CREATED);
+    load(&w, &files(&[row("Ma0", before())], &[]), true).await;
+    assert_eq!(w.number("SELECT count(*) FROM platform.run_by WHERE club_id = $1").await, 0);
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_club_stays_with_its_system_and_the_import_says_so(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let mut new = files(&[row("Mb0", before())], &[]);
+    for name in ["clubs.csv", "memberships.csv"] {
+        let text = String::from_utf8(new[name].clone()).unwrap().replace("Ca,Tidewater a", "Cb,Tidewater b").replace(",Ca,", ",Cb,");
+        new.insert(name.into(), text.into_bytes());
+    }
+    let (id, counts) = sent(&w, &who, &new).await;
+    assert_eq!((&counts["created"], &counts["waiting"]), (&json!(1), &json!([])), "{counts}");
+    loaded(&w, &who, id).await;
+    assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["charged_there"], json!(["Tidewater b"]));
+    // A run there bills nobody, and lists who is not charged with what it comes to.
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater b'").fetch_one(&w.pool).await.unwrap();
+    let run: Uuid = w.done("POST", "/v1/billing/runs", json!({ "club_id": club, "month": month().0 })).await["id"].as_str().unwrap().parse().unwrap();
+    runs::preview(&crate::common::program(&w.app).await, run).await.unwrap();
+    w.say_start(run).await;
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
+    let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let l = &check["listed"][0];
+    assert_eq!((&l["payer"], &l["reason"], &l["amount_minor"]), (&json!("Ada0 Mossa"), &json!("other_system"), &json!(MONTH)), "{check}");
+    assert!(l["note"].as_str().unwrap().contains("No move is planned here"), "{check}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn new_numbers_between_a_refused_charge_and_the_next_try(pool: PgPool) {
+    let w = world(app(pool), &["declined"]).await;
+    w.billed().await;
+    assert_eq!((w.provider_took().await, w.owes(0).await), (0, MONTH));
+    load(&w, &files(&[row("Mx", before())], &[]), true).await;
+    load(&w, &files(&[row("My", before())], &[]), true).await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good_now'").execute(&w.pool).await.unwrap();
+    took(&w).await;
+    assert_eq!(w.owes(0).await + w.provider_took().await, MONTH, "one month, owed or paid");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_system_that_still_bills_may_correct_its_days(pool: PgPool) {
+    let app = app(pool);
+    run_folder(&app, &files(&[row("Ma0", before())], &[]), "first", false, &actor()).await.unwrap();
+    // A day that is missing is no correction.
+    for (day, counts) in [((before() - Months::new(1)).to_string(), (1, 0)), (String::new(), (0, 1))] {
+        let i = run_folder(&app, &files(&[row("Ma0", day)], &[]), "corrected", false, &actor()).await.unwrap();
+        assert_eq!((memberships(&i).updated, memberships(&i).refused), counts);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_between_working_out_and_charging(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    // Loaded after the month was worked out, and again after somebody started it.
+    let run = w.looked(false).await;
+    load(&w, &files(&[row("Ma0", "")], &[]), true).await;
+    w.say_start(run).await;
+    load(&w, &files(&[row("Ma0", before() - Months::new(1))], &[]), true).await;
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    load(&w, &files(&[row("Ma0", before())], &[]), true).await;
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_beside_a_run_that_charges(pool: PgPool) {
+    let w = world(app(pool), &["good"; 6]).await;
+    let run = w.started().await;
+    let rows: Vec<Row> = ["Ma0", "Ma9"].into_iter().map(|id| row(id, before())).collect();
+    let (old, new) = (files(&rows[..1], &[]), files(&rows[1..], &[]));
+    let load_both = async {
+        for f in [&old, &new] {
+            assert_eq!(run_folder(&w.app, f, "beside", true, &actor()).await.unwrap().state, "done");
+        }
+    };
+    let (billed, ()) = tokio::join!(async { runs::bill(&crate::common::program(&w.app).await, run, None).await }, load_both);
+    assert!(billed.unwrap());
+    assert_eq!(took(&w).await, 6 * MONTH);
+}
+
+/// A club that opened in Harbor and has billed there, and then takes in files. Everything goes through the API.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_that_bills_in_harbor_and_then_takes_in_files(pool: PgPool) {
+    let app = app(pool.clone());
+    let who = with_person(&app, ALL).await;
+    let mut w = World { app: app.clone(), pool, desk: with_person(&app, ALL).await, club: Uuid::nil(), accounts: Vec::new() };
+    let mut open = files(&[], &[]);
+    open.retain(|name, _| !name.starts_with("membership"));
+    let (id, _) = sent(&w, &who, &open).await;
+    loaded(&w, &who, id).await;
+    w.club = w.get("/v1/overview").await["clubs"][0]["id"].as_str().unwrap().parse().unwrap();
+    w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    bill(&w).await;
+
+    let method = |rows: &[Row]| {
+        files(
+            rows,
+            &[(
+                "payment_methods",
+                "id,payer_person_id,club_id,provider,token_ref,kind,label,is_default\nT1,Pa0,Ca,demo,tok_good_1,card,Visa ending 4242,true\n".into(),
+            )],
+        )
+    };
+    // Harbor charges this club, so the membership waits by name, and nobody is charged for it before a person says yes.
+    let one = method(&[row("Ma0", before())]);
+    let (id, counts) = sent(&w, &who, &one).await;
+    assert_eq!(waiting(&counts), [("Ma0", None, "Ada0 Mossa", 12900)]);
+    let without = loaded(&w, &who, id).await;
+    assert_eq!((&without["created"], waiting(&without)), (&json!(0), vec![("Ma0", None, "Ada0 Mossa", 12900)]));
+    bill(&w).await;
+    assert_eq!(w.provider_took().await, 0);
+    let (id, counts) = sent(&w, &who, &one).await;
+    allowed(&w, &who, id, &counts).await;
+    assert_eq!(loaded(&w, &who, id).await["created"], 1);
+    assert_eq!(w.get(&format!("/v1/run-by?club_id={}", w.club)).await, json!([]), "nobody else is said to bill this club");
+    bill(&w).await;
+    assert_eq!(w.provider_took().await, MONTH);
+
+    // The price of a row that does not say what was billed is in the files and not in what came in.
+    for (rows, agrees) in [([row("Ma0", "")], false), ([row("Ma0", before() - Months::new(1))], true), ([row("Ma9", before())], true)] {
+        let (id, counts) = sent(&w, &who, &method(&rows)).await;
+        assert_eq!(counts["refused"].as_i64().unwrap() + counts["kept"].as_i64().unwrap(), 1, "{counts}");
+        assert_eq!(loaded_and(&w, &who, id, agrees).await["refused"], 1);
+        bill(&w).await;
+        assert_eq!(w.provider_took().await, MONTH);
+    }
+    w.sound().await;
+}
+
+/// A month billed as the page does it.
+async fn bill(w: &World) {
+    let run = w.looked(false).await;
+    let path = format!("/v1/billing/runs/{run}");
+    let version = w.get(&path).await["version"].as_i64();
+    let r = send(&w.desk, "POST", &path, json!({ "action": "start" }), version).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn harbor_charges_nobody_whose_last_day_is_not_said(pool: PgPool) {
+    let mut f = adyen_help::files(4);
+    let (first, _) = month();
+    // The first is paid by the month and the second by the year. The third is frozen and costs nothing just now.
+    f[1].1 += "L2,One Year,yearly\n";
+    f[2].1 = f[2].1.replace("M2,L1", "M2,L2");
+    for n in 1..=3 {
+        f[5].1 = f[5].1.lines().filter(|l| !l.starts_with(&format!("Y{n},"))).map(|l| l.to_string() + "\n").collect();
+    }
+    f.push(("freezes", format!("id,membership_id,starts_on,ends_on\nF1,M3,{},\n", first - Months::new(3))));
+    let m = moved(app(pool), f, 4).await;
+    // As an import left them before Harbor asked for the day in every file.
+    let mut tx = m.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    let sql = "UPDATE memberships.membership SET billed_through = NULL WHERE id IN (SELECT target_id FROM platform.import_record WHERE file = 'memberships' AND source_key IN ('M1', 'M2', 'M3'))";
+    assert_eq!(sqlx::query(sql).execute(&mut *tx).await.unwrap().rows_affected(), 3);
+    tx.commit().await.unwrap();
+    m.proved().await;
+    // The whole club, and one of them before the others.
+    // The club learns it before the switch: at the question about billing, and by name on the list of who pays.
+    let path = m.the_move().await;
+    let about = m.lead.get(&path).await.body;
+    let said = about["gates"].as_array().unwrap().iter().find(|g| g["key"] == "billing").unwrap()["evidence"].as_str().unwrap().to_string();
+    assert!(said.contains("3 memberships have no last billed day: Ada1 Moss, Ada2 Moss, Ada3 Moss."), "{said}");
+    let payers = m.lead.get(&format!("{path}/payers")).await.body;
+    let open: Vec<&Value> = payers.as_array().unwrap().iter().filter(|p| p["no_last_day"] != json!([])).collect();
+    assert_eq!(open.iter().map(|p| p["name"].as_str().unwrap()).collect::<BTreeSet<_>>(), BTreeSet::from(["Ada1 Moss", "Ada2 Moss", "Ada3 Moss"]), "{payers}");
+    let ben: Uuid = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = 'P2'").fetch_one(&m.pool).await.unwrap();
+    for (what, names) in
+        [(json!({ "what": "people", "who": { "people": [ben] } }), vec!["Ada2 Moss"]), (json!({ "what": "club" }), vec!["Ada1 Moss", "Ada3 Moss"])]
+    {
+        let turn = m.turn(what).await;
+        let due = m.lead.get(&format!("{turn}/unbilled")).await.body;
+        let open: Vec<&Value> = due.as_array().unwrap().iter().filter(|d| names.contains(&d["payer"].as_str().unwrap())).collect();
+        assert_eq!(open.len(), names.len(), "{due}");
+        let payers = m.lead.get(&format!("{turn}/payers")).await.body.as_array().unwrap().len();
+        let confirm = async || send(&m.lead, "POST", &format!("{turn}/confirm"), json!({ "payers": payers }), None).await;
+        let no = confirm().await;
+        assert_eq!(no.status, StatusCode::CONFLICT);
+        assert!(no.body["detail"].as_str().unwrap().contains("Say it for each"), "{}", no.body);
+        assert_eq!(m.chargeable().await, [""; 0]);
+        for d in due.as_array().unwrap() {
+            let answer = json!({ "memberships": [d["membership_id"]], "through": d["to"], "reason": "Their report of the last run" });
+            let r = send(&m.lead, "PUT", &format!("{turn}/unbilled"), answer, None).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        }
+        assert_eq!(m.lead.get(&format!("{turn}/unbilled")).await.body, json!([]));
+        assert!(!confirm().await.body["detail"].as_str().unwrap_or_default().contains("Say it for each"));
+        m.back(&turn).await;
+    }
+    assert_eq!(m.number("SELECT count(*) FROM memberships.membership WHERE billed_through IS NULL").await, 0);
+}
+
+/// Harbor charges the club since a switch. A file that comes later cannot bring anybody of whom it does not say how far they are billed.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_after_the_switch_has_to_say_the_last_billed_day(pool: PgPool) {
+    let m = moved(app(pool), adyen_help::files(2), 2).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    let mut later = adyen_help::files(3);
+    for n in [1, 3] {
+        let (said, empty) = (
+            format!("M{n},L1,C1,P{n},active,{},{},", month().0 - Months::new(7), before()),
+            format!("M{n},L1,C1,P{n},active,{},,", month().0 - Months::new(7)),
+        );
+        assert!(later[2].1.contains(&said));
+        later[2].1 = later[2].1.replace(&said, &empty);
+    }
+    let i = adyen_help::bring(&m.app, &later).await;
+    assert_eq!(i.state, "done", "{:?}", i.failure);
+    let refused = "SELECT DISTINCT source_key FROM platform.import_problem WHERE file = 'memberships' AND severity = 'refused' AND message LIKE 'billed_through is empty%' ORDER BY 1";
+    assert_eq!(m.texts(refused).await, ["M1", "M3"]);
+    assert_eq!(
+        m.texts("SELECT DISTINCT billed_through::text FROM memberships.membership").await,
+        [before().to_string()],
+        "what was known stays, and nobody new came"
+    );
+    m.first_run().await;
+    assert_eq!(m.number("SELECT sum(total_minor)::bigint FROM billing.invoice").await, 2 * MONTH);
+    assert_eq!(m.texts("SELECT DISTINCT first_day::text FROM billing.billed_days WHERE billed_by = 'harbor'").await, [month().0.to_string()]);
+}
+
+/// The club went back and comes again. By now nobody knows how far one of them is billed, and that is asked before anybody is charged.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_switch_asks_for_the_last_billed_day_again(pool: PgPool) {
+    let m = moved(app(pool), adyen_help::files(2), 2).await;
+    m.proved().await;
+    let turn = m.turn(json!({ "what": "club" })).await;
+    assert_eq!(m.confirm(&turn).await.status, StatusCode::OK);
+    m.back(&turn).await;
+    let mut tx = m.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    let sql = "UPDATE memberships.membership SET billed_through = NULL WHERE id = (SELECT target_id FROM platform.import_record WHERE file = 'memberships' AND source_key = 'M1')";
+    assert_eq!(sqlx::query(sql).execute(&mut *tx).await.unwrap().rows_affected(), 1);
+    tx.commit().await.unwrap();
+
+    let turn = m.turn(json!({ "what": "club" })).await;
+    let due = m.lead.get(&format!("{turn}/unbilled")).await.body;
+    let one = due.as_array().unwrap().iter().find(|d| d["payer"] == "Ada1 Moss").unwrap_or_else(|| panic!("{due}"));
+    let no = send(&m.lead, "POST", &format!("{turn}/confirm"), json!({ "payers": 2 }), None).await;
+    assert_eq!(no.status, StatusCode::CONFLICT);
+    assert!(no.body["detail"].as_str().unwrap().contains("Say it for each"), "{}", no.body);
+    assert_eq!(m.chargeable().await, [""; 0]);
+    let answer = json!({ "memberships": [one["membership_id"]], "through": month().1, "reason": "Their report of the last run" });
+    let said = send(&m.lead, "PUT", &format!("{turn}/unbilled"), answer, None).await;
+    assert_eq!(said.status, StatusCode::OK, "{}", said.body);
+    let confirmed = m.confirm(&turn).await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+    m.first_run().await;
+    let billed = "SELECT r.source_key || ' ' || d.first_day FROM billing.billed_days d JOIN platform.import_record r ON r.target_id = d.membership_id AND r.file = 'memberships' WHERE d.billed_by = 'harbor'";
+    assert_eq!(m.texts(billed).await, [format!("M2 {}", month().0)], "this month of the first is billed there");
+    assert_eq!(m.number("SELECT sum(total_minor)::bigint FROM billing.invoice").await, MONTH);
+}
+
+/// Credit of the payer of `Ma0` did not come in, so Harbor charges nothing until somebody has decided about it.
+async fn credit_waits(w: &World, on: bool) {
+    let sql = if on {
+        "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+         SELECT gen_random_uuid(), 'old', 'b1', id, 'b1', 'people', 'Pa0', 'Ca', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.'
+         FROM platform.import_batch WHERE source = 'old' ORDER BY created_at DESC LIMIT 1"
+    } else {
+        "UPDATE platform.balance_out SET gone_at = now()"
+    };
+    assert_eq!(sqlx::query(sql).execute(&w.pool).await.unwrap().rows_affected(), 1);
+    let sql = "SELECT platform.billed_by_harbor(club_id, person_id), platform.may_charge(club_id, person_id) FROM billing.account WHERE id = $1";
+    let asked: (bool, bool) = sqlx::query_as(sql).bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    assert_eq!(asked, (true, !on));
+}
+
+/// Harbor is the one that bills the payer also while it waits, so a file is held against what it billed.
+async fn a_file_that_comes_while_credit_waits(pool: PgPool, rows: &[Row], says: &str) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    load(&w, &files(&[row("Ma0", month().1)], &[]), true).await;
+    credit_waits(&w, true).await;
+    let i = load(&w, &files(rows, &[]), true).await;
+    let said = said(&w, &i).await;
+    assert!(said.len() == 1 && said[0].1.contains(says), "{said:?}");
+    assert_eq!((memberships(&i).created, memberships(&i).updated), (0, 0));
+    credit_waits(&w, false).await;
+    assert_eq!(took(&w).await, MONTH, "what was billed stays billed once");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_earlier_last_day_while_credit_waits(pool: PgPool) {
+    a_file_that_comes_while_credit_waits(pool, &[row("Ma0", before() - Months::new(1))], "Harbor would bill those days again").await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_membership_while_credit_waits(pool: PgPool) {
+    a_file_that_comes_while_credit_waits(pool, &[row("Ma0", month().1), row("Mn", before())], "the same membership or a second one").await;
+}
+
+/// Files with some of their text changed, one place in one file each.
+fn with(mut files: Folder, changes: &[(&str, &str, &str)]) -> Folder {
+    for (file, from, to) in changes {
+        let text = String::from_utf8(files[*file].clone()).unwrap();
+        assert_eq!(text.matches(from).count(), 1, "{from} in {file}: {text}");
+        files.insert(file.to_string(), text.replace(from, to).into_bytes());
+    }
+    files
+}
+
+/// Somebody lets a new membership in, and before the load the next file says something else of it.
+async fn an_answer_for_something_else(pool: PgPool, what: &str, changes: &[(&str, &str, &str)], more: &[(&str, String)]) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let new = Row { payer: "N1", person: "N1", ..row("Mx", before()) };
+    let both = with(files(&[row("Ma0", before()), new], more), &[("plans.csv", "One Club,monthly\n", "One Club,monthly\nLb,Two Clubs,monthly\n")]);
+    let (id, counts) = sent(&w, &who, &both).await;
+    allowed(&w, &who, id, &counts).await;
+    // The same files again are what was answered for.
+    let (_, counts) = sent(&w, &who, &both).await;
+    assert_eq!((&counts["waiting"], &counts["created"]), (&json!([]), &json!(1)), "{counts}");
+
+    let (id, counts) = sent(&w, &who, &with(both, changes)).await;
+    let waits = counts["waiting"].as_array().unwrap();
+    assert_eq!((waits.len(), &waits[0]["number"], &counts["created"]), (1, &json!("Mx"), &json!(0)), "{counts}");
+    let changed: Vec<_> = waits[0]["changed"].as_array().unwrap().iter().map(|c| c["what"].as_str().unwrap()).collect();
+    assert_eq!(changed, [what], "{counts}");
+    loaded(&w, &who, id).await;
+    assert_eq!(w.number("SELECT count(*) FROM memberships.membership WHERE club_id = $1").await, 1);
+    let i = who.get(&format!("/v1/imports/{id}/problems")).await.body;
+    assert!(i.as_array().unwrap().iter().any(|p| p["message"].as_str().unwrap().starts_with("Somebody answered for this before it changed")), "{i}");
+}
+
+const MP: &str = "membership_people.csv";
+const MS: &str = "memberships.csv";
+
+macro_rules! holds_only_for_what_was_shown { ($($name:ident $what:expr, [$($change:expr),*];)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { an_answer_for_something_else(pool, $what, &[$($change),*], &[]).await }
+)* } }
+holds_only_for_what_was_shown! {
+    a_yes_to_another_price "price", [(MS, &format!("Mx,La,Ca,N1,active,{},{},129.00", joined(), before()), &format!("Mx,La,Ca,N1,active,{},{},1290.00", joined(), before()))];
+    a_yes_to_another_currency "price", [(MS, &format!("Mx,La,Ca,N1,active,{},{},129.00,USD", joined(), before()), &format!("Mx,La,Ca,N1,active,{},{},129.00,EUR", joined(), before()))];
+    a_yes_to_another_cadence "cadence", [("plans.csv", "One Club,monthly", "One Club,yearly")];
+    a_yes_to_another_plan "plan", [(MS, "Mx,La", "Mx,Lb")];
+    a_yes_to_another_payer "payer", [(MS, "Mx,La,Ca,N1", "Mx,La,Ca,K1")];
+    a_yes_to_other_people "people", [(MP, "Mx,N1", "Mx,K2")];
+    a_yes_to_another_first_day "starts_on", [(MS, &format!("N1,active,{}", joined()), &format!("N1,active,{}", joined() + Months::new(1)))];
+    a_yes_to_an_earlier_last_billed_day "billed_through", [(MS, &format!("N1,active,{},{}", joined(), before()), &format!("N1,active,{},{}", joined(), before() - Months::new(1)))];
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_without_a_later_price(pool: PgPool) {
+    let later = |amount: &str| format!("id,membership_id,starts_on,amount,currency\nR1,Mx,{},{amount},USD\n", month().1 + Days::new(1));
+    an_answer_for_something_else(pool, "later_prices", &[("price_changes.csv", ",149.00,", ",990.00,")], &[("price_changes", later("149.00"))]).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_that_was_the_same_and_then_changed_is_asked_about_again(pool: PgPool) {
+    let (w, who, id) = asked_about(pool).await;
+    let r = send(&who, "POST", &format!("/v1/imports/{id}/arrivals"), choice(true), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let dearer = with(files(&[row("Ma9", before())], &[]), &[(MS, "129.00", "1290.00")]);
+    let (id, counts) = sent(&w, &who, &dearer).await;
+    let d = &counts["waiting"][0];
+    assert_eq!((&d["number"], &d["other"], &d["changed"][0]["what"]), (&json!("Ma9"), &json!("Ma0"), &json!("price")), "{counts}");
+    loaded(&w, &who, id).await;
+    assert_eq!(w.number("SELECT count(*) FROM memberships.membership_price_line l JOIN memberships.membership m ON m.id = l.membership_id WHERE m.club_id = $1 AND l.amount_minor <> 12900").await, 0);
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn answers_are_for_the_files_somebody_looked_at(pool: PgPool) {
+    let (_, who, id) = asked_about(pool).await;
+    let path = format!("/v1/imports/{id}/arrivals");
+    let with_sum = |sum: Value| json!({ "files_sum": sum, "choices": [{ "number": "Ma9", "other": "Ma0", "same": true }] });
+    assert_eq!(send(&who, "POST", &path, with_sum(json!("other files")), None).await.status, StatusCode::CONFLICT);
+    let sum = who.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    assert_eq!(send(&who, "POST", &path, with_sum(sum), None).await.status, StatusCode::ACCEPTED);
+}
+
+// ------------------------------------------------------------ what a program sends
+
+/// What the marked person is called, writes from and is called on.
+const MARKS: [&str; 3] = ["Mossa", "marked@example.com", "2025550187"];
+
+/// Everything a key can read of an import, and ask of it. None of it says whom it is about. Answers with what a person reads as reasons.
+async fn nobody_is_named(key: &Client, who: &Client, id: Uuid) -> String {
+    let at = format!("/v1/imports/{id}");
+    for path in
+        ["", "/problems", "/problems.csv", "/balances", "/mapping", "/mapping.json"].map(|p| format!("{at}{p}")).into_iter().chain(["/v1/imports".to_string()])
+    {
+        let r = key.get(&path).await;
+        let text = String::from_utf8(r.bytes).unwrap();
+        assert!(!MARKS.iter().any(|m| text.contains(m)), "{path}: {text}");
+    }
+    String::from_utf8(who.get(&format!("{at}/problems.csv")).await.bytes).unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_what_was_refused_and_not_whom_it_is_about(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let new = |id, person, billed: String| Row { payer: "K1", person, ..row(id, billed) };
+    let contacts = "id,person_id,kind,value\nE1,K1,email,marked@example.com\nE2,marked@example.com,phone,+12025550199\nE3,12025550187,email,ada@example.com\nE4,K1,phone,2025550187 Mossa\n";
+    let rows = [row("Ma0", before() - Months::new(1)), new("Mn1", "K1", String::new()), new("Mn2", "K2", before().to_string()), row("Ma9", before())];
+    let (id, counts) = sent(&w, &key, &files(&rows, &[("contacts", contacts.into())])).await;
+    // The number is enough to find the row, and a person sees the name beside it.
+    let numbers: BTreeSet<&str> = counts["waiting"].as_array().unwrap().iter().map(|d| d["number"].as_str().unwrap()).collect();
+    assert_eq!(numbers, ["Ma9", "Mn2"].into(), "{counts}");
+    assert!(counts["waiting"].as_array().unwrap().iter().all(|d| d["person"] == "" && d["payer"] == "" && d["numbers"]["payer"] != ""), "{counts}");
+    let told = nobody_is_named(&key, &who, id).await;
+    for sentence in [
+        "Harbor would charge for One Club of Cleo Mossa",
+        "Ada0 Mossa has One Club already",
+        "points at \"\"marked@example.com\"\"",
+        "points at \"\"12025550187\"\"",
+    ] {
+        assert!(told.contains(sentence), "{sentence}: {told}");
+    }
+    let reasons = String::from_utf8(key.get(&format!("/v1/imports/{id}/problems.csv")).await.bytes).unwrap();
+    assert!(reasons.contains("points at something that is not in people.csv") && reasons.contains("Harbor would charge for a new membership"), "{reasons}");
+    let r = send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await;
+    assert!(!MARKS.iter().any(|m| r.body.to_string().contains(m)), "{}", r.body);
+    put_in(&w, &who, id).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("The membership of Ada0 Mossa is billed up to"), "{told}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_what_would_change_and_not_for_whom(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let other = with(files(&[Row { payer: "K1", ..row("Ma0", before()) }], &[]), &[(MS, "129.00", "139.00")]);
+    let (id, counts) = sent(&w, &key, &other).await;
+    let its =
+        |what: &str| counts["waiting"][0]["differs"].as_array().and_then(|all| all.iter().find(|c| c["what"] == what)).unwrap_or_else(|| panic!("{counts}"));
+    assert_eq!((&its("price")["before"], &its("price")["now"]), (&json!("129.00 USD"), &json!("139.00 USD")));
+    // Of the payer only the new number.
+    assert_eq!((&its("payer")["before"], &its("payer")["now"]), (&json!(""), &json!("K1")));
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("This changes what Harbor charges for Ada0 Mossa") && told.contains("who pays was Ada0 Mossa and is Ben Mossa now"), "{told}");
+
+    // Where the other system still charges it is only told.
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let (id, _) = sent(&w, &key, &other).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("This changes the membership of Ada0 Mossa"), "{told}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_that_nobody_was_billed_and_not_who(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let rows = [row("Ma0", "never"), row("Ma9", before()), row("Ma9", "marked@example.com")];
+    let balances = format!("id,person_id,club_id,amount,currency,as_of\nB1,Pa0,Ca,marked@example.com,USD,{0}\nB2,K1,Ca,2025550187 Mossa,USD,{0}\n", before());
+    let (id, _) = sent(&w, &key, &files(&rows, &[("balances", balances)])).await;
+    let path = format!("/v1/imports/{id}");
+    let never = async |by: &Client| by.get(&path).await.body["never_billed"][0].clone();
+    let (shown, kept) = (never(&who).await, never(&key).await);
+    assert_eq!((&shown["id"], &shown["payer"]), (&json!("Ma0"), &json!("Ada0 Mossa")));
+    assert_eq!((&kept["id"], &kept["payer"], &kept["amount_minor"]), (&json!("Ma0"), &json!(""), &shown["amount_minor"]));
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("If Ada0 Mossa was billed for it") && told.contains("billed through marked@example.com"), "{told}");
+    let reasons = String::from_utf8(key.get(&format!("{path}/problems.csv")).await.bytes).unwrap();
+    for sentence in ["billed_through says never, and nobody has said that this is right.", "There are several rows for one membership"] {
+        assert!(reasons.contains(sentence), "{sentence}: {reasons}");
+    }
+
+    put_in(&w, &who, id).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("Ada0 Mossa: the balance \"\"marked@example.com\"\" cannot be read"), "{told}");
+
+    // The same for a balance that waits for somebody to decide.
+    sqlx::query(
+        "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, file, line, cause, why)
+         SELECT gen_random_uuid(), source, 'b9', id, 'B9', 'people', 'Pa0', 'Ca', 'USD', 'marked@example.com', 'balances', 4, 'amount is not an amount.', 'amount says marked@example.com.'
+         FROM platform.import_batch WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    nobody_is_named(&key, &who, id).await;
+    let lost = who.get(&format!("{path}/balances")).await.body;
+    assert_eq!((&lost[0]["payer"], &lost[0]["amount_text"]), (&json!("Ada0 Mossa"), &json!("marked@example.com")), "{lost}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_the_headings_of_a_spreadsheet_and_no_row(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let text = "Member ID,First Name,Last Name,Email,Phone,Since,Kind\n1,Ada,Mossa,marked@example.com,2025550187,2030-01-15,Mossa\n1,Ada,Mossa,marked@example.com,2025550187,2030-02-15,Mossa\n";
+    let started = send(&key, "POST", "/v1/imports", json!({ "files": [{ "name": "members.csv", "size": text.len() }] }), None).await;
+    let id: Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
+    w.app.files.put(&format!("imports/{id}/0"), text.as_bytes().to_vec()).await.unwrap();
+    send(&key, "POST", &format!("/v1/imports/{id}/check"), json!({}), None).await;
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    nobody_is_named(&key, &who, id).await;
+
+    let path = format!("/v1/imports/{id}/mapping");
+    let seen = who.get(&path).await.body;
+    assert!(MARKS.iter().all(|m| seen["tables"].to_string().contains(m)), "{seen}");
+    let headings = |of: &Value| of["tables"][0]["columns"].as_array().unwrap().iter().map(|c| c["heading"].clone()).collect::<Vec<_>>();
+    assert_eq!(headings(&key.get(&path).await.body), headings(&seen));
+    let mut recipe = seen["recipe"].clone();
+    recipe["defaults"] = json!({ "club": "Tidewater a", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
+    recipe["source"] = json!("tidewater-old");
+    recipe["tables"][0]["columns"]["Since"] = json!("joined_on");
+    recipe["tables"][0]["columns"]["Kind"] = json!("status");
+    let tried = async |by: &Client| send(by, "POST", &format!("{path}/try"), recipe.clone(), None).await.body;
+    let (shown, kept) = (tried(&who).await, tried(&key).await);
+    assert!(shown["examples"].to_string().contains("Ada Mossa") && shown["unknown"][0]["value"] == "Mossa", "{shown}");
+    assert!(kept["unknown"][0]["field"] == "status" && !MARKS.iter().any(|m| kept.to_string().contains(m)), "{kept}");
+
+    recipe["tables"][0]["columns"].as_object_mut().unwrap().remove("Kind");
+    let saved = send(&key, "PUT", &path, recipe, None).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("Ada Mossa is on an earlier row too"), "{told}");
+    let reasons = String::from_utf8(key.get(&format!("/v1/imports/{id}/problems.csv")).await.bytes).unwrap();
+    assert!(reasons.contains("This row has another joining day."), "{reasons}");
+}
+
+/// Everything that says what somebody pays.
+async fn pays(w: &World) -> Vec<String> {
+    w.text(
+        "SELECT x FROM (SELECT concat_ws(' ', m.id, m.plan_id, p.billing_cadence, m.account_id, m.state, m.starts_on, m.ends_on, m.billed_through,
+             (SELECT string_agg(l.amount_minor || l.reason, ',') FROM memberships.membership_price_line l WHERE l.membership_id = m.id),
+             (SELECT string_agg(c.person_id::text, ',') FROM memberships.membership_person c WHERE c.membership_id = m.id),
+             (SELECT count(*) FROM memberships.membership_freeze f WHERE f.membership_id = m.id), (SELECT count(*) FROM memberships.brought_price b WHERE b.membership_id = m.id)) x
+           FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1
+         UNION ALL SELECT concat_ws(' ', s.membership_id, s.id) FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id WHERE m.club_id = $1
+         UNION ALL SELECT concat_ws(' ', t.account_id, t.token_ref, t.is_default) FROM billing.payment_method t JOIN billing.account a ON a.id = t.account_id WHERE a.club_id = $1
+         UNION ALL SELECT concat_ws(' ', a.id, sum(e.amount_minor)) FROM billing.account a JOIN billing.ledger_entry e ON e.account_id = a.id WHERE a.club_id = $1 GROUP BY a.id) y ORDER BY 1",
+    )
+    .await
+}
+
+const PARTS: &str = "id,membership_id,person_id,company_id,pays,amount,currency,percent\n";
+const FOR_A_PERSON: &str = "This changes what members pay at Tidewater a, where Harbor charges. A person has to look at it and load it.";
+const THE_FIRST_TIME: &str = "Nobody has said yet who charges the members at Tidewater a. Look at this and load it yourself the first time.";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let key = with_key(&w.app, ALL).await;
+    let is = || files(&[row("Ma0", before())], &[]);
+    let more = |name: &str, text: String| files(&[row("Ma0", before())], &[(name, text)]);
+    let (first, last) = month();
+    let was = pays(&w).await;
+    let all = [
+        ("price", with(is(), &[(MS, "129.00", "990.00")])),
+        ("end", with(is(), &[(MS, "state,", "state,ends_on,"), (MS, "active,", &format!("ended,{},", before()))])),
+        ("payer", with(is(), &[(MS, "Ca,Pa0", "Ca,N1")])),
+        ("billed further", with(is(), &[(MS, &before().to_string(), &last.to_string())])),
+        ("covered", with(is(), &[(MP, "Ma0,Pa0", "Ma0,K1")])),
+        ("cadence", with(is(), &[("plans.csv", "monthly", "yearly")])),
+        ("another one", files(&[row("Ma0", before()), Row { payer: "N1", person: "N1", ..row("Mx", before()) }], &[])),
+        ("one in place of it", files(&[row("Mx", before())], &[])),
+        ("freeze", more("freezes", format!("id,membership_id,starts_on,ends_on\nF1,Ma0,{first},{last}\n"))),
+        ("later price", more("price_changes", format!("id,membership_id,starts_on,amount,currency\nR1,Ma0,{first},0,USD\n"))),
+        ("balance", more("balances", format!("id,person_id,club_id,amount,currency,as_of\nB1,Pa0,Ca,500.00,USD,{}\n", before()))),
+        ("part of a bill", more("membership_payers", format!("{PARTS}S1,Ma0,N1,,amount,29.00,USD,\nS2,Ma0,Pa0,,rest,,,\n"))),
+        (
+            "card",
+            more(
+                "payment_methods",
+                "id,payer_person_id,club_id,provider,token_ref,kind,label,is_default\nTa0,Pa0,Ca,demo,tok_of_somebody_else,card,Visa ending 1111,true\n".into(),
+            ),
+        ),
+    ];
+    for (what, files) in all {
+        let (id, _) = sent(&w, &key, &files).await;
+        let path = format!("/v1/imports/{id}");
+        let asks = key.get(&path).await.body;
+        // An import never changes a card that Harbor charges, whoever loads it, so there is nothing to look at.
+        assert_eq!(asks["needs_person"], if what == "card" { json!([]) } else { json!(["Tidewater a"]) }, "{what}: {asks}");
+        let r = send(&key, "POST", &format!("{path}/load"), json!({}), None).await;
+        // Files with cards are refused to a key at every club, whoever charges there.
+        let (kind, why) = if what == "card" { ("forbidden", "Only a person who signed in can do this. A key cannot.") } else { ("needs_person", FOR_A_PERSON) };
+        assert_eq!((r.status, &r.body["type"], r.body["detail"].as_str()), (StatusCode::FORBIDDEN, &json!(kind), Some(why)), "{what}: {}", r.body);
+        // One that was let through all the same stops before its first row.
+        sqlx::query("UPDATE platform.import_batch SET state = 'loading' WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+        let held = key.get(&path).await.body;
+        if what == "card" {
+            let cards = held["counts"].as_array().unwrap().iter().find(|c| c["file"] == "payment_methods").unwrap();
+            assert_eq!((&held["state"], &cards["held"], &cards["created"], &cards["updated"]), (&json!("done"), &json!(1), &json!(0), &json!(0)), "{held}");
+            assert_eq!(pays(&w).await, was, "{what}");
+            continue;
+        }
+        assert_eq!((&held["state"], &held["held_why"], &held["rows_done"]), (&json!("ready"), &json!([FOR_A_PERSON]), &json!(0)), "{what}: {held}");
+        assert_eq!(pays(&w).await, was, "{what}");
+    }
+    // What changes nobody's bill comes in.
+    let (id, _) = sent(&w, &key, &with(is(), &[("people.csv", "Ben", "Benjamin")])).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    assert_eq!(key.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
+    assert_eq!(w.text("SELECT first_name FROM people.person WHERE first_name LIKE 'Benj%' AND $1::uuid IS NOT NULL").await, ["Benjamin"]);
+    assert_eq!(pays(&w).await, was);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_person_allows_the_files_they_saw(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let dearer = with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "139.00")]);
+    let (id, _) = sent(&w, &key, &dearer).await;
+    let (path, load) = (format!("/v1/imports/{id}"), format!("/v1/imports/{id}/load"));
+    let sum = yes_to_all(&w, &who, id).await["files_sum"].clone();
+    assert_eq!(send(&who, "POST", &load, json!({}), None).await.body["field"], "files_sum");
+    assert_eq!(send(&who, "POST", &load, json!({ "files_sum": "of other files" }), None).await.status, StatusCode::CONFLICT);
+    assert_eq!(send(&who, "POST", &load, json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
+    // The program swaps the files while the load waits its turn.
+    let good = w.app.files.get(&format!("imports/{id}/0")).await.unwrap().unwrap();
+    let swapped = zip_up(&with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "990.00")])).unwrap();
+    w.app.files.put(&format!("imports/{id}/0"), swapped).await.unwrap();
+    let was = pays(&w).await;
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    let stopped = who.get(&path).await.body;
+    assert_eq!((&stopped["state"], &stopped["rows_done"]), (&json!("failed"), &json!(0)), "{stopped}");
+    assert!(stopped["failure"].as_str().unwrap().contains("changed since they were checked"), "{stopped}");
+    assert_eq!(pays(&w).await, was);
+
+    w.app.files.put(&format!("imports/{id}/0"), good).await.unwrap();
+    assert_eq!(send(&who, "POST", &load, json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    let done = who.get(&path).await.body;
+    assert_eq!((&done["state"], done["allowed_by"].is_string()), (&json!("done"), true), "{done}");
+    // The next one is another one.
+    let next = with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "149.00")]);
+    let (next, _) = sent(&w, &key, &next).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{next}/load"), json!({}), None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(took(&w).await, 13_900);
+    let acts = w.text("SELECT action || ' ' || (actor ->> 'kind') FROM platform.audit_log WHERE action IN ('import.started', 'import.allowed', 'import.finished') AND subject_id = (SELECT id FROM platform.import_batch WHERE allowed_by IS NOT NULL AND started_by ->> 'kind' = 'key') AND $1::uuid IS NOT NULL ORDER BY 1").await;
+    assert_eq!(acts, ["import.allowed staff", "import.allowed staff", "import.finished staff", "import.started key"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_program_never_replaces_what_staff_changed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let key = with_key(&w.app, ALL).await;
+    let (id, _) = sent(&w, &key, &files(&[row("Ma0", before())], &[])).await;
+    let load = format!("/v1/imports/{id}/load");
+    assert_eq!(send(&key, "POST", &load, json!({ "overwrite": true }), None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(send(&key, "POST", &load, json!({}), None).await.status, StatusCode::ACCEPTED);
+}
+
+/// Says that these exports come again and again, and hands one over.
+async fn delivered(w: &World, who: &Client, files: &Folder) -> Value {
+    let zip = zip_up(files).unwrap();
+    let body = json!({ "files": [{ "name": "move.zip", "size": zip.len() }], "delivery": { "source": "old", "whole": true } });
+    let started = send(who, "POST", "/v1/imports", body, None).await;
+    assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
+    let id: Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
+    w.app.files.put(&format!("imports/{id}/0"), zip).await.unwrap();
+    assert_eq!(send(who, "POST", &format!("/v1/imports/{id}/check"), json!({}), None).await.status, StatusCode::ACCEPTED);
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    who.get(&format!("/v1/imports/{id}")).await.body
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_delivery_waits_for_a_person_where_harbor_charges(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let feed = json!({ "every_minutes": 1440, "full_every_days": 7, "shrink_percent": 50, "stopped": false });
+    let r = send(&who, "PUT", "/v1/feeds/old", feed, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let card = "id,payer_person_id,club_id,provider,token_ref,kind,label,is_default\nTa0,Pa0,Ca,demo,tok_good_a0,card,Visa ending 4242,true\n";
+    let is = || files(&[row("Ma0", before())], &[("payment_methods", card.into())]);
+    let priced = |to: &str| with(is(), &[(MS, "129.00", to)]);
+    let was = pays(&w).await;
+    // Nothing new, so nobody has to look.
+    let same = delivered(&w, &key, &is()).await;
+    assert_eq!(same["state"], "done", "{same}");
+    let held = delivered(&w, &key, &priced("139.00")).await;
+    assert_eq!((&held["state"], &held["held_why"]), (&json!("ready"), &json!([FOR_A_PERSON])), "{held}");
+    assert_eq!(pays(&w).await, was);
+    let id: Uuid = held["id"].as_str().unwrap().parse().unwrap();
+    yes_to_all(&w, &who, id).await;
+    let r = send(&who, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": held["files_sum"] }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
+    // Leave was given for that one, and not for those that come after it.
+    let was = pays(&w).await;
+    assert_eq!(delivered(&w, &key, &priced("149.00")).await["held_why"], json!([FOR_A_PERSON]));
+    assert_eq!(pays(&w).await, was);
+
+    // Where the other system charges, deliveries go on by themselves, until Harbor takes over.
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(delivered(&w, &key, &priced("159.00")).await["state"], "done");
+    assert_ne!(pays(&w).await, was);
+    let was = pays(&w).await;
+    let (id, _) = sent(&w, &key, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "169.00")])).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
+    sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    assert_eq!(key.get(&format!("/v1/imports/{id}")).await.body["held_why"], json!([FOR_A_PERSON]), "a switch in between counts");
+    assert_eq!(pays(&w).await, was);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_delivery_that_takes_a_price_back_waits_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let later = |rows: &str| files(&[row("Ma0", before())], &[("price_changes", format!("id,membership_id,starts_on,ends_on,amount,currency\n{rows}"))]);
+    let (a, b) = (month().1 + Days::new(1), month().1 + Months::new(6));
+    let one = |id: &str, on: NaiveDate| format!("{id},Ma0,{on},{on},99.00,USD\n");
+    load(&w, &later(&(one("R1", a) + &one("R2", b))), false).await;
+    let was = pays(&w).await;
+    let (id, _) = sent(&w, &key, &later(&one("R1", a))).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(pays(&w).await, was);
+    let sum = who.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    let load = async || {
+        assert_eq!(send(&who, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
+        crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    };
+    // Nobody said yes to what it takes back, so that price stays.
+    load().await;
+    assert_eq!(pays(&w).await, was);
+    let (id, _) = sent(&w, &who, &later(&one("R1", a))).await;
+    assert_eq!(asked(&yes_to_all(&w, &who, id).await).len(), 0);
+    loaded(&w, &who, id).await;
+    assert_ne!(pays(&w).await, was);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_delivery_that_takes_a_part_of_a_bill_back_waits_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let key = with_key(&w.app, ALL).await;
+    let shared = |parts: &str| files(&[row("Ma0", before())], &[("membership_payers", format!("{PARTS}{parts}"))]);
+    load(&w, &shared("S1,Ma0,N1,,amount,29.00,USD,\nS2,Ma0,Pa0,,rest,,,\n"), false).await;
+    let was = pays(&w).await;
+    let (id, _) = sent(&w, &key, &shared("S2,Ma0,Pa0,,rest,,,\n")).await;
+    let r = send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await;
+    assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::FORBIDDEN, Some(FOR_A_PERSON)), "{}", r.body);
+    assert_eq!(pays(&w).await, was);
+}
+
+/// Harbor is the one that bills them also while it waits.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_program_changes_nothing_while_credit_waits(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    load(&w, &files(&[row("Ma0", before())], &[]), true).await;
+    credit_waits(&w, true).await;
+    let dearer = with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "990.00")]);
+    let (id, _) = sent(&w, &key, &dearer).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::FORBIDDEN);
+    let (_, counts) = sent(&w, &who, &dearer).await;
+    assert_eq!(counts["waiting"][0]["differs"][0]["what"], "price", "{counts}");
+    let no = sqlx::query("UPDATE memberships.membership SET billed_through = NULL").execute(&w.pool).await.unwrap_err();
+    assert_eq!(no.as_database_error().unwrap().constraint(), Some("billed_days_stay"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_first_load_into_a_new_club_is_made_by_a_person(pool: PgPool) {
+    let app = app(pool.clone());
+    let w = World { app: app.clone(), pool, desk: with_person(&app, ALL).await, club: Uuid::nil(), accounts: Vec::new() };
+    let key = with_key(&app, ALL).await;
+    let (id, _) = sent(&w, &key, &files(&[row("Ma0", before())], &[])).await;
+    let r = send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await;
+    assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::FORBIDDEN, Some(THE_FIRST_TIME)), "{}", r.body);
+    assert_eq!(w.number("SELECT count(*) FROM platform.club WHERE $1::uuid IS NOT NULL").await, 0);
+    let import = w.get(&format!("/v1/imports/{id}")).await;
+    let of = import["preview"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").unwrap();
+    assert_eq!((&of["needs_person"], &of["nobody_said"]), (&json!(["Tidewater a"]), &json!(["Tidewater a"])), "{of}");
+    let sum = import["files_sum"].clone();
+    assert_eq!(send(&w.desk, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
+    crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
+    let allowed: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'import.allowed'").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(allowed["clubs"], json!(["Tidewater a"]), "{allowed}");
+    // Its old system goes on charging, so a program may keep it current.
+    let (id, _) = sent(&w, &key, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "139.00")])).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_keeps_a_billed_day(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let set = async |day: Option<NaiveDate>| sqlx::query("UPDATE memberships.membership SET billed_through = $1").bind(day).execute(&w.pool).await;
+    for day in [None, Some(before() - Days::new(1))] {
+        let no = set(day).await.unwrap_err();
+        assert_eq!(no.as_database_error().unwrap().constraint(), Some("billed_days_stay"));
+    }
+    set(Some(month().1)).await.unwrap();
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    set(Some(before())).await.unwrap();
+}
+
+// ------------------------------------------------------------ what files change of those Harbor charges
+
+/// Everything that waits in an import, whichever file it stands in.
+fn asked(import: &Value) -> Vec<Value> {
+    let from = if import["state"] == "done" { &import["counts"] } else { &import["preview"] };
+    let mut all: Vec<Value> = from.as_array().unwrap().iter().flat_map(|c| c["waiting"].as_array().unwrap().clone()).collect();
+    all.dedup_by(|a, b| a["number"] == b["number"]);
+    all
+}
+
+/// Says yes to all of it, and looks at the files again.
+async fn yes_to_all(w: &World, who: &Client, id: Uuid) -> Value {
+    let path = format!("/v1/imports/{id}");
+    let import = who.get(&path).await.body;
+    let choices: Vec<Value> = asked(&import).iter().map(|d| json!({ "number": d["number"], "other": d["other"], "same": false })).collect();
+    let r = send(who, "POST", &format!("{path}/arrivals"), json!({ "files_sum": import["files_sum"], "choices": choices }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    checked(w, who, id).await;
+    who.get(&path).await.body
+}
+
+/// A later file says something else of a membership that Harbor charges. Nothing changes before somebody says yes, and then exactly that does.
+async fn a_change_waits(pool: PgPool, what: &str, before_and_now: (&str, &str), changes: &[(&str, &str, &str)], more: &[(&str, String)]) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let both = |changes: &[(&str, &str, &str)]| {
+        with(with(files(&[row("Ma0", before())], more), &[("plans.csv", "One Club,monthly\n", "One Club,monthly\nLb,Two Clubs,monthly\n")]), changes)
+    };
+    let was = pays(&w).await;
+    let (id, _) = sent(&w, &who, &both(changes)).await;
+    let path = format!("/v1/imports/{id}");
+    let waits = asked(&who.get(&path).await.body);
+    assert_eq!(waits.len(), 1, "{waits:?}");
+    let d = &waits[0];
+    assert_eq!(d["differs"], json!([{ "what": what, "before": before_and_now.0, "now": before_and_now.1 }]), "{d}");
+    assert_eq!((&d["number"], &d["other"], &d["person"]), (&json!("Ma0"), &json!(null), &json!("Ada0 Mossa")), "{d}");
+    assert_eq!(d["was"], json!({ "amount_minor": MONTH, "currency": "USD", "cadence": "monthly" }), "{d}");
+    // The membership itself is in, so its payers are compared: the files and Harbor don't agree about them yet.
+    loaded_and(&w, &who, id, what != "shared").await;
+    assert_eq!(pays(&w).await, was, "nobody said yes");
+
+    let (id, _) = sent(&w, &who, &both(changes)).await;
+    assert_eq!(asked(&yes_to_all(&w, &who, id).await).len(), 0);
+    loaded(&w, &who, id).await;
+    assert_ne!(pays(&w).await, was);
+    // It is as the files have it now, so there is nothing to ask. The yes is used up, and the way back asks again.
+    let (id, _) = sent(&w, &who, &both(changes)).await;
+    assert_eq!(asked(&who.get(&format!("/v1/imports/{id}")).await.body).len(), 0);
+}
+
+macro_rules! waits_for_a_yes { ($($name:ident $what:expr, $sides:expr, [$($change:expr),*], $more:expr;)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { a_change_waits(pool, $what, $sides, &[$($change),*], $more).await }
+)* } }
+waits_for_a_yes! {
+    a_file_with_a_higher_price "price", ("129.00 USD", "1290.00 USD"), [(MS, "129.00", "1290.00")], &[];
+    a_file_with_a_lower_price "price", ("129.00 USD", "99.00 USD"), [(MS, "129.00", "99.00")], &[];
+    a_file_with_another_currency "price", ("129.00 USD", "129.00 EUR"), [(MS, "129.00,USD", "129.00,EUR")], &[];
+    a_file_with_another_cadence "cadence", ("monthly", "yearly"), [("plans.csv", "One Club,monthly", "One Club,yearly")], &[];
+    a_file_with_another_plan "plan", ("One Club", "Two Clubs"), [(MS, "Ma0,La", "Ma0,Lb")], &[];
+    a_file_with_another_payer "payer", ("Ada0 Mossa", "Di Reed"), [(MS, "Ca,Pa0", "Ca,N1")], &[];
+    a_file_with_another_first_day "starts_on", (&joined().to_string(), &(joined() + Months::new(1)).to_string()), [(MS, &format!("active,{}", joined()), &format!("active,{}", joined() + Months::new(1)))], &[];
+    a_file_with_another_last_billed_day "billed_through", (&before().to_string(), &month().1.to_string()), [(MS, &before().to_string(), &month().1.to_string())], &[];
+    a_file_with_a_later_price "later_prices", ("none", &format!("990.00 USD from {}", month().1 + Days::new(1))), [], &[("price_changes", format!("id,membership_id,starts_on,amount,currency\nR1,Ma0,{},990.00,USD\n", month().1 + Days::new(1)))];
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn until_somebody_says_yes_the_old_price_is_billed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let dearer = |to: &str| with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", to)]);
+    let (id, _) = sent(&w, &who, &dearer("139.00")).await;
+    yes_to_all(&w, &who, id).await;
+    // The yes was to 139.00. The next file comes before that one was loaded.
+    let (id, _) = sent(&w, &who, &dearer("1290.00")).await;
+    let d = &asked(&who.get(&format!("/v1/imports/{id}")).await.body)[0];
+    assert_eq!(d["changed"], json!([{ "what": "price", "before": "139.00 USD", "now": "1290.00 USD" }]), "{d}");
+    loaded(&w, &who, id).await;
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_counts_for_one_load(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let priced = |to: &str| with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", to)]);
+    for to in ["139.00", "129.00", "139.00"] {
+        let was = pays(&w).await;
+        let (id, _) = sent(&w, &who, &priced(to)).await;
+        assert_eq!(asked(&who.get(&format!("/v1/imports/{id}")).await.body).len(), 1, "{to}");
+        yes_to_all(&w, &who, id).await;
+        loaded(&w, &who, id).await;
+        assert_ne!(pays(&w).await, was, "{to}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_that_ended_is_not_charged_again_because_of_a_file(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let ended = with(files(&[row("Ma0", before())], &[]), &[(MS, "state,", "state,ends_on,"), (MS, "active,", &format!("ended,{},", before()))]);
+    // That it ends only makes Harbor charge less, so nobody is asked.
+    let (id, _) = sent(&w, &who, &ended).await;
+    assert_eq!(asked(&who.get(&format!("/v1/imports/{id}")).await.body).len(), 0);
+    loaded(&w, &who, id).await;
+    let (id, _) = sent(&w, &who, &files(&[row("Ma0", before())], &[])).await;
+    let d = asked(&who.get(&format!("/v1/imports/{id}")).await.body);
+    assert_eq!(d[0]["differs"][0]["what"], "ends_on", "{d:?}");
+    loaded(&w, &who, id).await;
+    assert_eq!(took(&w).await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn where_harbor_does_not_charge_the_files_are_followed_and_the_change_is_told(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let was = pays(&w).await;
+    let (id, _) = sent(&w, &who, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "1290.00")])).await;
+    let path = format!("/v1/imports/{id}");
+    assert_eq!(asked(&who.get(&path).await.body).len(), 0);
+    loaded(&w, &who, id).await;
+    assert_ne!(pays(&w).await, was);
+    let told = who.get(&format!("{path}/problems")).await.body;
+    let told: Vec<_> = told.as_array().unwrap().iter().filter(|p| p["old_id"] == "Ma0").collect();
+    assert_eq!((told.len(), &told[0]["severity"]), (1, &json!("warning")), "{told:?}");
+    assert!(told[0]["message"].as_str().unwrap().contains("the price was 129.00 USD and is 1290.00 USD now"), "{told:?}");
+}
+
+/// Di pays this of Ada's membership, in these words, and Ada the rest.
+fn parts(di: &str) -> (&'static str, String) {
+    ("membership_payers", format!("{PARTS}S1,Ma0,{di}\nS2,Ma0,Pa0,,rest,,,\n"))
+}
+
+const DI: &str = "N1,,amount,40.00,USD,";
+const PAYERS: &str = "membership_payers.csv";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_part_waits(pool: PgPool) {
+    a_change_waits(pool, "shared", ("nobody", "Di Reed 40.00 USD"), &[], &[parts(DI)]).await;
+}
+
+/// How much Di pays of Ada's membership, as an amount, in millionths and until when.
+async fn di_pays(w: &World) -> Vec<String> {
+    w.text("SELECT concat_ws(' ', p.first_name, s.amount_minor, a.currency, s.share_ppm, s.ends_on) FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN people.person p ON p.id = a.person_id WHERE a.club_id = $1 ORDER BY s.created_at, s.id").await
+}
+
+/// Di pays 40.00 of it, which a person said yes to.
+async fn shared(pool: PgPool) -> (World, Client) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let (id, _) = sent(&w, &who, &files(&[row("Ma0", before())], &[parts(DI)])).await;
+    yes_to_all(&w, &who, id).await;
+    loaded(&w, &who, id).await;
+    assert_eq!(di_pays(&w).await, ["Di 4000 USD"]);
+    (w, who)
+}
+
+/// The membership itself stays as it is, and only what Di pays is another thing in the next file.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_change_of_a_part_waits_for_a_yes_to_exactly_that(pool: PgPool) {
+    let (w, who) = shared(pool).await;
+    let until = month().1 + Months::new(2);
+    let mut was = ("Di 4000 USD".to_string(), "Di Reed 40.00 USD".to_string());
+    for (row_of, kept, words) in [
+        ("N1,,amount,50.00,USD,", "Di 5000 USD".to_string(), "Di Reed 50.00 USD".to_string()),
+        ("N1,,percent,,,33.3333", "Di USD 333333".into(), "Di Reed 33.3333%".into()),
+        ("K1,,percent,,,33.3333", "Ben USD 333333".into(), "Ben Mossa 33.3333%".into()),
+    ] {
+        let next = files(&[row("Ma0", before())], &[parts(row_of)]);
+        let (id, _) = sent(&w, &who, &next).await;
+        let d = asked(&who.get(&format!("/v1/imports/{id}")).await.body);
+        assert_eq!(d[0]["differs"], json!([{ "what": "shared", "before": was.1, "now": words }]), "{d:?}");
+        loaded_and(&w, &who, id, false).await;
+        assert_eq!(di_pays(&w).await, [was.0.clone()], "nobody said yes");
+
+        let (id, _) = sent(&w, &who, &next).await;
+        assert_eq!(asked(&yes_to_all(&w, &who, id).await).len(), 0);
+        // Another file than the one that was shown does not go by that yes.
+        let (other, _) = sent(&w, &who, &files(&[row("Ma0", before())], &[parts("N1,,amount,129.00,USD,")])).await;
+        assert_eq!(asked(&who.get(&format!("/v1/imports/{other}")).await.body).len(), 1);
+        loaded_and(&w, &who, other, false).await;
+        assert_eq!(di_pays(&w).await, [was.0.clone()]);
+
+        let (id, _) = sent(&w, &who, &next).await;
+        yes_to_all(&w, &who, id).await;
+        loaded(&w, &who, id).await;
+        assert_eq!(di_pays(&w).await, std::slice::from_ref(&kept));
+        was = (kept, words);
+    }
+    // The end of a part, and a part that is gone.
+    let header = PARTS.replace("percent", "percent,ends_on");
+    let ends = ("membership_payers", format!("{header}S1,Ma0,K1,,percent,,,33.3333,{until}\nS2,Ma0,Pa0,,rest,,,,\n"));
+    let alone = ("membership_payers", format!("{PARTS}S2,Ma0,Pa0,,rest,,,\n"));
+    // The first bill is the same with an end that is still to come.
+    for (next, kept, agrees) in [(ends, vec![format!("Ben USD 333333 {until}")], true), (alone, vec![], false)] {
+        let stood = di_pays(&w).await;
+        let next = files(&[row("Ma0", before())], &[next]);
+        let (id, _) = sent(&w, &who, &next).await;
+        loaded_and(&w, &who, id, agrees).await;
+        assert_eq!(di_pays(&w).await, stood, "nobody said yes");
+        let (id, _) = sent(&w, &who, &next).await;
+        assert_eq!(asked(&yes_to_all(&w, &who, id).await).len(), 0);
+        loaded(&w, &who, id).await;
+        assert_eq!(di_pays(&w).await, kept);
+    }
+    assert_eq!(took(&w).await, MONTH);
+}
+
+/// One yes is for the price and the part, and both are written by the same load, also when it is cut off after every file.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_and_a_part_are_written_together(pool: PgPool) {
+    let (w, who) = shared(pool).await;
+    let next = with(files(&[row("Ma0", before())], &[parts(DI)]), &[(MS, "129.00", "139.00"), (PAYERS, "40.00", "60.00")]);
+    let (id, _) = sent(&w, &who, &next).await;
+    yes_to_all(&w, &who, id).await;
+    let r = send(&who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    let program = crate::common::program(&w.app).await;
+    let price = "SELECT max(amount_minor)::bigint FROM memberships.membership_price_line l JOIN memberships.membership m ON m.id = l.membership_id WHERE m.club_id = $1";
+    let mut between = 0;
+    // Each turn writes a part of the files and stops.
+    while !harbor::imports::load(&program, id, Some(std::time::Instant::now())).await.unwrap() {
+        if w.number(price).await == 13_900 && di_pays(&w).await == ["Di 4000 USD"] {
+            between += 1;
+            assert!(harbor::imports::half_written(&mut w.pool.acquire().await.unwrap(), w.club).await.unwrap(), "nobody is billed in between");
+            let ask = json!({ "club_id": w.club, "month": month().0, "compare": false });
+            assert_eq!(w.ask("POST", "/v1/billing/runs", ask).await.status, StatusCode::CONFLICT);
+        }
+    }
+    assert_eq!(between, 1, "the load was cut off between the two");
+    assert_eq!((w.number(price).await, di_pays(&w).await), (13_900, vec!["Di 6000 USD".to_string()]));
+    assert_eq!(took(&w).await, 7_900, "Di has no way to pay, and owes 60.00");
+}
+
+/// A freeze that is new or longer makes Harbor charge less. One that loses days makes it charge more, so it waits.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_that_loses_days_waits(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let from = month().0 + Months::new(1);
+    let freeze = |from: NaiveDate, days: u64| {
+        files(&[row("Ma0", before())], &[("freezes", format!("id,membership_id,starts_on,ends_on\nF1,Ma0,{from},{}\n", from + Days::new(days)))])
+    };
+    let days = async || {
+        w.text("SELECT f.starts_on || ' ' || (f.ends_on - f.starts_on) FROM memberships.membership_freeze f JOIN memberships.membership m ON m.id = f.membership_id WHERE m.club_id = $1").await
+    };
+    for long in [10, 20] {
+        let (id, _) = sent(&w, &who, &freeze(from, long)).await;
+        assert_eq!(asked(&who.get(&format!("/v1/imports/{id}")).await.body).len(), 0, "new or longer");
+        loaded(&w, &who, id).await;
+        assert_eq!(days().await, [format!("{from} {long}")]);
+    }
+    for (begins, long) in [(from, 5), (from + Days::new(2), 3)] {
+        let was = days().await;
+        let (id, _) = sent(&w, &who, &freeze(begins, long)).await;
+        let d = asked(&who.get(&format!("/v1/imports/{id}")).await.body);
+        assert_eq!(d[0]["differs"][0]["what"], "freezes", "{d:?}");
+        loaded(&w, &who, id).await;
+        assert_eq!(days().await, was, "nobody said yes");
+        let (id, _) = sent(&w, &who, &freeze(begins, long)).await;
+        yes_to_all(&w, &who, id).await;
+        loaded(&w, &who, id).await;
+        assert_eq!(days().await, [format!("{begins} {long}")]);
+    }
+}
+
+/// A complete export without a freeze would have Harbor charge for its days. One that is over stays, and that is said.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_that_is_gone_waits(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let who = with_person(&w.app, ALL).await;
+    let (first, today) = (month().0, ago(0));
+    let over = (first - Months::new(3), first - Months::new(3) + Days::new(9));
+    let comes = (first + Months::new(1), first + Months::new(1) + Days::new(9));
+    let later = (first + Months::new(3), first + Months::new(3) + Days::new(9));
+    assert!(over.1 < today && today < comes.0);
+    let with_these = |all: &[(&str, (NaiveDate, NaiveDate))]| {
+        let rows: String = all.iter().map(|(id, (from, to))| format!("{id},Ma0,{from},{to}\n")).collect();
+        files(&[row("Ma0", before())], &[("freezes", format!("id,membership_id,starts_on,ends_on\n{rows}"))])
+    };
+    let here = async || {
+        w.text("SELECT string_agg(f.starts_on::text, ' ' ORDER BY f.starts_on) FROM memberships.membership_freeze f JOIN memberships.membership m ON m.id = f.membership_id WHERE m.club_id = $1").await
+    };
+    let (id, _) = sent(&w, &who, &with_these(&[("F1", over), ("F2", comes), ("F3", later)])).await;
+    loaded(&w, &who, id).await;
+    let all = here().await;
+    assert_eq!(all, [format!("{} {} {}", over.0, comes.0, later.0)]);
+
+    for again in [false, true] {
+        let (id, _) = sent(&w, &who, &with_these(&[("F3", later)])).await;
+        let d = asked(&who.get(&format!("/v1/imports/{id}")).await.body);
+        assert_eq!((d.len(), &d[0]["differs"]), (1, &json!([{ "what": "freezes", "before": format!("{} to {}", comes.0, comes.1), "now": "none" }])), "{d:?}");
+        let problems = who.get(&format!("/v1/imports/{id}/problems")).await.body;
+        let about = |key: &str| problems.as_array().unwrap().iter().filter(|p| p["old_id"] == key).map(|p| p["severity"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(about("F2"), ["refused"], "{problems}");
+        assert_eq!(about("F1"), if again { vec![] } else { vec!["warning"] }, "it is said once: {problems}");
+        loaded(&w, &who, id).await;
+        assert_eq!(here().await, all, "nobody said yes");
+    }
+    let (id, _) = sent(&w, &who, &with_these(&[("F3", later)])).await;
+    yes_to_all(&w, &who, id).await;
+    loaded(&w, &who, id).await;
+    assert_eq!(here().await, [format!("{} {}", over.0, later.0)]);
+}
+
+/// Another person on a membership whose price stays the same is no question of money.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_person_comes_in_without_a_question(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let more = with(files(&[row("Ma0", before())], &[]), &[(MP, "MPa0,Ma0,Pa0\n", "MPa0,Ma0,Pa0\nMPx,Ma0,N1\n")]);
+    load(&w, &more, true).await;
+    assert_eq!(
+        w.number("SELECT count(*) FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id WHERE m.club_id = $1").await,
+        2
+    );
+}
+
+/// A new membership shows who else pays for it, and a yes holds only for that.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_to_another_part(pool: PgPool) {
+    let di = ("membership_payers", format!("{PARTS}S1,Mx,K1,,amount,40.00,USD,\nS2,Mx,N1,,rest,,,\n"));
+    an_answer_for_something_else(pool, "shared", &[(PAYERS, "40.00", "90.00")], &[di]).await;
+}

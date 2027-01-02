@@ -8,7 +8,7 @@ also: settings activity room booking rule cancellation policy late fee qualifica
 
 # Set up classes, rooms and rules
 
-Do this once before you plan the first week. It is all under **Schedule**, **Set up**.
+Do this once before you plan the first week. It is all under **Settings**, **Schedule and booking**.
 
 ## Rooms
 
@@ -22,6 +22,7 @@ A rule says when people can book and what it costs to change one's mind. Several
 | --- | --- |
 | Who may book | Everybody, members, or only staff |
 | Opens, days before | How far ahead a class can be booked |
+| Plus hours before | On top of the days. With 1 day and 1 hour, booking for a class at 6:30 PM opens at 5:30 PM the day before |
 | Closes, minutes before | When booking stops |
 | Free to cancel, hours before | Until when a cancellation costs nothing |
 | Waitlist stops, minutes before | After this nobody is moved up by surprise |
@@ -30,16 +31,22 @@ A rule says when people can book and what it costs to change one's mind. Several
 
 A fee goes on the member's next bill.
 
+**Members** means people with an active membership whose plan opens the club on the day and at the time of the class. A membership of another club counts if its plan is good at every club. A membership that is frozen or has ended by the day of the class does not count. If the class is covered by packs, a pack is enough.
+
+![Three booking rules, with who may book, when booking opens and what it costs to cancel late](../images/booking-rules-wide-light.webp)
+
 ## Qualifications for coaches
 
 Add what a coach needs for a class, such as lifeguard. Harbor then offers cover only to coaches who have it, and asks for a reason when you choose somebody without it.
 
-## Classes
+## Class types
 
-1. Press **Add a class**.
+A class type says once what a class is, such as Ride 45. The calendar and the usual week use it.
+
+1. Press **Add a class type**.
 2. Give the name, the group, how long it takes and how many can come.
 3. Choose the booking rule, and what a coach needs.
-4. If only some memberships cover it, choose that. If there is an age, add it.
+4. If it takes a membership or a pack, choose **Classes** or **Coaching sessions** under **Covered by**. Every plan covers classes. A plan covers coaching sessions when **Coaching sessions are included** is ticked on it, under **Plans**. If there is an age, add it.
 
 If a class is different at one club, such as fewer places, fill in only what is different there.
 

@@ -4,7 +4,7 @@ Read and change people, memberships, classes, bookings and bills over HTTP. Requ
 
 ## Make a first call
 
-Make a key under **Settings**, **API keys**, and keep it with the address of your Harbor:
+Create a key under **Settings**, **API keys**, and save it with the address of your Harbor:
 
 ```sh
 export HARBOR=https://harbor.example.com
@@ -51,9 +51,9 @@ The response is a list:
 ]
 ```
 
-No Harbor of your own yet? The [Quickstart](../../docs/developers/first-call.md) uses the public demo and needs no key.
+Don't have your own Harbor yet? The [Quickstart](../../docs/developers/first-call.md) uses the public demo and needs no key.
 
-In every example `$HARBOR` is the address of your Harbor, `$HARBOR_KEY` is your key, and a name such as `$PERSON` is an id you have read before.
+In every example `$HARBOR` is the address of your Harbor, `$HARBOR_KEY` is your key, and a name such as `$PERSON` is an ID from an earlier request.
 
 <!-- parts -->
 

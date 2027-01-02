@@ -17,9 +17,9 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
-use crate::memberships;
+use crate::error::{Error, Problem, Result, Sent};
 use crate::schedule::{By, joining};
+use crate::{keeping, memberships};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Side {
@@ -111,6 +111,22 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         .collect();
     let twice = joining::look(db, keep.id, other.id).await?;
     stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
+    let papers = keeping::twice(db, keep.id, other.id).await?;
+    stops.extend(papers.stop.map(|(text, person)| MergeStop { text, person_id: Some(person), program_id: None }));
+    let asked: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT CASE WHEN $2 IN (person_id, payer_id, member_id) THEN $2 ELSE $1 END FROM platform.command
+         WHERE state IN ('held', 'saved', 'sent', 'not_known') AND (person_id IN ($1, $2) OR payer_id IN ($1, $2) OR member_id IN ($1, $2)) ORDER BY asked_at LIMIT 1",
+    )
+    .bind(keep.id)
+    .bind(other.id)
+    .fetch_optional(&mut *db)
+    .await?;
+    stops.extend(asked.map(|(person,)| MergeStop {
+        text: "A request about this person has no confirmed result in your current system yet. Wait for the result first.".into(),
+        person_id: Some(person),
+        program_id: None,
+    }));
+    let settles = [twice.settles, papers.settles].concat();
     let mut doubts = Vec::new();
     if let (Some(a), Some(b)) = (keep.birth_date, other.birth_date)
         && a != b
@@ -121,7 +137,7 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         doubts.push(format!("Their last names differ: {} and {}.", keep.last_name, other.last_name));
     }
     doubts.extend(twice.doubts);
-    Ok(Pair { keep, other, stops, settles: twice.settles, doubts })
+    Ok(Pair { keep, other, stops, settles, doubts })
 }
 
 /// Two records side by side, before they are made one.
@@ -160,8 +176,6 @@ const TAKE: &[&str] = &["first_name", "last_name", "preferred_name", "birth_date
 const BY_HAND: &[&str] = &[
     "people.person",
     "people.person_merge",
-    // A line in the audit log stays as it was written.
-    "platform.audit_private",
     "people.person_contact",
     "people.household_member",
     "people.relationship",
@@ -173,7 +187,7 @@ const BY_HAND: &[&str] = &[
 ];
 
 /// Every column anywhere that points at this table, so an area added later is never forgotten.
-async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
+pub(crate) async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT n.nspname || '.' || t.relname, a.attname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
@@ -217,11 +231,13 @@ async fn snapshot(db: &mut PgConnection, id: Uuid) -> Result<Value> {
     Ok(row)
 }
 
-/// Make two records one. Everything of the other record moves to this one, and its id goes on working.
+/// Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
 #[utoipa::path(post, path = "/v1/people/{id}/merge", operation_id = "mergePeople", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Merge,
     responses((status = 200, body = Merged), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Merge>) -> Result<Answer> {
+pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Merge>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let reason = body.reason.trim().to_string();
     if reason.is_empty() || reason.chars().count() > 500 {
@@ -242,6 +258,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     // Always locked in one order, so two merges of the same people wait and never lock up.
     let locked: Vec<(Uuid, i32)> =
         sqlx::query_as("SELECT id, version FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).fetch_all(&mut **tx).await?;
+    keeping::wait_for_wishes(tx, id, gone).await?;
     let both = pair(tx, id, gone).await?;
     let version = |p: Uuid| locked.iter().find(|l| l.0 == p).map(|l| l.1);
     if version(id) != Some(expected) || version(gone) != Some(body.other_version) {
@@ -297,7 +314,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (version,): (i32,) = sqlx::query_as(
         "UPDATE people.person k SET first_name = CASE WHEN $3 THEN g.first_name ELSE k.first_name END, last_name = CASE WHEN $4 THEN g.last_name ELSE k.last_name END,
            preferred_name = CASE WHEN $5 THEN g.preferred_name ELSE coalesce(k.preferred_name, g.preferred_name) END,
-           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
+           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, adult_said = coalesce(k.adult_said, g.adult_said), category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
            home_club_id = CASE WHEN $8 THEN g.home_club_id ELSE coalesce(k.home_club_id, g.home_club_id) END,
            joined_on = least(k.joined_on, g.joined_on), version = greatest(k.version, g.version) + 1, updated_at = now()
          FROM people.person g WHERE k.id = $1 AND g.id = $2 RETURNING k.version",
@@ -333,8 +350,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let other = format!("{} {}", both.other.first_name, both.other.last_name);
-    let after = json!({ "other": other, "reason": reason, "with_id": gone, "moved": moved, "settled": both.settles });
+    let says = format!("With a second record of {} {}.", both.other.first_name, both.other.last_name);
+    let after = json!({ "title": "Two records made one", "says": says, "reason": reason, "gone_id": gone, "moved": moved, "settled": both.settles });
     audit(tx, &actor, "person.merged", ("person", id), Some(id), None, Some(after)).await?;
     event(tx, &actor, "person.merged", ("person", id), version, json!({ "kept_id": id, "gone_id": gone })).await?;
     let answer = Answer::new(StatusCode::OK, version, &Merged { id, version, moved })?;
@@ -428,6 +445,7 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
     .fetch_all(&mut *db)
     .await?;
     let columns = pointing_at(db, "billing.account").await?;
+    let mut both = Vec::new();
     for (old, kept) in list {
         let Some(kept) = kept else {
             sqlx::query("UPDATE billing.account SET person_id = $1 WHERE id = $2").bind(id).bind(old).execute(&mut *db).await?;
@@ -439,6 +457,21 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
             .bind(old)
             .execute(&mut *db)
             .await?;
+        both.push((old, kept));
+    }
+    // One card can be at several clubs and never with two payers, so these change hands together.
+    let (old, kept): (Vec<Uuid>, Vec<Uuid>) = both.iter().copied().unzip();
+    let ways =
+        sqlx::query("UPDATE billing.payment_method m SET account_id = x.kept FROM unnest($1::uuid[], $2::uuid[]) x (old, kept) WHERE m.account_id = x.old")
+            .bind(old)
+            .bind(kept)
+            .execute(&mut *db)
+            .await?
+            .rows_affected();
+    if ways > 0 {
+        *moved.entry("billing.payment_method".into()).or_default() += ways;
+    }
+    for (old, kept) in both {
         for (table, column) in &columns {
             // The ledger is only added to, an opening balance belongs to its entry, and a billing run keeps who was in it.
             if !["billing.account", "billing.ledger_entry", "billing.opening_balance", "billing.run_item"].contains(&table.as_str()) {

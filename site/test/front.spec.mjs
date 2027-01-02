@@ -14,7 +14,12 @@ const look = async (page) => {
   await page.evaluate(() => document.fonts.ready);
   const pictures = await page.locator("img").evaluateAll((all) => all.filter((i) => i.checkVisibility()).map((i) => [i.currentSrc, getComputedStyle(i).filter, getComputedStyle(i).opacity].join(" ")));
   await page.locator("img").evaluateAll((all) => { for (const i of all) i.style.visibility = "hidden"; });
-  return { pictures, page: await page.screenshot({ fullPage: true }) };
+  // `fullPage` makes the window 1 pixel wide for a moment, and the pictures change to those of a phone. A window as high as the page keeps its width.
+  const { width, height } = page.viewportSize();
+  await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+  const shot = await page.screenshot();
+  await page.setViewportSize({ width, height });
+  return { pictures, page: shot };
 };
 
 test("the front page fits, is accessible and stands still at every width", async ({ page }) => {

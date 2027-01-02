@@ -7,18 +7,18 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{Days, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::sessions::{self, Assign, Make, SessionChange};
-use super::{By, Said, Site, begin, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
+use super::sessions::{self, Assign, Heard, Make, SessionChange};
+use super::{By, Said, Site, begin, bookings, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
 pub struct Pattern {
@@ -64,7 +64,7 @@ pub struct Gap {
 const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, a.name) AS name, p.club_id, p.space_id, sp.name AS space, p.offering_id, p.part_id, p.weekdays,
      to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.publishes, p.makes, p.made_through, p.version,
      (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason) ORDER BY s.role = 'assistant', i.name)
+     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason, 'away', false) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
      coalesce((SELECT jsonb_agg(jsonb_build_object('on_date', g.on_date, 'why', g.why) ORDER BY g.on_date) FROM bookings.pattern_gap g
        WHERE g.pattern_id = p.id AND g.on_date >= platform.today(p.club_id) AND (p.ends_on IS NULL OR g.on_date <= p.ends_on)
@@ -261,8 +261,9 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
         let ends = starts + chrono::Duration::minutes(p.minutes.into());
         let mut without = None;
         // The session matters more than who was meant to teach it. It is made, and shows up as needing someone.
+        // Whoever is away stays on it, so that it is theirs again when they come back sooner.
         for a in &staff {
-            let busy = sessions::instructor_busy(tx, site, a.instructor_id, starts, ends, Uuid::nil()).await?;
+            let busy = sessions::instructor_busy(tx, site, a.instructor_id, (starts, ends), Uuid::nil(), true).await?;
             let unfit = match &a.reason {
                 Some(_) => None,
                 None => instructors::not_qualified(tx, a.instructor_id, p.activity_id, site.id, date).await?,
@@ -300,7 +301,7 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
 
 /// Keeps every pattern the asked number of weeks ahead. The one waiting longest goes first.
 pub async fn extend_all(app: &App, deadline: Option<Instant>) -> Result<bool> {
-    let actor = By::from(json!({ "kind": "harbor", "name": "Harbor" }));
+    let actor = By::from(json!({ "kind": "system", "name": "Harbor" }));
     let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT id, club_id FROM bookings.pattern WHERE makes AND (ends_on IS NULL OR (ends_on >= platform.today(club_id) AND made_through IS DISTINCT FROM ends_on)
            OR EXISTS (SELECT 1 FROM bookings.pattern_gap g WHERE g.pattern_id = pattern.id AND g.on_date >= platform.today(pattern.club_id)))
@@ -330,7 +331,9 @@ pub async fn extend_all(app: &App, deadline: Option<Instant>) -> Result<bool> {
 /// Add a weekly pattern and its first sessions. With `dry_run` nothing is saved.
 #[utoipa::path(post, path = "/v1/schedule/patterns", operation_id = "addPattern", tag = "Schedule", request_body = NewPattern,
     responses((status = 200, description = "What it would do", body = PatternResult), (status = 201, body = PatternResult), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, mut headers: HeaderMap, Json(body): Json<NewPattern>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, mut headers: HeaderMap, body: Sent<NewPattern>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     if body.dry_run {
         headers.remove("idempotency-key");
@@ -365,6 +368,9 @@ pub struct PatternChange {
     pub weeks_ahead: Option<i32>,
     pub publishes: Option<bool>,
     pub staff: Option<Vec<Assign>>,
+    /// Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message
+    /// about all its sessions. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -387,15 +393,15 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
 /// Change a pattern and the sessions it made from a day on. Needs `If-Match`. Everyone booked is told. Nothing changes if any session cannot move.
 #[utoipa::path(patch, path = "/v1/schedule/patterns/{id}", operation_id = "changePattern", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PatternChange,
     responses((status = 200, body = PatternResult), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, body: Sent<PatternChange>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     if body.dry_run {
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/patterns/{id} {expected}"));
-    let (tx, mut actor) = (&mut change.tx, By::from(caller.actor()));
-    actor.part_of = Some(Uuid::now_v7());
+    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (site, before) = held(tx, &caller, id, body.staff.as_deref()).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -432,11 +438,14 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         set_staff(tx, id, staff).await?;
     }
     let from = body.from.max(time::today(site.zone));
+    let actor = actor.at_once(Uuid::now_v7());
+    let part_of = (body.tell_coaches == Some(true)).then(Uuid::now_v7);
+    let heard = part_of.map(|set| Heard { part_of: Some(set) });
     let mut out = PatternResult::default();
     for (session, date) in upcoming(tx, id, from).await? {
         let s = sessions::held(tx, &actor, session).await?;
         if !days.contains(&time::weekday(date)) {
-            sessions::call_off(tx, &actor, &s, "The weekly schedule changed.").await?;
+            sessions::call_off(tx, &actor, &s, "The weekly schedule changed.", heard).await?;
             out.cancelled += 1;
             out.booked += i64::from(s.taken + s.waiting);
             continue;
@@ -447,15 +456,12 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             space_id: body.space_id.clone(),
             capacity: body.capacity.is_some().then_some(capacity),
             staff: body.staff.clone(),
+            tell_coaches: body.tell_coaches,
+            part_of,
             ..Default::default()
         };
         // Said with its date, so it is clear which week is in the way.
-        let now = sessions::alter(tx, &actor, &site, &s, &c, false).await?;
-        let (old, mut new) = super::differences(&s, &now)?;
-        if new != json!({}) {
-            (new["called"], new["was_on"], new["part_of"]) = (json!(s.name), json!(s.starts_local), json!(actor.part_of));
-            audit(tx, &actor, "session.changed", ("session", session), None, Some(old), Some(new)).await?;
-        }
+        sessions::alter(tx, &actor, &site, &s, &c, false).await?;
         out.changed += 1;
         out.booked += i64::from(s.taken + s.waiting);
     }
@@ -464,15 +470,48 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
-    let (old, mut new) = super::differences(&before, &after)?;
-    new["part_of"] = json!(actor.part_of);
-    new["count"] = json!(out.changed + out.cancelled);
+    bookings::tell_together(tx, &actor, true).await?;
+    if let Some(part_of) = part_of {
+        tell_coaches(tx, &actor, &before, &after, &out, from, part_of).await?;
+    }
+    let (old, new) = super::differences(&before, &after)?;
     audit(tx, &actor, "pattern.changed", ("pattern", id), None, Some(old), Some(new)).await?;
     event(tx, &actor, "pattern.updated", ("pattern", id), after.version, json!({ "club_id": site.id, "from": from })).await?;
     let version = after.version;
     out.pattern = Some(after);
     let answer = Answer::new(StatusCode::OK, version, &out)?;
     change.finish(&app, answer).await
+}
+
+/// Ends the set of a change to a whole pattern. On another day of the week its sessions are new ones. Whoever is new on it hears of those as well,
+/// and whoever stays on it hears of all that there are now.
+async fn tell_coaches(tx: &mut PgConnection, actor: &By, before: &Pattern, after: &Pattern, out: &PatternResult, from: NaiveDate, part_of: Uuid) -> Result<()> {
+    let on = |p: &Pattern, who: Uuid| p.staff.iter().any(|t| t.instructor_id == who);
+    let made: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM bookings.session WHERE pattern_id = $1 AND pattern_date = ANY($2) ORDER BY id")
+        .bind(after.id)
+        .bind(&out.made)
+        .fetch_all(&mut *tx)
+        .await?;
+    for id in made {
+        let s = sessions::one(tx, id).await?;
+        let staff: Vec<Assign> = s.staff.iter().map(|t| Assign { instructor_id: t.instructor_id, role: Some(t.role.clone()), reason: None }).collect();
+        let new = staff.iter().filter(|a| !on(before, a.instructor_id)).collect();
+        sessions::say_who_teaches(tx, actor, &s, new, &[], None, Some(part_of)).await?;
+    }
+    let place = |p: &Pattern| (p.weekdays.clone(), p.at_time.clone(), p.minutes, p.space_id);
+    let moved: Vec<Uuid> = after.staff.iter().map(|t| t.instructor_id).filter(|w| place(before) != place(after) && on(before, *w)).collect();
+    let count = out.changed + out.cancelled + out.made.len() as i64;
+    end_set(tx, actor, after, part_of, json!({ "from": from, "moved": moved, "count": count })).await
+}
+
+/// The last event of a change to a whole pattern. Coaches are told from this one.
+async fn end_set(tx: &mut PgConnection, actor: &By, p: &Pattern, part_of: Uuid, mut data: Value) -> Result<()> {
+    if data["count"] == 0 {
+        return Ok(());
+    }
+    data["part_of"] = json!(part_of);
+    data["pattern_id"] = json!(p.id);
+    event(tx, actor, "cover.settled", ("settling", part_of), 1, data).await
 }
 
 /// Sessions of a pattern still to come from a day on, that nobody changed on their own.
@@ -492,6 +531,8 @@ pub struct PatternEnd {
     pub last_day: NaiveDate,
     /// Told to everyone booked after it.
     pub reason: String,
+    /// Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -499,15 +540,15 @@ pub struct PatternEnd {
 /// End a pattern. Its sessions after the last day are cancelled.
 #[utoipa::path(post, path = "/v1/schedule/patterns/{id}/end", operation_id = "endPattern", tag = "Schedule", params(("id" = Uuid, Path)), request_body = PatternEnd,
     responses((status = 200, body = PatternResult), (status = 422, body = Problem)))]
-pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternEnd>) -> Result<Answer> {
+pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, body: Sent<PatternEnd>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let reason = filled("reason", &body.reason)?;
     if body.dry_run {
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/patterns/{id}/end"));
-    let (tx, mut actor) = (&mut change.tx, By::from(caller.actor()));
-    actor.part_of = Some(Uuid::now_v7());
+    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (site, before) = held(tx, &caller, id, None).await?;
     if body.last_day < before.starts_on {
         return Err(Error::invalid("last_day", "This is before the pattern began."));
@@ -517,10 +558,12 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         .bind(body.last_day)
         .execute(&mut **tx)
         .await?;
+    let actor = actor.at_once(Uuid::now_v7());
+    let part_of = (body.tell_coaches == Some(true)).then(Uuid::now_v7);
     let mut out = PatternResult::default();
     for (session, _) in upcoming(tx, id, body.last_day + Days::new(1)).await? {
         let s = sessions::held(tx, &actor, session).await?;
-        sessions::call_off(tx, &actor, &s, &reason).await?;
+        sessions::call_off(tx, &actor, &s, &reason, part_of.map(|set| Heard { part_of: Some(set) })).await?;
         out.cancelled += 1;
         out.booked += i64::from(s.taken + s.waiting);
     }
@@ -528,7 +571,11 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
-    let about = json!({ "name": after.name, "last_day": body.last_day, "reason": reason, "count": out.cancelled, "part_of": actor.part_of });
+    bookings::tell_together(tx, &actor, true).await?;
+    if let Some(part_of) = part_of {
+        end_set(tx, &actor, &after, part_of, json!({ "count": out.cancelled })).await?;
+    }
+    let about = json!({ "name": after.name, "last_day": body.last_day, "reason": reason, "cancelled": out.cancelled });
     audit(tx, &actor, "pattern.ended", ("pattern", id), None, None, Some(about)).await?;
     event(tx, &actor, "pattern.ended", ("pattern", id), after.version, json!({ "club_id": site.id, "last_day": body.last_day })).await?;
     let version = after.version;

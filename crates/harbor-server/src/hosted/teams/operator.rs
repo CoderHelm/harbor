@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{FromRow, Postgres, Transaction};
+use sqlx::FromRow;
 use uuid::Uuid;
 
 use super::copies::{Copied, Restored};
@@ -174,7 +174,7 @@ impl Teams {
         Ok(Told::Asked { restore })
     }
 
-    async fn turn_to(self: &Arc<Self>, team: String, by: String, from: &str, to: &'static str) -> Result<Told> {
+    async fn turn_to(&self, team: String, by: String, from: &str, to: &'static str) -> Result<Told> {
         let mut tx = self.main().begin().await?;
         let id: Option<(Uuid,)> = sqlx::query_as(
             "UPDATE platform.team SET state = $3, closed_at = CASE WHEN $3 = 'closed' THEN now() END, ends_at = NULL, ended_by = NULL,
@@ -187,22 +187,8 @@ impl Teams {
         .await?;
         let (id,) = id.ok_or_else(|| Error::conflict(format!("There is no team {team} that is {from}.")))?;
         write_down(&mut tx, id, &by, to).await?;
-        // A team whose database does not answer can still be closed. Then only the list of this server says so.
-        let line = self.line(id, &by, if to == "closed" { "team.closed" } else { "team.opened" }).await;
         tx.commit().await?;
-        match line {
-            Ok(line) => line.commit().await?,
-            Err(e) => tracing::error!(team, error = %e, "the team cannot read who closed or opened it"),
-        }
         Ok(Told::Done { team, state: to })
-    }
-
-    /// A line for the activity of the team, to be saved once the change is.
-    async fn line(self: &Arc<Self>, id: Uuid, by: &str, action: &str) -> Result<Transaction<'static, Postgres>> {
-        let team = self.known(id).await?.map(|row| self.team(row)).transpose()?.flatten().ok_or_else(|| Error::not_found("team"))?;
-        let mut tx = self.app(team).await?.pool.begin().await?;
-        audit(&mut tx, &json!({ "kind": "harbor", "name": help::NAME }), action, ("team", id), None, None, Some(json!({ "by": by }))).await?;
-        Ok(tx)
     }
 
     async fn help_link(self: &Arc<Self>, address: &str, by: &str) -> Result<Told> {
@@ -223,7 +209,7 @@ impl Teams {
     }
 }
 
-pub(super) async fn write_down(db: &mut sqlx::PgConnection, team: Uuid, by: &str, did: &str) -> Result<()> {
+async fn write_down(db: &mut sqlx::PgConnection, team: Uuid, by: &str, did: &str) -> Result<()> {
     if by.trim().is_empty() {
         return Err(Error::invalid("by", "Say who does this."));
     }

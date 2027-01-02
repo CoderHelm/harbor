@@ -18,7 +18,7 @@ use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// The question about a payment at a reader.
 pub(crate) async fn at(tx: &mut PgConnection, terminal: Uuid, pay: &Pay) -> Result<AtDesk> {
@@ -50,7 +50,7 @@ pub struct Terminal {
 /// The card readers of a club.
 #[utoipa::path(get, path = "/v1/clubs/{id}/terminals", operation_id = "listTerminals", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = [Terminal])))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Terminal>>> {
-    caller.need_at("billing.read", id)?;
+    caller.need_at("accounts.read", id)?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, provider_account_id, device, name, created_at FROM billing.terminal WHERE club_id = $1 AND ended_at IS NULL ORDER BY name, id",
@@ -71,8 +71,9 @@ pub struct NewTerminal {
 /// Add a card reader.
 #[utoipa::path(post, path = "/v1/clubs/{id}/terminals", operation_id = "addTerminal", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewTerminal,
     responses((status = 201, body = Terminal), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTerminal>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewTerminal>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
+    let Json(body) = body?;
     let (device, name) = (body.device.trim(), body.name.trim());
     if !(3..=60).contains(&device.len()) || !device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(Error::invalid("device", "Write it as the provider does, with letters, digits and a hyphen."));
@@ -125,9 +126,9 @@ pub struct DeskPayment {
     pub amount_minor: i64,
     /// The bill it is for. The oldest ones when left out.
     pub invoice_id: Option<Uuid>,
-    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
     pub owed_minor: Option<i64>,
-    /// Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice.
+    /// Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count.
     #[serde(default)]
     pub again: bool,
     /// Take more than they owe. The rest becomes account credit.
@@ -135,11 +136,13 @@ pub struct DeskPayment {
     pub more_than_owed: bool,
 }
 
-/// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+/// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
 #[utoipa::path(post, path = "/v1/terminals/{id}/payments", operation_id = "payAtTerminal", tag = "Billing", params(("id" = Uuid, Path)), request_body = DeskPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DeskPayment>) -> Result<Answer> {
+pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<DeskPayment>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if body.amount_minor <= 0 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
@@ -162,9 +165,8 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let actor = caller.actor();
     let at = settings::club(tx, club).await?;
-    if body.invoice_id.is_none() {
-        payments::as_seen(tx, &payer, &payments::Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
-    }
+    let meant = payments::Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again };
+    payments::as_seen(tx, &payer, &meant).await?;
     payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;
     let payment = Uuid::now_v7();

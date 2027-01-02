@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, club, membership, month, send, world};
+use billing_help::{World, club, membership, month, on, send, world};
 use common::{app, with_key, with_person};
 use harbor::billing::{debts, payments, runs, stops};
 use serde_json::json;
@@ -22,19 +22,26 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
     for n in 1.. {
         let w = club(app.clone(), &format!("k{n}x"), EVERYONE).await;
         let run = w.started().await;
-        let finished = stops::run(n, runs::bill(&app, run, None)).await;
-        if finished.is_none() {
-            steps += 1;
-            // Killed once more while it picks up the pieces, and then left to finish.
-            let again = stops::run(1 + n % 7, runs::bill(&app, run, None)).await;
-            if again.is_none() {
-                assert!(runs::bill(&app, run, None).await.unwrap());
+        // Killed once more while it picks up the pieces, and then left to finish.
+        let mut said = Vec::new();
+        for after in [n, 1 + n % 7, usize::MAX] {
+            let went = stops::run(after, runs::bill(&crate::common::program(&app).await, run, None)).await;
+            said.push(went.map(|went| went.map_err(|e| format!("{e:?}"))));
+            if said.last().unwrap().is_some() {
+                break;
             }
+            w.nobody_at_a_run().await;
         }
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        let finished = said[0].is_some();
+        steps += usize::from(!finished);
+        // A try that gave up says so on the run, and the regular work would go on with it later. Here nothing is in the way of any try.
+        assert_eq!(said.last().unwrap(), &Some(Ok(true)), "stop {n}: what each try answered: {said:?}");
+        let failure = w.text("SELECT concat_ws(': ', state, failure) FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "stop {n}: a try gave up, {failure:?}: {said:?}");
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         // A charge that was saved just before the end leaves only now, and its answer can get lost as well.
         assert!(nobody_is_charged_beside_an_open_payment(&w).await, "stop {n}: {:?}", stands(&w).await);
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
 
         w.sound().await;
         assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await, 6, "stop {n}: one invoice each");
@@ -63,7 +70,7 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
             0,
             "stop {n}: nothing is left open"
         );
-        if finished.is_some() {
+        if finished {
             break;
         }
     }
@@ -84,7 +91,7 @@ async fn nobody_is_charged_beside_an_open_payment(w: &World) -> bool {
     let taken = w.provider_took().await;
     let open = "SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown')";
     let (tries, before) = (w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await, w.number(open).await);
-    debts::daily(&w.app, w.club).await.unwrap();
+    debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
     before == w.number(open).await && taken == w.provider_took().await && tries == w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await
 }
 
@@ -94,14 +101,17 @@ async fn a_charge_that_first_leaves_after_the_run_is_taken_once(pool: PgPool) {
     for n in 1.. {
         let w = club(app.clone(), &format!("s{n}x"), &["timeout"]).await;
         let run = w.started().await;
-        assert!(stops::run(n, runs::bill(&app, run, None)).await.is_none(), "it is killed between saving a charge and asking for it");
+        assert!(
+            stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none(),
+            "it is killed between saving a charge and asking for it"
+        );
         if w.text("SELECT state FROM billing.payment WHERE club_id = $1").await != ["sent"] {
             continue;
         }
         assert_eq!(w.provider_took().await, 0);
 
         // Now it leaves for the first time, and the answer gets lost.
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         assert_eq!((w.text("SELECT state FROM billing.payment WHERE club_id = $1").await, w.provider_took().await), (vec!["unknown".to_string()], PRICE));
         // The days on which a debt is tried again go by, and the run is picked up once more.
         for days in [3, 7, 14] {
@@ -111,11 +121,11 @@ async fn a_charge_that_first_leaves_after_the_run_is_taken_once(pool: PgPool) {
         }
         assert_eq!((w.owes(0).await, w.provider_took().await), (PRICE, PRICE), "it is held, not owed and tried again");
 
-        payments::loose_ends(&app, w.club, None).await.unwrap();
-        assert!(runs::bill(&app, run, None).await.unwrap());
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
+        assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
         assert_eq!(w.text("SELECT state FROM billing.payment WHERE club_id = $1").await, ["paid"], "{:?}", stands(&w).await);
         assert_eq!(w.text("SELECT state FROM billing.run WHERE club_id = $1").await, ["done"]);
-        debts::daily(&app, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&app).await, w.club).await.unwrap();
         assert_eq!((w.owes(0).await, w.provider_took().await), (0, PRICE));
         w.sound().await;
         break;
@@ -134,9 +144,9 @@ async fn a_preview_killed_halfway_starts_over(pool: PgPool) {
             .execute(&w.pool)
             .await
             .unwrap();
-        assert!(stops::run(n, runs::preview(&app, run)).await.is_none());
+        assert!(stops::run(n, runs::preview(&crate::common::program(&app).await, run)).await.is_none());
         assert_eq!(w.number("SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1").await, 0);
-        runs::preview(&app, run).await.unwrap();
+        runs::preview(&crate::common::program(&app).await, run).await.unwrap();
         assert_eq!(w.text("SELECT state FROM billing.run WHERE club_id = $1").await, ["ready"]);
         assert_eq!(w.number("SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1").await, 2);
     }
@@ -150,13 +160,13 @@ async fn many_workers_on_one_run_charge_nobody_twice(pool: PgPool) {
     let workers: Vec<_> = (0..4)
         .map(|_| {
             let app = app.clone();
-            tokio::spawn(async move { runs::bill(&app, run, None).await })
+            tokio::spawn(async move { runs::bill(&crate::common::program(&app).await, run, None).await })
         })
         .collect();
     for worker in workers {
         assert!(worker.await.unwrap().unwrap());
     }
-    payments::loose_ends(&app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     w.sound().await;
     assert_eq!(w.provider_took().await, PRICE * 20);
     assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await, 20);
@@ -172,7 +182,7 @@ async fn two_people_starting_at_once_start_one_run(pool: PgPool) {
     assert_eq!((a.status, b.status), (StatusCode::ACCEPTED, StatusCode::ACCEPTED));
     assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND state = 'previewing'").await, 1);
     for r in [&a, &b] {
-        runs::preview(&w.app, r.body["id"].as_str().unwrap().parse().unwrap()).await.unwrap();
+        runs::preview(&crate::common::program(&w.app).await, r.body["id"].as_str().unwrap().parse().unwrap()).await.unwrap();
     }
     let run = w.get(&format!("/v1/billing/runs?club_id={}", w.club)).await[0].clone();
     let (path, version) = (format!("/v1/billing/runs/{}", run["id"].as_str().unwrap()), run["version"].as_i64());
@@ -181,7 +191,7 @@ async fn two_people_starting_at_once_start_one_run(pool: PgPool) {
     let mut both = [a.status, b.status];
     both.sort_unstable();
     assert_eq!(both, [StatusCode::OK, StatusCode::PRECONDITION_FAILED]);
-    assert!(runs::bill(&w.app, run["id"].as_str().unwrap().parse().unwrap(), None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run["id"].as_str().unwrap().parse().unwrap(), None).await.unwrap());
     assert_eq!(w.provider_took().await, PRICE * 2);
 
     // The same month again finds nothing left to bill.
@@ -200,7 +210,7 @@ async fn a_paused_run_bills_nobody_until_it_goes_on(pool: PgPool) {
     let version = w.get(&path).await["version"].as_i64();
     let r = send(&w.desk, "POST", &path, json!({ "action": "pause" }), version).await;
     assert_eq!((r.status, r.body["state"].as_str()), (StatusCode::OK, Some("paused")));
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!((w.provider_took().await, w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await), (0, 0));
 
     // A paused run keeps its place, so nobody can look at another month meanwhile.
@@ -208,7 +218,7 @@ async fn a_paused_run_bills_nobody_until_it_goes_on(pool: PgPool) {
     assert_eq!(r.status, StatusCode::CONFLICT);
     let r = send(&w.desk, "POST", &path, json!({ "action": "resume" }), r_version(&w, &path).await).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!(w.provider_took().await, PRICE * 2);
     assert_eq!(w.get(&path).await["state"], "done");
     w.sound().await;
@@ -223,10 +233,17 @@ async fn out_of_time_a_run_says_so_and_goes_on_later(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["good", "good"]).await;
     let run = w.started().await;
-    assert!(!runs::bill(&app, run, Some(std::time::Instant::now())).await.unwrap());
+    assert!(!runs::bill(&crate::common::program(&app).await, run, Some(std::time::Instant::now())).await.unwrap());
     assert_eq!(w.provider_took().await, 0);
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    // One that never goes on is noticed, and one that has only just stopped is not.
+    assert_eq!(harbor::watch::overdue(&crate::common::program(&app).await).await.unwrap(), []);
+    for table in ["run", "run_item"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE billing.{table} SET updated_at = now() - interval '3 hours'"))).execute(&w.pool).await.unwrap();
+    }
+    assert_eq!(harbor::watch::overdue(&crate::common::program(&app).await).await.unwrap(), [("billing_stopped", 1)]);
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!(w.provider_took().await, PRICE * 2);
+    assert_eq!(harbor::watch::overdue(&crate::common::program(&app).await).await.unwrap(), []);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -248,7 +265,7 @@ async fn what_changed_after_the_preview_is_held_and_not_billed(pool: PgPool) {
         .execute(&w.pool)
         .await
         .unwrap();
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!(
         w.text("SELECT i.state FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 ORDER BY i.state").await,
         ["gone", "held", "paid"]
@@ -261,6 +278,7 @@ async fn what_changed_after_the_preview_is_held_and_not_billed(pool: PgPool) {
 async fn the_preview_explains_every_cent_of_the_change(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "", "good"]).await;
     let (first, last) = month();
+    w.let_days_go_back().await;
     // One is frozen for the first half of the month, one has a new price, and one began this month.
     let half = first + chrono::Days::new(14);
     let membership = "(SELECT id FROM memberships.membership WHERE account_id = $1)";
@@ -402,6 +420,7 @@ async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     assert!(sqlx::query(copy).execute(&w.pool).await.unwrap_err().to_string().contains("without saving the days"));
 
     // Even when the date on the membership is lost, nothing is billed again.
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $1").bind(first - chrono::Days::new(1)).execute(&w.pool).await.unwrap();
     let again = w.looked(false).await;
     assert_eq!(w.get(&format!("/v1/billing/runs/{again}")).await["total_minor"], 0);
@@ -467,7 +486,7 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     w.sound().await;
 
     let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
@@ -550,6 +569,8 @@ async fn a_run_waits_for_somebody_else_to_approve_it(pool: PgPool) {
     assert_eq!(send(&w.desk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN, "not by whoever worked it out");
     let clerk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&clerk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN);
+    let (run, me) = (w.get(&path).await, w.desk.get("/v1/session").await.body);
+    assert_eq!((&run["worked_out_by"], &run["worked_out_by_id"]), (&me["name"], &me["id"]));
     // The database holds it too.
     assert!(sqlx::query("UPDATE billing.run SET state = 'running'").execute(&w.pool).await.is_err());
     let finance = with_person(&w.app, billing_help::EVERYTHING).await;
@@ -567,15 +588,72 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     let r = send(&w.desk, "POST", &path, json!({ "action": "start", "first": 2 }), r_version(&w, &path).await).await;
     assert_eq!((r.status, r.body["first_only"].as_bool()), (StatusCode::OK, Some(true)), "{}", r.body);
     // Cut off in the first group, and picked up again.
-    assert!(stops::run(4, runs::bill(&app, run, None)).await.is_none());
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(stops::run(4, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
+    w.nobody_at_a_run().await;
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!((w.provider_took().await, w.get(&path).await["state"].as_str()), (PRICE * 2, Some("paused")));
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!(w.provider_took().await, PRICE * 2, "nobody else is billed until somebody says so");
     let r = send(&w.desk, "POST", &path, json!({ "action": "resume" }), r_version(&w, &path).await).await;
     assert_eq!(r.status, StatusCode::OK);
-    assert!(runs::bill(&app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     let done = w.get(&path).await;
     assert_eq!((w.provider_took().await, done["state"].as_str(), done["left_over"].as_i64()), (PRICE * 6, Some("done"), Some(0)));
     w.sound().await;
+}
+
+/// Somebody who joins in the middle of a month is told days, tax and a sum, and the bill has the same three.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
+    let app = app(pool);
+    let (first, last) = month();
+    let joined = on(20);
+    for (name, included) in [("a", true), ("b", false)] {
+        let w = club(app.clone(), name, &["good"]).await;
+        w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
+        w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 80_000, "starts_on": "2020-01-01" } })).await;
+        sqlx::query("UPDATE billing.club_settings SET default_tax = 'sales', prices_include_tax = $2 WHERE club_id = $1")
+            .bind(w.club)
+            .bind(included)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let m = membership(&w, 0).await;
+        w.let_days_go_back().await;
+        sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
+            .bind(m)
+            .bind(joined)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let said = {
+            let mut db = w.pool.acquire().await.unwrap();
+            let known = harbor::memberships::known(&mut db, &[m]).await.unwrap().remove(0);
+            harbor::billing::ahead::of(&mut db, &known).await.unwrap().next.unwrap()
+        };
+        w.billed().await;
+        let (from, to): (chrono::NaiveDate, chrono::NaiveDate) =
+            sqlx::query_as("SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = $1 AND billed_by = 'harbor'")
+                .bind(m)
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
+        let (net, tax, total): (i64, i64, i64) =
+            sqlx::query_as("SELECT net_minor, tax_minor, total_minor FROM billing.invoice WHERE club_id = $1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+        // Both ends count: the 20th to the 31st are twelve days.
+        assert_eq!((from, to), (joined, last));
+        assert_eq!(said.parts[0].days, Some((to - from).num_days() + 1), "{said:?}");
+        assert_eq!(said.parts[0].of_days, Some((last - first).num_days() + 1), "{said:?}");
+        assert!(tax > 0);
+        assert_eq!(said.amount_minor, total, "{said:?}");
+        assert_eq!(said.parts.iter().map(|p| p.amount_minor).sum::<i64>(), total, "{said:?}");
+        if included {
+            assert_eq!((said.parts.len(), said.parts[0].amount_minor, said.tax_included_minor), (1, total, Some(tax)), "{said:?}");
+        } else {
+            assert_eq!((said.parts[0].amount_minor, said.parts[1].text.as_str(), said.parts[1].amount_minor), (net, "Tax", tax), "{said:?}");
+            assert_eq!(said.tax_included_minor, None);
+        }
+        assert_eq!(w.provider_took().await, total);
+        w.sound().await;
+    }
 }

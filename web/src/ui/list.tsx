@@ -2,6 +2,7 @@ import { Children, isValidElement, type ReactNode, useId, useRef, useState } fro
 import { Link } from "react-router";
 import { Button } from "./button";
 import { useKeys } from "./keys";
+import { parted } from "./words";
 
 export type Column<T> = {
   name: string; cell: (row: T) => ReactNode;
@@ -15,10 +16,11 @@ export type Column<T> = {
  * Plain rows. The first column is what people know a thing by: a bold line, and a quiet second one.
  * Press a row to open it. With the keyboard, j and k or the arrows go through the rows and Enter opens.
  */
-export function List<T>({ label, rows, id, name, sub, to, open, current, first = "Name", columns, more, old, headed }: {
+export function List<T>({ label, rows, id, name, sub, to, open, current, first = "Name", columns, more, old, headed, short }: {
   label: string; rows: T[]; id: (row: T) => string; name: (row: T) => ReactNode; sub?: (row: T) => ReactNode;
   /** Opens a page, or something beside the list. */ to?: (row: T) => string; open?: (row: T) => void; /** The one that is open beside the list. */ current?: string;
-  first?: string; columns: Column<T>[]; more?: { busy: boolean; load: () => void }; /** Dimmed while newer ones are on their way. */ old?: boolean; /** Shows the names of the columns right under a heading too. */ headed?: boolean;
+  first?: string; columns: Column<T>[]; more?: { busy: boolean; load: () => void }; /** Dimmed while newer ones are on their way. */ old?: boolean;
+  /** Shows the names of the columns right under the heading of a section. */ headed?: boolean; /** What a phone must not leave out, such as Refused: under the name, only there. */ short?: (row: T) => ReactNode;
 }) {
   const table = useRef<HTMLTableElement>(null);
   const step = (by: number) => {
@@ -30,17 +32,17 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
     // With a panel open beside the list, going to a row shows it.
     if (current !== undefined) next?.click();
   };
-  useKeys([{ key: "j", says: "Next row", run: () => step(1) }, { key: "k", says: "Row before", run: () => step(-1) }]);
+  useKeys([{ key: "j", says: "Next row", run: () => step(1) }, { key: "k", says: "Previous row", run: () => step(-1) }]);
   const at = (c: Column<T>) => [c.right && "right", c.phone && "phone", c.wraps && "wraps"].filter(Boolean).join(" ") || undefined;
   return (
     <>
-      <table className={["list", old && "old", headed && "headed"].filter(Boolean).join(" ")} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
+      <table className={["list", old && "old", headed && "headed", columns.length > 0 && columns.length < 4 && "few"].filter(Boolean).join(" ")} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
         <thead><tr><th scope="col">{first}</th>{columns.map((c) => <th key={c.name} scope="col" className={at(c)}>{c.quiet ? <span className="hidden">{c.name}</span> : c.name}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={id(r)} aria-current={current === id(r) || undefined}>
-              <th scope="row">{to ? <Link to={to(r)} className="opens">{name(r)}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{name(r)}</button> : name(r)}{sub && <small>{sub(r)}</small>}</th>
-              {columns.map((c) => <td key={c.name} className={at(c)}>{c.cell(r)}</td>)}
+              <th scope="row">{to ? <Link to={to(r)} className="opens">{parted(name(r))}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{parted(name(r))}</button> : parted(name(r))}{sub && <small>{parted(sub(r))}</small>}{short?.(r) && <small className="only-small">{parted(short(r))}</small>}</th>
+              {columns.map((c) => <td key={c.name} className={at(c)}><div className="cell">{parted(c.cell(r))}</div></td>)}
             </tr>
           ))}
         </tbody>
@@ -60,7 +62,7 @@ export function Filters({ first, results, children, role }: { first?: ReactNode;
   const [open, setOpen] = useState(false);
   const id = useId();
   const on = Children.toArray(children).filter((c) => isValidElement<{ value?: unknown }>(c) && c.props.value).length;
-  const any = Children.count(children) > 0;
+  const any = Children.toArray(children).length > 0;
   return (
     <div className="search" role={role}>
       {first}

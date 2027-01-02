@@ -11,24 +11,28 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(() => page.close());
 
 const saved = () => expect(page.locator(".saving")).toContainText("Saved");
-// A name people could read on a website, and another one the next time.
-const title = `Night swim in ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][Date.now() % 12]}`;
+const clubPage = async (name: string) => {
+  const { items } = (await (await page.request.get("/v1/content?kind=club_details")).json()) as { items: { id: string; title: string }[] };
+  return `/settings/club-hours/club_details/${items.find((i) => i.title === name)!.id}`;
+};
 
-test("a page is written beside its preview, published, changed and brought back", async () => {
-  await page.goto("/website");
-  await page.getByRole("button", { name: "New page" }).click();
-  await page.getByRole("dialog").getByLabel("Title").fill(title);
-  await page.getByRole("button", { name: "Start a draft" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+test("what a club says is written beside its preview, published, changed and brought back", async () => {
+  await page.goto("/settings/club-hours");
+  await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("link", { name: "Edit hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tidewater Foundry");
 
   // What is missing is pointed at, and nothing goes out.
+  const name = page.getByLabel(/^Name/);
+  await name.fill("");
+  await saved();
   await page.getByRole("button", { name: "Publish" }).click();
-  const text = page.getByRole("textbox", { name: "Page", exact: true });
-  await expect(text).toBeFocused();
-  await expect(page.locator("[data-field=body] .wrong")).toBeVisible();
-
-  await text.pressSequentially("Lanes by lamplight until ten.");
-  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Lanes by lamplight until ten.");
+  await expect(name).toBeFocused();
+  await expect(page.locator("[data-field=name] .wrong")).toBeVisible();
+  await name.fill("Tidewater Foundry");
+  const text = page.getByRole("textbox", { name: "About the club", exact: true });
+  await text.pressSequentially("Bring a friend this week. ");
+  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Bring a friend this week.");
   await saved();
 
   // Only a link that leads to a page is taken.
@@ -37,7 +41,7 @@ test("a page is written beside its preview, published, changed and brought back"
   for (const bad of ["javascript:alert(1)", "//example.com", "/\\example.com"]) {
     await linking.getByLabel("Address").fill(bad);
     await linking.getByRole("button", { name: "Add link" }).click();
-    await expect(linking).toContainText("Write a web address");
+    await expect(linking).toContainText("Enter a web address");
   }
   await linking.getByLabel("Address").fill("example.com/lanes");
   await linking.getByRole("button", { name: "Add link" }).click();
@@ -45,12 +49,14 @@ test("a page is written beside its preview, published, changed and brought back"
   await saved();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
-  await expect(page.locator(".top")).toContainText("live");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".top")).not.toContainText("has a draft");
 
-  await page.getByLabel("In one sentence").fill("Swim after dark.");
+  const telephone = page.getByLabel(/^Phone/);
+  await telephone.fill("+1 303 555 0144");
   await saved();
   await page.getByRole("link", { name: /What changed/ }).click();
-  await expect(page.locator(".changes")).toContainText("Swim after dark.");
+  await expect(page.locator(".changes")).toContainText("555 0144");
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
@@ -61,22 +67,22 @@ test("a page is written beside its preview, published, changed and brought back"
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("tbody summary:visible").first().click();
-  await expect(page.locator("tbody .changes:visible")).toContainText("Swim after dark.");
+  await expect(page.locator("tbody .changes:visible")).toContainText("555 0144");
   await page.getByRole("button", { name: "Bring back version 1" }).click();
   await page.getByRole("button", { name: "Bring it back" }).click();
   await page.setViewportSize(wide);
-  await expect(page.getByLabel("In one sentence")).toHaveValue("");
+  await expect(telephone).toHaveValue("+1 303 555 0133");
   await expect(page.locator(".top")).toContainText("has a draft");
 });
 
 test("what two people type at once is never lost", async ({ browser }) => {
-  await page.goto("/website/news");
-  await page.getByRole("link", { name: "The sauna is being rebuilt" }).click();
-  await expect(page.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
+  await page.goto(await clubPage("Tidewater Lakeside"));
+  const named = (on: Page) => on.getByLabel(/^Name/), telephone = (on: Page) => on.getByLabel(/^Phone/);
+  await expect(named(page)).toHaveValue("Tidewater Lakeside");
   const other = await browser.newPage({ storageState: await page.context().storageState() });
   await other.goto(page.url());
-  await expect(other.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
-  await other.getByLabel("In one sentence").fill("Back in spring.");
+  await expect(named(other)).toHaveValue("Tidewater Lakeside");
+  await telephone(other).fill("+1 312 555 0190");
   await expect(other.locator(".saving")).toContainText("Saved");
   // Both write the same field, and the other's words arrive first, whatever the clock does.
   let arrive = () => {};
@@ -84,32 +90,34 @@ test("what two people type at once is never lost", async ({ browser }) => {
   const draft = /\/v1\/content\/[^/]+\/draft$/;
   await page.route(draft, async (route) => { await held; await route.continue(); });
   const sending = page.waitForRequest(draft);
-  await page.getByLabel("Title").fill("The sauna closes");
+  await named(page).fill("Lakeside and garden");
   await sending;
-  await other.getByLabel("Title").fill("A new sauna");
+  await named(other).fill("Tidewater by the lake");
   await expect(other.locator(".saving")).toContainText("Saved");
   arrive();
   // Whoever comes second is told, keeps their words and chooses. The first has nothing to decide.
   const both = page.getByRole("alert");
-  await expect(both).toContainText("Theirs: A new sauna");
+  await expect(both).toContainText("Theirs: Tidewater by the lake");
   await expect(page.locator(".saving")).toContainText("Choose which words to keep.");
-  await expect(page.getByLabel("Title")).toHaveValue("The sauna closes");
+  await expect(named(page)).toHaveValue("Lakeside and garden");
   await expect(other.getByRole("alert")).toHaveCount(0);
-  await expect(other.getByLabel("Title")).toHaveValue("A new sauna");
+  await expect(named(other)).toHaveValue("Tidewater by the lake");
   // Another field from the other person comes in by itself.
-  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.");
+  await expect(telephone(page)).toHaveValue("+1 312 555 0190");
   await both.getByRole("button", { name: "Keep mine" }).click();
   await expect(both).toHaveCount(0);
   await saved();
   await other.reload();
-  await expect(other.getByLabel("Title")).toHaveValue("The sauna closes");
+  await expect(named(other)).toHaveValue("Lakeside and garden");
   await page.unroute(draft);
   await other.close();
 });
 
 test("a plan says what it will cost, from when and who has to approve it", async () => {
   await page.goto("/plans");
-  await page.getByRole("link", { name: "One Club", exact: true }).click();
+  await page.getByRole("searchbox", { name: /^Search / }).fill("One Club");
+  await page.getByRole("grid").getByRole("link", { name: "One Club", exact: true }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
   const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
   await expect(change).toContainText("Live");
   await expect(change).toContainText(/\$134\.00 from .*20\d\d/);
@@ -118,8 +126,8 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
-  await expect(page.locator(".changes")).toContainText("Longest freeze");
+  await page.locator(".row", { hasText: /days|injury/ }).first().locator(".lead a").click();
+  await expect(page.locator(".changes")).toContainText("Limit in a year");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
   const dialog = page.getByRole("dialog");
@@ -128,9 +136,45 @@ test("a change waits for a second person, and goes out once it is approved", asy
   await expect(page.locator(".top")).toContainText("live since");
 });
 
-test("nobody approves what they wrote", async () => {
+test("prices, discounts and codes each have one place", async () => {
+  const menu = page.getByRole("navigation", { name: "Menu" }), marked = menu.locator("[aria-current]");
+  await page.goto("/prices");
+  await expect(marked).toHaveText(["Prices"]);
   await page.goto("/prices/offer");
-  await page.getByRole("button", { name: "New price rule or offer" }).click();
+  await expect(page).toHaveURL(/\/discounts$/);
+  await expect(marked).toHaveText(["Discounts"]);
+  await page.goto("/settings/clubs");
+  await page.getByLabel("Find a setting").fill("tax");
+  await expect(menu.getByRole("link", { name: "Billing setup" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Tax and account codes" })).toHaveCount(0);
+  await page.goto("/settings/tax-codes");
+  await expect(page).toHaveURL(/\/billing-setup\/accounts$/);
+});
+
+test("opening hours are found in the settings", async () => {
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  const session = await (await page.request.get("/v1/session")).json();
+  await page.goto("/settings/clubs");
+  for (const words of ["opening hours", "holidays"]) {
+    await page.getByLabel("Find a setting").fill(words);
+    await expect(menu.locator(".settings a")).toHaveText(["Club hours"]);
+  }
+  await menu.getByRole("link", { name: "Club hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Club hours");
+  await expect(page.locator(".views")).toHaveCount(0);
+  await expect(page.getByRole("grid", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
+  // Whoever may only read content finds it too.
+  await page.unroute("**/v1/session");
+  const reads = JSON.parse(JSON.stringify(session).replaceAll('"content.write"', '"content.read"').replaceAll('"content.publish"', '"content.read"'));
+  await page.route("**/v1/session", (r) => r.fulfill({ json: reads }));
+  await page.goto("/settings/clubs");
+  await expect(menu.getByRole("link", { name: "Club hours" })).toBeVisible();
+  await page.unroute("**/v1/session");
+});
+
+test("nobody approves what they wrote", async () => {
+  await page.goto("/discounts");
+  await page.getByRole("button", { name: "Add a discount" }).click();
   await page.getByLabel("Name").fill("Rowers");
   await page.getByLabel("Percentage off").fill("10");
   await page.getByRole("button", { name: "Start a draft" }).click();
@@ -138,6 +182,43 @@ test("nobody approves what they wrote", async () => {
   await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
   await expect(page.getByRole("region", { name: "Review" })).toContainText("Grace Lin asks for a review");
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+});
+
+test("a move leaves prices to look at, and members keep their own", async () => {
+  const n = Date.now() % 1e8;
+  const file = (name: string, text: string) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
+  const billed = new Date().toISOString().slice(0, 10);
+  const members = [1, 2, 3].map((m) => [`${n}-s${m},${n}-slow,${n}-c,${n}-${m},active,2024-01-0${m},${billed},49.00,USD`, `${n}-f${m},${n}-fast,${n}-c,${n}-${m},active,2024-01-0${m},${billed},79.00,USD`].join("\n")).join("\n");
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: `prices-${n}` })),
+    file("clubs.csv", `id,name,time_zone,currency,country\n${n}-c,Pier Club ${n},America/New_York,USD,US\n`),
+    file("plans.csv", `id,name,billing_cadence\n${n}-slow,Slow Lane ${n},monthly\n${n}-fast,Fast Lane ${n},monthly\n`),
+    file("people.csv", `id,first_name,last_name,home_club_id\n${[1, 2, 3].map((m) => `${n}-${m},Lane,Pier${m},${n}-c`).join("\n")}\n`),
+    file("memberships.csv", `id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n${members}\n`),
+  ]);
+  await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
+  await page.getByRole("link", { name: "Look at them" }).click({ timeout: 20_000 });
+  await expect(page.locator(".top")).toContainText("Members who came along keep the price they pay");
+
+  const row = (plan: string) => page.locator("tbody tr", { hasText: `${plan} ${n}` });
+  await expect(row("Slow Lane")).toContainText("3 of 3 members pay this.");
+  const price = page.getByLabel(`Price of Fast Lane ${n} at Pier Club ${n}`);
+  await expect(price).toHaveValue("79.00");
+  await price.fill("85");
+  await price.blur();
+  await expect(row("Fast Lane")).toContainText("3 pay $79.00 ($6.00 less)");
+  await expect(row("Fast Lane")).toContainText("somebody else has to look at it");
+
+  // What was changed waits for a second person. The rest goes out.
+  await page.getByRole("button", { name: /^Ask somebody to approve/ }).click();
+  await expect(page.getByRole("button", { name: /^Ask somebody to approve/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Publish \d+ price/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(row("Slow Lane")).toHaveCount(0);
+  await expect(row("Fast Lane")).toHaveCount(1);
+  await page.goto("/changes");
+  await expect(page.locator(".row", { hasText: `Fast Lane ${n}` })).toBeVisible();
 });
 
 test("a release says what is left to do, and the calendar shows its day", async () => {
@@ -148,8 +229,8 @@ test("a release says what is left to do, and the calendar shows its day", async 
   await expect(page.locator(".inside > li", { hasText: "One Club" })).toContainText("A second person has to approve this first.");
   await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
   await page.goto("/changes/calendar");
-  await page.getByRole("button", { name: "The month after" }).click();
-  await expect(page.getByRole("table")).toContainText("Rowing is back in April");
+  await page.getByRole("button", { name: "Next month" }).click();
+  await expect(page.getByRole("table")).toContainText("Tennis court");
 });
 
 test("an image is described before it is added", async () => {
@@ -160,8 +241,31 @@ test("an image is described before it is added", async () => {
   await expect(dialog.locator("canvas.sending")).toBeVisible();
   expect(await dialog.locator("canvas.sending").evaluate((c: HTMLCanvasElement) => [c.width, c.height, c.getContext("2d")!.getImageData(5, 5, 1, 1).data[3]])).toEqual([10, 10, 255]);
   await dialog.getByRole("button", { name: "Add image" }).click();
-  await expect(dialog).toContainText("Say in a few words what it shows.");
-  await dialog.getByLabel("What it shows").fill("A red lane marker");
+  await expect(dialog).toContainText("Describe the image in a few words.");
+  await dialog.getByLabel("Description").fill("A red lane marker");
   await dialog.getByRole("button", { name: "Add image" }).click();
   await expect(page.getByRole("complementary", { name: "Image" })).toContainText("Nothing yet");
+});
+
+test("a release whose answer was lost is started once", async () => {
+  const name = `Winter hours ${Date.now()}, all clubs`, keys: (string | undefined)[] = [];
+  await page.route("**/v1/content/releases", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 1) return route.fallback();
+    expect((await route.fetch()).ok()).toBe(true);
+    return route.fulfill({ status: 504, body: "" });
+  });
+  await page.goto("/changes/releases");
+  await page.getByRole("button", { name: "Add a release" }).first().click();
+  const dialog = page.getByRole("dialog"), start = dialog.getByRole("button", { name: "Start a release" });
+  await dialog.getByLabel("Name").fill(name);
+  await start.click();
+  await expect(dialog.getByRole("alert")).toContainText("Harbor is busy right now");
+  await start.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(name);
+  await page.unroute("**/v1/content/releases");
+  const all = (await (await page.request.get("/v1/content/releases")).json()) as { name: string }[];
+  expect(all.filter((r) => r.name === name)).toHaveLength(1);
+  expect(new Set(keys).size).toBe(1);
 });

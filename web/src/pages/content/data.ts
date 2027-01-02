@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, read, type Schemas } from "../../api";
 import { date, money } from "../../format";
+import type { Find } from "../../lists";
 
 export type Kind = Schemas["ContentKind"];
 export type Field = Schemas["ContentField"];
@@ -18,19 +19,39 @@ export type Block =
   | { type: "image"; image: string; caption?: string }
   | { type: "line" };
 
-export const useKinds = (on = true) => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, enabled: on });
+/** What the menu calls a kind, where the server's words are longer. */
+const called: Record<string, Partial<Kind>> = {
+  offer: { name: "Discount", plural: "Discounts" }, account_map: { name: "Tax and account code", plural: "Tax and account codes" }, message: { name: "Automatic message", plural: "Automatic messages" },
+  requirement: { plural: "Signature rules" }, entitlement: { plural: "Includes" }, club_details: { name: "Club hours", plural: "Club hours" },
+};
+const inMenuWords = (kinds: Kind[]) => kinds.map((k) => ({ ...k, ...called[k.code] }));
+export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
-/** Prices stand apart from what they are the price of. */
-const prices = ["price", "offer", "account_map"];
-const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork", say: "/website" };
+/** Finds records of some kinds for a picker, however many there are, also those that are not published yet. */
+export const records = (...kinds: string[]): Find => ({
+  key: ["find", "content", ...kinds],
+  get: async ({ search, ids }) => {
+    const its = await read<{ rows: { id: string; name: string; where: string }[]; next: string | null }>("/v1/content/page", { where: ids ? [`id:any:${ids.join(",")}`] : [`kind:any:${kinds.join(",")}`, "state:none:gone"], search: ids ? undefined : search, sort: "name", limit: 50 });
+    return { rows: its.rows.map((r) => ({ id: r.id, name: r.name, detail: kinds.includes("plan") ? r.where : undefined })), more: its.next !== null };
+  },
+});
+
+/** The kinds with a page of their own. The others share the page of their section. */
+const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/kept", club_details: "/settings/club-hours" };
+const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/kept" };
+/** Add a plan, Add an add-on, and Add what it lets you do. */
+export const newOne = (kind: Kind) => {
+  const name = kind.code === "account_map" ? "code" : kind.name.toLowerCase();
+  return `Add ${/^what|s$/.test(name) ? "" : /^[aeiou]/.test(name) ? "an " : "a "}${name}`;
+};
 /** The page a kind is listed on. A new kind finds its place by its section. */
-export const pageOf = (kind: Kind) => (prices.includes(kind.code) ? "/prices" : pages[kind.section] ?? "/website");
+export const pageOf = (kind: Kind) => own[kind.code] ?? pages[kind.section] ?? "/plans";
 
 /** Where a record is opened. */
-export function useAddress(on = true) {
-  const kinds = useKinds(on).data;
+export function useAddress() {
+  const kinds = useKinds().data;
   return (kind: string, id: string, view = "") => {
     const k = kinds?.find((x) => x.code === kind);
     return `${k ? pageOf(k) : "/plans"}/${kind}/${id}${view && `/${view}`}`;
@@ -59,7 +80,7 @@ export const shown = (f: Field, values: Values) => {
 };
 
 export const clubNames = (ids: string[], clubs: Schemas["Club"][] | undefined) => {
-  if (!ids.length) return "Every club";
+  if (!ids.length) return "All clubs";
   const names = ids.map((id) => short(clubs?.find((c) => c.id === id)?.name ?? "A closed club", clubs));
   return names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ");
 };
@@ -73,21 +94,44 @@ const drafts: Record<string, string> = { writing: "Draft", asked: "Waits for rev
 export const draftWord = (status: string) => drafts[status] ?? status;
 
 /** How a record stands, and what is on its way to it. */
-export function standing(row: Pick<Row, "live" | "next_on" | "draft">): [word: string, coming?: string] {
+export function standing(row: Pick<Row, "live" | "next_on" | "draft" | "not_applied">): [word: string, coming?: string] {
   const next = row.next_on ? `${row.live ? "Changes" : "Starts"} ${date(row.next_on)}` : undefined;
   if (row.draft) return row.live ? ["Live", row.draft === "writing" ? "Has a draft" : `Change ${draftWord(row.draft).toLowerCase()}`] : [next ?? draftWord(row.draft), next && draftWord(row.draft)];
   if (row.live) return ["Live", next];
-  return [next ?? "Not offered any more"];
+  return [next ?? (row.not_applied ? "Not applied yet" : "Not offered any more")];
 }
 
 /** A name inside a sentence or a list of names. */
 export const inside = (name: string) => name.slice(0, 1).toLowerCase() + name.slice(1);
 
 /** What there is to say about a record, in one line. */
-export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "Every club" ? "every club" : p)).join(", ");
+export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "All clubs" ? "all clubs" : p)).join(", ");
 
 export const price = (m: Money) => money(m.amount_minor, m.currency);
 export const plain = (spans: Span[]) => spans.map((s) => s.text).join("");
+
+/** The currency of the chosen clubs. Without any it is that of all clubs, and unknown where they have several. */
+export const currencyOf = (clubs: { id: string; currency: string }[], chosen: unknown) => {
+  const ids = Array.isArray(chosen) ? chosen : [], all = new Set((ids.length ? clubs.filter((c) => ids.includes(c.id)) : clubs).map((c) => c.currency));
+  return all.size === 1 ? [...all][0] : undefined;
+};
+
+/** What to say at an amount that is in another currency than the clubs it is for. `path` is where it stands in the record. */
+export function otherCurrency(clubs: { id: string; currency: string }[], values: Values, path: string) {
+  const [first, n, inner] = path.split(".") as [string, string?, string?], lines = (values[first] ?? []) as Values[];
+  const row = inner ? lines[Number(n)] : values, field = inner ?? first, sum = row?.[field] as Money | undefined;
+  if (!sum || typeof sum !== "object" || !("amount_minor" in sum)) return undefined;
+  const chosen = ((inner ? row!.clubs : values.clubs) as string[] | undefined) ?? [];
+  if (inner && !chosen.length) return undefined;
+  // A plan may write the same amount again for some of its clubs.
+  const own = inner ? [] : ((values.at_clubs ?? []) as Values[]).filter((l) => l[field]).flatMap((l) => (l.clubs ?? []) as string[]);
+  const others = new Set(clubs.filter((c) => (!chosen.length || chosen.includes(c.id)) && !own.includes(c.id)).map((c) => c.currency));
+  if (![...others].some((c) => c !== sum.currency)) return undefined;
+  if (others.size === 1) return `This amount is in ${sum.currency}, and the clubs chosen use ${[...others][0]}. Write the amount again.`;
+  others.delete(sum.currency);
+  const left = [...others].sort().join(" and ");
+  return field === "joining_fee" && !inner ? `Some clubs use ${left}. Write their amount under Other terms at some clubs.` : `Some of the clubs use ${left}. Make one for each currency.`;
+}
 
 /** Lowest to highest, when a thing does not cost the same at every club. */
 export function range(prices: Schemas["ContentAmountAt"][]) {

@@ -198,7 +198,7 @@ export function RichEditor({ label, blocks, onChange, onImage, fill = [], descri
         {mark("list", "List", () => run("insertUnorderedList"), <Glyph d="M8.500 6.500h11.500M8.500 12H20M8.500 17.500H20M4.500 6.500v.01M4.500 12v.01M4.500 17.500v.01" wide />)}
         {mark("numbers", "Numbered list", () => run("insertOrderedList"), <Glyph d="M10 6.500h10M10 12h10M10 17.500h10M4 5.500l1.500-1V9M4 14.500c.5-1.500 2.800-1.300 2.500.2-.2 1-2.500 2-2.500 3.300h2.700" />)}
         {mark("quote", "Quote", () => block("blockquote", on.quote), <Glyph d="M9.500 7C6.500 8 5 10 5 13.500V17h4.500v-4.500H7M19 7c-3 1-4.500 3-4.500 6.500V17H19v-4.500h-2.500" />)}
-        {mark("link", on.link ? "Take the link away" : "Link", () => (on.link ? run("unlink") : setLinking(true)), <Glyph d="M10 14l4-4M8.500 11 6 13.500a3.200 3.200 0 0 0 4.500 4.500L13 15.500M11 8.500 13.500 6a3.200 3.200 0 0 1 4.500 4.500L15.500 13" />)}
+        {mark("link", on.link ? "Remove link" : "Link", () => (on.link ? run("unlink") : setLinking(true)), <Glyph d="M10 14l4-4M8.500 11 6 13.500a3.200 3.200 0 0 0 4.500 4.500L13 15.500M11 8.500 13.500 6a3.200 3.200 0 0 1 4.500 4.500L15.500 13" />)}
         {onImage && mark("image", "Image", () => onImage((id) => put([{ type: "image", image: id }])), <Glyph d="M4 5h16v14H4zM4 16l4.500-4.500 4 4 3-3L20 17M15.500 9.500v.01" />)}
         {mark("line", "Line", () => put([{ type: "line" }]), <Glyph d="M4 12h16" />)}
       </div>
@@ -220,7 +220,7 @@ export function RichEditor({ label, blocks, onChange, onImage, fill = [], descri
 }
 
 export function Fill({ words, put }: { words: { value: string; label: string }[]; put: (word: string) => void }) {
-  return <p className="fill"><span>Put in</span>{words.map((w) => <button key={w.value} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => put(w.value)}>{w.label}</button>)}</p>;
+  return <p className="fill"><span>Insert</span>{words.map((w) => <button key={w.value} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => put(w.value)}>{w.label}</button>)}</p>;
 }
 
 function LinkTo({ onClose, onLink }: { onClose: () => void; onLink: (to: string) => void }) {
@@ -229,7 +229,7 @@ function LinkTo({ onClose, onLink }: { onClose: () => void; onLink: (to: string)
   const go = () => {
     const text = to.trim();
     const full = /^[^\s@/]+@[^\s@]+$/.test(text) ? `mailto:${text}` : /^[\w-]+(\.[\w-]+)+/.test(text) ? `https://${text}` : text;
-    if (!safe(full) || full.length < 2) setError("Write a web address, an email address or a page such as /visit.");
+    if (!safe(full) || full.length < 2) setError("Enter a web address, an email address or a page such as /visit.");
     else onLink(full);
   };
   return (

@@ -12,31 +12,32 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{csv_file, hold, one};
+use super::{csv_file, hold, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, expected_version};
+use crate::change::{Answer, begin_change, expected_version};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// Fills both sheets with Harbor's own lines. The rehearsal is two days before the switch.
 pub(crate) async fn seed(db: &mut PgConnection, move_id: Uuid, switch_on: NaiveDate) -> Result<()> {
-    for rehearsal in [true, false] {
-        let day = if rehearsal { switch_on - Days::new(2) } else { switch_on };
-        for l in SHEET.iter().filter(|l| l.rehearsal.is_none_or(|r| r == rehearsal)) {
-            sqlx::query("INSERT INTO platform.move_line (id, move_id, rehearsal, key, title, detail, day, starts_at, minutes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-                .bind(Uuid::now_v7())
-                .bind(move_id)
-                .bind(rehearsal)
-                .bind(l.key)
-                .bind(l.title)
-                .bind(l.detail)
-                .bind(day + chrono::Duration::days(l.day.into()))
-                .bind(NaiveTime::from_hms_opt(l.hour, l.minute, 0))
-                .bind(l.minutes)
-                .execute(&mut *db)
-                .await?;
-        }
-    }
+    let days = |rehearsal: bool| if rehearsal { switch_on - Days::new(2) } else { switch_on };
+    let lines = || [true, false].into_iter().flat_map(|r| SHEET.iter().filter(move |l| l.rehearsal.is_none_or(|only| only == r)).map(move |l| (r, l)));
+    sqlx::query(
+        "INSERT INTO platform.move_line (id, move_id, rehearsal, key, title, detail, day, starts_at, minutes)
+         SELECT l.id, $1, l.rehearsal, l.key, l.title, l.detail, l.day, l.starts_at, l.minutes
+         FROM unnest($2::uuid[], $3::bool[], $4::text[], $5::text[], $6::text[], $7::date[], $8::time[], $9::int[]) l (id, rehearsal, key, title, detail, day, starts_at, minutes)",
+    )
+    .bind(move_id)
+    .bind(lines().map(|_| Uuid::now_v7()).collect::<Vec<_>>())
+    .bind(lines().map(|(r, _)| r).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.key).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.title).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.detail).collect::<Vec<_>>())
+    .bind(lines().map(|(r, l)| days(r) + chrono::Duration::days(l.day.into())).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| NaiveTime::from_hms_opt(l.hour, l.minute, 0)).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.minutes).collect::<Vec<_>>())
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -167,12 +168,6 @@ async fn line(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<SheetLin
     lines(db, move_id, rehearsal.ok_or_else(missing)?).await?.into_iter().find(|l| l.id == id).ok_or_else(missing)
 }
 
-/// A line of the sheet for the activity log, where `title` is a whole sentence.
-fn told(mut line: serde_json::Value) -> serde_json::Value {
-    line["line"] = line["title"].take();
-    line
-}
-
 /// Add a line of your own.
 #[utoipa::path(post, path = "/v1/moves/{id}/sheet", operation_id = "addSheetLine", tag = "Moving data", params(("id" = Uuid, Path), Which), request_body = LineChoice, responses((status = 201, body = SheetLine), (status = 422, body = Problem)))]
 pub async fn add(
@@ -204,7 +199,7 @@ pub async fn add(
     .bind(body.owner.trim())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.sheet_added", ("move", id), None, None, Some(told(json!(body)))).await?;
+    noted(tx, &caller.actor(), "move.sheet_changed", id, None, None, Some(json!(body))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &line(tx, id, new).await?)?;
     change.finish(&app, answer).await
 }
@@ -250,13 +245,11 @@ pub async fn update(
     .bind(caller.actor())
     .execute(&mut **tx)
     .await?;
+    noted(tx, &caller.actor(), "move.sheet_changed", id, None, Some(json!(before)), Some(json!(body))).await?;
     let answer = if body.remove {
-        audit(tx, &caller.actor(), "move.sheet_removed", ("move", id), None, Some(told(json!(before))), None).await?;
         Answer::unversioned(StatusCode::NO_CONTENT, &serde_json::Value::Null)?
     } else {
         let now = line(tx, id, at_line).await?;
-        let action = if now.done_at.is_some() && before.done_at.is_none() { "move.sheet_ticked" } else { "move.sheet_changed" };
-        audit(tx, &caller.actor(), action, ("move", id), None, Some(told(json!(before))), Some(told(json!(now)))).await?;
         Answer::new(StatusCode::OK, now.version, &now)?
     };
     change.finish(&app, answer).await

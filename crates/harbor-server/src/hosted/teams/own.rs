@@ -11,7 +11,6 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::ending::has_begun;
@@ -72,13 +71,13 @@ pub(super) async fn answer(teams: &Arc<Teams>, team: Arc<Team>, request: Request
                     "Invented people are only for an organization that has nothing yet. Yours has a club, people, plans, pages or images of its own.",
                 ));
             }
-            let line = note(&app, &caller, team.id, "team.invented").await?;
-            teams.ask_for_invented(team.id, &name, true, line).await?;
+            teams.ask_for_invented(team.id, &name, true).await?;
+            note(&app, &caller, team.id, "team.invented").await?;
             Ok(StatusCode::ACCEPTED.into_response())
         }
         ("DELETE", "/v1/team/invented") => {
-            let line = note(&app, &caller, team.id, "team.emptied").await?;
-            teams.ask_for_invented(team.id, &name, false, line).await?;
+            teams.ask_for_invented(team.id, &name, false).await?;
+            note(&app, &caller, team.id, "team.emptied").await?;
             Ok(StatusCode::ACCEPTED.into_response())
         }
         ("POST", "/v1/team/close") => {
@@ -88,18 +87,15 @@ pub(super) async fn answer(teams: &Arc<Teams>, team: Arc<Team>, request: Request
             if close.name.trim() != team.name {
                 return Err(Error::invalid("name", "That is not the name of the organization."));
             }
-            let line = note(&app, &caller, team.id, "team.closed").await?;
-            let ends_at = teams.close_down(team.id, &name, &email, line).await?;
+            let ends_at = teams.close_down(team.id, &name, &email).await?;
+            note(&app, &caller, team.id, "team.closed").await?;
             Ok(Json(json!({ "ends_at": ends_at })).into_response())
         }
         _ => Err(Error::not_found("page")),
     }
 }
 
-/// The line in the activity of the team. The change itself stands in another database, so the line is
-/// written first and saved right after the change is, and a change without one cannot begin.
-async fn note(app: &App, caller: &Caller, team: Uuid, action: &str) -> Result<Transaction<'static, Postgres>> {
-    let mut tx = app.pool.begin().await?;
-    audit(&mut tx, &caller.actor(), action, ("team", team), None, None, None).await?;
-    Ok(tx)
+async fn note(app: &App, caller: &Caller, team: Uuid, action: &str) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    audit(&mut db, &caller.actor(), action, ("team", team), None, None, None).await
 }

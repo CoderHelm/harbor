@@ -1,8 +1,17 @@
+---
+menu: Run sheet to print
+description: Every line of the morning of the switch and of the rehearsal, with times, to print and hang up.
+order: 70
+who: Everyone who has a line on it
+also: checklist print timetable switch day morning plan sheet
+print: true
+---
+
 # Run sheet for the day of the switch
 
-Print it, or take the one in Harbor, which has your own times and names and ticks the lines it can see for itself. Write **one name** in every line. Two names mean nobody.
+Print this sheet for the morning of the switch and for the rehearsal. Write **one name** in every line, so that one person is responsible for it. Your move has the same sheet under **Switch**, with your own times and names, and ticks the lines it can see for itself.
 
-The times suit a club that opens at 7:00. Start earlier the first time, and move every line together.
+The times suit a club that opens at 7:00. Move every line together if yours opens at another hour.
 
 **Club:** ________________  **Day:** ________________  **Runs the move:** ________________
 
@@ -20,28 +29,29 @@ The times suit a club that opens at 7:00. Start earlier the first time, and move
 | 06:15 | 15 min | **See that Harbor and the files agree.** Every row is accounted for and the money is the same on both sides. *Harbor ticks this one.* | | |
 | 06:30 | 5 min | **Switch the club.** One press. If it is stopped in the middle, nothing has changed and it can be pressed again. *Harbor ticks this one.* | | |
 | 06:35 | 5 min | **Look up three members at the desk.** One alone, one family, one who is frozen. | | |
-| 06:40 | 5 min | **Let one member in.** With the card they already have, on whatever opens your doors. | | |
+| 06:40 | 5 min | **Let one member in.** With the card they already have, at the front desk in Harbor and at your doors. | | |
 | 06:45 | 5 min | **Change one phone number.** And find the change on the member's page. | | |
 | 06:50 | 10 min | **Compare what three members owe.** The same as in your current system this morning. | | |
 | 07:00 | 5 min | **Open the doors.** The person who runs the move says so out loud. Until then your current system is still in charge. | | |
 | 20:00 | 20 min | **Decide to stay or to go back.** Read the daily check together. If you go back, follow the page Going back to the end: billing in your current system is still off, and may only be turned on after the paid through dates are set there. | | |
 
-**Stop and go home** if the last import refuses rows you have not seen before, if the files and Harbor do not agree, or if you are more than an hour late. Nothing has changed until you press Switch. Try again another day.
+**Do not switch** if the last import refuses rows you have not seen before, if the files and Harbor do not agree, or if you are more than an hour late. Nothing has changed until you press Switch. Try again another day.
 
-**If you go back,** in the evening or at any time, follow [Going back](going-back.md#money). Billing in your old system is still off then. Set the paid through dates first and turn it on after that, or members pay twice, or not at all.
+**If you go back,** in the evening or at any time, follow [Go back](going-back.md). Billing in your old system is still off then. [Set the paid through dates](money-when-you-go-back.md) first and turn it on after that, or members pay twice, or not at all.
 
-## After you open
+## After opening
 
 | When | What | Who | Done |
 | --- | --- | --- | --- |
-| The same day | The people who pay are off the billing of the old system, and somebody confirmed it in Harbor. Until then Harbor charges nobody | | |
+| The same day | The people who pay are off the billing of the old system, and a person confirmed it in Harbor | | |
+| After that | One more complete export is in, and a person pressed Start charging in Harbor. Until then Harbor charges nobody | | |
 | Every day for a week | Open the daily check and write what you saw | | |
-| The first billing day | Look at the run before it is approved, and at a few bills after it | | |
+| The first billing day | Work out the first run, look at it before it is approved, and at a few bills after it | | |
 | When that month has closed | Close the move | | |
 
 ## The rehearsal
 
-Do this on a quiet day, a few days before. Harbor does everything it will do on the day, except that it can charge nobody. Then you go back. Your current system goes on billing as always. Harbor does not run doors yet, so there is nothing to try there.
+Do this on a quiet day, a few days before. Harbor does everything it will do on the day, except that it can charge nobody. Then you go back. Your current system goes on billing as always, and your doors go on as they are.
 
 | Time | Takes | What | Who | Done |
 | --- | --- | --- | --- | --- |

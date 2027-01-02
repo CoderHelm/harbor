@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 
 pub const MAX_IMAGE: usize = 15_000_000;
@@ -28,6 +28,8 @@ pub const MAX_IMAGE: usize = 15_000_000;
 const MAX_SIDE: u32 = 12_000;
 const MAX_POINTS: u64 = 50_000_000;
 const WIDTHS: [u32; 3] = [320, 800, 1600];
+/// The longest side of a person's photo.
+const PORTRAIT: u32 = 1000;
 /// A function on AWS cannot answer with more than six million bytes, and they grow by a third on the way.
 const MAX_ANSWER: usize = 3_500_000;
 
@@ -46,8 +48,8 @@ struct Made {
     sizes: Vec<(Size, Vec<u8>)>,
 }
 
-/// The web sizes of an image, or why it cannot be used.
-fn make(bytes: &[u8]) -> std::result::Result<Made, String> {
+/// An image the right way up, without anything else that was in the file, or why it cannot be used.
+fn unpacked(bytes: &[u8]) -> std::result::Result<DynamicImage, String> {
     let odd = || "This is not an image Harbor can use. Send a JPEG, PNG, WebP or GIF.".to_string();
     let format = image::guess_format(bytes).map_err(|_| odd())?;
     if !matches!(format, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Gif) {
@@ -66,7 +68,42 @@ fn make(bytes: &[u8]) -> std::result::Result<Made, String> {
     let turned = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut full = DynamicImage::from_decoder(decoder).map_err(|_| "This image is damaged. Try saving it again.".to_string())?;
     full.apply_orientation(turned);
-    let clear = full.color().has_alpha() && full.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    Ok(full)
+}
+
+fn see_through(image: &DynamicImage) -> bool {
+    image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p.0[3] < 255)
+}
+
+/// Written from its points alone, so nothing else comes along.
+fn packed(image: &DynamicImage, clear: bool) -> std::result::Result<(Vec<u8>, &'static str), String> {
+    let mut out = Vec::new();
+    if clear {
+        image.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(|e| e.to_string())?;
+        return Ok((out, "image/png"));
+    }
+    JpegEncoder::new_with_quality(&mut out, 82).encode_image(&image.to_rgb8()).map_err(|e| e.to_string())?;
+    Ok((out, "image/jpeg"))
+}
+
+/// The photo of a person as Harbor keeps it, and its kind: written again, so where and when it was taken stays out.
+fn portrait_of(bytes: &[u8]) -> std::result::Result<(Vec<u8>, &'static str), String> {
+    let mut photo = unpacked(bytes)?;
+    if photo.width().max(photo.height()) > PORTRAIT {
+        photo = photo.resize(PORTRAIT, PORTRAIT, FilterType::Lanczos3);
+    }
+    packed(&photo, see_through(&photo))
+}
+
+/// Every photo of a person goes through here before it is kept.
+pub(crate) async fn portrait(bytes: Bytes) -> Result<(Vec<u8>, &'static str)> {
+    tokio::task::spawn_blocking(move || portrait_of(&bytes)).await.map_err(|e| Error::Broken(e.into()))?.map_err(|m| Error::invalid("photo", m))
+}
+
+/// The web sizes of an image, or why it cannot be used.
+fn make(bytes: &[u8]) -> std::result::Result<Made, String> {
+    let mut full = unpacked(bytes)?;
+    let clear = see_through(&full);
     let (width, height) = (full.width(), full.height());
     let mut wanted: Vec<u32> = WIDTHS.iter().copied().filter(|n| *n < width).collect();
     wanted.push(width.min(WIDTHS[WIDTHS.len() - 1]));
@@ -84,14 +121,7 @@ fn make(bytes: &[u8]) -> std::result::Result<Made, String> {
             if to < full.width() {
                 full = full.resize_exact(to, high, FilterType::Lanczos3);
             }
-            let mut out = Vec::new();
-            let kind = if clear {
-                full.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(|e| e.to_string())?;
-                "image/png"
-            } else {
-                JpegEncoder::new_with_quality(&mut out, 82).encode_image(&full.to_rgb8()).map_err(|e| e.to_string())?;
-                "image/jpeg"
-            };
+            let (out, kind) = packed(&full, clear)?;
             if out.len() <= MAX_ANSWER || to < 200 {
                 sizes.push((Size { width: to, height: high, kind: kind.into() }, out));
                 break;
@@ -192,8 +222,9 @@ fn alt(text: &str) -> Result<&str> {
 /// Announce an image. PUT the file to the address in the answer, then finish it.
 #[utoipa::path(post, path = "/v1/content/images", operation_id = "addImage", tag = "Content", request_body = NewImage,
     responses((status = 201, body = Sending), (status = 422, body = Problem)))]
-pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImage>) -> Result<Answer> {
+pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewImage>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let alt = alt(&body.alt)?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
@@ -224,8 +255,6 @@ pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMa
         Upload::Here => format!("/v1/content/images/{id}/file"),
     };
     let answer = Answer::new(StatusCode::CREATED, 1, &Sending { id, url: Some(Secret(url)) })?;
-    // There is an image once the file is here, and that has its line.
-    change.nothing_new();
     change.finish(&app, answer).await
 }
 
@@ -312,8 +341,9 @@ pub struct ImageChange {
 /// Say better what an image shows. It is used wherever the image is, at once.
 #[utoipa::path(patch, path = "/v1/content/images/{id}", operation_id = "changeImage", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ImageChange,
     responses((status = 200, body = ImageRow), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ImageChange>) -> Result<Answer> {
+pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ImageChange>) -> Result<Answer> {
     caller.need("content.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let alt = alt(&body.alt)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/content/images/{id} {expected}")).await? {
@@ -321,14 +351,14 @@ pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let before: Option<(String, i32, String)> =
-        sqlx::query_as("SELECT alt, version, name FROM catalog.image WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let (was, version, name) = before.ok_or_else(|| Error::not_found("image"))?;
+    let before: Option<(String, i32)> =
+        sqlx::query_as("SELECT alt, version FROM catalog.image WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+    let (was, version) = before.ok_or_else(|| Error::not_found("image"))?;
     if version != expected {
         return Err(Error::stale());
     }
     sqlx::query("UPDATE catalog.image SET alt = $2, version = version + 1, updated_at = now() WHERE id = $1").bind(id).bind(alt).execute(&mut **tx).await?;
-    audit(tx, &caller.actor(), "image.described", ("image", id), None, Some(json!({ "alt": was })), Some(json!({ "title": name, "alt": alt }))).await?;
+    audit(tx, &caller.actor(), "image.described", ("image", id), None, Some(json!({ "alt": was })), Some(json!({ "alt": alt }))).await?;
     event(tx, &caller.actor(), "image.described", ("image", id), expected + 1, json!({})).await?;
     let row: ImageRow = sqlx::query_as(crate::db::fixed(format!("{ROW} WHERE m.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, expected + 1, &row)?;
@@ -336,7 +366,7 @@ pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path
 }
 
 /// The kept size that is at least this wide, or the widest.
-async fn picture(app: &App, id: Uuid, width: u32, keep: &'static str) -> Result<Response> {
+pub(crate) async fn picture(app: &App, id: Uuid, width: u32, keep: &'static str) -> Result<Response> {
     let sizes: Option<Value> =
         sqlx::query_scalar("SELECT sizes FROM catalog.image WHERE id = $1 AND state = 'ready'").bind(id).fetch_optional(&app.pool).await?;
     let sizes: Vec<Size> = serde_json::from_value(sizes.ok_or_else(|| Error::not_found("image"))?)?;
@@ -358,13 +388,13 @@ pub async fn read_image(State(app): State<App>, caller: Caller, Path((id, width)
 }
 
 /// An image that something published shows. Open to anyone, so a website can point at it.
-#[utoipa::path(get, path = "/v1/published/images/{id}/{width}", operation_id = "readPublishedImage", tag = "Published", params(("id" = Uuid, Path), ("width" = u32, Path)),
+#[utoipa::path(get, path = "/v1/published/images/{id}/{width}", operation_id = "readPublishedImage", tag = "Published", security(()), params(("id" = Uuid, Path), ("width" = u32, Path)),
     responses((status = 200, description = "The image", content_type = "image/jpeg"), (status = 404, body = Problem)))]
 pub async fn published_image(State(app): State<App>, Path((id, width)): Path<(Uuid, u32)>) -> Result<Response> {
     // Out for everyone once its version has started, and not a day before.
     let out: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM catalog.standing_version v JOIN catalog.kind k ON k.code = v.kind WHERE (k.definition ->> 'public')::boolean AND v.body::text LIKE '%' || $1::text || '%'
-           AND (v.starts_on IS NULL OR v.starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club)))",
+           AND (v.starts_on IS NULL OR v.starts_on <= (SELECT max(platform.local(now(), zone_moments, zone_offsets)::date) FROM platform.club)))",
     )
     .bind(id)
     .fetch_one(&app.pool)
@@ -377,7 +407,7 @@ pub async fn published_image(State(app): State<App>, Path((id, width)): Path<(Uu
 
 #[cfg(test)]
 mod tests {
-    use image::{Rgb, RgbImage, Rgba, RgbaImage};
+    use image::{ImageEncoder, Rgb, RgbImage, Rgba, RgbaImage};
 
     use super::*;
 
@@ -406,6 +436,46 @@ mod tests {
         // Nothing clear in it, so it is kept as a photo.
         let solid = make(&bytes(RgbaImage::from_pixel(100, 60, Rgba([9, 9, 9, 255])).into(), ImageFormat::Png)).unwrap();
         assert_eq!(solid.sizes[0].0.kind, "image/jpeg");
+    }
+
+    #[test]
+    fn a_photo_of_a_person_keeps_no_place_and_stands_upright() {
+        // 1200 by 600, red at the left, with a note to turn it a quarter to the right.
+        let lying = RgbImage::from_fn(1200, 600, |x, _| if x < 600 { Rgb([220, 20, 20]) } else { Rgb([20, 20, 220]) });
+        // A phone writes this: the turn (0x0112 is 6), the model, and a table with where it was taken.
+        let mut said =
+            b"MM\0*\0\0\0\x08\0\x03\x01\x10\0\x02\0\0\0\x0c\0\0\0\x32\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\x88\x25\0\x04\0\0\0\x01\0\0\0\x3e\0\0\0\0".to_vec();
+        said.extend(b"Example One\0");
+        said.extend(b"\0\x01\0\x01\0\x02\0\0\0\x02N\0\0\0\0\0\0\0");
+        for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+            let mut photo = Vec::new();
+            let points = lying.as_raw();
+            macro_rules! with_place {
+                ($encoder:expr) => {{
+                    let mut encoder = $encoder;
+                    encoder.set_exif_metadata(said.clone()).unwrap();
+                    encoder.write_image(points, 1200, 600, image::ExtendedColorType::Rgb8).unwrap();
+                }};
+            }
+            match format {
+                ImageFormat::Jpeg => with_place!(JpegEncoder::new(&mut photo)),
+                ImageFormat::Png => with_place!(image::codecs::png::PngEncoder::new(&mut photo)),
+                _ => with_place!(image::codecs::webp::WebPEncoder::new_lossless(&mut photo)),
+            }
+            let has = |bytes: &[u8]| bytes.windows(11).any(|w| w == b"Example One");
+            assert!(has(&photo), "{format:?}");
+            let (kept, kind) = portrait_of(&photo).unwrap();
+            assert_eq!((has(&kept), kind), (false, "image/jpeg"), "{format:?}");
+            let mut decoder = ImageReader::with_format(Cursor::new(&kept), ImageFormat::Jpeg).into_decoder().unwrap();
+            assert_eq!((decoder.exif_metadata().unwrap(), decoder.xmp_metadata().unwrap()), (None, None), "{format:?}");
+            let back = DynamicImage::from_decoder(decoder).unwrap().to_rgb8();
+            assert_eq!(back.dimensions(), (500, 1000), "{format:?}");
+            assert!(back.get_pixel(250, 100).0[0] > 150 && back.get_pixel(250, 900).0[2] > 150, "{format:?}");
+        }
+        // A small one stays as small as it is.
+        let small = portrait_of(&bytes(RgbImage::new(40, 30).into(), ImageFormat::Png)).unwrap().0;
+        assert_eq!(image::load_from_memory(&small).unwrap().width(), 40);
+        assert!(portrait_of(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]).is_err());
     }
 
     #[test]

@@ -1,12 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { local } from "../../format";
+import { local, phone } from "../../format";
 import { Button, Empty, Facts, Failed, List, Loading, Problem, Section, SidePanel, toast } from "../../ui";
+import { Actions } from "./actions";
 import { match, type Move, useDo } from "./use";
 import { Why } from "./why";
 
 type Member = Schemas["SampleMember"];
+
+// As on the page of a member.
+const written = (label: string, value: string) => (label === "Contact" ? phone(value) : ["Status", "Pays with"].includes(label) ? value.charAt(0).toUpperCase() + value.slice(1) : local(value));
 
 /** Members picked for staff to hold beside the current system. */
 export function Look({ move: m }: { move: Move }) {
@@ -31,23 +35,21 @@ export function Look({ move: m }: { move: Move }) {
   }
   const all = q.data, now = all.find((p) => p.person_id === open);
   const bad = all.filter((p) => p.state === "wrong"), good = all.filter((p) => p.state === "right" && !p.changed_since);
-  const word = (p: Member) => (p.changed_since ? "Look again" : p.state === "right" ? "Right" : p.state === "wrong" ? <Problem>Wrong</Problem> : "To look at");
+  const word = (p: Member) => (p.changed_since ? "Compare again" : p.state === "right" ? "Right" : p.state === "wrong" ? <Problem>Wrong</Problem> : "To compare");
   return (
     <>
-      <div className="lead">
-        <p>{good.length} of {all.length} are right{bad.length > 0 && <>, <Problem>{bad.length} wrong</Problem></>}. Open one, find the same member in your current system, and compare line by line.</p>
-        <div className="actions"><Button busy={pick.isPending} onClick={() => pick.mutate()}>Pick more</Button><Button kind="main" onClick={() => setOpen(all.find(waits)?.person_id ?? all[0]!.person_id)}>{all.some(waits) ? "Look at the next" : "Look again"}</Button></div>
-      </div>
+      <Actions><Button busy={pick.isPending} onClick={() => pick.mutate()}>Pick more</Button><Button kind="main" onClick={() => setOpen(all.find(waits)?.person_id ?? all[0]!.person_id)}>{all.some(waits) ? "Compare next" : "Compare again"}</Button></Actions>
+      <p className="lead">{good.length} of {all.length} are right{bad.length > 0 && <>, <Problem>{bad.length} wrong</Problem></>}. Open one, find the same member in your current system, and compare line by line.</p>
       {pick.error && <Failed error={pick.error} />}
       {bad.length > 0 && (
-        <Section title="To put right">
-          <List label="To put right" first="Member" rows={bad} id={(p) => p.person_id} name={(p) => p.name} open={(p) => setOpen(p.person_id)} columns={[{ name: "What is wrong", phone: true, wraps: true, cell: (p) => p.note }, { name: "Said by", cell: (p) => p.looked_by }]} />
+        <Section title="Corrections">
+          <List headed label="Corrections" first="Member" rows={bad} id={(p) => p.person_id} name={(p) => p.name} open={(p) => setOpen(p.person_id)} columns={[{ name: "What is wrong", phone: true, wraps: true, cell: (p) => p.note }, { name: "Said by", cell: (p) => p.looked_by }]} />
         </Section>
       )}
       <Section title="Picked members">
         <List
-          label="Picked members" first="Member" rows={all} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => p.old_id && `Number ${p.old_id}`} open={(p) => setOpen(p.person_id)} current={open}
-          columns={[{ name: "Why", cell: (p) => p.why.join(", ") }, { name: "Looked at by", cell: (p) => p.looked_by }, { name: "Status", phone: true, right: true, cell: word }]}
+          headed label="Picked members" first="Member" rows={all} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => p.old_id && `Number ${p.old_id}`} open={(p) => setOpen(p.person_id)} current={open}
+          columns={[{ name: "Why", cell: (p) => p.why.join(", ") }, { name: "Compared by", cell: (p) => p.looked_by }, { name: "Status", phone: true, right: true, cell: word }]}
         />
       </Section>
       {now && (
@@ -55,7 +57,7 @@ export function Look({ move: m }: { move: Move }) {
           title={now.name} about={[now.old_id && `Number ${now.old_id}`, now.why.join(", ")].filter(Boolean).join(". ")} to={`/members/${now.person_id}`} onClose={() => setOpen(undefined)}
           foot={<><Button onClick={() => setWrong(now)}>Wrong</Button><Button kind="main" busy={mark.isPending} onClick={() => mark.mutate({ p: now, state: "right" })}>Right</Button></>}
         >
-          <Facts rows={now.facts.map((f) => [f.label, f.value.split("; ").map((v) => <span className="line" key={v}>{local(v)}</span>)])} />
+          <Facts rows={now.facts.map((f) => [f.label, f.value.split("; ").map((v) => <span className="line" key={v}>{written(f.label, v)}</span>)])} />
           {now.changed_since && <p>Harbor's data on this member changed after somebody compared it.</p>}
           {now.note && <p><Problem>{now.note}</Problem></p>}
           {mark.error && !wrong && <Failed error={mark.error} />}

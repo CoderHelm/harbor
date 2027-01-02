@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 pub const RIGHTS: &[(&str, &str)] =
@@ -172,18 +172,13 @@ async fn full_name(db: &mut PgConnection, id: Uuid) -> Result<String> {
 }
 
 /// Puts one entry on the record of each person it is about, and one event.
-async fn told(db: &mut PgConnection, caller: &Caller, action: &str, home: &Home, people: &[Uuid], before: Option<Value>, mut about: Value) -> Result<()> {
+async fn told(db: &mut PgConnection, caller: &Caller, action: &str, home: &Home, people: &[Uuid], title: &str, says: String) -> Result<()> {
     let actor = caller.actor();
     let mut seen: Vec<Uuid> = Vec::new();
-    about["household"] = json!(home.name);
-    about["part_of"] = json!(Uuid::now_v7());
-    // The first line stands for all of them on a list of everything.
-    about["count"] = json!(1);
     for p in people {
         if !seen.contains(p) {
             seen.push(*p);
-            audit(db, &actor, action, ("household", home.id), Some(*p), before.clone(), Some(about.clone())).await?;
-            about["count"] = Value::Null;
+            audit(db, &actor, action, ("household", home.id), Some(*p), None, Some(json!({ "title": title, "says": says }))).await?;
         }
     }
     event(db, &actor, "household.changed", ("household", home.id), home.version, json!({ "people": seen })).await
@@ -238,7 +233,7 @@ async fn depart(db: &mut PgConnection, caller: &Caller, place: Uuid, name: &str)
     let left = home(db, household).await?;
     let mut about: Vec<Uuid> = vec![person];
     about.extend(left.people.iter().map(|p| p.person_id));
-    told(db, caller, "household.left", &left, &about, None, json!({ "with_id": person, "other": name })).await?;
+    told(db, caller, "household.left", &left, &about, "Left the household", format!("{name} left {}.", left.name)).await?;
     Ok(left)
 }
 
@@ -273,8 +268,9 @@ pub struct NewHome {
 
 /// Start a household.
 #[utoipa::path(post, path = "/v1/households", operation_id = "startHousehold", tag = "People", request_body = NewHome, responses((status = 201, body = Home), (status = 422, body = Problem)))]
-pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewHome>) -> Result<Answer> {
+pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewHome>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let name = called(&body.name)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/households").await? {
         Begin::New(change) => change,
@@ -300,7 +296,7 @@ pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, J
         .execute(&mut **tx)
         .await?;
     let made = home(tx, id).await?;
-    told(tx, &caller, "household.started", &made, &[body.person_id], None, json!({})).await?;
+    told(tx, &caller, "household.started", &made, &[body.person_id], "Household started", format!("{who} started {name}.")).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -336,8 +332,9 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<()> {
 /// Rename a household.
 #[utoipa::path(patch, path = "/v1/households/{id}", operation_id = "renameHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = HomeChange,
     responses((status = 200, body = Home), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<HomeChange>) -> Result<Answer> {
+pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<HomeChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let name = called(&body.name)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/households/{id} {expected}")).await? {
@@ -355,7 +352,7 @@ pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     let made = home(tx, id).await?;
     let everyone: Vec<Uuid> = made.people.iter().map(|p| p.person_id).collect();
-    told(tx, &caller, "household.renamed", &made, &everyone, Some(json!({ "household": before.name })), json!({})).await?;
+    told(tx, &caller, "household.renamed", &made, &everyone, "Household renamed", format!("From {} to {name}.", before.name)).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -372,8 +369,9 @@ pub struct NewHomePerson {
 /// Add someone to a household, or move them into it.
 #[utoipa::path(post, path = "/v1/households/{id}/people", operation_id = "addToHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewHomePerson,
     responses((status = 201, body = Home), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHomePerson>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewHomePerson>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let role = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/households/{id}/people {expected}")).await? {
@@ -411,7 +409,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let made = home(tx, id).await?;
     let everyone: Vec<Uuid> = made.people.iter().map(|p| p.person_id).collect();
-    told(tx, &caller, "household.joined", &made, &everyone, None, json!({ "with_id": body.person_id, "other": name })).await?;
+    told(tx, &caller, "household.joined", &made, &everyone, "Joined the household", format!("{name} joined {}.", made.name)).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -441,8 +439,9 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Ve
 /// Change someone's role in a household. Making someone the main contact replaces the one before.
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
     responses((status = 200, body = Home), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
+pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RoleChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let new = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/household-people/{id} {expected}")).await? {
@@ -467,7 +466,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     }
     let made = home(tx, household).await?;
     let word = if new == "primary" { "main contact" } else { new };
-    told(tx, &caller, "household.role_changed", &made, &[person], None, json!({ "role": word })).await?;
+    told(tx, &caller, "household.role_changed", &made, &[person], "Role in the household", format!("{name} is now {word} in {}.", made.name)).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -548,7 +547,14 @@ async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
         .ok_or_else(|| Error::not_found("tie"))
 }
 
-/// Either of the two is enough: the tie is on both of their pages.
+/// Whether a change adds a right or makes them last longer. That takes knowing both people, as giving them for the first
+/// time does.
+fn gives_more(before: &TieMade, rights: &[String], ends_on: Option<NaiveDate>) -> bool {
+    let later = before.ends_on.is_some_and(|was| ends_on.is_none_or(|now| now > was));
+    later || rights.iter().any(|r| !before.rights.contains(r))
+}
+
+/// Either of the two is enough to see the tie, to take rights away and to end it: it is on both of their pages.
 async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
     let (is,): (bool,) = sqlx::query_as("SELECT people.at_clubs($1, $3) OR people.at_clubs($2, $3)")
         .bind(t.from_person_id)
@@ -559,10 +565,9 @@ async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) 
     if is { Ok(()) } else { Err(Error::not_found("tie")) }
 }
 
-async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, says: String) -> Result<()> {
+async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, title: &str, says: String) -> Result<()> {
     let actor = caller.actor();
-    let part_of = Uuid::now_v7();
-    for (n, (p, with)) in [(t.from_person_id, t.to_person_id), (t.to_person_id, t.from_person_id)].into_iter().enumerate() {
+    for p in [t.from_person_id, t.to_person_id] {
         audit(
             db,
             &actor,
@@ -570,7 +575,7 @@ async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieM
             ("relationship", t.id),
             Some(p),
             before.clone(),
-            Some(json!({ "says": says, "rights": t.rights, "ends_on": t.ends_on, "with_id": with, "part_of": part_of, "count": (n == 0).then_some(1) })),
+            Some(json!({ "title": title, "says": says, "rights": t.rights, "ends_on": t.ends_on })),
         )
         .await?;
     }
@@ -594,8 +599,9 @@ async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[S
 /// Give one person rights for another.
 #[utoipa::path(post, path = "/v1/relationships", operation_id = "addRelationship", tag = "People", request_body = NewTie,
     responses((status = 201, body = TieMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTie>) -> Result<Answer> {
+pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewTie>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     if body.from_person_id == body.to_person_id {
         return Err(Error::invalid("to_person_id", "Choose someone else. Nobody needs rights for themselves."));
     }
@@ -646,7 +652,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     .execute(&mut **tx)
     .await?;
     let made = tie(tx, id).await?;
-    tie_told(tx, &caller, "relationship.added", &made, None, format!("{kind}: {from} can {} {to}.", in_words(&given))).await?;
+    tie_told(tx, &caller, "relationship.added", &made, None, "Rights given", format!("{kind}: {from} can {} {to}.", in_words(&given))).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -654,8 +660,9 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
 /// Change what one person may do for another, or until when.
 #[utoipa::path(patch, path = "/v1/relationships/{id}", operation_id = "changeRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = TieChange,
     responses((status = 200, body = TieMade), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TieChange>) -> Result<Answer> {
+pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TieChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let given = rights(&body.rights)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/relationships/{id} {expected}")).await? {
@@ -668,9 +675,20 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     if before.version != expected {
         return Err(Error::stale());
     }
+    if gives_more(&before, &given, body.ends_on) {
+        for person in [before.from_person_id, before.to_person_id] {
+            people::known_at(tx, person, &clubs).await.map_err(|e| match e {
+                Error::Told(_) => Error::forbidden(
+                    "One of the two belongs to another club, so somebody who works there too has to give more rights or a later day. You can take rights away, or end them.",
+                ),
+                broken => broken,
+            })?;
+        }
+    }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = greatest($3, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
+    // Without a last day it has none. Greatest alone would take the first day for it.
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)
@@ -679,7 +697,7 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     let made = tie(tx, id).await?;
     let until = made.ends_on.map_or(String::new(), |d| format!(", until {d}"));
     let was = json!({ "rights": before.rights, "ends_on": before.ends_on });
-    tie_told(tx, &caller, "relationship.changed", &made, Some(was), format!("{from} can {} {to}{until}.", in_words(&given))).await?;
+    tie_told(tx, &caller, "relationship.changed", &made, Some(was), "Rights changed", format!("{from} can {} {to}{until}.", in_words(&given))).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -708,7 +726,7 @@ pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let made = tie(tx, id).await?;
     let (from, to) = (full_name(tx, made.from_person_id).await?, full_name(tx, made.to_person_id).await?);
     let was = json!({ "rights": before.rights, "ends_on": before.ends_on });
-    tie_told(tx, &caller, "relationship.ended", &made, Some(was), format!("{from} can no longer {} {to}.", in_words(&before.rights))).await?;
+    tie_told(tx, &caller, "relationship.ended", &made, Some(was), "Rights ended", format!("{from} can no longer {} {to}.", in_words(&before.rights))).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }

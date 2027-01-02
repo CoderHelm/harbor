@@ -1,4 +1,5 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { acrossFrom } from "../beside";
 import { Button, IconButton } from "./button";
 
 /** One question, or up to five fields. Something typed is never thrown away by a slip of the hand. */
@@ -20,7 +21,7 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
       ref={box} aria-labelledby={id} className={wide ? "large" : undefined} onInput={(e) => { if ((e.target as Element).closest("form")) touched.current = true; }}
       onCancel={(e) => { if (e.target !== box.current) return; e.preventDefault(); leave(); }}
       onClose={(e) => { if (e.target === box.current && !box.current.open) onClose(); }}
-      onMouseDown={(e) => { if (e.target === box.current) leave(); }}
+      onMouseDown={(e) => { if (e.target === box.current && !acrossFrom(box.current, e.clientX)) leave(); }}
     >
       <div className="dialog">
         <header><h2 id={id} tabIndex={-1}>{title}</h2><IconButton icon="close" label="Close" onClick={leave} /></header>

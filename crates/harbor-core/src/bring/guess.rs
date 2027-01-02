@@ -8,6 +8,7 @@ use super::fields::{common, plain};
 use super::read::{Sketch, SketchColumn};
 use super::{DateOrder, Defaults, Field, FieldKind, Recipe, SUBJECTS, Subject, SubjectSpec, TableRecipe, fields};
 use crate::check;
+use crate::shares::billed::NEVER;
 
 type Columns = BTreeMap<String, String>;
 
@@ -65,6 +66,13 @@ fn score(table: &Sketch, spec: &SubjectSpec, columns: &Columns) -> Option<usize>
         Subject::Memberships if has("plan") && person => 40,
         Subject::Plans if has("name") && (called || has("cadence") || has("commitment_months")) => 20,
         Subject::Clubs if has("name") && (called || has("time_zone")) => 20,
+        Subject::Companies if has("name") && called => 20,
+        // An amount and a payer are on many lists, so the file has to be called so too.
+        Subject::Payers
+            if called && has("membership_id") && (person || has("company_id") || has("company")) && (has("pays") || has("amount") || has("percent")) =>
+        {
+            45
+        }
         Subject::Balances if has("balance") && person => 25,
         Subject::Notes if has("body") && person => 25,
         Subject::PaymentMethods if (has("token_ref") || has("payer_ref")) && person && !has_name(columns) => 60,
@@ -152,7 +160,7 @@ fn fits(table: &Sketch, column: usize, field: &Field) -> bool {
     }
     let good = |v: &&&str| match field.kind {
         FieldKind::Date if field.name == "expires_on" => read_expiry(v, DateOrder::MonthFirst).is_some(),
-        FieldKind::Date => read_date(v, DateOrder::MonthFirst).is_some() || read_date(v, DateOrder::DayFirst).is_some(),
+        FieldKind::Date => read_date(v, DateOrder::MonthFirst).is_some() || read_date(v, DateOrder::DayFirst).is_some() || v.eq_ignore_ascii_case(NEVER),
         FieldKind::Money => money(v).is_some(),
         FieldKind::Email => check::email(v).is_some(),
         FieldKind::Phone => check::phone(v).is_some(),

@@ -1,14 +1,17 @@
 //! The sentences of the audit log, a file for each area.
 //!
 //! `{name}` is a value of the line, from after the change or else from before it, and `{was.name}` is from before it.
-//! `{person}`, `{with}`, `{subject}` and `{holder}` are names as they are today. A part in square brackets is left out when a value
+//! `{person}`, `{with}` and `{subject}` are names as they are today. A part in square brackets is left out when a value
 //! in it is missing. `{thing}` is a record of the content system with its kind, such as "the price of All Clubs".
 //! A filter after a bar says how a value is written.
 
 mod access;
 mod billing;
+mod connected;
 mod content;
 mod data;
+mod desk;
+mod members;
 mod memberships;
 mod people;
 mod schedule;
@@ -18,49 +21,85 @@ use serde_json::Value;
 /// The action, its tags, the sentence and what follows it. An action can end in `:state` for a sentence of its own.
 pub type Row = (&'static str, &'static str, &'static str, &'static str);
 
-/// What only those who may read the whole log see.
-pub const RESERVED: &[&str] = &["health", "document", "staff", "key", "role", "signin", "look", "refused", "setting", "import", "export"];
+/// The value of a line that chooses among the sentences of an action.
+const STATES: &[(&str, &str)] = &[
+    ("membership.changed", "change"),
+    ("membership.change_undone", "change"),
+    ("membership.state_changed", "state"),
+    ("membership.exception_answered", "approved"),
+    ("booking.made", "state"),
+    ("enrolment.made", "state"),
+    ("rental.answered", "state"),
+    ("payment_failure.decided", "action"),
+    ("content.in_effect", "state"),
+    ("person.adult_said", "adult_said"),
+    ("sign_in.rule_changed", "directory_only"),
+    ("role.directory_changed", "needs_directory"),
+    ("session.proved_again", "with"),
+    ("move.rehearsed", "what"),
+    ("move.switched", "what"),
+    ("move.returned", "what"),
+    ("move.list_fetched", "file"),
+];
 
 pub fn all() -> impl Iterator<Item = &'static Row> {
-    [access::ROWS, people::ROWS, memberships::ROWS, billing::ROWS, schedule::ROWS, content::ROWS, data::ROWS].into_iter().flatten()
-}
-
-/// Which permission opens the lines of each area, for someone who may not read the whole log.
-pub fn areas() -> [(&'static str, Vec<&'static str>); 5] {
-    let of = |rows: &[Row]| {
-        let mut all: Vec<&str> = rows.iter().filter(|r| !r.1.split(' ').any(|t| RESERVED.contains(&t))).map(|r| r.0.split(':').next().unwrap_or(r.0)).collect();
-        all.dedup();
-        all
-    };
-    [
-        ("people.read", of(people::ROWS)),
-        ("memberships.read", of(memberships::ROWS)),
-        ("billing.read", of(billing::ROWS)),
-        ("schedule.read", of(schedule::ROWS)),
-        ("content.read", of(content::ROWS)),
-    ]
+    [access::ROWS, people::ROWS, memberships::ROWS, billing::ROWS, schedule::ROWS, desk::ROWS, content::ROWS, data::ROWS, members::ROWS, connected::ROWS]
+        .into_iter()
+        .flatten()
 }
 
 fn named(row: &Row) -> &'static str {
     row.0.split(':').next().unwrap_or(row.0)
 }
 
+/// The sentence of an action, and the one for this state of it when there is one.
 pub fn row(action: &str, state: Option<&str>) -> Option<&'static Row> {
     let own = state.and_then(|s| all().find(|r| r.0.split_once(':').is_some_and(|(a, of)| a == action && of == s)));
     own.or_else(|| all().find(|r| r.0 == action))
 }
 
+fn state_key(action: &str) -> Option<&'static str> {
+    STATES.iter().find(|s| s.0 == action).map(|s| s.1)
+}
+
+/// The words a state has in `after`.
+fn state(action: &str, after: &Value) -> Option<String> {
+    match &after[state_key(action)?] {
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
 /// Something is different after it. Reading leaves things as they are, and so does signing in or out.
 fn alters(row: &Row) -> bool {
-    !row.1.split(' ').any(|t| t == "look") && !["session.started", "session.ended", "session.proved_again"].contains(&row.0)
+    !row.1.split(' ').any(|t| ["look", "visit"].contains(&t))
+}
+
+/// An action, all of it or only in some states.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chosen {
+    pub action: &'static str,
+    /// The value that holds the state, and the states that count. With `others`, every state but these.
+    pub only: Option<(&'static str, Vec<&'static str>, bool)>,
 }
 
 /// The actions that have all of these tags. `change` is every action that changed something or was refused.
-pub fn tagged(tags: &[&str]) -> Vec<&'static str> {
-    let mut found: Vec<&str> =
-        all().filter(|r| tags.iter().all(|t| if *t == "change" { alters(r) } else { r.1.split(' ').any(|o| o == *t) })).map(named).collect();
-    found.sort_unstable();
-    found.dedup();
+pub fn tagged(tags: &[&str]) -> Vec<Chosen> {
+    let fits = |r: &Row| tags.iter().all(|t| if *t == "change" { alters(r) } else { r.1.split(' ').any(|o| o == *t) });
+    let mut found = Vec::new();
+    for base in all().filter(|r| !r.0.contains(':')) {
+        let action = base.0;
+        let states: Vec<(&str, bool)> = all().filter_map(|r| r.0.split_once(':').filter(|(a, _)| *a == action).map(|(_, s)| (s, fits(r)))).collect();
+        let of = |wanted: bool| states.iter().filter(|s| s.1 == wanted).map(|s| s.0).collect::<Vec<_>>();
+        let only = match (fits(base), state_key(action)) {
+            (true, Some(key)) if states.iter().any(|s| !s.1) => Some((key, of(false), true)),
+            (true, _) => None,
+            (false, Some(key)) if states.iter().any(|s| s.1) => Some((key, of(true), false)),
+            (false, _) => continue,
+        };
+        found.push(Chosen { action, only });
+    }
     found
 }
 
@@ -71,32 +110,45 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("membership sell", "Memberships sold"),
     ("membership cancel", "Memberships cancelled"),
     ("membership freeze", "Memberships frozen"),
+    ("exception", "Exceptions"),
     ("price", "Prices"),
     ("payment", "Payments"),
+    ("method", "Payment methods"),
     ("refund", "Refunds"),
     ("invoice", "Bills"),
     ("credit", "Credit"),
-    ("debt", "Debts"),
-    ("run", "Monthly billing"),
+    ("debt", "Unpaid balances"),
+    ("run", "Billing runs"),
+    ("payout", "Payouts"),
     ("booking", "Bookings"),
     ("booking cancel", "Bookings cancelled"),
     ("class", "Classes and the schedule"),
     ("class cancel", "Classes cancelled"),
+    ("program", "Programs and teams"),
+    ("instructor", "Coaches"),
+    ("room", "Rooms"),
+    ("entry", "Doors and check-in"),
+    ("sale", "Front desk sales"),
+    ("drawer", "Cash drawers"),
+    ("stock", "Stock"),
     ("person", "Members' details"),
     ("household", "Households"),
     ("rights", "Rights for someone else"),
     ("block", "Blocks"),
     ("note", "Notes"),
     ("company", "Companies"),
-    ("content", "What you sell and say"),
+    ("document", "Documents"),
+    ("health", "Health answers"),
+    ("message", "Messages"),
+    ("content", "Plans, prices and hours"),
     ("content publish", "Published"),
     ("access", "Access"),
     ("access give", "Access given"),
-    ("access take", "Access taken away"),
+    ("access take", "Access removed"),
     ("signin", "Signing in"),
     ("key", "API keys"),
-    ("look", "Looked at or taken out"),
-    ("refused", "Refused"),
+    ("look", "Opened or downloaded"),
+    ("refused", "Not allowed"),
     ("setting", "Settings"),
     ("import", "Data moved in"),
     ("switch", "Switching to Harbor"),
@@ -118,8 +170,8 @@ pub struct Told<'a> {
     pub person: Option<&'a str>,
     pub with: Option<&'a str>,
     pub subject: Option<&'a str>,
-    /// Whose membership it is about.
-    pub holder: Option<&'a str>,
+    /// What the club counts in, for an amount that came without its currency.
+    pub currency: Option<&'a str>,
 }
 
 pub struct Said {
@@ -127,13 +179,33 @@ pub struct Said {
     pub details: Vec<String>,
 }
 
+/// An action without a sentence still reads as words: "Machine code made".
+fn plainly(action: &str) -> String {
+    let words = action.replace(['.', '_'], " ");
+    words[..1].to_uppercase() + &words[1..]
+}
+
 pub fn say(action: &str, told: &Told) -> Said {
-    let state = ["state", "change", "action", "what", "about"].iter().find_map(|k| told.after[k].as_str());
-    let Some(row) = row(action, state) else {
-        return Said { title: action.replace(['.', '_'], " "), details: vec![] };
+    let Some(row) = row(action, state(action, told.after).as_deref()) else {
+        return Said { title: told.after["title"].as_str().map_or_else(|| plainly(action), Into::into), details: vec![] };
     };
     let details = fill(row.3, told).split(" | ").map(str::trim).filter(|d| !d.is_empty()).map(Into::into).collect();
     Said { title: fill(row.2, told), details }
+}
+
+/// The names a sentence gets from the database.
+const NAMES: &[&str] = &["person", "with", "payer", "subject", "thing"];
+
+/// What keeps a line from being read as a sentence. None when all is well.
+pub fn lacks(action: &str, before: Option<&Value>, after: Option<&Value>) -> Option<String> {
+    let (before, after) = (before.unwrap_or(&Value::Null), after.unwrap_or(&Value::Null));
+    let Some(row) = row(action, state(action, after).as_deref()) else {
+        return Some(format!("{action} has no sentence in src/history/words"));
+    };
+    let told = Told { before, after, person: Some("x"), with: Some("x"), subject: Some("x"), currency: Some("USD") };
+    let must = row.2.split('[').map(|p| p.split_once(']').map_or(p, |x| x.1));
+    let names = must.flat_map(|p| p.split('{').skip(1).filter_map(|n| n.split_once('}')).map(|n| n.0));
+    names.filter(|n| !NAMES.contains(n)).find(|n| value(n, &told).is_none()).map(|n| format!("the sentence of {action} needs {n}, and the line has none"))
 }
 
 fn fill(text: &str, told: &Told) -> String {
@@ -158,7 +230,7 @@ fn plain(text: &str, told: &Told, strict: bool) -> Option<String> {
         match value(name, told) {
             Some(v) => out.push_str(&v),
             None if strict => return None,
-            None if ["person", "with", "payer", "holder"].contains(&name) => out.push_str("someone whose record was erased"),
+            None if ["person", "with", "payer"].contains(&name) => out.push_str("someone"),
             None => out.push_str("something"),
         }
         rest = after;
@@ -177,19 +249,16 @@ fn value(name: &str, told: &Told) -> Option<String> {
     match (path, filter) {
         ("person", "") => told.person.map(Into::into),
         ("with", "") => told.with.map(Into::into),
-        ("holder", "") => told.holder.map(Into::into),
         ("thing", "") => thing(told),
-        // Whoever pays is a member or a company.
-        ("payer", "") => ["other", "company"].iter().find_map(|k| text(&told.after[k])).or_else(|| told.person.or(told.subject).map(Into::into)),
+        // A company pays too.
+        ("payer", "") => told.person.or(told.subject).map(Into::into),
         (_, "share") => Some(format!("{}%", held.as_i64()? as f64 / 10_000.0)),
         ("subject", "") => told.subject.map(Into::into).or_else(|| text(held)),
-        (_, "money") => Some(crate::memberships::words::amount(held.as_i64()?, of["currency"].as_str()?)),
-        (_, "every") => Some(match held.as_str()? {
-            "monthly" => "a month".into(),
-            "yearly" => "a year".into(),
-            other => other.into(),
-        }),
+        (_, "money") => Some(money(held.as_i64()?, of["currency"].as_str().or(told.currency)?)),
+        (_, "words") => text(held).map(|t| t.replace('_', " ")),
         (_, "roles") => roles(held),
+        (_, "more") => apart(&told.after[path], &told.before[path]),
+        (_, "fewer") => apart(&told.before[path], &told.after[path]),
         (_, "gained") => rights(&told.after[path], &told.before[path]),
         (_, "lost") => rights(&told.before[path], &told.after[path]),
         (_, "changes") => changes(told),
@@ -200,6 +269,19 @@ fn value(name: &str, told: &Told) -> Option<String> {
             _ => text(held),
         },
     }
+}
+
+/// `135.45 USD`, and never below nothing: who owes whom is said in words.
+fn money(minor: i64, currency: &str) -> String {
+    format!("{} {currency}", harbor_core::money::format(minor.abs(), currency))
+}
+
+/// The words in the first list and not in the second.
+fn apart(these: &Value, those: &Value) -> Option<String> {
+    let none = vec![];
+    let those = those.as_array().unwrap_or(&none);
+    let all: Vec<&str> = these.as_array()?.iter().filter(|p| !those.contains(p)).filter_map(Value::as_str).collect();
+    (!all.is_empty()).then(|| all.join(", "))
 }
 
 /// "The price of All Clubs", or "a price without a name" for a draft that has none yet.
@@ -228,11 +310,6 @@ fn thing(told: &Told) -> Option<String> {
     Some(format!("the {kind} {title}"))
 }
 
-/// Whether the sentence of an action has a title in it. A title in any other line is a sentence somebody wrote before there were these.
-pub fn has_title(action: &str) -> bool {
-    row(action, None).is_some_and(|r| [r.2, r.3].iter().any(|t| t.contains("{title}") || t.contains("{thing}")))
-}
-
 /// "One" and "unlimited" begin with a vowel, and only one of them sounds like it.
 fn article(word: &str) -> &'static str {
     let word = word.to_lowercase();
@@ -243,6 +320,8 @@ fn article(word: &str) -> &'static str {
 fn many(word: &str) -> String {
     match word {
         "person" => "people".into(),
+        "class" => "classes".into(),
+        _ if word.ends_with("ch") => format!("{word}es"),
         _ if word.ends_with("s") => format!("{word}es"),
         _ => format!("{word}s"),
     }
@@ -267,12 +346,14 @@ fn text(v: &Value) -> Option<String> {
 
 /// "Manager at Tidewater North".
 fn roles(v: &Value) -> Option<String> {
+    let names = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>();
     let one = |g: &Value| {
-        let clubs = g["clubs"].as_array().map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" and "));
-        Some(format!("{} at {}", g["role"].as_str()?, clubs.unwrap_or("all clubs".into())))
+        let at = if g["clubs"].is_null() { vec!["all clubs".into()] } else { [names(&g["clubs"]), names(&g["regions"])].concat() };
+        let role = g["role"].as_str()?;
+        Some(if at.is_empty() { role.into() } else { format!("{role} at {}", at.join(" and ")) })
     };
     let all: Vec<String> = v.as_array()?.iter().filter_map(one).collect();
-    (!all.is_empty()).then(|| all.join(", "))
+    Some(if all.is_empty() { "no role".into() } else { all.join(", ") })
 }
 
 /// The permissions in the first and not in the second.
@@ -312,117 +393,71 @@ mod tests {
 
     use super::*;
 
-    fn say_it(action: &str, before: Value, after: Value) -> (String, Vec<String>) {
-        let told = Told { before: &before, after: &after, person: Some("Wren Holt"), with: None, subject: Some("Priya Shah"), holder: Some("Ada Holt") };
-        let said = say(action, &told);
-        (said.title, said.details)
-    }
-
-    #[test]
-    fn a_plan_gets_its_article() {
-        let sold = |plan: &str| say_it("membership.joined", Value::Null, json!({ "plan": plan })).0;
-        assert_eq!(sold("One Club"), "Sold a One Club membership to Wren Holt");
-        assert_eq!(sold("All Clubs"), "Sold an All Clubs membership to Wren Holt");
-        assert_eq!(sold("Unlimited"), "Sold an Unlimited membership to Wren Holt");
-        assert_eq!(sold("Family"), "Sold a Family membership to Wren Holt");
+    fn told(action: &str, before: Value, after: Value) -> Said {
+        let told =
+            Told { before: &before, after: &after, person: Some("Wren Holt"), with: Some("Ada Holt"), subject: Some("Priya Shah"), currency: Some("USD") };
+        say(action, &told)
     }
 
     #[test]
     fn a_line_reads_as_a_sentence() {
-        let was = json!({ "state": "active", "price_minor": 13545, "currency": "USD", "cadence": "monthly" });
-        let (title, details) = say_it("membership.cancelled", was, json!({ "plan": "All Clubs", "ends_on": "2027-01-31", "state": "active" }));
-        assert_eq!(title, "Cancelled the All Clubs membership of Wren Holt");
-        assert_eq!(details, ["Ends 2027-01-31. Was: active, 135.45 USD a month"]);
-        let given = json!({ "given": [{ "role": "Manager", "clubs": ["Tidewater North", "Tidewater South"] }, { "role": "Front desk", "clubs": null }] });
-        assert_eq!(
-            say_it("staff.roles_given", json!({}), given).0,
-            "Gave Priya Shah a role: Manager at Tidewater North and Tidewater South, Front desk at all clubs"
+        let said = told(
+            "membership.changed",
+            json!({ "price_minor": 12_900, "currency": "USD", "plan": "All Clubs" }),
+            json!({ "change": "cancel", "plan": "All Clubs", "ends_on": "2030-01-31" }),
         );
-        let many = json!({ "count": 312, "part_of": "x", "plan": "Solo", "on": "2030-02-01" });
-        assert_eq!(say_it("price_increase.committed", json!({}), many).0, "Raised the price of 312 memberships");
-        let (_, details) = say_it("person.updated", json!({ "birth_date": "1990-02-03" }), json!({ "birth_date": "1990-03-02" }));
-        assert_eq!(details, ["Birth date: 1990-02-03, now 1990-03-02"]);
+        assert_eq!((said.title.as_str(), &said.details[0][..]), ("Cancelled the All Clubs membership of Wren Holt", "Ends 2030-01-31."));
+        assert_eq!(told("refund.asked", Value::Null, json!({ "amount_minor": 13_545 })).title, "Refunded Wren Holt 135.45 USD");
+        assert_eq!(told("booking.made", Value::Null, json!({ "name": "Yoga", "state": "waiting" })).title, "Added Wren Holt to the waitlist of Yoga");
+        assert_eq!(told("drawer.opened", Value::Null, json!({ "amount_minor": 20_000, "currency": "EUR" })).title, "Opened a cash drawer with 200.00 EUR");
+        let both = [json!({ "role": "Manager", "clubs": ["Tidewater North"], "regions": ["Coast"] }), json!({ "role": "Front desk", "clubs": null })];
+        let said = told("staff.changed", json!({ "roles": [] }), json!({ "roles": both }));
+        assert_eq!(said.details, ["no role, now Manager at Tidewater North and Coast, Front desk at all clubs"]);
+        let said = told("region.changed", json!({ "clubs": ["A", "B"] }), json!({ "clubs": ["B", "C"] }));
+        assert_eq!(said.details, ["Added: C", "Removed: A"]);
+        assert_eq!(told("cancel_membership.asked", Value::Null, json!({})).title, "Asked the other system to cancel the membership of Wren Holt");
+        // A line of an older version of Harbor.
+        assert_eq!(told("kiosk.painted", Value::Null, json!({})).title, "Kiosk painted");
     }
 
     #[test]
-    fn a_part_says_who_pays_and_for_whom() {
-        let part = json!({ "other": "Emeka Abara", "amount_minor": 2000, "currency": "USD", "starts_on": "2030-02-01" });
-        let (title, details) = say_it("bill.split", Value::Null, part);
-        assert_eq!(title, "Agreed that Emeka Abara pays part of the membership of Ada Holt");
-        assert_eq!(details, ["20.00 USD, from 2030-02-01"]);
-        let gone = say_it("bill.split_removed", json!({ "amount_minor": 2000 }), json!({ "company": "Quayside Books" }));
-        assert_eq!(gone.0, "Quayside Books no longer pays part of the membership of Ada Holt");
-        assert_eq!(gone.1, ["Nothing of it was billed"]);
+    fn a_line_that_cannot_be_read_is_found_where_it_is_written() {
+        assert!(lacks("kiosk.painted", None, None).unwrap().contains("no sentence"));
+        assert!(lacks("drawer.opened", None, Some(&json!({}))).unwrap().contains("amount_minor|money"));
+        assert_eq!(lacks("drawer.opened", None, Some(&json!({ "amount_minor": 1 }))), None);
     }
 
     #[test]
-    fn a_record_is_named_with_its_kind() {
-        let price = json!({ "kind": "price", "title": "All Clubs", "amount_minor": 12900, "currency": "USD", "starts_on": "2030-02-01", "changed": "Price: 119.00 USD, now 129.00 USD" });
-        let (title, details) = say_it("content.published", Value::Null, price);
-        assert_eq!(title, "Published the price of All Clubs");
-        assert_eq!(details, ["From 2030-02-01, 129.00 USD", "Price: 119.00 USD, now 129.00 USD"]);
-        let say = |action: &str, after: Value| say_it(action, Value::Null, after).0;
-        assert_eq!(
-            say("content.started", json!({ "kind": "offer", "title": "Price rule or offer without a name" })),
-            "Began to write a price rule without a name"
-        );
-        assert_eq!(say("content.in_effect", json!({ "kind": "club_details", "title": "Tidewater Quay" })), "Put the details of Tidewater Quay into effect");
-        assert_eq!(
-            say("content.in_effect", json!({ "kind": "news", "title": "New pool", "state": "gone" })),
-            "Took the news New pool away on the day that was set"
-        );
-        let dropped = say_it("content.draft_dropped", json!({ "kind": "page", "title": "Hours" }), Value::Null);
-        assert_eq!(dropped.0, "Threw away the draft of the page Hours");
-    }
-
-    #[test]
-    fn a_switch_says_what_was_switched() {
-        let say = |after: Value| say_it("move.switched", Value::Null, after);
-        assert_eq!(say(json!({ "what": "club" })).0, "Switched Priya Shah to Harbor");
-        assert_eq!(say(json!({ "what": "people", "count": 3 })).0, "Switched 3 members of Priya Shah to Harbor");
-        let classes = say(json!({ "what": "classes", "classes": "Morning swim" }));
-        assert_eq!((classes.0.as_str(), classes.1), ("Switched classes at Priya Shah to Harbor", vec!["Morning swim".to_string()]));
-        let chosen = say_it("person.switch_started", Value::Null, json!({ "along": "yes" }));
-        assert_eq!(chosen.0, "Chose Wren Holt to switch to Harbor before the rest of the club");
-        assert_eq!(chosen.1, ["Comes along with someone else: yes"]);
-    }
-
-    #[test]
-    fn every_row_can_be_found_and_none_twice() {
-        let mut seen = std::collections::HashSet::new();
-        for r in all() {
-            assert!(seen.insert(r.0), "{} is there twice", r.0);
-            assert!(!r.1.is_empty() && !r.2.is_empty(), "{} says nothing", r.0);
-            assert!(r.2.chars().next().is_some_and(|c| c.is_uppercase() || c == '{'), "{}", r.2);
-            for text in [r.2, r.3] {
-                assert_eq!(text.matches('[').count(), text.matches(']').count(), "{text}");
-                assert_eq!(text.matches('{').count(), text.matches('}').count(), "{text}");
+    fn each_action_has_one_sentence_and_each_topic_finds_some() {
+        let mut seen = std::collections::BTreeSet::new();
+        for row in all() {
+            assert!(seen.insert(row.0), "{} is there twice", row.0);
+            if let Some((action, _)) = row.0.split_once(':') {
+                assert!(all().any(|r| r.0 == action) && state_key(action).is_some(), "{} needs a sentence for every other state", row.0);
             }
-            if r.0.contains(':') {
-                assert!(all().any(|o| o.0 == named(r)), "{} needs a sentence for any other state", r.0);
+            for text in [row.2, row.3] {
+                assert!(text.matches('[').count() == text.matches(']').count() && text.matches('{').count() == text.matches('}').count(), "{text}");
             }
         }
-        for (tags, _) in TOPICS {
-            assert!(!tagged(&tags.split(' ').collect::<Vec<_>>()).is_empty(), "nothing has the tags {tags}");
+        for (what, _) in TOPICS {
+            assert!(!tagged(&what.split(' ').collect::<Vec<_>>()).is_empty(), "nothing is called {what}");
         }
     }
 
     #[test]
-    fn signing_in_and_looking_change_nothing() {
-        let found = tagged(&["change"]);
-        for one in ["session.started", "session.ended", "people.listed", "history.downloaded"] {
-            assert!(!found.contains(&one), "{one}");
-        }
-        for one in ["membership.cancelled", "sign_in.refused", "session.cancelled", "access.refused"] {
-            assert!(found.contains(&one), "{one}");
-        }
+    fn a_change_counts_in_the_states_that_fit() {
+        let of = |action: &str, all: Vec<Chosen>| all.into_iter().find(|c| c.action == action).map(|c| c.only);
+        assert_eq!(of("membership.changed", tagged(&["membership", "freeze"])), Some(Some(("change", vec!["freeze"], false))));
+        assert_eq!(of("membership.changed", tagged(&["membership"])), Some(None));
+        assert_eq!(of("membership.joined", tagged(&["membership", "freeze"])), None);
     }
 
     #[test]
-    fn permissions_read_the_same_here_and_on_the_page_for_roles() {
+    fn permissions_are_called_what_the_page_for_roles_calls_them() {
         let page = include_str!("../../../../web/src/pages/settings/rights.ts");
-        for p in crate::auth::PERMISSIONS {
-            assert!(page.contains(&format!("[\"{p}\", \"{}\"]", access::permission(p))), "{p}");
+        for code in crate::auth::PERMISSIONS {
+            assert_ne!(access::permission(code), *code, "{code} has no name");
+            assert!(page.contains(&format!("[\"{code}\", \"{}\"]", access::permission(code))), "{code} is called something else on the page");
         }
     }
 }

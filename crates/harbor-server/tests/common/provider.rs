@@ -15,6 +15,12 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::{Browser, Reply};
+use harbor::app::App;
+use harbor::directory::{Accounts, Directory, Keep, Kept};
+use harbor::signin::{Install, PasswordPage};
+
+pub const HOME: &str = "https://harbor.example.com";
 pub const CLIENT: &str = "harbor-client";
 pub const SECRET: &str = "a secret & more";
 
@@ -57,11 +63,8 @@ impl Provider {
     pub async fn start() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let it = Self { issuer: format!("http://{}", listener.local_addr().unwrap()), says: Arc::default(), key: Arc::new(key()), other: Arc::new(key()) };
-        let routes = Router::new()
-            .route("/.well-known/openid-configuration", get(about))
-            .route("/keys", get(|State(p): State<Provider>| async move { Json(json!({ "keys": [{ "kty": "new-kind", "kid": "k0" }, p.key.1] })) }))
-            .route("/token", post(token))
-            .with_state(it.clone());
+        let routes =
+            Router::new().route("/.well-known/openid-configuration", get(about)).route("/keys", get(keys)).route("/token", post(token)).with_state(it.clone());
         tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
         it
     }
@@ -80,6 +83,13 @@ impl Provider {
         self.says.lock().unwrap().codes.insert(code.clone(), (q["nonce"].clone(), q["code_challenge"].clone()));
         (q["state"].clone(), code)
     }
+}
+
+async fn keys(State(p): State<Provider>) -> (StatusCode, Json<Value>) {
+    if p.says.lock().unwrap().down {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
+    }
+    (StatusCode::OK, Json(json!({ "keys": [{ "kty": "new-kind", "kid": "k0" }, p.key.1] })))
 }
 
 async fn about(State(p): State<Provider>) -> Json<Value> {
@@ -144,4 +154,38 @@ async fn token(State(p): State<Provider>, headers: HeaderMap, Form(f): Form<Hash
         reply["refresh_token"] = json!(pass);
     }
     (StatusCode::OK, Json(reply))
+}
+
+/// Goes to the sign-in page and comes back.
+pub async fn trip(b: &Browser, p: &Provider, purpose: &str, way: Option<&str>) -> Reply {
+    let begun = b.post("/v1/session/begin", json!({ "purpose": purpose, "way": way, "address": HOME })).await;
+    assert_eq!(begun.status, 200, "{}", begun.body);
+    let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
+    b.post("/v1/session/return", json!({ "state": state, "code": code })).await
+}
+
+/// The same install as on AWS, where people have password accounts and links do not work.
+#[allow(irrefutable_let_patterns)]
+pub fn with_passwords(mut app: App, p: &Provider) -> App {
+    let page = PasswordPage {
+        authorize_url: format!("{}/authorize", p.issuer),
+        sign_out_url: format!("{HOME}/out"),
+        add_passkey_url: format!("{HOME}/passkey"),
+        client_id: CLIENT.into(),
+    };
+    let harbor::files::Files::Folder(folder) = &app.files else { panic!() };
+    let kept = Kept {
+        kind: "password".into(),
+        issuer: p.issuer.clone(),
+        client_id: CLIENT.into(),
+        authorize_url: page.authorize_url.clone(),
+        token_url: format!("{}/token", p.issuer),
+        keys_url: format!("{}/keys", p.issuer),
+        person_url: None,
+        in_form: false,
+        secret: Some(SECRET.into()),
+    };
+    app.directory = Some(Arc::new(Directory::new(Keep::Folder(folder.join("secrets")), Accounts::None, Some(kept), true).unwrap()));
+    app.sign_in = Arc::new(Install { password: Some(page), links: false, first_admin: Some("Grace@Tidewater.example.com".into()) });
+    app
 }

@@ -4,6 +4,14 @@ use uuid::Uuid;
 use super::{Addon, Charge, Cover, Day, Free, Freeze, Life, Price, Share, Term, before, overlap, within};
 use crate::money;
 
+/// Where a price came from, when it is a published one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Published {
+    pub versions: Vec<Uuid>,
+    /// Lower prices at the beginning, each as the difference from the price that stays.
+    pub at_first: Vec<Price>,
+}
+
 /// What a change does, with everything it needs already decided. It never looks anything
 /// up again, so it means the same thing on the day it takes effect as on the day it was made.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -12,7 +20,11 @@ pub enum What {
     Freeze {
         until: Option<Day>,
         code: String,
+        /// For each month of it, or for all of it when it is paid once.
         fee_minor: i64,
+        /// The day the fee is asked for, when it is paid once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once_on: Option<Day>,
         extends: bool,
         note: Option<String>,
     },
@@ -39,6 +51,8 @@ pub enum What {
         commitment_ends_on: Option<Day>,
         /// Who stays covered. None keeps everyone.
         keep: Option<Vec<Uuid>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        published: Option<Published>,
     },
     TransferClub {
         from_club: Uuid,
@@ -46,6 +60,9 @@ pub enum What {
         account_id: Uuid,
         currency: String,
         amount_minor: i64,
+        /// Set when they take the price of the new club.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        published: Option<Published>,
     },
     TransferPerson {
         from_person: Uuid,
@@ -215,14 +232,20 @@ impl Life {
             return Err(format!("The membership starts on {}. Choose that day or a later one.", self.starts_on));
         }
         match &c.what {
-            What::Freeze { until, code, fee_minor, extends, note } => {
+            What::Freeze { until, code, fee_minor, once_on, extends, note } => {
                 if until.is_some_and(|u| u < on) {
                     return Err("The freeze would end before it begins.".into());
                 }
                 if let Some(f) = self.freezes.iter().find(|f| overlap((f.from, f.to), (on, *until))) {
                     return Err(format!("It is already frozen {}.", range(f.from, f.to)));
                 }
-                self.freezes.push(Freeze { from: on, to: *until, code: Some(code.clone()), fee_minor: *fee_minor, extends: *extends, note: note.clone() });
+                let monthly = if let Some(day) = once_on {
+                    self.charges.push(Charge { on: *day, amount_minor: *fee_minor, what: "freeze".into(), change_id: c.id, tax_category: None });
+                    0
+                } else {
+                    *fee_minor
+                };
+                self.freezes.push(Freeze { from: on, to: *until, code: Some(code.clone()), fee_minor: monthly, extends: *extends, note: note.clone() });
                 self.freezes.sort_by_key(|f| f.from);
             }
             What::Unfreeze => {
@@ -234,13 +257,13 @@ impl Life {
             What::Cancel { .. } => self.end(on)?,
             What::BuyOut { asked_on, fee_minor } => {
                 self.end(on)?;
-                self.charges.push(Charge { on: *asked_on, amount_minor: *fee_minor, what: "buy_out".into(), change_id: c.id });
+                self.charges.push(Charge { on: *asked_on, amount_minor: *fee_minor, what: "buy_out".into(), change_id: c.id, tax_category: None });
             }
             What::CoolOff => {
                 self.void_from = Some(on);
                 self.ends_on = Some(on.max(self.starts_on));
             }
-            What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, commitment_ends_on, keep } => {
+            What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, commitment_ends_on, keep, published } => {
                 let now = self.term_on(on);
                 if now.plan_id != *from_plan {
                     return Err(format!("By {on} it is already on {}.", now.plan));
@@ -257,10 +280,11 @@ impl Life {
                 self.set_term(term);
                 self.set_price(on, *amount_minor, reason, note, *approved_by);
                 stop!(self.extras, on, |_: &Price| true);
+                self.take(published);
                 self.settle_commitment(on);
                 self.commitment_ends_on = self.commitment_ends_on.max(*commitment_ends_on);
             }
-            What::TransferClub { from_club, club_id, account_id, currency, amount_minor } => {
+            What::TransferClub { from_club, club_id, account_id, currency, amount_minor, published } => {
                 let now = self.term_on(on);
                 if now.club_id != *from_club {
                     return Err(format!("By {on} it has already moved to another club."));
@@ -268,12 +292,19 @@ impl Life {
                 if now.from == on && on > self.starts_on {
                     return Err(format!("Another change to its plan, club or payer takes effect on {on}."));
                 }
+                if *currency != now.currency && self.charges.iter().any(|c| c.what == "joining" && c.on >= on) {
+                    return Err(format!(
+                        "The fee on joining is in {}. Move it after its first day, or call it off and sell it at the other club.",
+                        now.currency
+                    ));
+                }
                 let moved = Term { from: on, club_id: *club_id, account_id: *account_id, currency: currency.clone(), ..now.clone() };
-                let same = moved.currency == now.currency && self.base_on(on).is_some_and(|p| p.amount_minor == *amount_minor);
+                let same = published.is_none() && moved.currency == now.currency && self.base_on(on).is_some_and(|p| p.amount_minor == *amount_minor);
                 self.set_term(moved);
                 if !same {
-                    self.set_price(on, *amount_minor, "transfer", &None, None);
+                    self.set_price(on, *amount_minor, if published.is_some() { "list_price" } else { "transfer" }, &None, None);
                     stop!(self.extras, on, |_: &Price| true);
+                    self.take(published);
                 }
             }
             What::TransferPerson { from_person, to_person, account_id } => {
@@ -344,6 +375,7 @@ impl Life {
                             reason: reason.clone(),
                             note: note.clone(),
                             approved_by: *approved_by,
+                            versions: vec![],
                         });
                         self.extras.sort_by_key(|p| p.from);
                     }
@@ -445,7 +477,17 @@ impl Life {
 
     fn set_price(&mut self, on: Day, amount_minor: i64, reason: &str, note: &Option<String>, approved_by: Option<Uuid>) {
         stop!(self.prices, on, |_: &Price| true);
-        self.prices.push(Price { from: on, to: None, amount_minor, reason: reason.into(), note: note.clone(), approved_by });
+        self.prices.push(Price { from: on, to: None, amount_minor, reason: reason.into(), note: note.clone(), approved_by, versions: vec![] });
+    }
+
+    /// Where the price that was just set came from, and what is taken off it at first.
+    fn take(&mut self, published: &Option<Published>) {
+        let Some(p) = published else { return };
+        if let Some(price) = self.prices.last_mut() {
+            price.versions = p.versions.clone();
+        }
+        self.extras.extend(p.at_first.iter().cloned());
+        self.extras.sort_by_key(|p| p.from);
     }
 
     fn not_below_zero(&self) -> Result<(), String> {

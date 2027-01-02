@@ -15,6 +15,7 @@ fi
 mkdir -p data
 docker compose up --detach --wait
 
+(cd packages && npm ci --silent && npm run --silent build)
 (cd web && npm ci --silent && npm run --silent build)
 cargo build
 ./target/debug/harbor migrate
@@ -25,4 +26,5 @@ if [ ! -f data/demo-loaded ]; then
 fi
 echo
 ./target/debug/harbor sign-in-link you@example.com
-exec ./target/debug/harbor serve
+# The website of the invented club in examples/club-site needs answers for classes, prices and bills.
+exec ./target/debug/harbor serve --sample-parts

@@ -69,10 +69,10 @@ pub fn read_output(bytes: &[u8]) -> Result<Vec<Output>, String> {
     let payer = at(&["shopperreference", "payerref", "payerreference"]);
     let echo = at(&["echodata", "auxechodata"]);
     if payer.is_none() && echo.is_none() {
-        return Err("No column holds the shopper reference or the echo data, so nobody in this file can be found.".into());
+        return Err("There is no column with the shopper reference or the echo data, so Harbor can't match anyone in this file.".into());
     }
     let token = at(&["recurringdetailreference", "storedpaymentmethodid", "tokenref", "token"])
-        .ok_or("No column holds the reference of the stored card or bank account.")?;
+        .ok_or("There is no column with the reference of the stored card or bank account.")?;
     let (status, account, four) = (at(&["status"]), at(&["merchantaccount", "merchantaccountcode"]), at(&["cardsummary", "lastfour"]));
     let (brand, month, year, message) =
         (at(&["paymentmethodvariant", "brand", "paymentmethod"]), at(&["expirymonth"]), at(&["expiryyear"]), at(&["statusmessage"]));
@@ -84,7 +84,7 @@ pub fn read_output(bytes: &[u8]) -> Result<Vec<Output>, String> {
             continue;
         }
         if record.iter().any(holds_card_number) {
-            return Err(format!("Line {line} seems to hold a card number. Harbor never takes one. Ask for the file without them."));
+            return Err(format!("Line {line} looks like it contains a card number. Harbor never accepts card numbers. Ask for a file without them."));
         }
         let get = |n: Option<usize>| n.and_then(|n| record.get(n)).unwrap_or_default().to_string();
         let number = |n| get(n).parse::<u32>().ok();

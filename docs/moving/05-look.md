@@ -1,39 +1,35 @@
-# 5. Look
+---
+description: Staff compare members they know with your current system, and mark each as right or wrong.
+who: Front desk staff who know the members
+needs: Your current system open on one half of the screen, and Harbor on the other
+also: verify sample spot check compare review staff
+---
 
-**Goal:** people who know the members say that the members are right.
+# 5. Compare
 
-**Who:** front desk staff.
+Staff who know your members compare them in both systems and confirm that they are right. Harbor picks the members, and includes the difficult cases: families, frozen members, members who owe, and members another person pays for.
 
-**How long:** about two minutes for each member. Thirty members are an hour.
-
-## Before you start
-
-- The [trial load](04-trial.md) agrees.
-- Your current system is open on one half of the screen, and Harbor on the other.
-
-## Do this
-
-1. Open the move, then **Look**, and press **Pick members**. Harbor picks a fair number, and makes sure the awkward ones are among them: families, people somebody else pays for, frozen ones, ones who owe money or have credit, ones who left and came back.
-2. Open the first. You see why this member was picked, and what to compare, in the order of a desk screen.
+1. Open your move, choose **Compare**, and press **Pick members**.
+2. Press **Compare next**. You see why this member was picked, and what to compare.
 3. Find the same member in your current system and compare line by line.
-4. Press **Right**, or **Wrong** with what is wrong. Write it so that a colleague understands it: "pays 79 there, 89 here".
-5. When the list is through, look at the wrong ones together. Three with the same note are one mistake, and usually in the [matching](02-match.md).
-6. Correct the cause, send the files again, and look at the wrong ones once more.
+4. Press **Right**, or press **Wrong** and write what is wrong. Write it so that a colleague understands: "pays 79 there, 89 here".
+5. When the list is through, read **Corrections** together. Three members with the same note usually have one cause, in the [matching](02-match.md).
+6. Correct the cause, send the files again, and compare those members again.
 
-![Comparing one member](images/look.png)
+![Comparing one member: why they were picked, and what Harbor knows about them](../images/move-look-light.webp)
 
-Look at the complicated ones your desk talks about too, also when they are not on the list. They are worth more than ten that Harbor picks.
+If the data of a member changes after a colleague pressed **Right**, the list says **Compare again**.
 
-## How to check
+Also compare the members your front desk often deals with, even if Harbor did not pick them.
 
-The step is done when everybody picked was looked at and nobody is still wrong. If the data of a member changes after somebody said right, Harbor says so and shows them again.
+## Troubleshooting
 
-## What goes wrong
-
-| | |
+| What happens | What to do |
 | --- | --- |
-| **Your current system changed since the export** | Then Harbor shows yesterday. Compare with the time at the top of the page |
-| **Everybody says right after ten seconds** | Ask one person to find three mistakes. Somebody who looks for mistakes finds them |
-| **Harbor has no place for something** | Write it down. If the desk needs it, bring it over as a note |
+| Something changed in your current system since the export. | Harbor shows the time of the last export. Compare with that. |
+| Every member is marked right within seconds. | Ask one person to look for three mistakes. A person who looks for them finds them. |
+| Harbor has no place for something. | Write it down. If the desk needs it, bring it over as a note. |
 
-Next: [Keep current](06-current.md)
+## Next steps
+
+[Keep the copy current](06-current.md)
