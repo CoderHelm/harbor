@@ -26,6 +26,7 @@ const reads = {
   "src/pages/settings/parts.tsx": "sign ins",
   "src/pages/settings/passkeys.tsx": "a passkey belongs to a person",
   "src/pages/settings/rule.tsx": "the rules for signing in",
+  "src/pages/settings/users.tsx": "when somebody on the staff was invited, who may work at several clubs",
   "src/ui/page.tsx": "when the page was brought up to date",
 };
 const own = /import \{([^}]*)\} from "[./]*\/format"/;
