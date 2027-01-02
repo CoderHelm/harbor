@@ -76,3 +76,35 @@ test("a new page that forgets the key is found", () => {
   assert.equal(wrong('read<Saved>("/v1/views", {}, { name })'), 1);
   assert.equal(wrong('fetch("/v1/payments", { method: "POST" })'), 1);
 });
+
+/** These go somewhere without a save: signing in, the demo, and the list of things to try in it. */
+const GOES = ["pages/demo.tsx", "pages/sign-in.tsx", "pages/try-this.tsx"];
+
+/** What can take somebody away from where they went while a save was on its way, in one page of the web app. */
+function pullsIn(name, text) {
+  const found = [];
+  const say = (at, what) => found.push(`${name}:${text.slice(0, at).split("\n").length} ${what}`);
+  if (!GOES.includes(name)) for (const m of text.matchAll(/\buseNavigate\(/g)) say(m.index, "goes to another page by itself. Use useGoAfter from web/src/kept.ts, which leaves people alone who went elsewhere before the save was done.");
+  for (const m of text.matchAll(/\[\w*, \w+\] = useSearchParams\(/g)) say(m.index, "changes the address by itself. Use useSearch from web/src/kept.ts, which leaves people alone who went elsewhere before the save was done.");
+  // The page around a form stays when the form is closed, so it cannot tell whether somebody still waits for this.
+  for (const m of text.matchAll(/\bon(?:Add|Book|Creat|Done|Mad|Sav)\w*=\{[^\n]*?=> [^\n]*?(?<![.\w])go\(/g)) say(m.index, "goes to another page for a form. Call useGoAfter from web/src/kept.ts in the form itself.");
+  return found;
+}
+
+test("a save takes nobody away from the page they went to", () => {
+  const src = new URL("../src/", import.meta.url);
+  const names = readdirSync(src, { recursive: true }).map((n) => n.replaceAll("\\", "/")).filter((n) => /^pages\/.*\.tsx?$/.test(n));
+  assert.deepEqual(names.flatMap((n) => pullsIn(n, readFileSync(new URL(n, src), "utf8"))), []);
+  assert.deepEqual(GOES.filter((n) => !names.includes(n)), [], "These pages are gone. Take them off the list.");
+});
+
+test("a new page that pulls people away is found", () => {
+  const wrong = (text) => pullsIn("pages/new.tsx", text).length;
+  assert.equal(wrong("const go = useGoAfter();"), 0);
+  assert.equal(wrong("const go = useNavigate();"), 1);
+  assert.equal(wrong("const [query, setQuery] = useSearch(); const [read] = useSearchParams();"), 0);
+  assert.equal(wrong("const [query, setQuery] = useSearchParams();"), 1);
+  assert.equal(wrong("const [, setQuery] = useSearchParams();"), 1);
+  assert.equal(wrong("<Details onDone={(c) => go(`/companies/${c.id}`)} />"), 1);
+  assert.equal(wrong("<Form onSave={() => save.go(null)} />"), 0);
+});

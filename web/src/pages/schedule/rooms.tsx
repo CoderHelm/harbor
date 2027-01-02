@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import { useToday } from "../../club";
 import { many } from "../../format";
+import { useSearch } from "../../kept";
 import { useMay } from "../../session";
 import { Button, DateField, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, toast } from "../../ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,7 +19,7 @@ export function Rooms() {
   const { club, id } = useOneClub();
   const lists = useLists(id);
   const client = useQueryClient();
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const today = useToday(id);
   const day = query.get("day") ?? today, open = query.get("class") ?? undefined;
   const set = (name: string, value?: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); return q; }, { replace: true });

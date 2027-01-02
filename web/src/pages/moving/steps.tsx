@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
 import api, { sure } from "../../api";
 import { useToday } from "../../club";
 import { date, local, span } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Aside, Columns, Facts, LinkButton, List, Now, Problem, Section, TextButton } from "../../ui";
 import { type Move, stateWords, useDo, viewOf } from "./use";
 import { Why } from "./why";
@@ -10,9 +10,9 @@ import { Why } from "./why";
 /** Where the club is, what is next and what is in the way. Harbor reads all of it from its own data. */
 export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
   const today = useToday(m.club_id ?? "");
-  const go = useNavigate();
+  const go = useGoAfter();
   const [dropping, setDropping] = useState(false);
-  const drop = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/drop", { params: { path: { id: m.id } }, headers: key, body: { reason } })), () => go("/move"));
+  const drop = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/drop", { params: { path: { id: m.id } }, headers: key, body: { reason } })), () => go("/move", "The move is given up."));
   const next = m.steps.find((s) => s.key === m.next);
   const at = m.steps.findIndex((s) => s.key === m.next);
   const planned = (key: string) => m.dates.find((d) => d.key === key);

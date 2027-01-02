@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { useGoAfter, useKept } from "../../kept";
+import { useGoAfter, useKept, useOpen } from "../../kept";
 import { useClub, useToday } from "../../club";
 import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
@@ -14,7 +14,7 @@ const Trouble = ({ error }: { error: unknown }) => (error ? <p className="wrong"
 
 /** Asks for the few things a new record cannot be without, and opens it. The rest is written there. */
 export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kind; start?: Values; goesWith?: string; onClose: () => void; onMade?: (item: Item) => void }) {
-  const go = useGoAfter(), address = useAddress(), client = useQueryClient();
+  const go = useGoAfter(), open = useOpen(), address = useAddress(), client = useQueryClient();
   const { clubs } = useClub();
   const [values, setValues] = useState<Values>({ ...Object.fromEntries(kind.fields.filter((f) => f.start != null).map((f) => [f.name, f.start])), ...start });
   const [tried, setTried] = useState(false);
@@ -34,8 +34,9 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
     (_: void, key) => ask(api.POST("/v1/content", { headers: key, body: { kind: kind.code, values: sent(values), goes_with: goesWith } })),
     (item) => {
       void client.invalidateQueries({ queryKey: ["content"] });
-      onClose();
-      if (onMade) onMade(item); else go(address(kind.code, item.id));
+      const here = open();
+      if (onMade) onMade(item); else go(address(kind.code, item.id), `${item.title} is added as a draft.`);
+      if (here) onClose();
     },
   );
   const submit = (e: FormEvent) => {

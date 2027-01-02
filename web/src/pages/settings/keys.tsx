@@ -1,9 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
-import { useKept } from "../../kept";
+import { useGoAfter, useKept } from "../../kept";
 import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
@@ -75,7 +74,7 @@ export function Keys() {
 }
 
 export function NewKey() {
-  const go = useNavigate();
+  const go = useGoAfter();
   const client = useQueryClient();
   const [session, clubs, here, rights] = [useSession(), useClubs(), useClub(), useKeyRights()];
   const [form, setForm] = useState<{ name: string; days: string; permissions?: string[]; clubs?: string[] | null }>({ name: "", days: "365" });

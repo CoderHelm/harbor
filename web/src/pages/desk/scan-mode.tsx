@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, Navigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useKeptEach } from "../../kept";
+import { useGoAfter, useKeptEach } from "../../kept";
 import { Button, Icon, Loading, Tick, toast } from "../../ui";
 import { say, usual, type Words } from "../screens/look";
 import { type Fetched, fetched } from "../screens/picture";
@@ -75,7 +75,7 @@ function Start({ was, onStart, onClose }: { was?: Setup; onStart: (setup: Setup)
 }
 
 function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange: () => void }) {
-  const client = useQueryClient(), go = useNavigate();
+  const client = useQueryClient(), go = useGoAfter();
   const { screens, lengths, known } = useScreens(club.id);
   /** What was scanned last and not read whole. When the same comes once more, it was. */
   const unread = useRef<string>(undefined);

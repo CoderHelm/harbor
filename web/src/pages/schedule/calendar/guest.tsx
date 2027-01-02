@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../../api";
 import { remember } from "../../../club";
+import { useGoAfter, useSearch } from "../../../kept";
 import { useMay } from "../../../session";
 import { Button, Failed } from "../../../ui";
 
@@ -9,7 +9,7 @@ type Person = Schemas["Person"];
 
 /** Somebody the calendar is opened for: `for` in the address, from the page of a member. It opens at their home club when none is chosen, and `at` is the club that was turned to since. */
 export function useGuest() {
-  const [query, setQuery] = useSearchParams(), go = useNavigate();
+  const [query, setQuery] = useSearch(), go = useGoAfter();
   const id = (useMay("bookings.write") && query.get("for")) || undefined;
   const q = useQuery({ queryKey: ["person", id], enabled: id !== undefined, queryFn: () => ask(api.GET("/v1/people/{id}", { params: { path: { id: id! } } })) });
   const put = (next: Record<string, string | undefined>) => setQuery((was) => { for (const [name, value] of Object.entries(next)) if (value) was.set(name, value); else was.delete(name); return was; }, { replace: true });

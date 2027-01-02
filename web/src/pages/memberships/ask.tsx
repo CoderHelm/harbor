@@ -3,7 +3,7 @@ import { createContext, type FormEvent, type ReactNode, type RefObject, useConte
 import { Link } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { date, local } from "../../format";
-import { useKept } from "../../kept";
+import { useKept, useOpen } from "../../kept";
 import { Bone, Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, type PlanForSale, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
 import { useCan, WhoCan } from "../billing/shared";
@@ -40,9 +40,9 @@ function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
   return below;
 }
 
-const Strict = createContext(false);
+const Strict = createContext<(() => void) | undefined>(undefined);
 /** Around changes made where nobody goes against the rules, whatever their role allows, such as the front desk. */
-export const ByTheRules = ({ children }: { children: ReactNode }) => <Strict value={true}>{children}</Strict>;
+export const ByTheRules = ({ onDone, children }: { /** Called after each save, also when the form was closed before the answer. */ onDone: () => void; children: ReactNode }) => <Strict value={onDone}>{children}</Strict>;
 /** Whether an exception is offered here to whoever is signed in. */
 export function useExcepts(club: string) {
   const can = useCan(club)("memberships.except");
@@ -72,7 +72,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const [waive, setWaive] = useState(false);
   const [tried, setTried] = useState(false);
   const excepts = useExcepts(held.club_id);
-  const fresh = useFresh();
+  const fresh = useFresh(), open = useOpen(), onDone = useContext(Strict);
   const undo = useUndo();
   const what = listedFor(wish?.change.kind), choices = useChoices(), reasons = choices?.reasons.filter((r) => what && r[what]) ?? [];
   const why = reasons.find((r) => r.id === chosen);
@@ -92,7 +92,8 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
       fresh();
       if (made.state === "waiting") toast("Sent for approval. Nothing changes until somebody approves it.");
       else toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made));
-      onClose();
+      if (open()) onClose();
+      onDone?.();
     },
     (e) => { if (e instanceof Failure && (e.status === 412 || e.kind === "price_changed")) void effect.refetch(); },
   );

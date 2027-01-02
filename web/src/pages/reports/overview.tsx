@@ -4,6 +4,7 @@ import { Navigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, many, weekdayDate } from "../../format";
+import { useSearch } from "../../kept";
 import type { List } from "../../lists";
 import { useByRegion, useClubAsked, useScope } from "../../scope";
 import { useMay } from "../../session";
@@ -65,7 +66,7 @@ function useBegun() {
 
 function Day({ views }: { views?: ReactNode }) {
   const scope = useScope(), today = useToday();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const asked = params.get("day") ?? undefined, by: Against = params.get("vs") === "year" ? "year" : "week";
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
   const query = { scope: scope.param, day: asked };
@@ -196,7 +197,7 @@ const names = new Intl.Collator(undefined, { numeric: true });
 
 function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen, updated }: { clubs?: Club[]; old: boolean; error: unknown; again: () => void; numbers: NumberOf[]; by: Against; onBy: (by: Against) => void; odd?: Schemas["ReportUnusual"][]; open?: string; onOpen: (club: string, code?: string) => void; updated?: string }) {
   const { regions } = useScope();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearch();
   const sort = params.get("sort") ?? LARGEST, [typed, setTyped] = useState("");
   const figure = (c: Club, code: string) => c.numbers.find((n) => n.code === code);
   const regionOf = useMemo(() => new Map(regions.flatMap((r) => r.own.map((id) => [id, r.name]))), [regions]);

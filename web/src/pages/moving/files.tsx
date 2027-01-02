@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
 import { HOSTED } from "../../hosting";
+import { useGoAfter } from "../../kept";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { columnOf, plainly } from "../plainly";
 import { send } from "../send";
@@ -30,7 +31,7 @@ export function Files({ move: m }: { move: Move }) {
 const late: Record<string, string> = { none_came: "None came.", not_checked: "One came, and Harbor did not come to the end of checking or loading it.", waits: "One came and needs attention." };
 
 function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: Feed }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const picker = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState<string>();
@@ -39,7 +40,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
     if (!files.length) return;
     setError(undefined);
     setSending(many(files.length, "file"));
-    try { go(`/move/${await send(files, () => {}, feed && !feed.stopped_at ? { source, whole: true } : undefined)}`); } catch (e) { setError(e); setSending(undefined); }
+    try { go(`/move/${await send(files, () => {}, feed && !feed.stopped_at ? { source, whole: true } : undefined)}`, "Your files are in Harbor."); } catch (e) { setError(e); setSending(undefined); }
   };
   return (
     <>

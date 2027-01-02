@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub, useDay } from "../../club";
 import { age, count, date, many } from "../../format";
+import { useGoAfter } from "../../kept";
 import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Section, Tick, toast, Views } from "../../ui";
 import { ChooseClub } from "../choose-club";
@@ -73,8 +74,8 @@ function Texts() {
 }
 
 function NewText({ onClose }: { onClose: () => void }) {
-  const go = useNavigate();
-  const add = useChange((form: FormData, key) => { const name = String(form.get("name") ?? "").trim(); return ask(api.POST("/v1/document-templates", { headers: key, body: { name, kind: String(form.get("kind")), title: name || "Title", body: "Write the text here.", questions: [] } })); }, { fresh: ["templates"], done: (t) => go(`/documents/texts/${t.id}`) });
+  const go = useGoAfter();
+  const add = useChange((form: FormData, key) => { const name = String(form.get("name") ?? "").trim(); return ask(api.POST("/v1/document-templates", { headers: key, body: { name, kind: String(form.get("kind")), title: name || "Title", body: "Write the text here.", questions: [] } })); }, { fresh: ["templates"], done: (t) => go(`/documents/texts/${t.id}`, `${t.name} is added.`) });
   return (
     <Dialog title="Write a text" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>

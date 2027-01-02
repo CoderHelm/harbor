@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { many } from "../../format";
+import { useGoAfter, useSearch } from "../../kept";
 import { Button, Failed } from "../../ui";
 import { useRequests } from "./asked";
 import { ClassPage, places } from "./class";
@@ -20,14 +21,14 @@ const useWeek = (club: string | undefined, from: string) => useQuery({
 
 /** What is chosen stands in the address, so the way back from a class leads to the same list. */
 function useChosen() {
-  const [at, setAt] = useSearchParams();
+  const [at, setAt] = useSearch();
   const put = (all: Record<string, string | undefined>) => setAt((was) => { const to = new URLSearchParams(was); for (const [k, v] of Object.entries(all)) { if (v) to.set(k, v); else to.delete(k); } return to; }, { replace: true });
   return { who: at.get("for") ?? undefined, day: at.get("day") ?? undefined, kinds: at.get("kinds")?.split(",") ?? [], club: at.get("club") ?? undefined, put, search: at.size ? `?${at}` : "" };
 }
 
 /** The classes of a club: a day at a time on a phone, and a whole week by hour where there is room. Two weeks ahead, a week is asked for at a time. */
 export function Classes() {
-  const { id } = useParams(), wide = useWide(), beside = useBeside(), at = useChosen(), go = useNavigate(), { state, key } = useLocation() as { key: string; state?: { c?: Class; club?: Club } | null };
+  const { id } = useParams(), wide = useWide(), beside = useBeside(), at = useChosen(), go = useGoAfter(), { state, key } = useLocation() as { key: string; state?: { c?: Class; club?: Club } | null };
   const visit = useVisit().data, requests = useRequests().data, asked = useClubs(), clubs = asked.data, { people } = useFamily();
   const bookings = useBookings().data?.bookings.filter((b) => !b.cancelled_by_club) ?? [];
   const club = clubs?.find((c) => c.id === (at.club ?? visit?.club.id)), zone = club?.time_zone ?? "UTC", now = useNow(), today = dayAt(now, zone), second = next(today, 7);

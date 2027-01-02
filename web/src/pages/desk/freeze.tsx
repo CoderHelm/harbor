@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import api, { ask } from "../../api";
 import { date, local } from "../../format";
+import { useOpen } from "../../kept";
 import { Button, DateField, Dialog, Empty, Failed, Loading, Problem, Tick, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
 import { ByTheRules, WhoMay } from "../memberships/ask";
@@ -28,7 +29,7 @@ type FormOf = { held: Held; person: { id: string; first_name: string }; onClose:
 function Form({ held, person, onClose, onDone }: FormOf) {
   const [chosen, setFrom] = useState<string | null>();
   const [code, setCode] = useState<string>(), [day, setDay] = useState<string>(), [why, setWhy] = useState<string>(), [shown, setSeen] = useState(false);
-  const title = `Freeze ${held.plan} for ${person.first_name}`;
+  const open = useOpen(), title = `Freeze ${held.plan} for ${person.first_name}`;
   // What the published rules allow here, and why not.
   const ways = useQuery({
     queryKey: ["preview", held.id, "freezes", chosen ?? null], placeholderData: keepPreviousData,
@@ -50,7 +51,7 @@ function Form({ held, person, onClose, onDone }: FormOf) {
   const e = effect.error ? undefined : effect.data, ready = e && wish === settled && !effect.isPlaceholderData && choices && (!reasons.length || reason);
   const save = useChange((_: null, key) => ask(api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, e!.version), headers: key, body: { ...JSON.parse(wish!), reason: reason ? "" : kind!.name, reason_id: reason?.id ?? null, waive: false } })), {
     fresh: ["held", "person", "people", "timeline", "coming", "floor", "preview"],
-    done: (made) => { toast(`${person.first_name}'s membership is frozen to ${date(until!)}.`, () => undo(made)); onDone(); },
+    done: (made) => { toast(`${person.first_name}'s membership is frozen to ${date(until!)}.`, () => undo(made)); if (open()) onClose(); onDone(); },
   });
   if (!kinds) return <Dialog title={title} onClose={onClose}>{ways.error ? <Failed error={ways.error} again={() => void ways.refetch()} /> : <Loading rows={3} />}</Dialog>;
   if (!kind) return <Dialog title={title} onClose={onClose}><Empty title="No freeze is possible now">{kinds.length ? kinds.map((k) => <Fragment key={k.code}>{k.name}: {local(k.no!)}<br /></Fragment>) : `No kind of freeze is offered for ${held.plan}.`}</Empty></Dialog>;
@@ -72,8 +73,8 @@ function Form({ held, person, onClose, onDone }: FormOf) {
 }
 
 /** Ends the freeze of whoever stands at the desk. */
-export function EndFreeze({ person, onClose }: { person: { id: string; first_name: string }; onClose: () => void }) {
+export function EndFreeze({ person, onClose, onDone }: { person: { id: string; first_name: string }; onClose: () => void; onDone: () => void }) {
   const held = useHeld(person.id), frozen = held.data?.find((m) => m.state === "frozen" && !m.void);
-  if (frozen) return <ByTheRules><Unfreeze held={frozen} onClose={onClose} /></ByTheRules>;
+  if (frozen) return <ByTheRules onDone={onDone}><Unfreeze held={frozen} onClose={onClose} /></ByTheRules>;
   return <Dialog title={`End the freeze of ${person.first_name}`} onClose={onClose}>{held.error ? <Failed error={held.error} again={() => held.refetch()} /> : !held.data ? <Loading rows={3} /> : <p>Nothing is frozen any more.</p>}</Dialog>;
 }

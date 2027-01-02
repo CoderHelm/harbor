@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useDay } from "../../club";
 import { date, local, many, phone } from "../../format";
-import { useGoAfter } from "../../kept";
+import { useGoAfter, useSearch } from "../../kept";
 import { Button, Empty, Failed, Field, Finish, Loading, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { seen } from "./data";
 import { useSave, wrongIn } from "./saving";
@@ -21,7 +21,7 @@ const facts: [name: string, show: (s: Side, day: (moment: string) => string) => 
 
 /** Two records of one person, side by side, made one. */
 export function Merge({ person, name }: { person: string; name: string }) {
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const other = query.get("with") ?? "";
   return (
     <Page title="Make two records one" about={`For when ${name} is in Harbor twice.`}>
@@ -31,13 +31,13 @@ export function Merge({ person, name }: { person: string; name: string }) {
 }
 
 function Compare({ person, other, onOther }: { person: string; other: string; onOther: () => void }) {
-  const go = useNavigate(), leave = useGoAfter(), day = useDay();
+  const go = useGoAfter(), day = useDay();
   const q = useQuery({ queryKey: ["family", person, "merge", other], queryFn: () => ask(api.GET("/v1/people/{id}/merge/{other}", { params: { path: { id: person, other } } })), retry: false });
   const [take, setTake] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const save = useSave(
     (key) => ask(api.POST("/v1/people/{id}/merge", { params: seen(person, q.data!.keep.version), headers: key, body: { other_id: other, other_version: q.data!.other.version, take, reason } })),
-    () => leave(`/members/${person}`), () => "The two records are one now.",
+    () => go(`/members/${person}`), () => "The two records are one now.",
   );
   if (q.error) return <><Failed error={q.error} /><Button onClick={onOther}>Choose another</Button></>;
   if (!q.data) return <Loading rows={8} />;

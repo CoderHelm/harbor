@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate } from "react-router";
 import type { Schemas } from "../../api";
 import { dayAt, useClub } from "../../club";
 import { date, money, soon } from "../../format";
+import { useSearch } from "../../kept";
 import { type Col, type FilterField, ListPage, type View } from "../../ui";
 import { club, options, useColumns, useCurrency } from "../lists/shared";
 import { PaymentPanel } from "./payment";
@@ -39,7 +40,7 @@ const views: View[] = [
 
 /** Every payment, the newest first. */
 export function Payments() {
-  const [params, setParams] = useSearchParams(), { clubs } = useClub(), currency = useCurrency(), before = params.get("state");
+  const [params, setParams] = useSearch(), { clubs } = useClub(), currency = useCurrency(), before = params.get("state");
   // A link can open a payment and ask for a refund of it. That goes for this one only, and once.
   const [asked, setAsked] = useState({ id: params.get("open"), refund: Number(params.get("refund")) || undefined });
   useEffect(() => { if (params.has("refund")) setParams((p) => { p.delete("refund"); return p; }, { replace: true }); }, []);

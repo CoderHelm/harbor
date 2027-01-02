@@ -1,8 +1,8 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useMemo, useRef, useState } from "react";
-import { Link, Navigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
 import api, { ask, Failure, type Key, type Schemas, sure } from "../api";
-import { useKept } from "../kept";
+import { useKept, useSearch } from "../kept";
 import { useClub } from "../club";
 import { useFile } from "../file";
 import { ago, count, date, dayIn, many, money, month } from "../format";
@@ -152,7 +152,7 @@ const finding = (code: string) => findings[code] ?? saying(code);
 const LIMIT = 50;
 
 function Cards({ club }: { club: Club }) {
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const [text, setText] = useState("");
   const [choosing, setChoosing] = useState<Schemas["ProvedMethod"]>(), writes = useMay("billing.write");
   const [asking, setAsking] = useState(false);
@@ -294,7 +294,7 @@ const takeOn = (n: number) => (n === 1 ? "Take this one on" : `Take these ${coun
 const keyOf = (o: Open) => `${o.problem} ${o.account_id} ${o.membership_id}`;
 
 function OpenOnes({ club }: { club: Club }) {
-  const [query, setQuery] = useSearchParams();
+  const [query, setQuery] = useSearch();
   const [chosen, setChosen] = useState<Map<string, Open>>(new Map());
   const [asking, setAsking] = useState(false), decides = useMay("billing.refund");
   // People who come before their club have a list of their own.

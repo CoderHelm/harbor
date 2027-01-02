@@ -51,7 +51,7 @@ export function New({ onClose }: { onClose: () => void }) {
   const amount = kind === "percent" ? (share > 0 ? share : null) : minor;
   const today = useToday(club);
   const turn = (n: number) => { const day = `${addMonths(today, n).slice(0, 8)}01`; return { name: date(day), day }; };
-  const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`));
+  const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`, "The price increase is saved as a draft."));
   const wrong = wrongIn(save);
   return (
     <Ask title="Add a price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>

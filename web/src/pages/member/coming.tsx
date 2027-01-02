@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useGoAfter } from "../../kept";
 import { useLeaving } from "./asked";
 import { BookingSheet } from "./booking";
 import { type Booking, clock, dayAt, dayWord, inLine, type Relative, said, useBookings, useFamily } from "./data";
@@ -31,7 +31,7 @@ export function Names({ people, chosen, onChoose }: { people: Relative[]; chosen
 
 /** What is ahead, by day. `today` is the word for what is still to come today. */
 export function Coming({ all, today = "Today", alone, top }: { all: Going[]; today?: string; /** Whose they are is said above already. */ alone?: boolean; /** The days are the parts of the page. */ top?: boolean }) {
-  const { people } = useFamily(), leaving = useLeaving(), go = useNavigate(), list = useBookings().data?.bookings, [open, setOpen] = useState<Booking>();
+  const { people } = useFamily(), leaving = useLeaving(), go = useGoAfter(), list = useBookings().data?.bookings, [open, setOpen] = useState<Booking>();
   const days = new Map<string, Going[]>(), Head = top ? "h2" : "h3";
   for (const g of all) {
     const day = dayAt(g.b.starts_at, g.b.time_zone);

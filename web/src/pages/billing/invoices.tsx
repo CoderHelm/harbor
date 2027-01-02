@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useDay, useOnly, useToday } from "../../club";
 import { date, money } from "../../format";
+import { useGoAfter } from "../../kept";
 import { addMonths } from "../../ui/dates";
 import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { useMay } from "../../session";
@@ -30,7 +31,7 @@ export function InvoicePage() {
   const [asking, setAsking] = useState<"pay" | "credit" | "parts">();
   const q = useQuery({ queryKey: ["billing", "invoice", id], queryFn: () => ask(api.GET("/v1/invoices/{id}", { params: { path: { id } } })) });
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
-  const go = useNavigate(), list = useMay("billing.read"), [payment, setPayment] = useState<string>();
+  const go = useGoAfter(), list = useMay("billing.read"), [payment, setPayment] = useState<string>();
   useOnly(q.data?.club_id ?? "", (id) => { choose(id); go(list ? "/invoices" : "/members"); });
   const can = useCan(q.data?.club_id ?? ""), writes = can("billing.write"), today = useToday(q.data?.club_id), day = useDay(q.data?.club_id);
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to={list ? "/invoices" : "/members"}>{list ? "Go to invoices" : "Go to members"}</LinkButton>} /></Page>;
@@ -98,7 +99,7 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
   const settled = Math.max(0, (minor ?? 0) - i.open_minor);
   const writtenOff = Math.min(settled, writtenOffOf(i));
   const back = settled - writtenOff;
-  const [refund, setRefund] = useState(false), go = useNavigate(), day = useDay(i.club_id);
+  const [refund, setRefund] = useState(false), go = useGoAfter(), day = useDay(i.club_id);
   const paid = i.settlements.filter((s) => s.kind === "payment" && s.source_id && s.amount_minor > 0);
   const given = i.settlements.filter((s) => s.kind === "refund" || s.kind === "dispute").reduce((sum, s) => sum - s.amount_minor, 0);
   const [payment, setPayment] = useState(paid[0]?.source_id ?? "");

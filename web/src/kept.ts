@@ -1,7 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { type NavigateOptions, useNavigate, useSearchParams } from "react-router";
 import { type Key, once, spent } from "./api";
+import { toast } from "./ui/toast";
 
 /**
  * Sends one change. Every page that changes something does it with this, or with a hook that is built on it.
@@ -17,18 +18,28 @@ export function useKept<A = void, R = unknown>(send: (what: A, key: Key) => Prom
   });
 }
 
-/** Goes to another page once something is saved. Whoever left in the meantime is not taken away from where they are. */
-export function useGoAfter() {
-  const go = useNavigate(), here = useRef(false);
-  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  return useCallback((to: string, how?: { replace?: boolean }) => { if (here.current) void go(to, how); }, [go]);
-}
-
 /** Whether the form that asks this is still open. It belongs in the form, because the page around it stays when only the form is closed. */
 export function useOpen() {
   const open = useRef(false);
   useLayoutEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   return useCallback(() => open.current, []);
+}
+
+/**
+ * Goes to another page once something is saved. Whoever left in the meantime stays where they are, and is told `says` there.
+ * It is left out where the save says it already. -1 goes back one page. Every page that sends a change goes to other pages with this, never with useNavigate.
+ */
+export function useGoAfter() {
+  const go = useNavigate(), open = useOpen();
+  return useCallback((to: string | -1, says?: string, how?: { replace?: boolean; state?: unknown }) => { if (open()) void (to === -1 ? go(to) : go(to, how)); else if (says) toast(says); }, [go, open]);
+}
+
+/** What the address says after its question mark, and how to change it. A panel that closes itself after a save does it this way too, so it brings nobody back who left. */
+export function useSearch() {
+  const [query, put] = useSearchParams(), open = useOpen(), now = useRef(put);
+  now.current = put;
+  const set = useCallback((next: Parameters<typeof put>[0], how?: NavigateOptions) => { if (open()) now.current(next, how); }, [open]);
+  return [query, set] as const;
 }
 
 /** The same for many changes that go one after another. Each has a key of its own under its id, and keeps it until Harbor has answered that one. */

@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, date, dayIn, hour, many, momentIn, money, month, todayIn } from "../../format";
+import { useGoAfter } from "../../kept";
 import { type Action, Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { less, rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
@@ -115,11 +116,11 @@ export function NotByItself({ plan: p, club }: { plan: Plan; club: { id: string;
 
 /** What comes next, on top of the billing runs. `more` makes the menu beside its buttons, with what else can be done. */
 export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club: Club; live: Live; waits: number; more: (also: Action[]) => ReactNode }) {
-  const go = useNavigate(), can = useCan(club.id);
+  const go = useGoAfter(), can = useCan(club.id);
   const own = worked(p, live);
   const run = useQuery({ queryKey: ["billing", "run", own?.id], enabled: Boolean(own), queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id: own!.id } } })) }).data;
   const act = useDo((action: string, key) => sure(() => api.POST("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: club.id } }, headers: key, body: { action } })), () => toast("Paused. No run starts by itself."));
-  const early = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: p.month, compare: false, needs_approval: false } })), (r) => go(`/billing/${r.id}`, { state: { start: true } }));
+  const early = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: p.month, compare: false, needs_approval: false } })), (r) => go(`/billing/${r.id}`, "The billing run is being worked out.", { state: { start: true } }));
   if (p.not_yet === "other_system") return null;
   if (!p.bills || p.paused_at) return <NotByItself plan={p} club={club} />;
   if (p.not_yet === "first_run") return <Now title="A person starts the first run after the move"><p>It begins with a small group. A month in which nobody has anything to pay ends by itself. After the first run, Harbor bills by itself on the {nth(p.day)} at {hourOf(p.hour)}.</p></Now>;
@@ -137,7 +138,7 @@ export function NextRun({ plan: p, club, live, waits, more }: { plan: Plan; club
         {can("billing.write") && <div className="actions">
           <Button busy={act.isPending} onClick={() => { if (!act.isPending) act.mutate("pause"); }}>Pause</Button>
           {waiting && <LinkButton to={`/billing/${own.id}`}>Open it</LinkButton>}
-          {more(waiting || (!own && (live || !near)) ? [] : [{ name: "Run now", do: () => (own ? go(`/billing/${own.id}`, { state: { start: true } }) : !early.isPending && early.mutate()) }])}
+          {more(waiting || (!own && (live || !near)) ? [] : [{ name: "Run now", do: () => (own ? go(`/billing/${own.id}`, undefined, { state: { start: true } }) : !early.isPending && early.mutate()) }])}
         </div>}
       </header>
       <dl>

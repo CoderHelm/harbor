@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import api, { ask, Failure } from "../../api";
+import { toast } from "../../ui/toast";
 import { type Item, same, type Values } from "./data";
 
 /** A field two people changed. Nothing is saved for it until somebody chooses. */
@@ -138,7 +139,11 @@ export function useDraft(id: string, bySelf: (item: Item) => boolean = () => tru
     window.addEventListener("beforeunload", onLeave);
     return () => {
       window.removeEventListener("beforeunload", onLeave);
-      if (s.timer && waits()) void save();
+      if (!s.ready || !s.item || !waits()) return;
+      if (own.current(s.item)) return void save();
+      // Whoever saves by a button is told what became of the rest.
+      const name = s.item.title || "This";
+      void save().then((kept) => toast(!kept ? `${name} could not be saved. Your changes are lost.` : waits() ? `Someone else changed ${name} too, so not all of your changes are saved.` : `${name} is saved as a draft.`));
     };
   }, [save]);
 

@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { currencyOf, likelyCountry } from "../../countries";
 import { count, month } from "../../format";
+import { useGoAfter, useOpen } from "../../kept";
 import { countries, currencies, zones } from "../../places";
 import { Aside, Button, Choose, Columns, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, Now, Problem, Search, Section, TextButton } from "../../ui";
 import { useNarrow } from "../schedule/data";
@@ -83,15 +84,15 @@ function Beside({ app: a, cannot = true }: { app: App; cannot?: boolean }) {
 const Guide = ({ app: a }: { app: App }) => <ol className="numbered">{a.guide.map((g) => <li key={g}>{g}</li>)}</ol>;
 
 function Connect({ app: a, club, source, saved, files }: { app: App; club?: string | null; source: string; saved: Connection | null; files: string }) {
-  const go = useNavigate();
+  const go = useGoAfter(), open = useOpen();
   const mine = saved?.connector === a.code ? saved : null;
   const clubs = useClubs();
   const save = useDo(
     (body: Schemas["ConnectApp"], key) => sure(() => api.PUT("/v1/feeds/{source}/app", { params: { path: { source } }, headers: { ...key, ...(saved && match(saved.version)) }, body })),
     () => {
       // The form goes away, so the keyboard goes on from the heading.
-      document.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
-      void go(`${files}/app`);
+      if (open()) document.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+      go(`${files}/app`, `The connection to ${a.name} is saved.`);
     },
   );
   const submit = (e: FormEvent<HTMLFormElement>) => {

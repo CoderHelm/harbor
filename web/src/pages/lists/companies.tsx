@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
 import type { Schemas } from "../../api";
 import { count, date } from "../../format";
 import { everywhere, useSession } from "../../session";
@@ -33,7 +32,7 @@ const fields: FilterField[] = [
 
 /** Companies that pay a part for their people. */
 export function Companies() {
-  const [adding, setAdding] = useState(false), go = useNavigate();
+  const [adding, setAdding] = useState(false);
   const session = useSession().data, writes = everywhere(session, "people.write") && everywhere(session, "memberships.write");
   return (
     <>
@@ -41,7 +40,7 @@ export function Companies() {
         list="companies" title="Companies" noun={["company", "companies"]} hint="Name or contact" sort="name" first={{ name: "Company", width: 260, sort: "name", cell: (c) => c.name }} columns={all} views={views} fields={fields} to={(c) => `/companies/${c.id}`}
         actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a company</Button>} empty={{ title: "No companies yet", children: "A company here pays a part of the membership of its people." }}
       />
-      {adding && <Details onClose={() => setAdding(false)} onDone={(c) => go(`/companies/${c.id}`)} />}
+      {adding && <Details onClose={() => setAdding(false)} />}
     </>
   );
 }

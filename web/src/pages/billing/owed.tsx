@@ -1,9 +1,9 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 import api, { ask, read, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, date, many, money } from "../../format";
+import { useSearch } from "../../kept";
 import type { Answer, List } from "../../lists";
 import { type Col, ColumnsButton, Icon, Page, Panel, State, Table, useLayout, type View, ViewLine } from "../../ui";
 import { useMay } from "../../session";
@@ -63,7 +63,7 @@ const who = (q: Schemas["DebtPage"]) => [(q.people || !q.companies) && many(q.pe
 
 /** Who has to be called, who promised to pay, and what somebody has to decide. */
 export function Collecting({ filter, views }: { filter: string; views: View[] }) {
-  const { id: club, clubs } = useClub(), [params, setParams] = useSearchParams(), search = params.get("search") ?? "";
+  const { id: club, clubs } = useClub(), [params, setParams] = useSearch(), search = params.get("search") ?? "";
   const also = useBesides(club);
   const line = (
     <ViewLine views={[...views.map((v, n) => ({ ...v, to: n ? `/owed?view=${v.id}` : "/owed" })), ...also].map((v) => ({ key: v.to, name: v.name, to: v.to, later: v.later, waits: "waits" in v ? v.waits : undefined, on: v.to.endsWith(`filter=${filter}`) }))} />

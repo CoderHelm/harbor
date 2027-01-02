@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useClock, useClub } from "../../club";
 import { ago, count, date, local, many, money } from "../../format";
+import { useGoAfter } from "../../kept";
 import { takesAll, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
@@ -19,7 +20,7 @@ import { Why } from "./why";
 export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string; lost?: boolean }) {
   const t = m.turns.find((o) => o.id === id);
   const [back, setBack] = useState(false);
-  const go = useNavigate();
+  const go = useGoAfter();
   if (!t) return <Empty title="There is no such switch" action={<Button onClick={() => go(`/move/club/${m.id}/switch`)}>Go to the switch</Button>} />;
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";

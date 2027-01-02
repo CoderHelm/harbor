@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { date, today } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Area, Button, Choose, DateField, Failed, Field, LinkButton, Loading, Logo, TextButton, Tick } from "../../ui";
 import { save, useChange } from "./common";
 import { Words } from "./words";
@@ -117,10 +117,10 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
 
 /** A screen many people use goes back by itself, and keeps nothing of the one who signed. */
 function useLeaving(atDesk: boolean, finished: boolean) {
-  const go = useNavigate();
+  const go = useGoAfter();
   useEffect(() => {
     if (!atDesk) return;
-    const leave = () => { forget(); go("/desk", { replace: true }); };
+    const leave = () => { forget(); go("/desk", undefined, { replace: true }); };
     let timer = window.setTimeout(leave, finished ? 30_000 : 300_000);
     const again = () => { clearTimeout(timer); timer = window.setTimeout(leave, finished ? 30_000 : 300_000); };
     const signs = ["pointerdown", "keydown", "scroll"] as const;

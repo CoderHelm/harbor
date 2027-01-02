@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../api";
-import { useKept } from "../kept";
+import { useGoAfter, useKept } from "../kept";
 import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { everywhere, takesAll, useSession } from "../session";
@@ -54,13 +54,13 @@ export function MoveData() {
 }
 
 function Bring() {
-  const go = useNavigate();
+  const go = useGoAfter();
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [sent, setSent] = useState(0);
   const total = files.reduce((n, f) => n + f.size, 0);
-  const sending = useMutation({ mutationFn: (chosen: File[]) => send(chosen, setSent), onSuccess: (id) => go(`/move/${id}`) });
+  const sending = useMutation({ mutationFn: (chosen: File[]) => send(chosen, setSent), onSuccess: (id) => go(`/move/${id}`, "Your files are in Harbor.") });
   const choose = (list: Iterable<File> | null) => {
     const chosen = [...(list ?? [])].filter((f) => !f.name.startsWith("."));
     if (!chosen.length || sending.isPending) return;

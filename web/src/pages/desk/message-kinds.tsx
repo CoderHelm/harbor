@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Problem, Search, Section, Tick } from "../../ui";
 import { Before } from "./before";
 import { eventWords, useChange, useEvents } from "./common";
@@ -46,8 +46,8 @@ export function Kinds() {
 }
 
 export function NewKind({ onClose }: { onClose: () => void }) {
-  const go = useNavigate(), events = useEvents().data ?? [];
-  const add = useChange((form: FormData, key) => ask(api.POST("/v1/message-kinds", { headers: key, body: { name: String(form.get("name") ?? ""), event_type: String(form.get("event_type") ?? ""), news: form.has("news") } })), { fresh: ["message-kinds"], done: (k) => { onClose(); go(`/messages/texts/${k.kind}`); } });
+  const go = useGoAfter(), events = useEvents().data ?? [];
+  const add = useChange((form: FormData, key) => ask(api.POST("/v1/message-kinds", { headers: key, body: { name: String(form.get("name") ?? ""), event_type: String(form.get("event_type") ?? ""), news: form.has("news") } })), { fresh: ["message-kinds"], done: (k) => { onClose(); go(`/messages/texts/${k.kind}`, `${k.name} is added.`); } });
   return (
     <Dialog title="Add a message" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>

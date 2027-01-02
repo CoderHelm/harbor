@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { count, date, many, money, month } from "../../format";
+import { useSearch } from "../../kept";
 import { Area, type Bulk, Button, type Chosen, ChosenBar, type Col, Dialog, Empty, Failed, howMany, Icon, Loading, Many, nobody, Page, Problem, Rows, type Selected, toast, ViewLine } from "../../ui";
 import { type ClubLine, OneClub, priceWords, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -52,7 +53,7 @@ const by = { name: who, month: (m: Line) => m.month, payer: (m: Line) => m.payer
 const words = (m: Line) => `${who(m)} ${m.payer ?? ""} ${what(m)}`;
 
 function Those({ club }: { club: Schemas["Club"] }) {
-  const can = useCan(club.id), [params, setParams] = useSearchParams(), only = params.get("month"), open = params.get("open");
+  const can = useCan(club.id), [params, setParams] = useSearch(), only = params.get("month"), open = params.get("open");
   const read = (month?: string) => ({ queryKey: ["billing", "unbilled", club.id, month], queryFn: () => ask(api.GET("/v1/billing/unbilled", { params: { query: { club_id: club.id, month } } })) });
   const q = useQuery(read()), months = q.data?.in_months ?? none, its = months.find((m) => m.month === only), chosen = its?.month;
   // The oldest of all are here already. The whole of one month is asked for.

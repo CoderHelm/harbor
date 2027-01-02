@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { Navigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, local, money } from "../../format";
+import { useGoAfter } from "../../kept";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Bone, Button, type Col, Empty, Failed, type FilterField, LinkButton, ListPage, Loading, Page, Panel, type View } from "../../ui";
@@ -73,7 +74,7 @@ export function Rules() {
 }
 
 function View({ code }: { code: Code }) {
-  const kind = useKinds().data!.find((k) => k.code === code)!, writes = useMay("content.write"), go = useNavigate(), address = useAddress(), scope = useScope(), currency = useCurrency(), [adding, setAdding] = useState(false), [params] = useSearchParams();
+  const kind = useKinds().data!.find((k) => k.code === code)!, writes = useMay("content.write"), go = useGoAfter(), address = useAddress(), scope = useScope(), currency = useCurrency(), [adding, setAdding] = useState(false), [params] = useSearchParams();
   const columns = useColumns([...own[code], ...last]), named = names[code], amount = code === "freeze_policy" || code === "exception_rule";
   const views: View[] = [...tabs.map(([id, name]) => ({ id, name })), ...(named ? [{ id: code, name: named[0], later: true }] : [])];
   const always = [`kind:any:${code}`, ...(params.getAll("where").some((w) => w.startsWith("state:")) ? [] : ["state:none:gone"])];
@@ -89,7 +90,7 @@ function View({ code }: { code: Code }) {
     <>
       <ListPage<Rule>
         list="rules" title="Policies" noun={named?.[1] ?? ["rule", "rules"]} hint="Name" sort="name" always={always} views={views} fields={fields} actions={add} first={{ name: "Name", width: 230, sort: "name", cell: (r) => r.name || `Unnamed ${kind.name.toLowerCase()}` }}
-        columns={named ? columns.filter((c) => c.key !== "asked_at") : columns} more={uses[code]?.map((c) => ({ name: names[c]![0], do: () => void go(at(c)) }))} to={(r) => address(r.kind, r.id)} empty={{ title: named ? "None yet" : "No rules yet", children: kind.about, action: add }}
+        columns={named ? columns.filter((c) => c.key !== "asked_at") : columns} more={uses[code]?.map((c) => ({ name: names[c]![0], do: () => go(at(c)) }))} to={(r) => address(r.kind, r.id)} empty={{ title: named ? "None yet" : "No rules yet", children: kind.about, action: add }}
         panel={(r, close) => (
           <Panel key={r.id} title={r.name} about={kind.name} to={address(r.kind, r.id)} follows onClose={close} foot={<LinkButton to={address(r.kind, r.id)}>{writes ? "Edit" : "Open"}</LinkButton>}>
             {!named && <Sentence of={r} />}
