@@ -1,22 +1,39 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { date as asDate, local as asLocal } from "../../format";
 import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
+import { dayAt, dayWord, hour, shortDay, whole } from "./days";
+
+export const date = (day: string) => whole(asDate(day));
+/** What the server says, with its days and sums as they are read here. */
+export const local = (text: string) => asLocal(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, date));
+
+export * from "./days";
 
 /** These routes are not in the published API, because only the demo has them. Most answer with its types. */
 export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null };
 export type Club = { id: string; name: string; time_zone: string };
 export type Booking = Schemas["MemberBooking"];
-export type Membership = Schemas["MyMembership"];
+export type Membership = Schemas["MyMembership"] & { /** Only for the member who pays, and only while there is one. */ next_payment: { on: string; amount: Schemas["Money"] } | null };
 export type Signed = { id: string; title: string; person_id: string; signed_on: string; signed_by: string; good_until: string | null; counts: boolean; has_file: boolean };
+/** What lets somebody into a class, or what stands in the way. */
+export type Cover = { person_id: string; covered: boolean; /** The membership or the pack it goes on. */ by: string | null; why: string | null; /** What cancelling late and not coming cost this person. */ late_cost: string | null; missed_cost: string | null };
+/** The club today, as it wrote it itself. The hours are by its own clock, as 06:00. */
+export type ClubDay = { address: string | null; phone: string | null; closed: boolean; why: string | null; hours: { area: string | null; opens: string; closes: string }[] };
+/** A class the member keeps coming to, and the next one of it. */
+export type Usual = { club_id: string; club: string; time_zone: string; class: Class };
 export type Message = { id: string; channel: string; subject: string; body: string | null; sent_at: string; club: string | null };
+
+/** A paper to sign, and why it matters now: the door stays shut without it, or a class that is booked asks for it. */
+export type Paper = Schemas["Paper"];
+export type Receipt = Schemas["Receipt"];
 
 /** The invented member somebody looks as, and what the club shows of itself. */
 type Visit = {
   access_token: string;
   club: Club & { phone: string | null };
-  /** Photos by the name of the class, and one of the club under an empty name. */
-  pictures: Record<string, string>;
 };
 
 let coming: Promise<Visit> | undefined;
@@ -30,9 +47,13 @@ const enter = (again = false) => {
   return coming;
 };
 
+/** What the member asked for and has not heard the end of, by its id. Another system may still have to answer. */
+export const requested = new Map<string, Schemas["MyRequest"]>();
+
 const send = <T>(path: string, init: RequestInit) =>
   ask(fetch(path, init).then(async (response) => {
-    const said = (await response.json().catch(() => undefined)) as T;
+    const said = (await response.json().catch(() => undefined)) as T, open = said as Schemas["MyRequest"] | undefined;
+    if (response.status === 202 && open?.result_id && open.state === "checking") requested.set(open.id, open);
     return response.ok ? { data: said, response } : { error: said, response };
   }));
 
@@ -51,7 +72,7 @@ export async function save(path: string, name: string) {
 }
 
 /** Asks as the member. A token that is no longer good is renewed once, and a change keeps its key, so it is never made twice. */
-export async function call<T>(path: string, body?: unknown, key?: Key, method = body === undefined ? "GET" : "POST"): Promise<T> {
+export async function call<T>(path: string, body?: unknown, key?: Key & { /** The version that was read. */ "if-match"?: string }, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const go = (v: Visit) => send<T>(ME + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { ...as(v), ...key, ...(body !== undefined && { "content-type": "application/json" }) } });
   const visit = enter();
   try {
@@ -67,16 +88,22 @@ export const useVisit = () => useQuery({ queryKey: ["my", "visit"], queryFn: () 
 export const useMe = () => useQuery({ queryKey: ["my", "me"], queryFn: () => call<Schemas["Me"]>(""), staleTime: 300_000 });
 export const useChildren = () => useQuery({ queryKey: ["my", "children"], queryFn: () => call<Schemas["Child"][]>("/household"), staleTime: 300_000 });
 export const useBookings = () => useQuery({ queryKey: ["my", "bookings"], queryFn: () => call<Schemas["BookingPage"]>("/bookings?limit=100") });
-export const usePapers = () => useQuery({ queryKey: ["my", "papers"], queryFn: () => call<Schemas["Paper"][]>("/documents") });
+export const usePapers = () => useQuery({ queryKey: ["my", "papers"], queryFn: () => call<Paper[]>("/documents") });
 export const useSigned = () => useQuery({ queryKey: ["my", "signed"], queryFn: () => call<Signed[]>("/documents/signed") });
 export const useBalance = () => useQuery({ queryKey: ["my", "balance"], queryFn: () => call<Schemas["Balance"][]>("/balance") });
 export const useMemberships = () => useQuery({ queryKey: ["my", "memberships"], queryFn: () => call<Membership[]>("/memberships") });
+export const useClubDay = (club?: string) => useQuery({ queryKey: ["my", "club-day", club], enabled: Boolean(club), queryFn: () => call<ClubDay>(`/clubs/${club}/today`), staleTime: 300_000 });
+export const useUsual = () => useQuery({ queryKey: ["my", "usual"], queryFn: () => call<Usual[]>("/usual-classes") });
+export const useCover = (id: string, ask: boolean) => useQuery({ queryKey: ["my", "cover", id], enabled: ask, queryFn: () => call<Cover[]>(`/classes/${id}/cover`) });
+/** The classes of a span that somebody can go to by age and by what they have. Whether there is still a place is said by the class. */
+export const useFits = (person: string | undefined, club: string | undefined, from: string, to: string) => useQuery({ queryKey: ["my", "fits", person, club, from], enabled: Boolean(person && club), queryFn: () => call<Schemas["FittingClasses"]>(`/classes/fits?person_id=${person}&club_id=${club}&from=${from}&to=${to}`) });
+export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
+
 type Due = Schemas["Balance"] & { owes_minor: number };
 /** The balances with a sum. One that another system keeps has none. */
 export const known = (all?: Schemas["Balance"][]) => (all ?? []).filter((b): b is Due => typeof b.owes_minor === "number");
 /** What is to pay here. */
 export const due = (all?: Schemas["Balance"][]) => known(all).filter((b) => b.owes_minor > 0);
-export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
 
 /** After a change, whatever it may have touched is read again. */
 export const renew = (client: QueryClient) => client.invalidateQueries({ queryKey: ["my"], predicate: (q) => q.queryKey[1] !== "visit" });
@@ -97,29 +124,37 @@ export function useNames() {
   return all;
 }
 
-const cut = (zone: string, how: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, { ...how, timeZone: zone });
-/** 6:00 PM by the clock of the club, wherever the reader is. */
-export const hour = (at: string, zone: string) => cut(zone, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
-/** The day it is there, as 2030-01-31. */
-export const dayAt = (at: string | Date, zone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: zone }).format(new Date(at));
-export const minutes = (b: { starts_at: string; ends_at: string }) => Math.round((Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 60_000);
-const utc = (day: string) => new Date(`${day}T00:00:00Z`);
-export const next = (day: string, by: number) => new Date(utc(day).getTime() + by * 86_400_000).toISOString().slice(0, 10);
-export const weekday = (day: string) => cut("UTC", { weekday: "short" }).format(utc(day));
-export const longDay = (day: string) => cut("UTC", { month: "long", day: "numeric" }).format(utc(day));
-/** Today, Tomorrow, or Fri, January 18. */
-export function dayWord(day: string, zone: string) {
-  const now = dayAt(new Date(), zone);
-  return day === now ? "Today" : day === next(now, 1) ? "Tomorrow" : `${weekday(day)}, ${longDay(day)}`;
+/** The member and the children, in an order that stays. */
+export function useFamily() {
+  const me = useMe().data, children = useChildren().data;
+  const all = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name, you: true }] : []), ...(children ?? []).map((c) => ({ id: c.id, name: c.first_name, you: false }))];
+  return { ready: Boolean(me && children), people: all };
 }
+export type Relative = ReturnType<typeof useFamily>["people"][number];
+
+/** The time now, so that what has begun or ended says so by itself and not when somebody presses something. */
+export function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
+  return now;
+}
+
+/** How long until something starts, or the day when that is not today. */
+export function starts(b: { starts_at: string; ends_at: string }, zone: string, now: number) {
+  const left = Math.ceil((Date.parse(b.starts_at) - now) / 60_000);
+  if (Date.parse(b.ends_at) <= now) return "Over";
+  if (left <= 0) return "On now";
+  if (left < 60) return `Starts in ${left} ${left === 1 ? "minute" : "minutes"}`;
+  const day = dayAt(b.starts_at, zone);
+  if (day !== dayAt(now, zone)) return shortDay(day, zone);
+  const hours = Math.round(left / 60);
+  return `Starts in ${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+const order = new Intl.PluralRules("en", { type: "ordinal" }), ends = { one: "st", two: "nd", few: "rd", other: "th", zero: "th", many: "th" };
 /** Where somebody stands on the waitlist, or nothing when they have a place. */
-export const inLine = (b: Booking) => b.state === "waiting" && (b.in_line ? `Number ${b.in_line} on the waitlist${told(b)}` : "On the waitlist");
+export const inLine = (b: Pick<Booking, "state" | "time_zone"> & Partial<Pick<Booking, "in_line" | "in_line_at">>) => b.state === "waiting" && (b.in_line ? `${b.in_line}${ends[order.select(b.in_line)]} on the waitlist${told(b)}` : "On the waitlist");
 /** When another system said so. Its place in line is never shown without it. */
-function told(b: Booking) {
-  if (!b.in_line_at) return "";
-  const day = dayWord(dayAt(b.in_line_at, b.time_zone), b.time_zone);
-  return ` as of ${said(day !== "Today" && day, hour(b.in_line_at, b.time_zone))}`;
-}
+const told = (b: Pick<Booking, "time_zone"> & Partial<Pick<Booking, "in_line_at">>) => (b.in_line_at ? ` as of ${[dayWord(dayAt(b.in_line_at, b.time_zone), b.time_zone)].map((d) => (d === "Today" ? "" : `${d}, `))[0]}${hour(b.in_line_at, b.time_zone)}` : "");
 /** What the club changed after it was booked. The day is said only when it is another one. */
 export function changed(b: Booking, /** The new time stands beside it already. */ beside?: boolean) {
   if (b.cancelled_by_club) return "Cancelled by the club";
