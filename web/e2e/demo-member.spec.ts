@@ -571,28 +571,76 @@ test("a program is bought for a child once, in the words that are kept, and anot
   };
   const choose = (name: string) => page.locator("label", { has: page.getByRole("radio", { name: new RegExp(`^${name}`) }) }).click();
 
+  /** A program where one of the family has a place or waits is still under To join only while another one could join it. */
+  const joins = async (id: string) => {
+    const { people, state } = await ask<{ people: Can[]; state: string }>(`/programs/${id}`), more = state !== "full" && people.some((x) => !x.why && !x.place);
+    await page.goto("/my/programs");
+    await loaded();
+    const under = (title: string) => page.locator("section", { has: page.getByRole("heading", { level: 2, name: title, exact: true }) }).locator(`a[href^="/my/programs/${id}"]`);
+    await expect(under("Your places")).not.toHaveCount(0);
+    await expect(under("To join")).toHaveCount(more ? 1 : 0);
+  };
+
   const open = await find("open"), yes = page.getByRole("button", { name: new RegExp(`^Pay \\$.+ for ${open.child.first_name}$`) });
   await go("/my/classes", "Classes");
   await page.getByRole("link", { name: "Programs", exact: true }).click();
   await loaded();
   await page.locator(`a[href^="/my/programs/${open.id}"]`).first().click();
-  await choose(open.child.first_name);
-  const quote = await ask<{ agreement: string; given_up: string }>(`/programs/${open.id}/quote?person_id=${open.child.id}`);
-  // A camp asks which weeks first, and one of each choice.
-  const asked = new Set<string>();
-  for (const x of open.parts) if (!asked.has(x.choice ?? "")) { asked.add(x.choice ?? ""); await page.locator("label", { hasText: x.name }).first().click(); }
+  const quote = await ask<{ agreement: string; given_up: string; amount_minor: number; currency: string }>(`/programs/${open.id}/quote?person_id=${open.child.id}`);
   const box = page.getByRole("checkbox", { name: quote.agreement, exact: true });
+  /** A camp asks which weeks first, and one of each choice. */
+  const answer = async () => {
+    await choose(open.child.first_name);
+    const asked = new Set<string>();
+    for (const x of open.parts) if (!asked.has(x.choice ?? "")) { asked.add(x.choice ?? ""); await page.locator("label", { hasText: x.name }).first().click(); }
+  };
+  /** At the end of the page the name of what is paid stands in one line at the top, and the button is in sight. */
+  const ends = async (name: string, width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => { scrollTo(0, document.body.scrollHeight); document.querySelectorAll("aside").forEach((x) => x.scrollTo(0, x.scrollHeight)); });
+    const big = page.getByRole("heading", { level: 1, name, exact: true }), line = page.locator(".m-stays b");
+    await expect(line).toHaveText(name);
+    // A short page on a large screen still shows the big name.
+    await expect.poll(async () => (await line.isVisible()) || (await big.evaluate((x) => x.getBoundingClientRect().top >= 0))).toBe(true);
+    if (await line.isVisible()) {
+      await expect(line).toBeInViewport({ ratio: 1 });
+      expect((await line.boundingBox())!.height).toBeLessThanOrEqual(56);
+    }
+    await expect(yes).toBeInViewport({ ratio: 1 });
+  };
+  await answer();
   await expect(page.getByText(quote.given_up)).toBeVisible();
   expect(quote.agreement).toMatch(/^I agree to pay /);
   await expect(yes).toBeDisabled();
   await page.locator("label", { has: box }).click();
   await expect(yes).toBeEnabled();
+  // The price stands first before the total, by its name, and the name stays in sight above it at the end of the page.
+  const sums = page.locator("dl").filter({ hasText: "To pay" });
+  await expect(sums.locator("dt").first()).toHaveText(open.name);
+  await expect(sums.locator("dd").first()).toHaveText(new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.amount_minor / 100));
+  await ends(open.name, 390, 844);
+  await ends(open.name, 1440, 900);
   await works("program");
+  const long = `Saturday Morning Introduction to Competitive Synchronized Swimming ${open.name}`, answers = `**/v1/demo/me/programs/${open.id}`;
+  await page.route(answers, async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...(await r.json() as object), name: long } }); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await answer();
+  await page.locator("label", { has: box }).click();
+  await ends(long, 390, 844);
+  await expect(page.locator(".m-stays b")).toBeVisible();
+  await page.unroute(answers);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await answer();
+  await page.locator("label", { has: box }).click();
   await yes.click();
   await expect(page.getByRole("status").getByText(new RegExp(`^${open.child.first_name} has a place\\. \\$.+ paid\\.$`))).toBeVisible();
   await works("program-bought");
   const has = await mine(open.id);
   expect(has.map((p) => [p.state, p.bill?.open_minor])).toEqual([["held", 0]]);
+  await joins(open.id);
+  await page.goto(`/my/programs/${open.id}`);
   await page.getByRole("link", { name: `Bill for ${open.child.first_name}` }).click();
   await expect(page).toHaveURL(new RegExp(`/my/bills/${has[0]!.bill!.id}`));
   await expect(page.getByText(open.name).first()).toBeVisible();
@@ -607,6 +655,8 @@ test("a program is bought for a child once, in the words that are kept, and anot
   await expect(page.getByRole("status").getByText(/ on the waitlist\.$/)).toBeVisible();
   expect((await mine(full.id)).map((p) => [p.state, p.bill])).toEqual([["waiting", null]]);
   expect(await bills()).toBe(before);
+  await joins(full.id);
+  await page.goto(`/my/programs/${full.id}`);
   await page.getByRole("button", { name: `Leave the waitlist, ${full.child.first_name}` }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Leave waitlist" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
