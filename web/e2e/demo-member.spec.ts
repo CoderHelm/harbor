@@ -630,6 +630,12 @@ test("a member changes how to reach them, and the staff's page beside it has it 
   await expect(field("Street")).toHaveValue("9 Mole Street");
   await field("Phone").fill("+1 212 555 0177");
   await save.click();
+  // What is said stands inside the phone, and no part of it is cut off.
+  const told = phone.locator(".toast", { hasText: "Saved." });
+  await expect(told).toBeVisible();
+  const [said, screen] = [(await told.boundingBox())!, (await phone.locator(".m-phone-in").boundingBox())!];
+  expect(said.x).toBeGreaterThan(screen.x + 7);
+  expect(said.x + said.width).toBeLessThan(screen.x + screen.width - 7);
   await expect(contact).toContainText("9 Mole Street", { timeout: 10_000 });
   await expect(contact).toContainText("212 555 0177");
   await expect(save).toBeDisabled();

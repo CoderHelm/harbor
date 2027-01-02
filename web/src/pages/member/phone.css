@@ -10,7 +10,8 @@
 .m-phone-in { position: relative; width: calc(var(--phone-w) - 32px); height: var(--phone-h); border: 7px solid light-dark(#1b1b1e, #46464d); border-radius: 44px; overflow: hidden; background: var(--page); }
 .m-phone .my { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; min-height: 0; }
 .m-phone .m-page { overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; } .m-phone .my .m-main:not(:has(> .m-class)) { padding-bottom: 48px; } .m-phone .m-tabs { position: static; padding: 6px 6px 14px; }
-.m-phone .toast { position: absolute; left: 12px; right: 12px; bottom: 98px; translate: none; max-width: none; } .m-phone .toast p { flex: 1; }
+/* After the rule above, which is for the staff's side alone */
+:root[data-beside] .m-phone .toast { position: absolute; left: 12px; right: 12px; bottom: 98px; translate: none; max-width: none; } .m-phone .toast p { flex: 1; }
 /* A dialog lies above every page of the window, so it is put where the phone is */
 :root[data-beside] .m-phone dialog { inset: auto 23px calc(var(--phone-y) + 7px) auto; width: calc(var(--phone-w) - 46px); max-width: none; max-height: calc(var(--phone-h) - 60px); margin: 0; border-radius: 24px 24px 37px 37px; }
 :root[data-beside] .m-phone dialog::backdrop { inset: auto 23px calc(var(--phone-y) + 7px) auto; width: calc(var(--phone-w) - 46px); height: calc(var(--phone-h) - 14px); border-radius: 37px; }
