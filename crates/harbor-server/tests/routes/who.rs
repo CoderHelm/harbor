@@ -352,6 +352,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "changeStaff",
             "endStaffSessions",
             "resetSecondStep",
+            "inviteStaffAgain",
             "listStaffPasskeys",
             "allowStaffPasskey",
             "removeStaffPasskey",
