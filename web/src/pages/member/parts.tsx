@@ -47,14 +47,15 @@ export const Drawn = ({ name, size = 24 }: { name: Drawing; size?: number }) => 
 
 /** Where staff read a picture from while they choose it. A member has no library. */
 export const Library = createContext<((id: string, wide: number) => string) | undefined>(undefined);
+/** Undefined while it is on its way, null when there is none to show. */
 function useShown(id: string | null | undefined, wide: number) {
-  const own = useContext(Library), asked = usePicture(own ? undefined : id, wide).data;
-  return id ? (own ? own(id, wide) : asked) : undefined;
+  const own = useContext(Library), asked = usePicture(own ? undefined : id, wide);
+  return id ? (own ? own(id, wide) : asked.isError ? null : asked.data) : null;
 }
-/** The logo of the club, small beside its name. Nothing when it has none. */
+/** The logo of the club, small beside its name, which stands still when the logo arrives. Nothing when it has none. */
 export function Mark({ logo }: { logo?: string | null }) {
   const src = useShown(logo, 320);
-  return src ? <img className="m-mark" src={src} alt="" /> : null;
+  return src === null ? null : src ? <img className="m-mark" src={src} alt="" /> : <span className="m-mark" />;
 }
 /** The club's own rooms on top of the first page, for a club that chose a picture. Its place is kept while it is on its way. */
 export function Rooms({ picture }: { picture?: string | null }) {

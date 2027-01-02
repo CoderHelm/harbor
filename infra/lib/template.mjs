@@ -397,7 +397,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends, readsPretend],
     statements: [connect("harbor_app"), canTellMissing],
-    forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),
+    forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", ["photos", "imports/images", "documents/photos", "exports"].map((p) => s3("files", `/${p}/*`))),
+      // A time to go on with what the current system of a club was asked. Nothing that is sent to anybody has such a name.
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/wake-*.json")),
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", [s3("files", "/updates/status.json"), s3("files", "/updates/install.json")]), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "reading/to-deliver", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*"), s3("files", "/payments/answers/*")]), allow("s3:DeleteObject", s3("files", "/reading/partial/*")), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
@@ -463,7 +465,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
     forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
-      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/reading/to-deliver/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*")]), allow("s3:DeleteObject", s3("files", "/reading/partial/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
+      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/reading/to-deliver/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/reading/answers/*"), s3("files", "/reading/replies/*")]), allow("s3:DeleteObject", s3("files", "/reading/partial/*")), allow("s3:GetObject", [s3("files", "/updates/status.json"), s3("files", "/updates/install.json")]),
       // It files letters, and takes back one that was filed already.
       allow("s3:PutObject", s3("files", "/documents/*")), allow("s3:DeleteObject", [s3("files", "/documents/letters/*"), s3("files", "/documents/attachments/*")]),
       // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.

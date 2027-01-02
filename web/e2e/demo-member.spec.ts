@@ -140,6 +140,33 @@ test("a visitor starts as a member as easily as at the desk", async () => {
   await keepsNothing();
 });
 
+test("the bar stands still when the name of the club arrives", async () => {
+  const home = page.locator(".m-bar").getByRole("link", { name: "Home", exact: true }), at = async () => { const b = (await home.boundingBox())!; return [b.x, b.y, b.width]; };
+  for (const name of [undefined, "Tidewater Harbour Swimming, Tennis and Boxing Club of the North Shore"]) for (const width of [1440, 1024]) {
+    let answer = () => {};
+    const held = new Promise<void>((done) => { answer = done; });
+    await page.route("**/v1/demo/member", async (route) => {
+      await held;
+      const response = await route.fetch(), json = await response.json() as { club: { name: string } };
+      await route.fulfill({ response, json: { ...json, club: { ...json.club, name: name ?? json.club.name } } });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/my");
+    await expect(home).toBeVisible();
+    await expect(page.locator(".m-bar b")).toHaveCount(0);
+    const before = await at();
+    if (!name) await page.screenshot({ path: `shots/member-bar-before-${width}-light.png` });
+    answer();
+    await expect(page.locator(".m-bar b")).toHaveText(name ?? /^Tidewater /);
+    expect(await at(), `the bar at ${width}`).toEqual(before);
+    await loaded();
+    expect(await at(), `the bar at ${width}`).toEqual(before);
+    await page.screenshot({ path: `shots/member-bar-${name ? "long" : "after"}-${width}-light.png` });
+    await page.unroute("**/v1/demo/member");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
 test("what is ahead says for whom in a family of six, and never to one alone", async () => {
   const mine = await theirs(), me = await member(), names = ["Milo", "Bartholomew", "Ada", "Juniper", "Sol"];
   const kids = names.map((first_name, n) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, first_name, last_name: me.last_name, birth_date: `201${n}-03-04`, rights: ["view", "book_for"] }));

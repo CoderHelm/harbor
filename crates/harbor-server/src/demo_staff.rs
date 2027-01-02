@@ -82,7 +82,7 @@ pub async fn coach(pool: &PgPool) -> Result<()> {
     sqlx::query("UPDATE bookings.instructor i SET staff_user_id = u.id FROM platform.staff_user u WHERE i.staff_user_id IS NULL AND i.name = u.name AND u.email = 'priya.santoro@tidewater.example.com'")
         .execute(pool)
         .await?;
-    let words = "I teach yoga and Pilates. Tell me before class if something hurts, and we find another way.";
+    let words = "I teach Boxing Basics. You can come if you have never boxed before. Tell me before class if something hurts, and we find another way.";
     sqlx::query("UPDATE bookings.instructor SET member_text = $1, adult = true, agreed_text = $1, members_agreed_at = now() WHERE name = 'Priya Santoro' AND staff_user_id IS NOT NULL AND member_text IS NULL")
         .bind(words)
         .execute(pool)
