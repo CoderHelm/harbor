@@ -69,11 +69,11 @@ This shows the same clubs to one invented member, who has a family membership at
 
 | Page | What a visitor can do |
 | --- | --- |
-| Home | See what is on next, what there is to sign or pay, when the club is open today, the week of the whole family, and the classes the member usually takes |
-| Classes | Find and book a class, for the member, a child or several at once, and join a waitlist. What covers it and what cancelling late costs is said first |
-| Bookings | See the week of each person and every booking by day, put one in a calendar, cancel it or leave a waitlist, and see when the club moved or cancelled a class |
+| Home | See what is on next, what there is to sign or pay, when the club is open today, what the family has booked, and the classes the member usually takes |
+| Classes | See the classes that fit the member or a child, book one for one person or several at once, and join a waitlist. What covers it and what cancelling late costs is said first |
+| Bookings | See every booking by day, for all or for one person, put one in a calendar, cancel it or leave a waitlist, and see when the club moved or cancelled a class |
 | You | See the membership and what is to pay, and go to everything below |
-| Door code | Show the member's code for the door |
+| Door code | Show the member's code for the door, or a child's |
 | Family | See the children and what they have booked |
 | Membership | See the plan, freeze it or end it, with what that costs before it is saved |
 | Bills | See the bills, open one, pay it with an invented card and change the card on file |
