@@ -88,7 +88,7 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 
 <section class="made"><h2 id="email">Three kinds of email</h2>
 <p>The first two work after the install. Messages to your members are set up afterwards, and AWS has to approve them, so ask early.</p>
-<dl><div><dt>Invitations and passwords</dt><dd>Amazon Cognito sends them from <span class="whole">no-reply@verificationemail.com</span>. If one is missing, look in the spam folder. Cognito sends <a href="https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html">at most 50 a day</a> for the whole AWS account, so spread the invitations if you have more staff.</dd></div>
+<dl><div><dt>Invitations and passwords</dt><dd>Amazon Cognito sends them from <span class="whole">no-reply@verificationemail.com</span>. If one is missing, look in the spam folder. Cognito sends <a href="https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html">at most 50 a day</a> for the whole AWS account, so set up your own domain first if you have more staff. The first invitation to each person then comes from there.</dd></div>
 <div><dt>Alarms</dt><dd>Amazon SNS sends them to the email you type in <b>AdminEmail</b>, once you follow the link in its first email.</dd></div>
 <div><dt>Messages to members</dt><dd>Amazon SES sends them from your own domain. You add three records to the domain and ask AWS to let you write to everyone. AWS gives a first answer <a href="https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html">within 96 hours</a>. <a href="/docs/messages/email/">Set up email to members</a></dd></div></dl></section>
 

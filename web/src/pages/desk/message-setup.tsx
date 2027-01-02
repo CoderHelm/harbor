@@ -6,6 +6,7 @@ import { date } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, toast } from "../../ui";
 import { ChooseClub } from "../choose-club";
+import { isAt, useSendingDomains } from "./sending-domain";
 import { Sure, useChange, useOneClub, when } from "./common";
 import { sayTime } from "../schedule/plan";
 import { Language } from "./message-text";
@@ -103,6 +104,8 @@ const states: Record<string, string> = { good: "Good", weak: "Weak", missing: "M
 export function SenderDialog({ adapter: a, onClose }: { adapter: Schemas["Adapter"]; onClose: () => void }) {
   const seen = useQuery({ queryKey: ["sender-check", a.id], retry: false, queryFn: () => ask(api.GET("/v1/message-adapters/{id}/check", { params: { path: { id: a.id } } })), refetchInterval: (q) => (q.state.data && !q.state.data.read_at ? 1500 : false) });
   const look = useChange((key_name: string | undefined, key) => ask(api.POST("/v1/message-adapters/{id}/check", { params: { path: { id: a.id } }, headers: key, body: { key_name } })), { fresh: ["sender-check"] });
+  // Amazon SES itself says whether it signs for a domain that was set up here.
+  const known = useSendingDomains(), signs = known.data?.domains.some((d) => d.state === "verified" && isAt(a.from, d.domain));
   const c = seen.data, waiting = look.busy || Boolean(c && !c.read_at);
   return (
     <Dialog title={`Is mail from ${a.name} trusted?`} onClose={onClose}>
@@ -110,7 +113,7 @@ export function SenderDialog({ adapter: a, onClose }: { adapter: Schemas["Adapte
       {c?.found && <ul className="lines">{c.found.map((r) => <li key={r.name}><span><strong>{r.name}: {r.state === "good" ? states.good : <Problem>{states[r.state] ?? r.state}</Problem>}</strong><small>{r.says}</small></span></li>)}</ul>}
       {c?.read_at && <p className="quiet">Read {when(c.read_at)}.</p>}
       <form onSubmit={(e) => { e.preventDefault(); look.go(String(new FormData(e.currentTarget).get("key") ?? "").trim() || undefined); }} noValidate>
-        <Field label="Name of the key" name="key" optional hint="The part before ._domainkey in the records your sender gave you" error={look.wrong("key_name")} autoComplete="off" />
+        {!known.isLoading && !signs && <Field label="Name of the key" name="key" optional hint="The part before ._domainkey in the records your sender gave you" error={look.wrong("key_name")} autoComplete="off" />}
         {look.error && !look.wrong("key_name") && <Failed error={look.error} />}
         <footer><Button onClick={onClose}>Close</Button><Button type="submit" kind="main" busy={waiting}>{c ? "Check again" : "Check"}</Button></footer>
       </form>

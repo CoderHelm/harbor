@@ -238,7 +238,7 @@ impl Teams {
                     .execute(&mut *own)
                     .await?;
                 // Asked before it is saved. Asked twice it finds the account it made, and sends no second email.
-                app.ask(asked, Question::Account { act: Act::Invite, username: row.owner_email.clone(), name: row.owner_name.clone() }).await?;
+                app.ask(asked, Question::Account { act: Act::Invite, username: row.owner_email.clone(), name: row.owner_name.clone(), letter: None }).await?;
             }
             let actor = json!({ "kind": "harbor", "name": "Harbor" });
             audit(&mut own, &actor, "team.made", ("team", id), None, None, Some(json!({ "name": team.name, "address": team.origin }))).await?;

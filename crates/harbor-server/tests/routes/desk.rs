@@ -199,6 +199,10 @@ fn messages() -> Vec<Route> {
         ("liftAddressStop", May("messages.send", Its), json!({ "how": "x" })),
         ("readSenderCheck", May("messages.send", Its), none()),
         ("checkSender", person(May("settings.manage", Every)), json!({})),
+        ("listSendingDomains", May("settings.manage", Every), none()),
+        ("addSendingDomain", person(May("settings.manage", Every)), json!({ "domain": "example.com" })),
+        ("checkSendingDomain", person(May("settings.manage", Every)), none()),
+        ("addSendingDomainRecords", person(May("settings.manage", Every)), none()),
         // A provider signs what it tells, and a link in an email says whose news it stops.
         ("tellAboutMessage", ItsOwnKey, none()),
         ("readNewsStop", Nothing, none()),

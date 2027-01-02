@@ -53706,6 +53706,292 @@
         ]
       }
     },
+    "/v1/sending-domains": {
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "The domains for email, the records each needs and what is still missing. It is looked at again while this is asked for.",
+        "operationId": "listSendingDomains",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendingDomains"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Set up a domain for email in Amazon SES. One that is there already is only read. Only a person can do this.",
+        "operationId": "addSendingDomain",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSendingDomain"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendingDomain"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/sending-domains/{id}/check": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Look at a domain again now. Only a person can do this.",
+        "operationId": "checkSendingDomain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendingDomain"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/sending-domains/{id}/records": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Add the records of a domain to the Route 53 zone of this Harbor. A record that is there already stays as it is. Only a person can do this.",
+        "operationId": "addSendingDomainRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendingDomain"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/session": {
       "get": {
         "tags": [
@@ -71528,6 +71814,28 @@
           }
         }
       },
+      "DomainRecord": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`there`, `missing`, `twice` when the domain was added to the name once more, or `unknown`."
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "DraftLookedAt": {
         "type": "object",
         "required": [
@@ -85695,6 +86003,18 @@
           }
         }
       },
+      "NewSendingDomain": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Such as `example.com`."
+          }
+        }
+      },
       "NewSession": {
         "type": "object",
         "required": [
@@ -98016,6 +98336,124 @@
           "state": {
             "type": "string",
             "description": "`good`, `weak`, `missing`, or `unknown` when it could not be read."
+          }
+        }
+      },
+      "SendingAccount": {
+        "type": "object",
+        "description": "What may be sent from the AWS account.",
+        "required": [
+          "everyone",
+          "sending",
+          "a_day",
+          "region"
+        ],
+        "properties": {
+          "a_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many emails AWS lets it send in 24 hours."
+          },
+          "everyone": {
+            "type": "boolean",
+            "description": "It can write to anybody. Until AWS allows that, only to addresses that are verified in Amazon SES."
+          },
+          "region": {
+            "type": "string"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the last request to write to anybody went: `PENDING`, `DENIED`, `GRANTED` or `FAILED`."
+          },
+          "sending": {
+            "type": "boolean",
+            "description": "AWS lets it send. It stops an account with too many complaints."
+          }
+        }
+      },
+      "SendingDomain": {
+        "type": "object",
+        "required": [
+          "id",
+          "domain",
+          "state",
+          "busy",
+          "records"
+        ],
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SendingAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "busy": {
+            "type": "boolean",
+            "description": "A question is on its way."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong the last time."
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainRecord"
+            }
+          },
+          "state": {
+            "type": "string",
+            "description": "`asking` before the first answer, `waiting` for the records, `verified`, `stopped` when Amazon SES no longer looks for them, or `unknown`."
+          },
+          "zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Route 53 zone of this Harbor, when Harbor can add the records there itself."
+          }
+        }
+      },
+      "SendingDomains": {
+        "type": "object",
+        "required": [
+          "can",
+          "domains"
+        ],
+        "properties": {
+          "can": {
+            "type": "boolean",
+            "description": "Whether this Harbor can set up a domain. Only one that runs on AWS for one organization can."
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SendingDomain"
+            }
           }
         }
       },

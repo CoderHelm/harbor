@@ -748,6 +748,71 @@ class Updater(unittest.TestCase):
         current["StackStatus"] = "UPDATE_IN_PROGRESS"
         self.assertIn("Another change is in progress", self.fix("off")["detail"])
 
+    def domain(self, act, *knows, zone=None, domain="tidewater.example"):
+        """Asks about a domain for email as Harbor does. `knows` is what SES says of it, one answer after the other."""
+        ses, dns = self.aws["sesv2"], self.aws["route53"] = mock.MagicMock(), mock.MagicMock()
+        ses.get_email_identity.side_effect = [it or Missing("unknown", "NotFoundException") for it in knows]
+        ses.get_account.return_value = {"ProductionAccessEnabled": False, "SendingEnabled": True, "SendQuota": {"Max24HourSend": 200.0}, "Details": {"ContactLanguage": "EN", "AdditionalContactEmailAddresses": ["ada@tidewater.example"]}}
+        dns.get_hosted_zone.return_value = {"HostedZone": {"Name": f"{zone}.", "Config": {"PrivateZone": False}}}
+        dns.change_resource_record_sets.side_effect = [Missing("Tried to create resource record set but it already exists", "InvalidChangeBatch"), {}]
+        self.aws["s3"].files[("files", "updates/requests/3.json")] = json.dumps({"email": {"id": "q1", "domain": domain, "act": act}}).encode()
+        with mock.patch.dict(os.environ, {"ZONE": "Z1" if zone else "", "AWS_REGION": "us-east-1"}):
+            self.it.handler({"Records": [{"body": json.dumps({"Records": [{"s3": {"object": {"key": "updates/requests/3.json"}}}]})}]}, None)
+        return json.loads(self.aws["s3"].files[("files", f"updates/email/{domain}.json")]), ses, dns
+
+    KNOWN = {"VerifiedForSendingStatus": False, "DkimAttributes": {"Status": "PENDING", "Tokens": ["a1", "b2"], "SigningHostedZone": "dkim.eu-south-2.amazonses.com", "SigningAttributesOrigin": "AWS_SES"}}
+
+    def test_a_domain_for_email_is_made_once_and_its_records_are_written_down(self):
+        made, ses, dns = self.domain("make", None, self.KNOWN)
+        self.assertEqual([c.kwargs["EmailIdentity"] for c in ses.create_email_identity.call_args_list], ["tidewater.example"])
+        self.assertEqual(ses.create_email_identity.call_args.kwargs["Tags"][0]["Key"], "harbor:install")
+        self.assertEqual(made["identity"], {"verified": False, "status": "PENDING", "records": [
+            {"name": "a1._domainkey.tidewater.example", "value": "a1.dkim.eu-south-2.amazonses.com"}, {"name": "b2._domainkey.tidewater.example", "value": "b2.dkim.eu-south-2.amazonses.com"}]})
+        self.assertEqual(made["account"], {"everyone": False, "sending": True, "a_day": 200, "review": None, "region": "us-east-1"})
+        self.assertEqual((made["asked"], made["problem"], made["zone"]), ("q1", None, None))
+        self.assertNotIn("ada@", json.dumps(made))
+        dns.change_resource_record_sets.assert_not_called()
+        # Somebody waits for it, and it is no reason to look for a release.
+        self.cfn.describe_stacks.assert_not_called()
+
+    def test_a_domain_that_is_in_ses_is_only_read(self):
+        for act in ("make", "look"):
+            self.domain(act, self.KNOWN)[1].create_email_identity.assert_not_called()
+        found, ses, _ = self.domain("look", None)
+        self.assertIsNone(found["identity"])
+        ses.create_email_identity.assert_not_called()
+        # Somebody brought a key of their own, so the names there are no records to add.
+        own = {"VerifiedForSendingStatus": True, "DkimAttributes": {"Status": "SUCCESS", "Tokens": ["mine"], "SigningAttributesOrigin": "EXTERNAL"}}
+        self.assertEqual(self.domain("look", own)[0]["identity"], {"verified": True, "status": "SUCCESS", "records": []})
+
+    def test_the_records_go_only_into_the_zone_they_belong_to_and_change_nothing_there(self):
+        found, _, dns = self.domain("records", self.KNOWN, zone="tidewater.example")
+        self.assertEqual((found["zone"], found["problem"]), ("tidewater.example", None))
+        # The first is there already, and the other is added all the same.
+        changes = [c.kwargs["ChangeBatch"]["Changes"] for c in dns.change_resource_record_sets.call_args_list]
+        self.assertEqual([c["Action"] for one in changes for c in one], ["CREATE", "CREATE"])
+        self.assertEqual(changes[1][0]["ResourceRecordSet"], {"Name": "b2._domainkey.tidewater.example", "Type": "CNAME", "TTL": 1800, "ResourceRecords": [{"Value": "b2.dkim.eu-south-2.amazonses.com"}]})
+        for zone in ("other.example", "water.example", None):
+            found, _, dns = self.domain("records", self.KNOWN, zone=zone)
+            self.assertIsNone(found["zone"])
+            self.assertIn("add them where the domain is managed", found["problem"])
+            dns.change_resource_record_sets.assert_not_called()
+
+    def test_what_aws_refuses_is_said_and_not_taken_for_done(self):
+        with mock.patch.object(self.it, "add_records", side_effect=Missing("not authorized", "AccessDenied")):
+            self.assertIn("not authorized", self.domain("records", self.KNOWN, zone="tidewater.example")[0]["problem"])
+        dns = self.aws["route53"] = mock.MagicMock()
+        dns.change_resource_record_sets.side_effect = Missing("no", "AccessDenied")
+        with mock.patch.dict(os.environ, {"ZONE": "Z1"}), self.assertRaises(Missing):
+            self.it.add_records([{"name": "a", "value": "x"}])
+
+    def test_what_is_no_domain_reaches_neither_ses_nor_a_file(self):
+        before = dict(self.aws["s3"].files)
+        for ask in [{"domain": d, "act": "make"} for d in ("../status", "ada@tidewater.example", "localhost", "a..example", "Tidewater.example", "x.1", "", None, "tidewater.example\n")] + [{"domain": "tidewater.example", "act": "delete"}]:
+            with self.assertRaises(ValueError):
+                self.it.email(ask)
+        self.assertEqual(self.aws["s3"].files, before)
+
     def look_for_a_release(self, fails=None):
         """What the hourly look finds, or what goes wrong when it asks for the release."""
         with mock.patch.object(self.it, "latest", side_effect=fails) if fails else contextlib.nullcontext():

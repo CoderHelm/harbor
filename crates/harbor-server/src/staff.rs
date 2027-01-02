@@ -15,8 +15,9 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller, PERMISSIONS};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::directory::{self, Act, PASSWORD, Question};
+use crate::directory::{self, Act, Letter, PASSWORD, Question};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::domains;
 use crate::{regions, signin};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -509,11 +510,14 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let after = json!({ "name": name, "email": email, "number": number, "way": body.way, "roles": named(&mut c.tx, &body.roles).await? });
     audit(&mut c.tx, &caller.actor(), "staff.invited", ("staff_user", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "staff.invited", ("staff_user", id), 1, json!({})).await?;
+    // From the club's own domain once it is verified. AWS sends at most 50 invitations a day from its own address.
+    let from = if domains::can(&app) { domains::invites_from(&mut c.tx).await? } else { None };
+    let letter = from.zip(app.address.as_deref()).map(|(from, address)| Letter { from, address: address.into() });
     let made = one(&mut c.tx, id, false).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     let answer = c.finish(&app, answer).await?;
     if let Some(asked) = asked {
-        app.ask(asked, Question::Account { act: Act::Invite, username: email, name: name.into() }).await?;
+        app.ask(asked, Question::Account { act: Act::Invite, username: email, name: name.into(), letter }).await?;
     }
     Ok(answer)
 }
@@ -636,7 +640,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let answer = c.finish(&app, answer).await?;
     if let Some(asked) = asked {
         let act = if off { Act::Off } else { Act::On };
-        app.ask(asked, Question::Account { act, username: was.email, name }).await?;
+        app.ask(asked, Question::Account { act, username: was.email, name, letter: None }).await?;
     }
     Ok(answer)
 }
@@ -705,7 +709,7 @@ pub async fn second_step(State(app): State<App>, caller: Caller, Path(id): Path<
     let now = one(&mut c.tx, id, false).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, now.version, &now)?;
     let answer = c.finish(&app, answer).await?;
-    app.ask(asked, Question::Account { act: Act::NewSecondStep, username: was.email, name: String::new() }).await?;
+    app.ask(asked, Question::Account { act: Act::NewSecondStep, username: was.email, name: String::new(), letter: None }).await?;
     Ok(answer)
 }
 
@@ -762,7 +766,7 @@ pub async fn invite_again(State(app): State<App>, caller: Caller, Path(id): Path
     let now = one(&mut c.tx, id, false).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, now.version, &now)?;
     let answer = c.finish(&app, answer).await?;
-    app.ask(asked, Question::Account { act: Act::InviteAgain, username: was.email, name: was.name }).await?;
+    app.ask(asked, Question::Account { act: Act::InviteAgain, username: was.email, name: was.name, letter: None }).await?;
     Ok(answer)
 }
 
