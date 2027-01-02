@@ -79,7 +79,7 @@ export function home({ file, code }) {
     <div><p>A scan opens the member with their photo and plan, and shows right away whether they can check in. If not, it shows why and how to fix it.</p>
     <p>Staff can sell and collect payments on the same page. They see that member's account, never the club's totals.</p></div>
   </div>
-  ${screen("desk", "The front desk after a scan: a member who may not come in, the reason and what settles it, the buttons for this member, and who came in today", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
+  ${screen("desk", "The front desk after a scan: a parent who can check in, the children ticked below, one button that checks all of them in, and who came in today", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
 </div></section>
 
 <section class="part"><div class="wrap">

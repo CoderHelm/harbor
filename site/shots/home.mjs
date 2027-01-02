@@ -22,7 +22,7 @@ const { page, get, as, base } = await copy(browser, { ...looks, viewport: { widt
 const settled = async (p) => { await p.waitForLoadState("networkidle"); await p.waitForTimeout(500); };
 const open = async (p, at) => { await p.goto(at); await settled(p); };
 
-const clubs = await get("/v1/clubs"), clubOf = (name) => clubs.find((c) => c.name === `Tidewater ${name}`).id, harbour = clubOf("Harbour"), foundry = clubOf("Foundry");
+const clubs = await get("/v1/clubs"), clubOf = (name) => clubs.find((c) => c.name === `Tidewater ${name}`).id, harbour = clubOf("Harbour");
 const people = async (club) => (await get(`/v1/people?standing=active&club_id=${club}&limit=100`)).people;
 const box = (p) => p.locator("dialog[open]").last();
 
@@ -76,26 +76,50 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
-/** Somebody who owes money and is not let in for it stands at the desk, in the club that asks about it from the first day. Nobody who was there earlier that day, since they stand in the list as checked in. Whoever has a photo is taken first, then whoever has the least to say, so that all of it fits. */
-const turnedAway = async (p) => {
-  const owe = (await get(`/v1/people?standing=owes&club_id=${foundry}&limit=100`)).people;
-  const day = (at) => p.evaluate((at) => new Date(at ?? Date.now()).toLocaleDateString("en-CA", { timeZone: "America/Denver" }), at), today = await day();
-  const all = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${foundry}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes"), cards = [];
-  for (const c of all) if (!c.last_in || (await day(c.last_in)) !== today) cards.push(c);
-  if (!cards.length) throw new Error("Everybody who owes money was there today.");
-  const who = cards.find((c) => c.photo) ?? cards.toSorted((a, b) => a.household.length + a.classes.length - b.household.length - b.classes.length)[0];
-  await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
+/** A parent who can come in stands at the desk with the children, each of them ticked and with a photo. Nobody of the family was there earlier that day. Two children are best, so that all of it fits. */
+const together = async (p) => {
+  const timeZone = clubs.find((c) => c.id === harbour).time_zone, day = (at) => new Date(at).toLocaleDateString("en-CA", { timeZone }), today = day(await p.evaluate(() => Date.now()));
+  const cards = [], all = active.filter((x) => x.plan === "Family");
+  for (const c of await Promise.all(all.map((x) => get(`/v1/desk/people/${x.id}?club_id=${harbour}`)))) {
+    const kids = c.household.filter((k) => k.child);
+    if (c.child || !c.decision.allowed || !c.photo || (c.last_in && day(c.last_in) === today)) continue;
+    if (kids.length >= 2 && kids.length <= 4 && c.household.every((k) => k.allowed && k.photo && !k.inside)) cards.push({ c, kids });
+  }
+  if (!cards.length) throw new Error(`None of ${all.length} families can come in together.`);
+  const { c, kids } = cards.toSorted((a, b) => a.kids.length - b.kids.length || a.c.household.length - b.c.household.length || a.c.classes.length - b.c.classes.length)[0];
+  await p.getByRole("combobox").first().fill(`${c.first_name} ${c.last_name}`);
   await p.locator(".desk [role=option]").first().waitFor();
   await p.keyboard.press("Enter");
   await p.locator(".desk-person").waitFor();
+  for (const k of kids) await p.getByRole("checkbox", { name: `${k.name.split(" ")[0]} is here` }).check();
+  await p.getByRole("button", { name: `Check in ${kids.length + 1}`, exact: true }).waitFor();
+};
+
+/** What is cut at the end of the screen or by buttons that stay in their place while the rest moves under them. A heading needs what it is about below it. */
+const cuts = (p) => p.evaluate(() => {
+  const shows = (e, y) => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, y); return Boolean(at && (e.contains(at) || at.contains(e))); };
+  const more = (r) => { const at = document.elementFromPoint(r.left + 4, r.bottom + 40); return Boolean(at && !at.closest("footer")); };
+  return [...document.querySelectorAll("main :is(button, label, h2, h3, li, p, dl > div)")].filter((e) => {
+    const r = e.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && r.bottom > 0 && shows(e, r.top + 2) && !(shows(e, r.bottom - 2) && (!e.matches("h2, h3") || more(r)));
+  }).map((e) => e.textContent.trim().slice(0, 40));
+});
+/** The height nearest to the one that is wanted at which nothing is cut. */
+const uncut = async (p, width, high) => {
+  for (let off = 0; off <= 80; off += 2) for (const height of off ? [high + off, high - off] : [high]) {
+    await p.setViewportSize({ width, height });
+    if (!(await cuts(p)).length) return height;
+  }
+  await p.setViewportSize({ width, height: high });
+  throw new Error(`Something is cut at every height: ${(await cuts(p)).join(", ")}`);
 };
 
 /**
  * The page to open, what to do there, and what to show: the screen from its top to a height, or the part `show` gives.
- * It shows one club, `club` when it is another one. `every` shows all clubs, and `folded` folds the menu. A `phone` is a picture of the same page on a phone, to that height.
+ * It shows one club. `every` shows all clubs, and `folded` folds the menu. `fixed` is for a page as high as the screen, with buttons that stay at its end. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
-  desk: { at: "/desk", club: foundry, go: turnedAway, wide: 1344, high: 860, phone: 860 },
+  desk: { at: "/desk", go: together, fixed: true, wide: 1344, high: 860, phone: 860 },
   week: { at: `/schedule?view=week&day=${monday}`, wide: 1344, high: 860, phone: 860 },
   members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
@@ -109,9 +133,9 @@ const SHOTS = {
 const webp = await encoder(browser, 0.86);
 
 let failed = 0;
-for (const [name, { at, go, show, tall, wide, high = tall, phone, every, club = harbour, folded }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
+for (const [name, { at, go, show, tall, wide, high = tall, phone, every, folded, fixed }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
   const context = await browser.newContext({ ...looks, baseURL: base, storageState, viewport: { width, height: tall ?? height } }), p = await context.newPage();
-  await context.addInitScript(([id, fold]) => { localStorage.setItem("harbor-club", id); localStorage.setItem("harbor-menu-folded", fold); }, [every ? "" : club, folded ? "yes" : "no"]);
+  await context.addInitScript(([id, fold]) => { localStorage.setItem("harbor-club", id); localStorage.setItem("harbor-menu-folded", fold); }, [every ? "" : harbour, folded ? "yes" : "no"]);
   p.setDefaultTimeout(9000);
   try {
     await open(p, at);
@@ -121,7 +145,7 @@ for (const [name, { at, go, show, tall, wide, high = tall, phone, every, club = 
     await p.evaluate(() => { document.activeElement?.blur?.(); scrollTo(0, 0); });
     await p.mouse.move(0, 0);
     await p.waitForTimeout(200);
-    const part = cls ? (name === "freeze" ? show : null) : show, end = part ? 0 : await whole(p, height);
+    const part = cls ? (name === "freeze" ? show : null) : show, end = part ? 0 : fixed ? await uncut(p, width, height) : await whole(p, height);
     if (end) { await p.setViewportSize({ width, height: end }); await settled(p); }
     const clip = part ? await part(p) : { x: 0, y: 0, width, height: end }, png = await p.screenshot({ clip });
     writeFileSync(join(OUT, `${name}${cls}-2x.webp`), await webp(png));
