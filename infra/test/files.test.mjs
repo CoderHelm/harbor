@@ -30,6 +30,7 @@ const ELSEWHERE = [];
 const USES = {
   "app.rs wake": [BOTH, "outgoing/wake-202601010000.json"],
   "app.rs queue": [BOTH, "jobs/1.json"],
+  "app.rs bill_later": [LATER, "outgoing/later-1-202601010000.json"],
   "app.rs tidy": [LATER, "imports/1/0", "exports/1.zip"],
   "aws.rs worker": [LATER, "jobs/1.json"],
   "aws.rs migrate": [ELSEWHERE],
@@ -128,6 +129,7 @@ const USES = {
   "routing.rs hand_over": [LATER, "outgoing/1-1.json"],
   "routing.rs check_sender": [LATER, "outgoing/look-1.json"],
   "routing.rs take_word": [LATER, "sent/1.json"],
+  "schedule/coach_card.rs photo": [WEB, "photos/1"],
   "schedule/instructors.rs photo": [WEB, "photos/1"],
   "schedule/instructors.rs set_photo": [WEB, "photos/1"],
   "seal.rs add": [LATER, "seals/1.json"],
