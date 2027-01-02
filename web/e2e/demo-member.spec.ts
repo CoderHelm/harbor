@@ -168,7 +168,7 @@ test("what is ahead says for whom in a family of six, and never to one alone", a
 });
 
 test("every page of the member can be read on every screen", async () => {
-  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/details", "Your details"], ["/my/account", (await member()).last_name]] as const) {
+  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/choices", "What we send you"], ["/my/details", "Your details"], ["/my/account", (await member()).last_name]] as const) {
     await go(path, name);
     await works(path.slice(4));
   }
@@ -651,6 +651,39 @@ test("a member changes how to reach them, and the staff's page beside it has it 
   expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
   await together("details");
   await keepsNothing();
+});
+
+test("a member says yes to news, staff read who said it, and a child's messages are the adult's to choose", async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await go("/my/messages", "Messages");
+  await page.getByRole("link", { name: "What we send you" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What we send you" })).toBeVisible();
+  // What always comes says so and has nothing to press. News is off until somebody says yes.
+  await expect(page.getByText("We always email you about your membership, payments and cancelled classes.")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /^Your membership by email/ })).toHaveCount(0);
+  const news = page.getByRole("checkbox", { name: /^News by email/ });
+  await expect(news).not.toBeChecked();
+  await page.locator("label", { has: news }).click();
+  await expect(page.locator(".toast", { hasText: "Saved." })).toBeVisible();
+  await expect(news).toBeChecked();
+  await page.reload();
+  await expect(news).toBeChecked();
+  await keepsNothing();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const me = await member();
+  await page.goto(`/members/${me.id}/messages`);
+  const row = page.locator("#main li").filter({ hasText: "News, email" });
+  await expect(row).toContainText("Chose it on the members' pages");
+  await expect(row.getByRole("button", { name: "Yes", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const child = (await ask<{ id: string; first_name: string }[]>("/household"))[0]!;
+  const reads = await page.evaluate(async (id) => (await (await fetch(`/v1/people/${id}/message-reader`, { headers: { "x-harbor-request": "1" } })).json()) as { email: { person_id: string; name: string } | null }, child.id);
+  await page.goto(`/members/${child.id}/messages`);
+  const who = page.locator("#main section").filter({ has: page.getByRole("heading", { name: "Who gets the messages" }) });
+  await expect(who).toContainText(reads.email ? `about ${child.first_name} go to ${reads.email.name}.` : `Nobody gets messages about ${child.first_name}. Add a parent or guardian with an email address.`);
+  await expect(page.locator("#main").getByRole("button", { name: /^(Yes|No)$/ })).toHaveCount(0);
+  await page.screenshot({ path: "shots/child-messages.png" });
+  if (reads.email) { await who.getByRole("link", { name: reads.email.name }).click(); await expect(page).toHaveURL(new RegExp(`/members/${reads.email.person_id}/messages$`)); }
 });
 
 test("staff choose a color, and the member's pages have it at once and after they open again", async () => {

@@ -301,7 +301,15 @@ async fn a_birthday_is_only_for_adults_who_said_yes_to_news(pool: PgPool) {
         email(db, who, &format!("{}@example.com", name.to_lowercase())).await;
         member(db, p.ada, &[who], p.club, p.plan, state).await;
         if yes {
-            p.made(&format!("/v1/people/{who}/consents"), json!({ "channel": "email", "purpose": "news", "agreed": true, "how": "Ticked it" })).await;
+            // Written as it is kept, since none is taken for a child any more and an older one may be there.
+            sqlx::query(
+                "INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ($1, $2, 'email', 'news', true, 'Ticked it', '{}')",
+            )
+            .bind(Uuid::now_v7())
+            .bind(who)
+            .execute(db)
+            .await
+            .unwrap();
         }
         all.push(who);
     }

@@ -230,6 +230,39 @@ async fn news_needs_a_yes_and_ends_with_one_click(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_about_a_child_is_decided_by_the_adult_who_reads_it(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let kai = person(&p.app.pool, p.club, "Kai", &(chrono::Utc::now().date_naive() - chrono::Months::new(12 * 9)).to_string()).await;
+    email(&p.app.pool, kai, "kai@example.com").await;
+    let reads = async |who: Uuid| p.staff.get(&format!("/v1/people/{who}/message-reader")).await.body;
+    assert_eq!(reads(p.ada).await, json!({ "themselves": true, "email": null, "sms": null }));
+    assert_eq!(reads(kai).await, json!({ "themselves": false, "email": null, "sms": null }), "a child's own address is not written to");
+
+    sqlx::query(
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1, $2, 'guardian', '{sign_for}')",
+    )
+    .bind(p.ada)
+    .bind(kai)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+    let found = reads(kai).await;
+    assert_eq!((&found["email"]["person_id"], &found["email"]["name"], &found["sms"]), (&json!(p.ada), &json!("Ada Moss"), &Value::Null));
+    happens(&p, "person.created", ("person", kai), json!({})).await;
+    go(&p).await;
+    assert_eq!(log(&p).await.last().unwrap().2.as_deref(), Some("ada@example.com"), "who is named is who gets it");
+
+    // Nothing is taken that would have no effect, and what was written before stays.
+    let yes = json!({ "channel": "email", "purpose": "news", "agreed": true, "how": "Told staff" });
+    let no = p.post(&format!("/v1/people/{kai}/consents"), yes.clone()).await;
+    assert_eq!(no.status, 409, "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("parent or guardian"), "{}", no.body);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.consent").await, 0);
+    p.made(&format!("/v1/people/{}/consents", p.ada), yes).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_address_that_came_back_is_left_alone(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;

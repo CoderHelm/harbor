@@ -1620,6 +1620,7 @@ async fn a_member_reads_their_own_things(pool: PgPool) {
     let all = [
         ("/entry-code", "entry"),
         ("/messages", "profile"),
+        ("/message-choices", "profile"),
         ("/clubs", "bookings"),
         (classes.as_str(), "bookings"),
         ("/bookings", "bookings"),
@@ -1664,6 +1665,86 @@ async fn a_member_reads_their_own_things(pool: PgPool) {
     assert_eq!(ask(&["bookings"], elsewhere.clone(), &hours).await.status, 404);
     assert_eq!(ask(&["bookings"], elsewhere.clone(), "/usual-classes").await.body, json!([]));
     assert_eq!(ask(&["bookings"], elsewhere, &classes).await.status, 404);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_chooses_what_they_are_sent(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let id = w.person("Ada").await;
+    let run = async |sql: String| sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&w.app.pool).await.unwrap();
+    let of = |all: &Value, channel: &str, purpose: &str| {
+        all["choices"].as_array().unwrap().iter().find(|c| c["channel"] == channel && c["purpose"] == purpose).cloned().unwrap_or(Value::Null)
+    };
+    let now = async || w.me(&ada, "GET", "/v1/me/message-choices", None).await.body;
+    let say = async |channel: &str, purpose: &str, agreed: bool| {
+        w.me(&ada, "PUT", "/v1/me/message-choices", Some(json!({ "channel": channel, "purpose": purpose, "agreed": agreed }))).await
+    };
+    let kept = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages.consent").fetch_one(&w.app.pool).await.unwrap();
+
+    // Nobody was asked: email about the membership comes, and news does not. Texts are not spoken of where none are sent.
+    let first = now().await;
+    assert_eq!(first["choices"].as_array().unwrap().len(), 2, "{first}");
+    let (ours, news) = (of(&first, "email", "service"), of(&first, "email", "news"));
+    assert_eq!((&ours["agreed"], &ours["may_change"], &ours["said"]), (&json!(true), &json!(false), &Value::Null));
+    assert_eq!((&news["agreed"], &news["may_change"], &news["said"]), (&json!(false), &json!(true), &Value::Null));
+    assert!(news["address"].as_str().unwrap().eq_ignore_ascii_case("ada@example.com"));
+    let no = say("email", "service", false).await;
+    assert_eq!((no.status, no.body["detail"].as_str()), (422, Some("We always email you about your membership, payments and cancelled classes.")));
+    assert_eq!(say("sms", "service", true).await.status, 422);
+    assert_eq!(say("post", "news", true).await.status, 422);
+    assert_eq!(kept().await, 0, "what is refused is not written down");
+
+    // A yes is written once, to the record that staff read, with the member as who said it.
+    for _ in 0..2 {
+        let yes = say("email", "news", true).await;
+        assert_eq!(yes.status, 200, "{}", yes.text);
+        let news = of(&yes.body, "email", "news");
+        assert_eq!((&news["agreed"], &news["said"]), (&json!(true), &json!("you")));
+    }
+    let (person, how, by): (Uuid, String, Value) = sqlx::query_as("SELECT person_id, how, actor FROM messages.consent").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!((person, how.as_str(), by["kind"].as_str()), (id, "Chose it on the members' pages", Some("member")));
+    let noted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'consent.given' AND person_id = $1 AND actor ->> 'kind' = 'member'")
+            .bind(id)
+            .fetch_one(&w.app.pool)
+            .await
+            .unwrap();
+    assert_eq!(noted, 1);
+
+    // A no that staff wrote down stays, and is the member's to turn round. After that it is as for everybody.
+    run(format!("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ('{}', '{id}', 'email', 'service', false, 'Told staff', '{{\"kind\": \"staff\"}}')", Uuid::now_v7())).await;
+    let told = of(&now().await, "email", "service");
+    assert_eq!((&told["agreed"], &told["may_change"], &told["said"]), (&json!(false), &json!(true), &json!("club")));
+    let back = of(&say("email", "service", true).await.body, "email", "service");
+    assert_eq!((&back["agreed"], &back["may_change"]), (&json!(true), &json!(false)));
+
+    // Texts need a yes, a phone, and that they were not stopped from the phone. Turning one off always works.
+    run("INSERT INTO messages.adapter (id, name, kind, channel) VALUES (gen_random_uuid(), 'Texts', 'webhook', 'sms')".into()).await;
+    let texts = now().await;
+    assert_eq!((&of(&texts, "sms", "service")["agreed"], &of(&texts, "sms", "news")["agreed"]), (&json!(false), &json!(false)));
+    assert_eq!(say("sms", "service", true).await.status, 200);
+    let phone = of(&texts, "sms", "service")["address"].as_str().unwrap().to_string();
+    run(format!("INSERT INTO messages.address_stop (id, channel, address, why) VALUES (gen_random_uuid(), 'sms', '{phone}', 'asked')")).await;
+    assert_eq!(of(&now().await, "sms", "service")["stopped"], "asked");
+    assert_eq!(say("sms", "service", false).await.status, 200);
+    let stopped = say("sms", "service", true).await;
+    assert_eq!(stopped.status, 409, "{}", stopped.text);
+    assert!(stopped.body["detail"].as_str().unwrap().contains("START"), "{}", stopped.text);
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM messages.address_stop WHERE lifted_at IS NULL").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(open, 1, "a choice does not open a stopped number");
+    run("UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE kind = 'phone'".into()).await;
+    let none = say("sms", "news", true).await;
+    assert_eq!((none.status, none.body["detail"].as_str()), (409, Some("Add a phone number to your details first.")));
+
+    // A language is one the club has a text in, or its own.
+    let speak = async |language: Value| w.me(&ada, "PUT", "/v1/me/language", Some(json!({ "language": language }))).await;
+    assert_eq!(first["languages"], json!(["en"]));
+    assert_eq!(speak(json!("es")).await.status, 422);
+    run("INSERT INTO messages.text_version (id, kind, language, number, text, published_at) VALUES (gen_random_uuid(), 'welcome', 'es', 1, '{}', now())".into()).await;
+    assert_eq!(now().await["languages"], json!(["en", "es"]));
+    assert_eq!(speak(json!("es")).await.body["language"], "es");
+    assert_eq!(speak(Value::Null).await.body["language"], Value::Null);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

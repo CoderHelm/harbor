@@ -551,7 +551,8 @@ export const REFERENCE = [
     ] },
     { slug: "consent", name: "Consent and unsubscribing", object: "Consent", about: "What a person agreed to be sent, and in which language.", routes: [
       ["listConsents", "List a person's consent", "Returns what a person agreed to be sent, for each way and purpose."],
-      ["addConsent", "Record consent", "Records a yes or a no. Earlier answers stay in the record."],
+      ["addConsent", "Record consent", "Records a yes or a no. Earlier answers stay in the record. None is taken for a child, because the adult who reads the messages decides."],
+      ["readMessageReader", "Get who reads a person's messages", "For a child, returns the parent or guardian who gets the messages. That adult's own choices count."],
       ["readLanguage", "Get a person's language", "Returns the language messages to a person are written in."],
       ["changeLanguage", "Set a person's language", "Sets the language messages to a person are written in."],
       ["listAddressStops", "List stopped addresses", "Lists the addresses nothing is sent to any more, newest first."],

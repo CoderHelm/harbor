@@ -9,7 +9,7 @@ mod scene;
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, header};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Router};
 use chrono::Utc;
 use serde::Serialize;
@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::auth;
 use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
-use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
+use crate::developer::{bills as receipts, choices, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
 use crate::members_look::{self, MyLook};
 use crate::schedule::coach_card;
@@ -48,6 +48,8 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/requests/{id}", get(requests::one))
         .route("/v1/demo/me/entry-code", get(mine::entry_code))
         .route("/v1/demo/me/messages", get(mine::messages))
+        .route("/v1/demo/me/message-choices", get(choices::read).put(choices::save))
+        .route("/v1/demo/me/language", put(choices::language))
         .route("/v1/demo/me/documents", get(me::documents))
         .route("/v1/demo/me/documents/signed", get(papers::signed))
         .route("/v1/demo/me/documents/{id}/file", get(papers::file))

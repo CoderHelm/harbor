@@ -160,6 +160,8 @@ const FREE: &[&str] = &[
     "POST /v1/regions/{id}/look",
     "POST /v1/help",
     "POST /v1/me/sign-links",
+    "PUT /v1/me/message-choices",
+    "PUT /v1/me/language",
     "POST /v1/oauth/revoke",
     "PUT /v1/apps/{id}",
     "PUT /v1/apps/{id}/proof",

@@ -126,6 +126,7 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
         "/bookings",
         "/entry-code",
         "/messages",
+        "/message-choices",
         "/documents",
         "/documents/signed",
         "/balance",
@@ -149,6 +150,8 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
     all.push(("PATCH", String::new()));
+    all.push(("PUT", "/message-choices".into()));
+    all.push(("PUT", "/language".into()));
     for path in ["/bookings", "/sign-links", "/payments", "/card"] {
         all.push(("POST", path.into()));
     }
